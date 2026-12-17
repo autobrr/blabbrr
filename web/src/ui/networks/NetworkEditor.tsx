@@ -117,7 +117,7 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
         switch (field.kind) {
           case "check":
             return (
-              <div key={key} className="network-check">
+              <div key={key} className={"attached" in field && field.attached ? "network-check invite-key" : "network-check"}>
                 <Label className="form-check">
                   <Checkbox checked={draft[field.key]} onCheckedChange={(checked) => update({ [field.key]: checked === true })} />
                   <span>{label}</span>
@@ -129,6 +129,11 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
           case "commands": {
             const items = draft[field.key]
             const replace = (next: networkEditor.CommandRow[]) => update({ [field.key]: next })
+            const inputSpacing = (revealable: boolean) => {
+              if (field.kind !== "commands") return undefined
+              if (small) return "tracking-tight"
+              if (items.length > 1) return revealable ? "pe-29" : "pe-20"
+            }
             const move = (order: number[] | null) => {
               if (!order) return
               setOptions(null)
@@ -139,9 +144,16 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                 <legend>{label}</legend>
                 <small>{field.hint}</small>
                 {field.rows.map((row, i) => (
-                  <div key={row.key} className="invite-row">
+                  <div key={row.key} className="invite-row relative">
+                    {"up" in row && items.length > 1 && (!small || options === row.key) && (
+                      <div className={small ? "flex" : row.masked && items[i]?.value ? "absolute end-19 z-10 flex" : "absolute end-10 z-10 flex"}>
+                        <Button type="button" variant="ghost" size="icon" aria-label={row.up.label} disabled={!row.up.order} onClick={() => move(row.up.order)}><ArrowUp aria-hidden /></Button>
+                        <Button type="button" variant="ghost" size="icon" aria-label={row.down.label} disabled={!row.down.order} onClick={() => move(row.down.order)}><ArrowDown aria-hidden /></Button>
+                      </div>
+                    )}
                     <InviteInput
                       masked={row.masked}
+                      className={inputSpacing(row.masked && !!items[i]?.value)}
                       aria-label={row.label}
                       placeholder={row.placeholder}
                       value={items[i]?.value ?? ""}
@@ -155,15 +167,11 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                     />
                     {"options" in row && small && items.length > 1 && options !== row.key ? (
                       <Button type="button" variant="ghost" size="icon" aria-label={row.options} onClick={() => setOptions(row.key)}><Ellipsis aria-hidden /></Button>
-                    ) : <>
-                      {"up" in row && items.length > 1 && <>
-                        <Button type="button" variant="ghost" size="icon" aria-label={row.up.label} disabled={!row.up.order} onClick={() => move(row.up.order)}><ArrowUp aria-hidden /></Button>
-                        <Button type="button" variant="ghost" size="icon" aria-label={row.down.label} disabled={!row.down.order} onClick={() => move(row.down.order)}><ArrowDown aria-hidden /></Button>
-                      </>}
+                    ) : (
                       <Button type="button" variant="ghost" size="icon" aria-label={row.remove} onClick={() => { setOptions(null); replace(items.filter((item) => item.key !== row.key)) }}>
                         <X aria-hidden />
                       </Button>
-                    </>}
+                    )}
                   </div>
                 ))}
                 <Button
@@ -191,7 +199,10 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
                     {field.toggle && (
                       <Button
                         type="button" variant="ghost" size="icon" aria-label={field.toggle} title={field.toggle}
-                        onClick={() => setDraft(setSecret(draft, field.key, field.disabled ? "" : null))}
+                        onClick={() => {
+                          if ("consent" in field && field.consent) update({ [field.consent]: field.disabled })
+                          else setDraft(setSecret(draft, field.key, field.disabled ? "" : null))
+                        }}
                       >
                         {field.disabled ? <Undo2 aria-hidden /> : <X aria-hidden />}
                       </Button>

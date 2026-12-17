@@ -2751,6 +2751,11 @@
     padding-inline-start: calc(0.75rem - 1px);
   }
 
+  .network-check.invite-key {
+    margin-block-start: -0.75rem;
+    padding-block-start: 0.5rem;
+  }
+
   .invite-row .secret-input,
   .secret-row .secret-input {
     flex: 1;

@@ -4770,6 +4770,10 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     assert_eq!(rt.state.form.data["onConnect"]["operator"], "saved");
     assert_eq!(rt.state.form.data["onConnect"]["secrets"]["key"], "saved");
     assert!(!rt.state.form.data.to_string().contains("disposable"));
+    edit_click(rt, "clear-connect-oper_password");
+    assert!(!rt.state.form.on("saveOperator"));
+    edit_click(rt, "clear-connect-oper_password");
+    assert!(rt.state.form.on("saveOperator"));
     edit_click(rt, "connectEnabled");
     edit_click(rt, "saveOperator");
     edit_click(rt, "remove-command-1");

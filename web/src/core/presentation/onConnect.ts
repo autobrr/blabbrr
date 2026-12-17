@@ -75,7 +75,7 @@ function moved(settings: NetworkSettings, draft: Draft) {
 }
 
 function check(key: "connectEnabled" | "saveOperator" | "confirmDestination", label: string, hint: string) {
-  return { kind: "check", key, label, hint } as const
+  return { kind: "check", key, label, hint, attached: key === "saveOperator" } as const
 }
 
 export function connectFields(settings: NetworkSettings, draft: Draft) {
@@ -101,25 +101,26 @@ export function connectFields(settings: NetworkSettings, draft: Draft) {
     }
   })
   const commands = {
-    kind: "commands", key: "commands", label: "Command order", add: "Add a command", rows,
-    hint: !rows.length ? "No commands yet. Add /mode, /msg, /oper or /sajoin."
-      : "Use /mode +R, /msg Gate login ${secret:key}, /oper alex ${secret:oper_password} or /sajoin #staff.",
+    kind: "commands", key: "commands", label: "Commands", add: "Add a command", rows,
+    hint: !rows.length ? "Add /mode, /msg, /oper or /sajoin."
+      : "Enter one command per row. Use ${secret:key} for a bot key.",
   } as const
   const secret = (name: string, state: Settings["operator"]) => {
-    const disabled = connectValue(draft, name) === null
+    const disabled = name === operator ? state !== "none" && !draft.saveOperator : connectValue(draft, name) === null
     const label = name === operator ? "IRC operator password" : secretLabel(name).replace(/^./, (c) => c.toUpperCase()).replaceAll("_", " ")
     return {
       kind: "secret", key: "connect-" + name, label, disabled,
       placeholder: disabled ? "Removed when you save" : state === "unreadable" ? "Unreadable. Retype it." : state === "saved" ? "Saved. Type to replace." : "",
-      toggle: name === operator || state === "none" ? null : `${disabled ? "Keep" : "Remove"} saved ${label}`,
+      consent: name === operator ? "saveOperator" : undefined,
+      toggle: state === "none" ? null : `${disabled ? "Keep" : "Remove"} saved ${label}`,
       hint: `Fills ${secretReference(name)} on this network.`,
     } as const
   }
   const fields: (typeof enabled | typeof commands | ReturnType<typeof secret>)[] = [enabled, commands]
   for (const name of keys(draft)) fields.push(secret(name, Object.hasOwn(plan.secrets, name) ? plan.secrets[name] ?? "none" : "none"))
   if (hasOperator(draft)) {
-    fields.push(check("saveOperator", "Save and reuse IRC operator password", "blabbrr encrypts the password. Clear this box to delete it."))
-    if (draft.saveOperator) fields.push(secret(operator, plan.operator))
+    fields.push(secret(operator, plan.operator))
+    fields.push(check("saveOperator", "Save and reuse IRC operator password", "blabbrr encrypts it. Uncheck to delete it."))
   }
   if (moved(settings, draft)) fields.push(check("confirmDestination", "Keep commands and secrets on the new connection", "Check the server address and TLS setting before you confirm."))
   return fields

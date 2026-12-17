@@ -1418,8 +1418,11 @@ pub enum NetworkField {
         placeholder: String,
         disabled: bool,
         toggle: Option<String>,
+        consent: Option<String>,
     },
     Check {
+        #[serde(default)]
+        attached: bool,
         key: String,
         label: String,
         hint: Option<String>,

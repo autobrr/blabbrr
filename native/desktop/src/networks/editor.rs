@@ -241,7 +241,14 @@ impl Window {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
         }
+        let moves = key.starts_with("command-") && self.form.command_keys.len() > 1 && !small;
         if key.starts_with("command-") {
+            if small {
+                let size = rem.max(16.);
+                input = input.font(TextStyle::new(size, 400.).tracking(-0.025 * size));
+            } else if moves {
+                input = input.pr(5. * rem);
+            }
             input = input.on_input_paste(|s: &mut Window, content, _| {
                 if !content.text().contains(['\r', '\n']) {
                     return false;
@@ -277,17 +284,21 @@ impl Window {
         } else {
             &chrome::EYE
         };
-        col().min_w(0.).grow(1.).child(input.pr(2.75 * rem)).child(
-            chrome::button(&show, "Show", icon)
-                .checked(revealed)
-                .size(2.25 * rem, 2.25 * rem)
-                .pin(None, Some(0.), Some(0.), None)
-                .on_press(move |s: &mut Window| {
-                    let input = s.form.fields.entry(field.clone()).or_default();
-                    input.set_secure(true);
-                    input.set_revealed(!input.is_revealed());
-                }),
-        )
+        col()
+            .min_w(0.)
+            .grow(1.)
+            .child(input.pr(if moves { 7.25 * rem } else { 2.75 * rem }))
+            .child(
+                chrome::button(&show, "Show", icon)
+                    .checked(revealed)
+                    .size(2.25 * rem, 2.25 * rem)
+                    .pin(None, Some(0.), Some(0.), None)
+                    .on_press(move |s: &mut Window| {
+                        let input = s.form.fields.entry(field.clone()).or_default();
+                        input.set_secure(true);
+                        input.set_revealed(!input.is_revealed());
+                    }),
+            )
     }
 
     fn edit_fields(&self, form: NetworkForm, small: bool) -> El {
@@ -304,8 +315,13 @@ impl Window {
             );
         let mut index = 0;
         for field in form.fields {
-            let (key, name, help, placeholder, secret, disabled, toggle) = match field {
-                NetworkField::Check { key, label, hint } => {
+            let (key, name, help, placeholder, secret, disabled, toggle, consent) = match field {
+                NetworkField::Check {
+                    key,
+                    label,
+                    hint,
+                    attached,
+                } => {
                     let clear = form.clears.get(&key).cloned();
                     let check = self.form_check(&key, &label, self.form.on(&key)).on_press(
                         move |s: &mut Window| {
@@ -315,13 +331,21 @@ impl Window {
                             }
                         },
                     );
-                    body = body.child(if let Some(hint) = hint {
+                    let row = if let Some(hint) = hint {
                         stack()
                             .gap(0.25 * rem)
                             .child(check)
                             .child(help_text(&hint, rem).pl(1.6 * rem))
                     } else {
                         check
+                    };
+                    body = body.child(if attached {
+                        row.mt(-0.75 * rem)
+                            .pt(0.5 * rem)
+                            .pl(0.75 * rem)
+                            .border_sides([0., 0., 0., 1.], edge())
+                    } else {
+                        row
                     });
                     continue;
                 }
@@ -357,18 +381,18 @@ impl Window {
                             small,
                         );
                         let mut controls = group().key(format!("{prefix}-row-{i}")).gap(0.25 * rem);
-                        controls = controls.child(if row.masked {
+                        let mut input = if row.masked {
                             input
                         } else {
                             col().min_w(0.).grow(1.).child(input)
-                        });
+                        };
                         if small
                             && count > 1
                             && self.form.command_options != Some(i)
                             && let Some(options) = row.options
                         {
                             list = list.child(
-                                controls.child(
+                                controls.child(input).child(
                                     chrome::button(
                                         &format!("options-command-{i}"),
                                         &options,
@@ -385,11 +409,12 @@ impl Window {
                         if count > 1
                             && let (Some(up), Some(down)) = (row.up, row.down)
                         {
+                            let mut arrows = group();
                             for (name, action, icon) in [
                                 ("up", up, &chrome::ARROW_UP),
                                 ("down", down, &chrome::ARROW_DOWN),
                             ] {
-                                controls = controls.child(
+                                arrows = arrows.child(
                                     chrome::button(
                                         &format!("{name}-command-{i}"),
                                         &action.label,
@@ -407,8 +432,18 @@ impl Window {
                                     ),
                                 );
                             }
+                            if small {
+                                controls = controls.child(arrows);
+                            } else {
+                                let right = if row.masked && !self.form.get(&key).is_empty() {
+                                    2.25 * rem
+                                } else {
+                                    0.
+                                };
+                                input = input.child(arrows.pin(None, Some(0.), Some(right), None));
+                            }
                         }
-                        controls = controls.child(
+                        controls = controls.child(input).child(
                             chrome::button(
                                 &format!("remove-{prefix}-{i}"),
                                 &row.remove,
@@ -449,6 +484,7 @@ impl Window {
                     false,
                     false,
                     None,
+                    None,
                 ),
                 NetworkField::Secret {
                     key,
@@ -457,7 +493,17 @@ impl Window {
                     placeholder,
                     disabled,
                     toggle,
-                } => (key, label, hint, placeholder, true, disabled, toggle),
+                    consent,
+                } => (
+                    key,
+                    label,
+                    hint,
+                    placeholder,
+                    true,
+                    disabled,
+                    toggle,
+                    consent,
+                ),
             };
             let target = key.clone();
             let mut group_box = stack()
@@ -494,7 +540,11 @@ impl Window {
                         .size(2.25 * rem, 2.25 * rem)
                         .on_press(move |s: &mut Window| {
                             s.form.fields.remove(&key);
-                            s.form.flip(&format!("clear-{key}"));
+                            if let Some(check) = &consent {
+                                s.form.flip(check);
+                            } else {
+                                s.form.flip(&format!("clear-{key}"));
+                            }
                         }),
                 );
             }

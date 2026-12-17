@@ -228,3 +228,19 @@ it("asks again for the exact new destination and leaves saved values out of the 
   expect(plan?.operatorPassword).toBeUndefined()
   expect(plan?.rows[0]).toEqual({ id: "bot" })
 })
+
+it("places password consent under its field and removes the password when consent is withdrawn", () => {
+  const network: NetworkSettings = { ...current, onConnect: { enabled: true, saveOperator: true, operator: "saved", revision: "v3", secrets: {},
+    rows: [{ id: "auth", template: "/oper alex ${secret:oper_password}", state: "none" }],
+  } }
+  const draft = initial(network)
+  const { fields } = panel(network, draft, false)
+  const index = fields.findIndex((f) => f.key === "connect-oper_password")
+  expect(fields[index]).toMatchObject({ toggle: "Remove saved IRC operator password", consent: "saveOperator" })
+  expect(fields[index + 1]?.key).toBe("saveOperator")
+  draft.saveOperator = false
+  expect(panel(network, draft, false).fields[index]).toMatchObject({ disabled: true, toggle: "Keep saved IRC operator password" })
+  expect(panel(network, draft, false).invalid?.field).toBe("saveOperator")
+  draft.connectEnabled = false
+  expect(change(draft).onConnect).toMatchObject({ saveOperator: false })
+})
