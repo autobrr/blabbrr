@@ -160,14 +160,14 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
       const step = event.shiftKey ? -1 : 1
       choose(searchPlan("", room, where, step).where)
     } else if (selected === undefined) {
-      if (!stale && body.kind === "message" && body.action?.kind === "continue" && (event.key === "Enter" || event.key === "ArrowDown")) {
+      if (!busy && body.kind === "message" && body.action?.kind === "continue" && (event.key === "Enter" || event.key === "ArrowDown")) {
         event.preventDefault()
         void search.fetchNextPage()
       }
       return
     } else if (event.key === "ArrowDown") {
       event.preventDefault()
-      if (active >= hits.length - 1 && search.hasNextPage && !search.isFetchingNextPage) {
+      if (active >= hits.length - 1 && search.hasNextPage && !busy) {
         void search.fetchNextPage()
       }
       setCursor(hits[active + 1]?.id ?? selected.id)
@@ -268,7 +268,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           <div className="search-message" role={body.action?.kind === "retry" ? "alert" : "status"}>
             <p>{body.text}</p>
             {body.action !== undefined && (
-              <Button type="button" variant="outline" disabled={stale} onClick={() => {
+              <Button type="button" variant="outline" disabled={stale || (body.action.kind === "continue" && busy)} onClick={() => {
                 resumeTyping()
                 if (body.action?.kind === "expand") choose("everywhere")
                 else if (body.action?.kind === "continue") void search.fetchNextPage()
@@ -313,7 +313,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
               ))}
             </div>
             {body.button !== null && (
-              <Button type="button" variant="ghost" className="more" disabled={stale || search.isFetchingNextPage} onClick={() => void search.fetchNextPage()}>
+              <Button type="button" variant="ghost" className="more" disabled={busy} onClick={() => void search.fetchNextPage()}>
                 {body.button}
               </Button>
             )}

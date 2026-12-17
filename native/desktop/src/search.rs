@@ -536,7 +536,7 @@ impl Window {
                         .focus_selected(active)
                         .fill(if active { tint() } else { bg() })
                         .on_pointer_move_local(move |s: &mut Window, _, tx| {
-                            if s.form.selected == i {
+                            if s.form.stale_hits() || s.form.selected == i {
                                 tx.live_only();
                             } else {
                                 s.form.selected = i;

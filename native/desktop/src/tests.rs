@@ -7522,6 +7522,11 @@ fn search_cleanup() {
     selected(&rt);
     refresh(&mut rt, 10);
     selected(&rt);
+    rt.key(Key::Down.into());
+    rt.key(Key::Down.into());
+    rt.key(Key::Up.into());
+    rt.frame(0.016);
+    selected(&rt);
     advance_fixture();
     wait_for(&mut rt, |s| s.form.busy.is_none());
     selected(&rt);
@@ -7546,8 +7551,11 @@ fn search_cleanup() {
     refresh(&mut rt, 30);
     let old = rt.state.form.busy.unwrap().0;
     let page = rt.state.form.data.clone();
+    let (x, y) = rt.find("hit-82").unwrap();
     rt.key(Key::Text("81".into()).into());
+    rt.pointer_move(x, y);
     wait_until(&mut rt, |rt| rt.find("hit-81").is_some());
+    assert_eq!(rt.state.form.selected, 0);
     advance_fixture();
     rt.update(|s, tx| s.respond(old, Ok(page), tx));
     rt.frame(0.016);
