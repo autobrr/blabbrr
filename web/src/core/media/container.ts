@@ -81,6 +81,7 @@ function jpeg(bytes: Uint8Array, view: DataView) {
 function png(view: DataView, keep?: (start: number, end: number) => void) {
   requireImage(view.getUint32(4) === 0x0d0a1a0a && view.getUint32(8) === 13 && tag(view, 12) === "IHDR")
   let data = false, srgb = false, custom = false
+  let cicp: number | undefined
   let profile: [number, number] | undefined
   for (let at = 8; at < view.byteLength;) {
     const size = view.getUint32(at)
@@ -97,15 +98,20 @@ function png(view: DataView, keep?: (start: number, end: number) => void) {
       const start = at + 8
       let zero = start
       while (zero < end - 4 && view.getUint8(zero)) zero++
-      requireImage(!profile && zero > start && zero + 2 < end - 4 && !view.getUint8(zero + 1))
+      requireImage(!data && !profile && zero > start && zero + 2 < end - 4 && !view.getUint8(zero + 1))
       profile = [zero + 2, end - 4]
     }
-    if (name === "cICP") requireImage(size === 4 && view.getUint32(at + 8) === 0x010d0001)
+    if (name === "cICP") {
+      requireImage(!data && cicp === undefined && size === 4)
+      cicp = view.getUint32(at + 8)
+      requireImage(cicp === 0x010d0001 || cicp === 0x0c0d0001)
+    }
     if (name === "IHDR") requireImage(at === 8)
     if (name === "IDAT") data = true
     if (["IHDR", "PLTE", "IDAT", "IEND", "tRNS"].includes(name)) keep?.(at, end)
     if (name === "IEND") {
       requireImage(data && !size && (!custom || srgb || !!profile))
+      if (cicp === 0x0c0d0001) requireImage(!!profile && !srgb)
       return { width: view.getUint32(16), height: view.getUint32(20), end, profile }
     }
     at = end

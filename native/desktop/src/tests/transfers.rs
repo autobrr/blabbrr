@@ -225,13 +225,13 @@ fn composer_uploads() {
 
     replace_input(&mut rt, "composer", "check");
     rt.drop_files(
-        vec!["web/public/icon-192.png".into()],
+        vec!["web/src/core/media/display-p3.test.png".into()],
         Some(rt.find("composer").unwrap()),
     );
     wait_for(&mut rt, |s| s.draft.text.ends_with(".webp "));
     click(&mut rt, "attach");
     click(&mut rt, "upload-confirm");
-    rt.resolve_file_dialog_files(Some(vec!["web/public/icon-192.png".into()]))
+    rt.resolve_file_dialog_files(Some(vec!["web/src/core/media/display-p3.test.png".into()]))
         .unwrap();
     modes(&mut rt, &web["imageModes"]);
     click(&mut rt, "upload-resolution");

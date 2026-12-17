@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { checkProfile, inspect } from "./container"
+import displayP3 from "./display-p3.test.png?inline"
 
 describe("still image inspection", () => {
   it("allows stuffed bytes at the start of a JPEG scan and stops at the primary image", () => {
@@ -17,6 +18,23 @@ describe("still image inspection", () => {
       expect(() => inspect(bytes.subarray(0, -2), 2048)).toThrow()
     }
     expect(() => inspect(Uint8Array.of(...header, 255, 255, 217), 2048)).toThrow()
+  })
+
+  it("accepts Display P3 screenshots with an ICC profile and rejects unsupported PNG color tags", () => {
+    const bytes = Buffer.from(displayP3.split(",")[1]!, "base64")
+    const color = bytes.indexOf("cICP") + 4
+    const icc = bytes.indexOf("iCCP") - 4
+    const next = icc + 12 + bytes.readUInt32BE(icc)
+    expect(bytes.readUInt32BE(color)).toBe(0x0c0d0001)
+    expect(inspect(bytes, 2048)).toMatchObject({ width: 640, height: 480, profile: [bytes.indexOf(0, icc + 8) + 2, next - 4] })
+    const bare = Buffer.concat([bytes.subarray(0, icc), bytes.subarray(next)])
+    expect(() => inspect(bare, 2048)).toThrow()
+    bare.writeUInt32BE(0x010d0001, color)
+    expect(inspect(bare, 2048).profile).toBeUndefined()
+    for (const tag of [0x0c100001, 0x0c120001, 0x0c0d0000, 0x0c0d0101, 0x090d0001]) {
+      bytes.writeUInt32BE(tag, color)
+      expect(() => inspect(bytes, 2048)).toThrow()
+    }
   })
 
   it("rejects HDR transfer functions in embedded color profiles", () => {

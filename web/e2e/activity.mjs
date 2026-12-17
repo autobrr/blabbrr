@@ -3047,15 +3047,13 @@ async function takeUpload(req, res) {
     assert.equal(req.headers["content-type"], "image/" + format)
     if (format === "png") {
       assert.equal(bytes.toString("ascii", 1, 4), "PNG")
-      assert.equal(bytes.readUInt32BE(16), 192)
-      assert.equal(bytes.readUInt32BE(20), 192)
-      assert(!bytes.includes("eXIf"))
+      assert(!bytes.includes("eXIf") && !bytes.includes("iCCP") && !bytes.includes("cICP"))
     } else {
       assert.equal(bytes.toString("ascii", 8, 12), "WEBP")
       assert(bytes.includes("VP8 "))
     }
     assert(size <= uploadLimit)
-    cleaned.push(format)
+    cleaned.push({ format, bytes })
   } else uploads.push({ name, size, type: req.headers["content-type"], requestedWith: req.headers["x-requested-with"] })
   if (name === "browser.mjs") {
     res.once("close", cancelledUpload.closed.resolve)
@@ -3071,6 +3069,27 @@ async function takeUpload(req, res) {
   const saved = name.replaceAll(" ", "-")
   res.writeHead(201)
   res.end(JSON.stringify({ url: fileHost + "uploads/k3wq9d2mzp7abc5x/" + encodeURIComponent(saved), name: saved, size }))
+}
+
+async function checkDisplayP3(images) {
+  assert.deepEqual(images.map(image => image.format), ["webp", "png", "webp", "png"])
+  const { browser, page } = await openPage(undefined, {}, { url: "data:text/html,<canvas></canvas>", ready: "canvas", signedIn: false })
+  try {
+    for (const { format, bytes } of images) {
+      const sample = await page.evaluate(async data => {
+        const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)]))
+        const ctx = document.querySelector("canvas").getContext("2d", { colorSpace: "srgb" })
+        ctx.drawImage(image, -310, -360)
+        return { width: image.width, height: image.height, green: [...ctx.getImageData(0, 0, 1, 1).data] }
+      }, bytes.toString("base64"))
+      assert.equal(sample.width, 640)
+      assert.equal(sample.height, 480)
+      const srgb = [0, 203, 11, 255]
+      assert(sample.green.every((value, i) => Math.abs(value - srgb[i]) <= 3), format + " green swatch " + sample.green)
+    }
+  } finally {
+    await browser.close()
+  }
 }
 
 function uploadStream(start) {
@@ -3780,13 +3799,13 @@ async function composerUploads(url) {
     await dialog.getByRole("button", { name: "Original file" }).click()
     const pasted = await reads(photo + link("clip.mov") + " ")
     await field.fill("")
-    await drop(field, ["../public/icon-192.png"])
+    await drop(field, ["../src/core/media/display-p3.test.png"])
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".webp "))
-    await page.locator(".composer input[type=file]").setInputFiles(fixture("../public/icon-192.png"))
+    await page.locator(".composer input[type=file]").setInputFiles(fixture("../src/core/media/display-p3.test.png"))
     const imageModes = await modeBoxes()
     await action("Original resolution").click()
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".png "))
-    assert.deepEqual(cleaned.splice(0), ["webp", "png"])
+    assert.deepEqual(cleaned.map(image => image.format), ["webp", "png"])
     await field.fill(pasted)
     const sent = uploads.length
 
@@ -4318,7 +4337,7 @@ try {
   let web
   await run("transfers::composer_uploads", async (url) => web = await composerUploads(url), () => uploadStream({ ...north, buffers: [north.buffers[0], directRoom] }))
   assert.deepEqual(uploads, web.requests)
-  assert.deepEqual(cleaned.splice(0), ["webp", "png"])
+  await checkDisplayP3(cleaned.splice(0))
   uploadLimit = 0
   await run("mention_focus", mentionFocus, [channel])
   await run("chat_controls", chatControls, [channel])
