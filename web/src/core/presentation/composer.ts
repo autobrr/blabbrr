@@ -53,15 +53,16 @@ export function composerPanel(
   network: Pick<NetworkStatus, "name" | "phase"> | null,
   text: string,
   running: boolean,
-  uploads: { readonly limit: number; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null } = { limit: 0, progress: null },
+  uploads: { readonly access?: "ready" | "setup" | "off"; readonly limit: number; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null } = { limit: 0, progress: null },
 ) {
   const phase = network?.phase ?? "connecting"
   const name = network?.name ?? "This network"
   const progress = uploads.progress
+  const ready = uploads.access === "ready" || uploads.limit > 0
   const transfer = progress === null ? null : "failure" in progress
     ? {
         note: uploadNote(progress), stop: "Dismiss", attempt: progress.attempt,
-        retry: uploads.limit > 0 && phase !== "stopped" ? "Choose again" : null,
+        retry: ready && phase !== "stopped" ? "Choose again" : null,
         compact: progress.failure === "unconfirmed" ? uploadNote(progress, true) : null,
       }
     : { note: uploadNote(progress), stop: "Cancel upload", attempt: null, retry: null, compact: null }
@@ -89,7 +90,7 @@ export function composerPanel(
     hint: "Send (Enter)",
     disabled: running || text.trim() === "",
     override: uploads.mode ? nextImage(uploads.mode) : null,
-    attach: !server && uploads.limit > 0 ? attachment : null,
+    attach: server ? null : ready ? attachment : uploads.access === "setup" ? { label: "Set up uploads", hint: "Add an upload destination in Settings", setup: true } : null,
     transfer,
     note: transfer !== null ? transfer.note
       : phase !== "ready" ? `${network?.name ?? "The network"} ${waitingPhases[phase]}. ${delivery}`

@@ -41,7 +41,7 @@ async function buildBinary(crate) {
 export async function checkNative(crate, test, env, demo) {
   if (desktopOnly && crate === "blabbrr-core") return
   const command = [await testBinary(crate), test, "--exact", "--ignored", "--format", "pretty", "--color", "never"]
-  const flags = { oidc: ["--small"], startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
+  const flags = { destinations: ["--still", "--small"], oidc: ["--small"], startup: ["--small"], gate: ["--fresh"], conversations: ["--small"], storage: ["--still", "--small"], direct: ["--still", "--small"] }
   const setup = demo ? ["bash", "native/demo.sh", ...(flags[demo] ?? []), "bash", "native/check.sh", demo] : []
   let matches = 0
   await run([...setup, ...command], { ...env, BLABBRR__UPLOADS_ENABLED: String(demo === "chat") }, (line) => {

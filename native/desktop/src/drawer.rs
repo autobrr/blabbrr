@@ -130,6 +130,7 @@ pub struct Form {
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
     pub account: settings::AccountForm,
+    pub destination: settings::DestinationEditor,
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub jump_choice: String,
@@ -326,6 +327,9 @@ impl Window {
             for key in ["storage-search", "storage-days", "storage-count"] {
                 self.form.fields.remove(key);
             }
+        }
+        if self.form.section == Some(layout::Section::Uploads) {
+            self.close_destination();
         }
         self.form.account = settings::AccountForm::default();
         self.form.section = section;

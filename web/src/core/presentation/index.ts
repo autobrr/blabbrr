@@ -42,3 +42,4 @@ export { createPingEditor, pingPanel, pingLabels, isWordList, checkingDevice, de
 export * as networkEditor from "./networkEditor"
 
 export { createStorageEditor, storagePanel, type StorageAction } from "./storage"
+export { destinationPanel, destinationChange, type DestinationDraft } from "./destinations"

@@ -198,6 +198,24 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     }
   })
 
+  it("keeps the next field and its focus ring in its own sheet while the keyboard stays open", () => {
+    const { viewport, focus, host } = phone(844)
+    followVisibleHeight(host)
+    viewport.height = 360
+    viewport.dispatchEvent(new Event("resize"))
+    const sheet = document.createElement("section")
+    sheet.className = "sheet-body"
+    sheet.style.scrollPaddingBottom = "12px"
+    const field = focus("input", {})
+    sheet.append(field)
+    document.body.append(sheet)
+    sheet.getBoundingClientRect = () => new DOMRect(0, 60, 390, 300)
+    field.getBoundingClientRect = () => new DOMRect(0, 400, 320, 36)
+    host.dispatchEvent(new Event("focusin"))
+    sheet.remove()
+    expect(sheet.scrollTop).toBe(88)
+  })
+
   it("leaves the scroll alone when the keyboard goes away, the height stays, or no typed field has focus", () => {
     const { viewport, reveals, focus, host } = phone(508)
     followVisibleHeight(host)

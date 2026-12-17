@@ -22,6 +22,10 @@ Set [`--uploads-url`](uploads.md) or `BLABBRR__UPLOADS_URL` to share files witho
 
 Switching hosts breaks old file links. Update proxy rules, monitors and saved Rune addresses before restarting. Only the configured chat hostname and port will reach chat, even when file hosting is off.
 
+### Direct uploads to Chibisafe
+
+Enable direct Chibisafe v7 uploads with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits, and optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS`. Add named destinations in **Settings → Uploads** with upload-only API keys and approve each device before upload. See [Before attaching a file](uploads.md#before-attaching-a-file) for key access, privacy and CORS proxy requirements.
+
 ### File uploads in chat
 
 Each device now asks you to approve the upload destination. Clients ask again when they learn the public file address changed. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.

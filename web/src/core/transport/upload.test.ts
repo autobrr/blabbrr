@@ -114,3 +114,70 @@ it("checks the bytes to send and the size the server accepted", async () => {
   await expect(api.upload(file, undefined, "chat")).rejects.toMatchObject({ failure: "malformed" })
   expect(requests).toBe(1)
 })
+
+it.each(["https://put.test/", "https://[::ffff:192.0.2.1]/"])("grants one prepared upload to %s and shares only Chibisafe's stored filename, including duplicates", async uploadBase => {
+  const version = { id: "photos", configuration: "endpoint", credential: "first" }
+  const destination = { version, service: "chibisafe", name: "Photos", uploadBase, readBase: "https://get.test/files/", allowed: true, credential: "saved" as const }
+  const file = { name: "photo.png", size: 3, type: "image/png", file: new Blob(["png"]) }
+  let filename = "random.png"
+  let status = 201
+  let transfers = 0
+  const api = createApi({ site: () => "https://chat.test/", fetch: async (url, init) => {
+    if (url === "/api/upload-destinations/photos/grant") {
+      expect(JSON.parse(init?.body as string)).toEqual({ version, size: 3, mediaType: "image/png" })
+      return Response.json({ ...destination, apiKey: "marker" })
+    }
+    transfers++
+    expect(url).toBe(uploadBase + "api/v1/upload")
+    expect(init).toMatchObject({ credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })
+    expect(init?.headers).toEqual({ "X-API-Key": "marker" })
+    expect(await ((init?.body as FormData).get("file") as Blob).text()).toBe("png")
+    return Response.json({ filename, url: "https://put.test/management" }, { status })
+  } })
+  let current = true
+  const send = () => api.upload(file, undefined, undefined, { destination, current: () => current })
+  expect((await send()).url).toBe("https://get.test/files/random.png")
+  status = 200
+  expect((await send()).url).toBe("https://get.test/files/random.png")
+  current = false
+  await expect(send()).rejects.toThrow()
+  expect(transfers).toBe(2)
+  current = true
+  for (filename of ["", "../key", "x%2Fy", "https://bad.test/", "x?a", "a\n", "marker.png", "a".repeat(65536)]) await expect(send()).rejects.toThrow()
+  status = 401
+  await expect(send()).rejects.toMatchObject({ failure: "rejected" })
+})
+
+it.each(["web", "Rune"])("protects key saves and grants on the current chat connection in %s", async client => {
+  const version = { id: "p", configuration: "first", credential: "one" }
+  const change = { name: "Photos", service: "chibisafe", uploadBase: "https://put.test/", readBase: "https://get.test/" }
+  const destination = { ...change, version, credential: "saved" as const, allowed: true }
+  const calls: string[] = []
+  const reply = (path: string) => {
+    calls.push(path)
+    if (path.endsWith("/grant")) return { ...destination, apiKey: "marker" }
+    if (path.startsWith(change.uploadBase)) return { filename: "saved.png" }
+    return destination
+  }
+  let site = "http://chat.test/team/"
+  const api = createApi({
+    site: () => site,
+    ...(client === "web"
+      ? { fetch: url => Promise.resolve(Response.json(reply(url as string))) }
+      : { exchange: (_, path) => Promise.resolve({ status: 200, payload: reply(path) }) }),
+  })
+  const save = () => api.saveDestination({ ...change, apiKey: "marker" })
+  const file = { name: "a.png", size: 3, file: client === "web" ? new Blob(["png"]) : 42 }
+  const upload = () => api.upload(file, undefined, undefined, { destination, current: () => true })
+  await expect(save()).rejects.toThrow("HTTPS before saving")
+  await expect(api.saveDestination({ ...change, version, apiKey: "replacement" })).rejects.toThrow("HTTPS")
+  await expect(upload()).rejects.toThrow("HTTPS before uploading")
+  expect(calls).toEqual([])
+  await api.saveDestination({ ...change, version, apiKey: "" })
+  expect(calls.splice(0)).toEqual(["/api/upload-destinations/p"])
+  for (site of ["https://chat.test/team/", "http://127.0.0.1:7478/", "http://[::1]:7478/team/"]) {
+    expect(await save()).toEqual(destination)
+    expect((await upload()).url).toBe("https://get.test/saved.png")
+    expect(calls.splice(0)).toEqual(["/api/upload-destinations", "/api/upload-destinations/p/grant", "https://put.test/api/v1/upload"])
+  }
+})

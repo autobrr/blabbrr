@@ -94,7 +94,7 @@ func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs
 			t.Error(err)
 		}
 	})
-	return Parts{Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
+	return Parts{Destinations: bouncer.NewUploadDestinations(store, accounts, nil), Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
 }
 
 func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {

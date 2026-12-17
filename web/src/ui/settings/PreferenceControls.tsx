@@ -41,12 +41,13 @@ function Preference({ control }: { readonly control: Control }) {
   )
 }
 
-export function PreferenceControls({ section }: { readonly section: Control["section"] }) {
+export function PreferenceControls({ section, children }: { readonly section: Control["section"]; readonly children?: React.ReactNode }) {
   const controls = controlsFor(useSessionState((state) => state.preferences))
   const problem = useSessionState((state) => state.preferencesProblem)
   return (
     <>
       {controls.filter((control) => control.section === section).map((control) => <Preference key={control.key} control={control} />)}
+      {children}
       <p className="form-error" role="alert" data-shown={problem === null ? undefined : ""}>{problem}</p>
     </>
   )

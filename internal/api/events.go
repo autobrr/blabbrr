@@ -13,6 +13,7 @@ import (
 	"github.com/tmaxmax/go-sse"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/push"
 )
@@ -97,7 +98,22 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	defer subscription.Close()
 
-	if writer.write("snapshot", eventID(snapshot.Head), snapshot) != nil {
+	initial := struct {
+		bouncer.Snapshot
+		Uploads *destinationList `json:"uploads,omitzero"`
+	}{Snapshot: snapshot}
+	var changes <-chan domain.Event
+	var lagged <-chan struct{}
+	if s.destinations != nil {
+		list, sub, err := s.destinations.Connect(r.Context(), sessionOf(r.Context()).SessionID)
+		if err != nil {
+			return
+		}
+		defer sub.Close()
+		changes, lagged = sub.Events(), sub.Lagged()
+		initial.Uploads = new(s.collection(list))
+	}
+	if writer.write("snapshot", eventID(snapshot.Head), initial) != nil {
 		return
 	}
 	if resuming && resumeFrom != snapshot.Head {
@@ -130,6 +146,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-lagged:
+			return
+		case <-changes:
+			list, err := s.destinations.List(r.Context(), sessionOf(r.Context()).SessionID)
+			if err != nil || writer.write("upload-destinations", "", s.collection(list)) != nil || writer.flush() != nil {
+				return
+			}
 		case <-subscription.Lagged():
 			return
 		case <-heartbeat.C:

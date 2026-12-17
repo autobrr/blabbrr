@@ -3319,6 +3319,7 @@
     color: var(--dim);
   }
 
+  .settings-section[data-section="uploads"] > .form-error:not([data-shown]),
   .setting .form-error:not([data-shown]) {
     display: none;
   }

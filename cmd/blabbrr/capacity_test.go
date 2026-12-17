@@ -105,3 +105,40 @@ func TestDedicatedFileHostnameRequiresSeparatePublicAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalUploadAllowlistIsValidatedBeforeStartup(t *testing.T) {
+	for _, input := range []string{"", " ", ",chibisafe", "chibisafe,", "chibisafe,,chibisafe", "zipline", "https://example.test"} {
+		for _, cmd := range []string{"serve", "demo"} {
+			t.Setenv("BLABBRR__EXTERNAL_UPLOAD_PROVIDERS", input)
+			root := rootCommand()
+			root.SetArgs([]string{cmd, "--listen=invalid", "--data-dir", t.TempDir(), "--sim-listen=invalid"})
+			if cmd == "serve" {
+				root.SetArgs([]string{cmd, "--listen=invalid", "--data-dir", t.TempDir()})
+			}
+			if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "external-upload-providers") {
+				t.Errorf("%s %q: %v", cmd, input, err)
+			}
+		}
+	}
+}
+
+func TestExternalUploadPolicyIsIndependentOfLocalHosting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, local := range []bool{false, true} {
+			for _, providers := range []*string{nil, new("chibisafe"), new(" chibisafe ")} {
+				cfg := settings{UploadsEnabled: local, UploadLimit: "0", ExternalUploadsEnabled: enabled, ExternalUploadProviders: providers}
+				policy, err := cfg.externalPolicy()
+				_, allowed := policy["chibisafe"]
+				if err != nil || allowed != enabled {
+					t.Fatalf("local %t, external %t: %v, %v", local, enabled, policy, err)
+				}
+			}
+		}
+	}
+	t.Setenv("BLABBRR__EXTERNAL_UPLOAD_PROVIDERS", "chibisafe")
+	root := rootCommand()
+	root.SetArgs([]string{"serve", "--external-upload-providers=", "--listen=invalid", "--data-dir", t.TempDir()})
+	if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "external-upload-providers") {
+		t.Fatalf("explicitly empty flag: %v", err)
+	}
+}

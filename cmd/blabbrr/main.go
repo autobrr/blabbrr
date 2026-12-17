@@ -54,7 +54,8 @@ type settings struct {
 	SecureCookies                               bool
 	PushContact                                 string
 	PublicURL, UploadsURL                       string
-	UploadsEnabled                              bool
+	UploadsEnabled, ExternalUploadsEnabled      bool
+	ExternalUploadProviders                     *string
 	UploadLimit                                 string
 	StorageBudget, UploadBudget, StorageReserve string
 }
@@ -93,7 +94,9 @@ func rootCommand() *cobra.Command {
 	root.PersistentFlags().String("push-contact", "", "an https or email address that a push service can reach you at")
 	root.PersistentFlags().String("uploads-url", "", "HTTPS base for public files on a separate hostname. Requires --public-url, breaks old links and restricts chat to its configured host. Does not enable hosting")
 	root.PersistentFlags().Bool("uploads-enabled", false, "accept uploads and serve public file links. Off by default even after upgrades. Enable before restart to keep old links working")
-	root.PersistentFlags().Int("upload-limit", 25, "largest file in MB when hosting is enabled. Zero disables uploads and public links")
+	root.PersistentFlags().Bool("external-uploads-enabled", false, "allow devices to upload directly to external services")
+	root.PersistentFlags().String("external-upload-providers", "", "comma-separated services to allow (chibisafe). Omit to include all supported services, including future additions")
+	root.PersistentFlags().Int("upload-limit", 25, "largest file in MB when hosting is enabled. Zero disables built-in uploads and local public links")
 	root.PersistentFlags().Uint("storage-budget", 0, "combined budget in MiB for history and uploads, pauses new uploads and background compression, 0 for unlimited")
 	root.PersistentFlags().Uint("upload-budget", 0, "pause uploads at this total upload size in MiB, 0 for no limit")
 	root.PersistentFlags().Uint("storage-reserve", 64, "free space in MiB to leave for history during uploads, compression, backups and imports")
@@ -102,22 +105,28 @@ func rootCommand() *cobra.Command {
 	oidcFlags(root.PersistentFlags())
 	bind(root.PersistentFlags())
 	load := func() settings {
+		var providers *string
+		if _, set := os.LookupEnv("BLABBRR__EXTERNAL_UPLOAD_PROVIDERS"); set || root.PersistentFlags().Changed("external-upload-providers") {
+			providers = new(config.GetString("external-upload-providers"))
+		}
 		return settings{
-			OIDC:               loadOIDC(config),
-			HistoryCompression: config.GetString("history-compression"),
-			Listen:             config.GetString("listen"),
-			DataDir:            config.GetString("data-dir"),
-			KeyFile:            config.GetString("encryption-key-file"),
-			BaseURL:            config.GetString("base-url"),
-			SecureCookies:      config.GetBool("secure-cookies"),
-			PushContact:        config.GetString("push-contact"),
-			PublicURL:          config.GetString("public-url"),
-			UploadsURL:         config.GetString("uploads-url"),
-			UploadsEnabled:     config.GetBool("uploads-enabled"),
-			UploadLimit:        config.GetString("upload-limit"),
-			StorageBudget:      config.GetString("storage-budget"),
-			UploadBudget:       config.GetString("upload-budget"),
-			StorageReserve:     config.GetString("storage-reserve"),
+			ExternalUploadsEnabled:  config.GetBool("external-uploads-enabled"),
+			ExternalUploadProviders: providers,
+			OIDC:                    loadOIDC(config),
+			HistoryCompression:      config.GetString("history-compression"),
+			Listen:                  config.GetString("listen"),
+			DataDir:                 config.GetString("data-dir"),
+			KeyFile:                 config.GetString("encryption-key-file"),
+			BaseURL:                 config.GetString("base-url"),
+			SecureCookies:           config.GetBool("secure-cookies"),
+			PushContact:             config.GetString("push-contact"),
+			PublicURL:               config.GetString("public-url"),
+			UploadsURL:              config.GetString("uploads-url"),
+			UploadsEnabled:          config.GetBool("uploads-enabled"),
+			UploadLimit:             config.GetString("upload-limit"),
+			StorageBudget:           config.GetString("storage-budget"),
+			UploadBudget:            config.GetString("upload-budget"),
+			StorageReserve:          config.GetString("storage-reserve"),
 		}
 	}
 
@@ -158,7 +167,31 @@ func uploadLimit(megabytes string) (int64, error) {
 	return int64(limit) * megabyte, nil
 }
 
+func (c settings) externalPolicy() (history.UploadPolicy, error) {
+	supported := history.UploadPolicy{"chibisafe": {}}
+	allowed := supported
+	if c.ExternalUploadProviders != nil {
+		allowed = make(history.UploadPolicy)
+		for id := range strings.SplitSeq(*c.ExternalUploadProviders, ",") {
+			id = strings.TrimSpace(id)
+			rule, ok := supported[id]
+			if !ok {
+				return nil, errors.New("--external-upload-providers must list supported services separated by commas (chibisafe)")
+			}
+			allowed[id] = rule
+		}
+	}
+	if !c.ExternalUploadsEnabled {
+		return nil, nil
+	}
+	return allowed, nil
+}
+
 func run(ctx context.Context, config settings, extra hooks) error {
+	policy, err := config.externalPolicy()
+	if err != nil {
+		return err
+	}
 	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
 	compression, err := compressionOptions(config.HistoryCompression)
 	if err != nil {
@@ -268,7 +301,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	case auth.NoLogin:
 		log.Warn().Msg("No sign-in method is available because the account has no password and OpenID Connect is disabled. Run blabbrr change-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
 	}
-	parts := api.Parts{OIDC: provider, Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
+	parts := api.Parts{Destinations: bouncer.NewUploadDestinations(store, accounts, policy), OIDC: provider, Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
 	server := &http.Server{
 		DisableGeneralOptionsHandler: config.UploadsURL != "",
 		Addr:                         config.Listen,

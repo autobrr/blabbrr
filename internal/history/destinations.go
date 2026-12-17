@@ -21,7 +21,9 @@ type UploadEndpoint struct {
 }
 
 type UploadVersion struct {
-	ID, Configuration, Credential string
+	ID            string `json:"id"`
+	Configuration string `json:"configuration"`
+	Credential    string `json:"credential"`
 }
 
 type UploadDestination struct {
@@ -104,8 +106,10 @@ func scanUpload(row interface{ Scan(...any) error }) (uploadRow, error) {
 	if err := row.Scan(&v.ID, &r.Name, &r.endpointJSON, &v.Configuration, &v.Credential, &r.sealed, &r.Default); err != nil {
 		return r, err
 	}
-	err := json.Unmarshal([]byte(r.endpointJSON), &r.Endpoint)
-	return r, err
+	if err := json.Unmarshal([]byte(r.endpointJSON), &r.Endpoint); err != nil {
+		r.Endpoint = UploadEndpoint{}
+	}
+	return r, nil
 }
 
 func (d *UploadDestinations) status(r uploadRow) UploadDestination {

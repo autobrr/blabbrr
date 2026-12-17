@@ -230,6 +230,8 @@ pub enum ComposerBody {
 
 #[derive(Deserialize, Clone)]
 pub struct AttachControl {
+    #[serde(default)]
+    pub setup: bool,
     pub label: String,
     pub hint: String,
 }
@@ -871,6 +873,7 @@ pub enum PreviewTarget {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPanel {
+    pub destinations: Option<DestinationPanel>,
     pub exceptions: Vec<PreviewExceptions>,
     pub alerts: Option<AlertsPanel>,
     pub storage: Option<storage::StoragePanel>,
@@ -1659,4 +1662,38 @@ impl Chat {
             None => Err(GateProblem::default()),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationPanel {
+    pub initial: Value,
+    pub new_title: String,
+    pub edit_title: String,
+    pub placeholder: String,
+    pub title: String,
+    pub add: Option<String>,
+    pub hint: String,
+    pub edit: String,
+    pub remove: String,
+    pub confirm: String,
+    pub cancel: String,
+    pub save: String,
+    pub clear: String,
+    pub fields: Vec<DestinationField>,
+    pub rows: Vec<DestinationRow>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationField {
+    pub edit_hint: Option<String>,
+    pub hint: Option<String>,
+    pub id: String,
+    pub label: String,
+}
+#[derive(Deserialize)]
+pub struct DestinationRow {
+    pub ready: bool,
+    pub draft: Value,
+    pub status: String,
 }

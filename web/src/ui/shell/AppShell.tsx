@@ -8,7 +8,7 @@ import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol
 import { Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
-import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState } from "../kit"
+import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState, uploadAccess } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
 import { ConversationDialog, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
@@ -119,11 +119,12 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     return state.networks.find((entry) => entry.id === open?.network) ?? null
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
+  const access = useSessionState(uploadAccess)
   const uploadLimit = useSessionState((state) => state.localHosting.limit)
   const uploading = useSessionState((state) => (state.active === null ? null : (state.uploads.get(state.active) ?? null)))
   const menu = useSessionState(state => state.attachmentMenu)
   const mode = useSessionState(state => state.imageMode)
-  const uploads = useMemo(() => ({ limit: uploadLimit, progress: uploading, mode }), [uploadLimit, uploading, mode])
+  const uploads = useMemo(() => ({ access, limit: uploadLimit, progress: uploading, mode }), [access, uploadLimit, uploading, mode])
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => {
@@ -353,7 +354,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   }
 
   const writing = content.kind === "conversation" && buffer !== null ? composerPanel(buffer, network, "", false, uploads) : null
-  const takesFiles = writing?.kind === "write" && writing.attach !== null
+  const takesFiles = writing?.kind === "write" && !writing.server
   const stage = (
     <main
       className="stage"
@@ -433,7 +434,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       {content.kind === "conversation" && buffer !== null && timeline !== null ? (
         <>
           <TimelineView noHover={noHover} hasBanner={banner !== null} key={buffer.id} buffer={buffer} name={name} timeline={timeline} nick={network?.nick ?? ""} nicks={nicks} onReply={reply} onEdit={edit} />
-          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} />
+          <Composer drafts={drafts} members={members} key={`composer-${buffer.id}`} buffer={buffer} network={network} timeline={timeline} uploads={uploads} onSetupUploads={() => openSettings("uploads")} />
         </>
       ) : content.kind === "welcome" ? (
         <section className="welcome">
@@ -506,6 +507,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
                 <p className="shrink-0 font-medium">{label}</p>
                 <p className="min-w-0 flex-1 text-muted-foreground" dir="ltr">{value}</p>
               </div>
+            ))}
+            {upload.routes.map((name, index) => (
+              <Button key={index} className="h-auto whitespace-normal wrap-anywhere" variant="outline" type="button" onClick={() => session.answerUpload(buffer.id, upload.id, index)}>{name}</Button>
             ))}
             {upload.choices.length > 0 && (
               <div className="grid gap-2">

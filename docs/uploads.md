@@ -144,7 +144,13 @@ The last request checks the wrong Host. Expect 404 for both paths in dedicated m
 
 ## Before attaching a file
 
-The web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. For built-in hosting the public read address identifies the configuration. blabbrr asks again when a client learns that address changed or when local storage is unavailable.
+External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (only `chibisafe` is implemented). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
+
+Add named Chibisafe v7 destinations in **Settings → Uploads** with an upload-only API key, an HTTPS upload base (clients append `/api/v1/upload`) and a public read base (plus the stored filename). Destinations work across your account. To save a key or upload to Chibisafe, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). Encrypted keys are accessible to the server operator and signed-in devices on upload grants. Changing either address clears the key and requires new approval.
+
+Choose a destination when several are available and approve it on each device before upload. Direct links are public before Send, and the service sets expiry and limits. The provider sees your IP and web `Origin` headers may reveal your chat host. Cross-origin web uploads require the provider proxy to allow your chat origin, `POST`, `OPTIONS`, `X-API-Key` and readable responses. Clients reject redirects.
+
+For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. For built-in hosting the public read address identifies the configuration. blabbrr asks again when a client learns that address changed or when local storage is unavailable.
 
 If you change the public file address, pause uploads until clients refresh. Otherwise the server can publish a file at the new address before an open client knows it changed.
 

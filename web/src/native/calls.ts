@@ -1,8 +1,9 @@
-import type { directMove, networkEditor, networkSetup } from "@/core/presentation"
+import type { DestinationDraft, directMove, networkEditor, networkSetup } from "@/core/presentation"
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
+export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
+  saveDestination: (draft: DestinationDraft) => Promise<void>
   search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
@@ -29,6 +30,8 @@ type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
 
 export const calls = {
+  saveDestination: ["SaveDestination", "Value"],
+  removeDestination: ["RemoveDestination", "Value"],
   openConversation: ["OpenConversation", "u64", "String"],
   me: ["CheckSession"],
   signOut: ["Logout"],

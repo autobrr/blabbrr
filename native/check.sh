@@ -6,6 +6,7 @@ export BLABBRR__URL="http://127.0.0.1:${BLABBRR__DEMO_PORT:?}"
 export BLABBRR__E2E_USER=demo
 export BLABBRR__E2E_PASSWORD="${BLABBRR__DEMO_PASSWORD:?}"
 case ${1:-} in
+    destinations) shift; exec node web/e2e/destinations.mjs "$@" ;;
     storage|direct)
         export BLABBRR__WEB_LAYOUT="${BLABBRR__DEMO_DIR:?}/$1.json"
         node "web/e2e/$1.mjs" > "$BLABBRR__WEB_LAYOUT"
