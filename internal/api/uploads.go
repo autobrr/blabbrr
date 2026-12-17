@@ -2,12 +2,15 @@ package api
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,9 +28,25 @@ const (
 )
 
 type localHosting struct {
-	Status   string `json:"status"`
-	ReadBase string `json:"readBase,omitempty"`
-	Limit    int64  `json:"limit"`
+	Status        string `json:"status"`
+	ReadBase      string `json:"readBase,omitempty"`
+	Configuration string `json:"configuration,omitempty"`
+	Limit         int64  `json:"limit"`
+}
+
+func (s *Server) uploadDestination() localHosting {
+	base := cmp.Or(s.public.readBase(), "chat")
+	revision := sha256.Sum256([]byte(s.base.Path() + "\x00" + baseAddress(s.public.chat) + "\x00" + base))
+	return localHosting{ReadBase: base, Configuration: hex.EncodeToString(revision[:])}
+}
+
+func (s *Server) acceptsUpload(query url.Values) bool {
+	if !query.Has("readBase") && !query.Has("configuration") {
+		return true
+	}
+	current := s.uploadDestination()
+	return slices.Equal(query["readBase"], []string{current.ReadBase}) &&
+		slices.Equal(query["configuration"], []string{current.Configuration})
 }
 
 func (s *Server) hosting() localHosting {
@@ -37,14 +56,17 @@ func (s *Server) hosting() localHosting {
 	if s.uploads.Limit() == 0 {
 		return localHosting{Status: "disabled"}
 	}
-	base := cmp.Or(s.public.readBase(), "chat")
+	hosting := s.uploadDestination()
 	if s.disk != nil {
 		switch state := s.disk.UploadState(); state {
 		case "unavailable", "full":
-			return localHosting{Status: state, ReadBase: base}
+			hosting.Status = state
+			return hosting
 		}
 	}
-	return localHosting{Status: "enabled", Limit: s.uploads.Limit(), ReadBase: base}
+	hosting.Status = "enabled"
+	hosting.Limit = s.uploads.Limit()
+	return hosting
 }
 
 type uploadReply struct {
@@ -87,6 +109,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
 		return
 	}
+	query, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil || !s.acceptsUpload(query) {
+		respond(w, http.StatusConflict, map[string]string{"code": "destination_changed", "error": "the upload destination changed"})
+		return
+	}
 	limit := s.uploads.Limit()
 	tooLarge := "the file is larger than the " + sizeText(limit) + " this server takes"
 	if limit > 0 && r.ContentLength > limit {
@@ -122,7 +149,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		timeout := max(10*time.Minute, time.Duration((bytes+uploadRate-1)/uploadRate)*time.Second)
 		body = &uploadBody{Reader: http.MaxBytesReader(w, r.Body, bytes), controller: controller, end: time.Now().Add(timeout)}
 	}
-	saved, err = s.uploads.Save(r.URL.Query().Get("name"), body, track)
+	saved, err = s.uploads.Save(query.Get("name"), body, track)
 	_, overLimit := errors.AsType[*http.MaxBytesError](err)
 	switch {
 	case errors.Is(err, uploads.ErrOff):

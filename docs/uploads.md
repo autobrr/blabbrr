@@ -150,9 +150,9 @@ Add named Chibisafe v7 destinations in **Settings → Uploads** with an upload-o
 
 Choose a destination when several are available and approve it on each device before upload. Direct links are public before Send, and the service sets expiry and limits. The provider sees your IP and web `Origin` headers may reveal your chat host. Cross-origin web uploads require the provider proxy to allow your chat origin, `POST`, `OPTIONS`, `X-API-Key` and readable responses. Clients reject redirects.
 
-For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. For built-in hosting the public read address identifies the configuration. blabbrr asks again when a client learns that address changed or when local storage is unavailable.
+For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. blabbrr asks again when a client learns that address changed or when local storage is unavailable.
 
-If you change the public file address, pause uploads until clients refresh. Otherwise the server can publish a file at the new address before an open client knows it changed.
+If the public file address or hosting configuration revision differs from what you approved, the server stores nothing and your device keeps the draft and file while it asks again. Update both the server and your clients for this protection, since the server still accepts uploads from older clients without destination details, even on a dedicated file hostname.
 
 The web client stores approvals in the browser’s local storage under keys starting with `blabbrr.upload.`. Rune stores hashes of the destination key and configuration revision in the `upload-approvals` directory beside `desktop.json`.
 

@@ -20,7 +20,7 @@ it("sends the file as it is, under its name, and reads the link against the addr
     url: "https://chat.example/blabbrr/uploads/k3wq9d2mzp7abc5x/cat%20nap.png",
   })
   expect(requests).toEqual([{
-    url: "/blabbrr/api/uploads?name=cat+nap+%26+co.png",
+    url: "/blabbrr/api/uploads?name=cat+nap+%26+co.png&readBase=unverified&configuration=unverified",
     method: "POST",
     headers: { "X-Requested-With": "blabbrr", "Content-Type": "application/octet-stream" },
     body: file,
@@ -49,7 +49,7 @@ it("hands the file to the platform and waits longer than for other requests", as
   const refused = await api.upload({ name: "big.iso", size: 9, file: 41 }).catch((error: unknown) => error)
   expect(refused).toBeInstanceOf(ApiError)
   expect(refused).toMatchObject({ failure: "rejected", status: 413, message: "the file is larger than the 25 MB this server takes" })
-  expect(seen).toEqual([{ method: "POST", path: "/api/uploads?name=big.iso", file: 41, body: undefined, timeoutMs: 600_000 }])
+  expect(seen).toEqual([{ method: "POST", path: "/api/uploads?name=big.iso&readBase=unverified&configuration=unverified", file: 41, body: undefined, timeoutMs: 600_000 }])
 })
 
 it("gives a large file more time, enough for a slow line", async () => {
@@ -78,6 +78,21 @@ it("keeps local hosting distinct from a legacy limit and fails closed on unknown
   }
 })
 
+it("binds built-in uploads to approval and distinguishes a changed destination from other conflicts", async () => {
+  const approval = { readBase: "https://files.test/pub/", configuration: "first" }
+  let code = "destination_changed"
+  const api = createApi({
+    exchange: (_, path) => {
+      expect(path).toBe("/api/uploads?name=note&readBase=https%3A%2F%2Ffiles.test%2Fpub%2F&configuration=first")
+      return Promise.resolve({ status: 409, payload: { code } })
+    },
+  })
+  const send = () => api.upload({ name: "note", size: 3, file: 1 }, undefined, approval)
+  await expect(send()).rejects.toMatchObject({ failure: "destinationChanged" })
+  code = "other"
+  await expect(send()).rejects.toMatchObject({ failure: "rejected" })
+})
+
 it("accepts only the expected public read address and aborts the browser request", async () => {
   let url = "https://files.test/pub/" + saved.url
   let signal: AbortSignal | null | undefined
@@ -91,7 +106,7 @@ it("accepts only the expected public read address and aborts the browser request
     },
   })
   const file = { name: saved.name, size: 3, file: new Blob(["png"]) }
-  const transfer = () => api.upload(file, abort => { cancel = abort }, "https://files.test/pub/")
+  const transfer = () => api.upload(file, abort => { cancel = abort }, { readBase: "https://files.test/pub/" })
   expect((await transfer()).url).toBe(url)
   cancel?.()
   expect(signal?.aborted).toBe(true)
@@ -109,9 +124,9 @@ it("checks the bytes to send and the size the server accepted", async () => {
     },
   })
   const file = { name: saved.name, size: 3, file: new Blob(["png"]) }
-  await expect(api.upload({ ...file, size: 2 }, undefined, "chat")).rejects.toMatchObject({ failure: "rejected" })
+  await expect(api.upload({ ...file, size: 2 }, undefined, { readBase: "chat" })).rejects.toMatchObject({ failure: "rejected" })
   expect(requests).toBe(0)
-  await expect(api.upload(file, undefined, "chat")).rejects.toMatchObject({ failure: "malformed" })
+  await expect(api.upload(file, undefined, { readBase: "chat" })).rejects.toMatchObject({ failure: "malformed" })
   expect(requests).toBe(1)
 })
 

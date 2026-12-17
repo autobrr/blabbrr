@@ -450,6 +450,16 @@ fn composer_uploads() {
     click(&mut rt, "room-4");
     assert_eq!(rt.state.draft.text, "spruce draft");
     advance_fixture();
+    rt.drop_files(
+        vec!["web/e2e/panel-cases.json".into()],
+        Some(rt.find("composer").unwrap()),
+    );
+    wait_until(&mut rt, |rt| rt.find("upload-dialog").is_some());
+    assert_eq!(rt.state.draft.text, "spruce draft");
+    approve(&mut rt, &web["moved"]);
+    wait_for(&mut rt, |s| s.draft.text == web["resumed"]);
+    replace_input(&mut rt, "composer", "spruce draft");
+    advance_fixture();
     rt.update(|s, _| {
         s.chat.apply(json!({"op":"network"}));
     });

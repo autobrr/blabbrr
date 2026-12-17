@@ -1,5 +1,6 @@
 use crate::images::{self, Prepared};
 use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input};
+use bytes::Bytes;
 use reqwest::{
     Url,
     blocking::{Client, Response},
@@ -52,7 +53,7 @@ enum Held {
 #[derive(Clone)]
 enum Source {
     File(Arc<std::fs::File>, Option<std::time::SystemTime>),
-    Bytes(Arc<Vec<u8>>),
+    Bytes(Bytes),
 }
 
 impl Held {
@@ -66,7 +67,7 @@ impl Held {
 }
 
 impl Source {
-    fn read_image(self, size: u64) -> Option<Arc<Vec<u8>>> {
+    fn read_image(self, size: u64) -> Option<Bytes> {
         match self {
             Self::Bytes(bytes) => (bytes.len() as u64 == size).then_some(bytes),
             #[cfg(unix)]
@@ -78,7 +79,7 @@ impl Source {
                 }
                 let mut read = vec![0; usize::try_from(size).ok()?];
                 file.read_exact_at(&mut read, 0).ok()?;
-                Some(Arc::new(read))
+                Some(read.into())
             }
             #[cfg(not(unix))]
             Self::File(..) => None,
@@ -290,7 +291,7 @@ impl Connection {
     pub fn hold(&mut self, handle: String, file: Attachment) {
         let held = match file {
             Attachment::Path(path) => Held::Path(path),
-            Attachment::Bytes { bytes, .. } => Held::Ready(Source::Bytes(Arc::new(bytes))),
+            Attachment::Bytes { bytes, .. } => Held::Ready(Source::Bytes(bytes.into())),
         };
         self.held.insert(handle, held);
     }
@@ -365,7 +366,7 @@ impl Connection {
                             Prepared::Unavailable => Some(json!("unavailable")),
                             Prepared::Clean(bytes) => {
                                 let length = bytes.len() as u64;
-                                ready.send(Source::Bytes(Arc::new(bytes))).ok()?;
+                                ready.send(Source::Bytes(bytes.into())).ok()?;
                                 Some(json!(length))
                             }
                         }
@@ -507,7 +508,14 @@ impl Connection {
             (request, None)
         };
         let request = request.timeout(timeout);
-        let file = self.held.remove(&handle);
+        let file = match self.held.remove(&handle) {
+            Some(held) if multipart.is_none() && size != Some(0) => held.source().map(|source| {
+                self.held
+                    .insert(handle.clone(), Held::Ready(source.clone()));
+                Held::Ready(source)
+            }),
+            file => file,
+        };
         let (cancel, stopped) = tokio::sync::oneshot::channel();
         self.transfers.insert(handle, cancel);
         let target = Arc::downgrade(&self.notify);
@@ -573,36 +581,38 @@ async fn send_file(
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
-    let body =
-        match file {
-            Some(Held::Path(path)) if size == 0 => {
-                if !tokio::fs::metadata(path)
+    let body = match file {
+        Some(Held::Path(path)) if size == 0 => {
+            if !tokio::fs::metadata(path)
+                .await
+                .is_ok_and(|m| m.is_file() && m.len() == 0)
+            {
+                return unreadable;
+            }
+            Vec::new().into()
+        }
+        file => match file.and_then(Held::source) {
+            Some(Source::Bytes(bytes)) if bytes.len() as u64 == size => bytes.into(),
+            Some(Source::File(file, modified)) => {
+                let Ok(mut file) = Arc::try_unwrap(file).or_else(|file| file.try_clone()) else {
+                    return unreadable;
+                };
+                if file.rewind().is_err() {
+                    return unreadable;
+                }
+                let file = tokio::fs::File::from_std(file);
+                if !file
+                    .metadata()
                     .await
-                    .is_ok_and(|m| m.is_file() && m.len() == 0)
+                    .is_ok_and(|m| m.is_file() && m.len() == size && m.modified().ok() == modified)
                 {
                     return unreadable;
                 }
-                Vec::new().into()
+                reqwest::Body::from(file)
             }
-            file => match file.and_then(Held::source) {
-                Some(Source::Bytes(bytes)) if bytes.len() as u64 == size => {
-                    Arc::unwrap_or_clone(bytes).into()
-                }
-                Some(Source::File(file, modified)) => {
-                    let Ok(file) = Arc::try_unwrap(file).or_else(|file| file.try_clone()) else {
-                        return unreadable;
-                    };
-                    let file = tokio::fs::File::from_std(file);
-                    if !file.metadata().await.is_ok_and(|m| {
-                        m.is_file() && m.len() == size && m.modified().ok() == modified
-                    }) {
-                        return unreadable;
-                    }
-                    reqwest::Body::from(file)
-                }
-                _ => return unreadable,
-            },
-        };
+            _ => return unreadable,
+        },
+    };
     let external = multipart.is_some();
     let request = if let Some((name, media_type)) = multipart {
         let part = reqwest::multipart::Part::stream_with_length(body, size).file_name(name);
@@ -863,7 +873,7 @@ mod tests {
         else {
             panic!("expected original bytes");
         };
-        assert_eq!(original.as_slice(), image);
+        assert_eq!(original.as_ref(), image);
         connection.perform(convert());
         assert_eq!(received.recv_timeout(Duration::from_secs(3)).unwrap().1, -2);
         assert!(connection.held.is_empty());
