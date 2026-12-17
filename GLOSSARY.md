@@ -27,3 +27,11 @@ File sharing where the blabbrr server stores files and serves them through publi
 **Account upload destination**
 
 An external service configured for the blabbrr account. Its settings and credentials are shared across the account’s devices.
+
+**Dedicated file hostname**
+
+A hostname reserved for publicly serving files stored by blabbrr, separate from the hostname used to access chat.
+
+**Upload destination**
+
+The service selected to receive a file and supply the link for the message draft.

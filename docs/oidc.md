@@ -142,6 +142,8 @@ For managed deployments, preinitialize each instance before exposing it by start
 
 ## Health checks, recovery and rollback
 
+[Probe the chat page and setup endpoint](uploads.md#monitor-chat) before shutdown and after restart. With a dedicated file hostname, use the configured chat hostname and port even over loopback.
+
 Poll `GET /chat/api/auth/check-setup` in monitoring. It returns `mode` (`setup`, `password`, `oidc`, `both` or `none`), `oidc`, `oidcAvailable`, `autoRedirect` and `setupRequired`, and omits `oidc` when OIDC is disabled. `oidcAvailable` reports the last discovery check and can stay `true` until a sign-in attempt fails. For OIDC, wait for `oidcAvailable` to become `true` and test a sign-in to confirm the provider accepts the registration. Always check `mode` because `mode` `"none"` means sign-in is locked out even when `setupRequired` is `false`.
 
 ### Recover an upgraded server with a known password

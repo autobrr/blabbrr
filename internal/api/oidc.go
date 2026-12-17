@@ -132,5 +132,5 @@ func (s *Server) saveOIDCSession(w http.ResponseWriter, r *http.Request, identit
 }
 
 func (p Public) MatchesCallback(callback string) bool {
-	return p.address == "" || p.link("api"+callbackRoute) == callback
+	return p.chat == nil || baseAddress(p.chat)+"api"+callbackRoute == callback
 }

@@ -37,7 +37,7 @@ func (s *Server) hosting() localHosting {
 	if s.uploads.Limit() == 0 {
 		return localHosting{Status: "disabled"}
 	}
-	base := cmp.Or(s.public.address, "chat")
+	base := cmp.Or(s.public.readBase(), "chat")
 	if s.disk != nil {
 		switch state := s.disk.UploadState(); state {
 		case "unavailable", "full":
@@ -139,7 +139,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		s.log.Error().Err(err).Msg("saving an upload failed")
 		respondError(w, http.StatusInternalServerError, "internal error")
 	default:
-		link := s.public.link("uploads/" + saved.Token + "/" + url.PathEscape(saved.Name))
+		link := s.public.readBase() + "uploads/" + saved.Token + "/" + url.PathEscape(saved.Name)
 		respond(w, http.StatusCreated, uploadReply{URL: link, Name: saved.Name, Size: saved.Size})
 	}
 }
@@ -157,7 +157,7 @@ func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		respondError(w, http.StatusNotFound, "no such file")
+		s.missingUpload(w, r)
 		return
 	}
 	defer file.Close()
@@ -172,4 +172,12 @@ func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Security-Policy", uploadPolicy)
 	header.Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, "", file.Modified, file)
+}
+
+func (s *Server) missingUpload(w http.ResponseWriter, r *http.Request) {
+	if s.public.files != nil {
+		http.NotFound(w, r)
+		return
+	}
+	respondError(w, http.StatusNotFound, "no such file")
 }
