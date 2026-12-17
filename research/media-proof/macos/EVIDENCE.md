@@ -149,12 +149,32 @@ Testing `.heic` bytes directly (not picker-transcoded JPEG):
   - `hdr_10bit_pq_bt2020.heic` & `hdr_10bit_hlg_bt2020.heic`: **`40.0 / 40.2 dB`** vs Apple ImageIO (`36 / 16 ms`)
   - `alpha_semitransparent.heic`: **`37.6 dB`** (`10 ms`)
 
+### 2.4 Real iPhone HEIC Samples (`3` Real 48 MP Stills — Strictly Sanitized)
+
+Three real iPhone HEIC photos (`real_sample_01..03`, `6.24–8.21 MB`) were copied to scratch with anonymized names (originals untouched, scratch copies and Simulator Library/DCIM/PhotoData copies deleted after verification). Only sanitized metrics and boolean metadata-field presence were recorded (no filenames, values, GPS coordinates, timestamps, or image content).
+
+- **Sample properties & metadata presence**: All 3 are **48 MP** (`8064×6048` coded, 54-tile HEVC grid, 8-bit), **rotated** (`irot` CCW 270 / EXIF `Orientation=6` -> `6048×8064` portrait), **Display P3** (`536 B` `prof` ICC + `nclx` primaries=12, transfer=1, matrix=6), **Apple HDR gain map** (`urn:com:apple:photo:2020:aux:hdrgainmap` + `Headroom`), with `EXIF` (32 keys), `TIFF` (11 keys), `GPS` (13–15 keys), `MakerApple`, and `XMP` present (`IPTC=false`, `alpha=false`).
+- **Requested real-sample coverage**:
+  - **Covered by these 3**: **48 MP**, **rotated** (`irot`/EXIF=6), **Display P3 wide gamut** (dual `colr`), **Apple HDR gain map** (`hdrgainmap`), **EXIF/GPS/TIFF/MakerApple/XMP stripping**.
+  - **Remaining real-sample gaps**: **12 MP**, **24 MP**, **mirrored** (`imir`), and **cropped** (`clap`) real iPhone originals (all 4 remain covered on synthetic Apple-encoded HEICs above).
+
+| Sample (48 MP Portrait P3 + Gain Map) | macOS Rune ImageIO (`Orig` / `Opt 1536×2048`) | macOS Rune `heic-rs + moxcms` (`Orig` / `Opt`) | PSNR `IO` vs `HR` | Chrome `159` `heic-rs` SIMD WASM (`Opt` / `Orig`) | iOS `27.0` Sim Safari Direct HEIC (`Opt` WebP / `Orig` PNG) |
+| --- | --- | --- | ---: | --- | --- |
+| `real_sample_01` (`7.62 MB`) | `676 ms` / `433.8 MiB` · **`170 ms` / `97.5 MiB`** (`clean`) | `426 ms` / `557.8 MiB` · `591 ms` / `751.9 MiB` (`clean`) | **50.02 dB** | **`3.20 s`** (`525.8 MiB`, `39.8 dB` vs HR / `36.0 dB` vs IO) · `3.50 s` (`clean`) | **`2.86 s`**, `370.5 KB` `VP8 ` (`40.32 dB` vs IO, Go OK, `clean`) · `1.83 s` (`61.88 MiB >25 MiB`) |
+| `real_sample_02` (`6.24 MB`) | `665 ms` / `431.5 MiB` · **`179 ms` / `94.9 MiB`** (`clean`) | `394 ms` / `560.3 MiB` · `583 ms` / `759.0 MiB` (`clean`) | **49.51 dB** | **`2.30 s`** (`525.8 MiB`, `39.3 dB` vs HR / `34.4 dB` vs IO) · `3.22 s` (`clean`) | **`1.93 s`**, `430.3 KB` `VP8 ` (`38.49 dB` vs IO, Go OK, `clean`) · `1.80 s` (`58.98 MiB >25 MiB`) |
+| `real_sample_03` (`8.21 MB`) | `730 ms` / `435.6 MiB` · **`168 ms` / `99.0 MiB`** (`clean`) | `434 ms` / `555.7 MiB` · `640 ms` / `756.5 MiB` (`clean`) | **49.78 dB** | **`2.53 s`** (`711.8 MiB`, `39.8 dB` vs HR / `36.0 dB` vs IO) · `3.55 s` (`clean`) | **`1.88 s`**, `381.7 KB` `VP8 ` (`40.34 dB` vs IO, Go OK, `clean`) · `1.89 s` (`62.96 MiB >25 MiB`) |
+
+- **Real iPhone Photo Library Picker & Photos Clipboard Paste (iOS `27.0` Simulator)**:
+  - **Photo Library picker (`accept="image/*"`, all 3 selected)**: iOS auto-transcoded all 3 real 48 MP HEICs (`6.24–8.21 MB`) to **`image/jpeg` (`.jpeg`, `10.65–12.49 MB`)**, raw unrotated **`8064×6048`** with **`Orientation=6`**, preserving **`EXIF`**, **`GPS IFD`**, **Display P3 `ICC`**, **`MakerApple`**, and **Apple `MPF` HDR gain map** (`XMP=false`, `IPTC=false`).
+  - **Photos app Copy -> Safari Paste (`real_sample_02`)**: identical **`image/jpeg` (`10,651,575 B`)**, raw **`8064×6048`**, **`Orientation=6`**, preserving **`EXIF`, `GPS IFD`, Display P3 `ICC`, `MakerApple`, and `MPF` gain map**.
+- **D2 hybrid takeaway on real 48 MP iPhone stills**: On macOS Rune Optimized mode (`1536×2048`), Apple ImageIO (`CGImageSourceCreateThumbnailAtIndex`) matched hardened `heic-rs + moxcms` at **`49.5–50.0 dB`** while running **3.5× faster (`168–179 ms` vs `583–640 ms`)** and using **7.7× less peak RSS (`94.9–99.0 MiB` vs `751.9–759.0 MiB`)**.
+
 ---
 
 ## 3. Gaps & Newly Discovered Finds
 
 ### Remaining Gaps
-1. **Real iPhone HEIC samples (`#140`)**: `~/Downloads/blabbrr-heic/` was not present yet during this run. Ready to run `blabbrr-heic-proof compare-macos <scratch-samples> <out> --real` (strictly sanitized output, originals untouched, scratch copies deleted after run) as soon as soup drops the photos and the lead confirms the path.
+1. **Remaining real iPhone sample categories (`#140`)**: The 3 real samples covered **48 MP**, **rotated (`Orientation=6`)**, **Display P3**, and **Apple HDR gain map**. Real iPhone originals for **12 MP**, **24 MP**, **mirrored (`imir`)**, and **cropped (`clap`)** remain a gap (all 4 are proven on synthetic Apple-encoded HEICs).
 2. **Physical iPhone hardware (`#139` & `#140`)**: No physical iPhone was connected (`device_list` reported Simulators only). iOS Simulator proves CoreGraphics/WebKit codecs, picker/clipboard formats, and 12/24/48 MP optimized pipelines, but shares Mac host RAM and cannot prove physical iPhone JetSam thresholds on 24/48 MP full-resolution PNGs.
 
 ### Finds (Follow-Ups Recorded, Not Shipped)
