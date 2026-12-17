@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/oidc"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 type testProvider struct {
@@ -173,6 +175,9 @@ func configuredServer(t *testing.T, started rig, subject, email string, required
 	}
 	parts := newParts(t, started.store, started.chat, nil)
 	parts.Accounts = auth.New(started.store, auth.Options{OIDC: policy, DisableBuiltInLogin: required, AutoRedirect: required})
+	if err := parts.Accounts.ApplyPolicy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	parts.OIDC = provider
 	server.Config.Handler = New(parts, Config{Base: base})
 	server.Start()
@@ -343,4 +348,29 @@ func TestOIDCOutageKeepsThePasswordPolicyAndActiveSessions(t *testing.T) {
 	check(b.expect("retry", http.MethodGet, "api/auth/check-setup?retry=true", "", 200), `"oidcAvailable":true`)
 	follow(t, b, authorize(t, b, p, "Bryn").String())
 	b.expect("new sign-in", http.MethodGet, "api/auth/me", "", 200)
+}
+
+func TestFreshOIDCSetupStaysClosedAfterProviderRemoval(t *testing.T) {
+	started := freshRig(t, Config{}, simnet.Options{}, zerolog.Nop())
+	server, p := oidcServer(t, started, "", "")
+	b := newBrowser(t, server, "/chat/")
+	checkClosed := func(b browser, mode string) {
+		t.Helper()
+		reply := b.expect("setup", http.MethodGet, "api/auth/check-setup", "", 200)
+		if !strings.Contains(reply, `"setupRequired":false`) || !strings.Contains(reply, `"mode":"`+mode+`"`) {
+			t.Fatalf("unexpected setup state: %s", reply)
+		}
+		b.expect("no setup", http.MethodPost, "api/auth/setup", owner, http.StatusConflict)
+		b.expect("no password", http.MethodPost, "api/auth/login", owner, http.StatusUnauthorized)
+	}
+	checkClosed(b, "oidc")
+	follow(t, b, authorize(t, b, p, "Ada").String())
+	reply := b.expect("first sign-in", http.MethodGet, "api/auth/me", "", 200)
+	if !strings.Contains(reply, `"username":"blabbrr"`) || !strings.Contains(reply, `"mode":"oidc"`) {
+		t.Fatalf("first sign-in changed the account: %s", reply)
+	}
+	server.Close()
+	local := httptest.NewServer(started.raw)
+	t.Cleanup(local.Close)
+	checkClosed(newBrowser(t, local, "/"), "none")
 }

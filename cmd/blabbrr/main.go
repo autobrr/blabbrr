@@ -245,12 +245,16 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		return err
 	}
 	address := "http://" + config.Listen + base.Path()
-	if ready, err := accounts.Ready(ctx); err != nil {
+	mode, err := accounts.SignInMode(ctx)
+	if err != nil {
 		return err
-	} else if !ready && provider != nil {
-		return errors.New("OpenID Connect requires an existing account, run blabbrr create-user first")
-	} else if !ready {
+	}
+	switch mode {
+	case auth.PasswordOnly, auth.OIDCOnly, auth.Both:
+	case auth.Setup:
 		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
+	case auth.NoLogin:
+		log.Warn().Msg("No sign-in method is available because the account has no password and OpenID Connect is disabled. Run blabbrr change-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
 	}
 	parts := api.Parts{OIDC: provider, Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
 	server := &http.Server{

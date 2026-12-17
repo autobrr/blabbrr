@@ -66,7 +66,7 @@ func (s *Store) BindSession(ctx context.Context, token, id, stamp string) error 
 func (s *Store) SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error) {
 	var session domain.SignInSession
 	err := s.reader.QueryRowContext(ctx, `SELECT s.method, s.stamp, CAST(round(unixepoch(s.expiry, 'subsec') * 1000) AS INTEGER),
-		a.username, a.stamp, a.password_hash <> '', s.issuer, s.subject, s.verified_email FROM sessions s JOIN account a ON a.id = 1 WHERE s.sign_in_id = ?`, id).
+		a.username, a.stamp, a.has_password, s.issuer, s.subject, s.verified_email FROM sessions s JOIN account a ON a.id = 1 WHERE s.sign_in_id = ?`, id).
 		Scan(&session.Method, &session.Stamp, &session.Expires, &session.Username, &session.AccountStamp, &session.HasPassword,
 			&session.Identity.Issuer, &session.Identity.Subject, &session.Identity.VerifiedEmail)
 	if errors.Is(err, sql.ErrNoRows) {
