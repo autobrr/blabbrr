@@ -1317,6 +1317,17 @@ describe("session", () => {
     expect(current.session.getState().blowfish).toBe(true)
   })
 
+  it("keeps a topic edit that started encrypted away from a server that would set it as plain text", async () => {
+    const asked: unknown[] = []
+    const older = await started([], {}, { moderate: (_buffer, action) => { asked.push(action); return Promise.resolve({ confirmed: true }) } })
+    await expect(older.session.moderate(1, { kind: "topic", text: "the plan, and more", sealed: true })).rejects.toThrow("does not keep Blowfish keys")
+    await older.session.moderate(1, { kind: "topic", text: "open" })
+    expect(asked).toEqual([{ kind: "topic", text: "open" }])
+    const current = await started([], { blowfish: true }, { moderate: (_buffer, action) => { asked.push(action); return Promise.resolve({ confirmed: true }) } })
+    await current.session.moderate(1, { kind: "topic", text: "the plan, and more", sealed: true })
+    expect(asked.at(-1)).toEqual({ kind: "topic", text: "the plan, and more", sealed: true })
+  })
+
   it("sends a command once with its original arguments and never queues it for reconnect", async () => {
     const built = await started([])
     const line = "/xTest   Target :  two spaces  "

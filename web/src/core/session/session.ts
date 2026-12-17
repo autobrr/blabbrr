@@ -1464,6 +1464,7 @@ export function createSession(options: SessionOptions): Session {
       await api.setRelay(buffer, nick, relay)
     },
     async moderate(buffer, action) {
+      if (action.sealed && !state.blowfish) throw new Error(blowfishUnsupported)
       const connection = stream
       try {
         const result = await api.moderate(buffer, action)
