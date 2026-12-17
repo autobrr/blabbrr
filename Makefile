@@ -108,7 +108,7 @@ parity-shared: check-env web-deps
 
 parity-macos: parity_checks = parity-macos-remaining
 parity-macos parity-macos-timing: web-deps
-	cd web && pnpm exec vite build
+	cd web && pnpm heic && pnpm exec vite build
 	$(MAKE) backend
 	$(with_history) macos-gestures $(parity_checks)
 

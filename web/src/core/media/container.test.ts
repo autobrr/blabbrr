@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { checkProfile, cleanJpeg, cleanWebp, inspect } from "./container"
+import { checkProfile, cleanJpeg, cleanWebp, inspect } from "./index"
 import displayP3 from "./display-p3.test.png?inline"
 
 describe("still image inspection", () => {

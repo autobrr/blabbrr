@@ -158,7 +158,7 @@ The web client stores approvals in the browser’s local storage under keys star
 
 After approval, attaching, pasting or dropping an ordinary file uploads it immediately. Anyone with the link can open it before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
 
-Current web and Rune clients clean static JPEG, PNG and WebP images on your device before upload. Choose your defaults in **Settings → Uploads**. They apply to pasted and dropped images on all devices signed in to your account.
+Current web and Rune clients clean static HEIC, JPEG, PNG and WebP images on your device before upload. Choose your defaults in **Settings → Uploads**. They apply to pasted and dropped images on all devices signed in to your account.
 
 - **Optimized** (the default) saves a WebP at quality 85 with a longest edge of 2048 px. You can choose WebP, JPEG or PNG and a longest edge of 1024, 2048 or 4096 px. Smaller images keep their size. WebP and JPEG offer quality 70, 85 or 95. PNG is lossless.
 - **Original resolution** saves a full-size lossless PNG.
@@ -167,9 +167,11 @@ If JPEG would remove transparency, choose **Use PNG** or **Cancel**. If your dev
 
 Both modes apply orientation, convert colors to sRGB, rebuild the image without source metadata, save HDR photos using the standard-range primary image without a gain map and assign a random filename. Update the web client and Rune on every device after upgrading. Older clients still upload original files without cleaning.
 
+Safari and Rune on macOS use the system HEIC decoder. Rune on Linux includes a decoder. Browsers without HEIC support load one on demand, so your web server must serve the bundled `.wasm` files. For HEIC sequences and HDR photos without a standard-range primary image, choose **Original file** or **Cancel**.
+
 When choosing a cleanable image from the file picker, select **Optimized**, **Original resolution**, **Original file** or **Cancel**. In the paperclip dialog, you can also pick **Optimized**, **Original resolution** or **Original file** for images in the next paste or drop in that chat only. That choice clears after that paste or drop, when you switch chats, sign out or choose **Cancel**. Choosing **Original file** shows a warning for each file. Confirm to upload the original bytes with the selected filename and metadata unchanged.
 
-Cleaning applies only to static JPEG, PNG and WebP images up to 50 MiB, up to 16384 px wide or tall and at most 50 million pixels in total. Animated images, other image formats, videos and images that exceed these limits or cannot be cleaned safely prompt per file to upload the **Original file** or **Cancel**. Clients recognize images and videos from the filename, the first 512 bytes and the file type if available, and can miss renamed or unusual files and upload them without cleaning or prompting. Each client checks the server’s per-file upload limit (25 MiB by default) against the prepared output, so large full-size photos saved as lossless PNG may not fit under the default limit.
+Cleaning applies only to static HEIC, JPEG, PNG and WebP images up to 50 MiB, up to 16384 px wide or tall and at most 50 million pixels in total. Animated images, other image formats, videos and images that exceed these limits or cannot be cleaned safely prompt per file to upload the **Original file** or **Cancel**. Clients recognize images and videos from the filename, the first 512 bytes and the file type if available, and can miss renamed or unusual files and upload them without cleaning or prompting. Each client checks the server’s per-file upload limit (25 MiB by default) against the prepared output, so large full-size photos saved as lossless PNG may not fit under the default limit.
 
 Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Documents, videos, original files and other uncleaned files keep their filenames and metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching any uncleaned file. Removing image metadata alone can leave document properties, video location tracks and identifying details visible in the image itself.
 

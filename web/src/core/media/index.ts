@@ -1,5 +1,6 @@
 import { filetypeinfo } from "magic-bytes.js"
 
+import { heifBrand } from "./bmff"
 import type { Attachment } from "@/protocol"
 
 const mediaExtensions = new Set([
@@ -21,6 +22,7 @@ export function originalMedia({ name, type, header = [] }: Attachment) {
   if (media.test(type ?? "") || (name.includes(".") && mediaExtensions.has(extension))) return true
   const head = String.fromCharCode(...header)
   if (head.startsWith("G")) return header[188] === 0x47 || head.startsWith("GIF8")
+  if (heifBrand(head)) return true
   if (/^M4[ABP] /.test(head.slice(8)) && head.startsWith("ftyp", 4)) return false
   return filetypeinfo([...header]).some(file => media.test(file.mime ?? "") || mediaExtensions.has(file.typename)) ||
     additionalSignatures.some(tag => head.startsWith(tag)) ||
@@ -28,4 +30,5 @@ export function originalMedia({ name, type, header = [] }: Attachment) {
 }
 
 export { alternatives, imageJob, limits, type ImageJob, type PrepareImage } from "./policy"
-export { checkProfile, cleanJpeg, cleanPng, cleanWebp, inspect } from "./container"
+export { checkProfile } from "./validation"
+export { cleanJpeg, cleanPng, cleanWebp, inspect } from "./container"

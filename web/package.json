@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "heic": "cargo rustc --locked --manifest-path heic/Cargo.toml --release --target wasm32-unknown-unknown --target-dir node_modules/.heic -- -C link-arg=--max-memory=805306368 && cp node_modules/.heic/wasm32-unknown-unknown/release/blabbrr_heic.wasm src/app/heic.wasm",
+    "dev": "pnpm heic && vite",
+    "build": "pnpm heic && tsc -b && vite build",
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings 0 && node scripts/lint/css-unique.mjs",
     "test": "vitest run",
