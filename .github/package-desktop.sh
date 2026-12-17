@@ -20,17 +20,9 @@ case "$(uname -sm)" in
         app="$work/blabbrr.AppDir"
         install -Dm755 "$binary" "$app/usr/bin/blabbrr"
         ln -s usr/bin/blabbrr "$app/AppRun"
-        cp web/public/icon-512.png "$app/blabbrr.png"
-        cat > "$app/blabbrr.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=blabbrr
-Exec=blabbrr
-Icon=blabbrr
-Categories=Network;IRCClient;
-Terminal=false
-EOF
-        desktop-file-validate "$app/blabbrr.desktop"
+        cp web/public/icon-512.png "$app/org.autobrr.blabbrr.png"
+        cp native/org.autobrr.blabbrr.desktop "$app/"
+        desktop-file-validate "$app/org.autobrr.blabbrr.desktop"
         cd "$work"
         curl -fsSL --retry 3 --max-time 120 -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
         curl -fsSL --retry 3 --max-time 120 -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64

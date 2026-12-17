@@ -77,7 +77,7 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh
+          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh native/linux.sh
           sh .github/check-install.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
