@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 
-import { completeNick, completionNames, insertMention, composerPanel, draftReply, replyBar, replyExplanation, mentionAt, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
+import { completeNick, completionNames, insertMention, composerPanel, composerPaste, draftReply, replyBar, replyExplanation, mentionAt, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -340,10 +340,11 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
             }, { capture: true, once: true, signal: AbortSignal.timeout(0) })
           }}
           onPaste={(event) => {
-            const files = [...event.clipboardData.files]
-            if (server || files.length === 0 || event.clipboardData.getData("text/plain") !== "") return
+            if (server) return
+            const paste = composerPaste({ files: [...event.clipboardData.files], text: event.clipboardData.getData("text/plain") })
+            if (paste.kind === "text") return
             event.preventDefault()
-            void drafts.attach(buffer.id, files)
+            void drafts.attach(buffer.id, paste.files)
           }}
           onChange={(event) => {
             setPointed(null)

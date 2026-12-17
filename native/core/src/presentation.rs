@@ -84,6 +84,24 @@ impl Chat {
         self.composer_cache.take();
         self.query(json!({"kind":"recall","text":text,"direction":if previous { -1 } else { 1 }}))
     }
+    pub fn uploads_paste(
+        &self,
+        text: &str,
+        paths: &[std::path::PathBuf],
+        image: Option<&str>,
+    ) -> bool {
+        let mut files: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                json!({"name":name,"path":path.to_string_lossy()})
+            })
+            .collect();
+        if let Some(name) = image {
+            files.push(json!({"name": name}));
+        }
+        self.query(json!({"kind":"composerPaste","text":text,"files":files}))
+    }
     pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
         self.query(
             json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
