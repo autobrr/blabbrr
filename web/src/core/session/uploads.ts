@@ -106,7 +106,7 @@ export function createUploads(
   }
 
   function mayBePublic() {
-    return [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "sending" || queue.failures.some(f => f.progress.failure === "unconfirmed"))
+    return [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "sending" || queue.failures.some(f => f.progress.failure !== "prepare"))
   }
 
   function clear() {
@@ -311,7 +311,8 @@ export function createUploads(
         if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) {
           patch({ notice: uploadProblem(file.name, error) })
         } else {
-          queue.failures.push({ route, progress: { attempt: ++attempt, name: item.file.name, failure: "unconfirmed" } })
+          const failure = error instanceof ApiError && error.failure === "publicUrlMismatch" ? "publicUrlMismatch" : "unconfirmed"
+          queue.failures.push({ route, progress: { attempt: ++attempt, name: item.file.name, failure } })
         }
       }
     }
