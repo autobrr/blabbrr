@@ -635,10 +635,12 @@ func (s *Session) Join(channel Channel) {
 
 func (s *Session) Part(name, reason string) {
 	s.mu.Lock()
+	before := len(s.channels)
 	s.channels = slices.DeleteFunc(s.channels, named(name))
+	configured := len(s.channels) < before
 	registered := s.registered
 	s.mu.Unlock()
-	if !registered {
+	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
 		return
 	}
 	if reason == "" {

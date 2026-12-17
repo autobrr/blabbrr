@@ -394,6 +394,45 @@ func ownLine(kind domain.MessageKind, buffer domain.BufferID) func(domain.Event)
 	}
 }
 
+func TestLeaveChannelWithHistoryButNoMembership(t *testing.T) {
+	ctx := t.Context()
+	c := startChat(t)
+	c.waitFor(t, "own JOIN", ownLine(domain.KindJoin, c.lounge))
+	help, _, err := c.bouncer.store.EnsureBuffer(ctx, c.bufferNamed(t, "#lounge").Network, "#help", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.bouncer.store.Append(ctx, history.Draft{Buffer: help.ID, Kind: domain.KindMessage, Nick: "ivy", Text: "old message", Time: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.command(t, help.ID, "/part")
+	if closed := c.bufferNamed(t, "#help"); !closed.Closed || closed.Newest != saved[0].ID {
+		t.Errorf("#help after Leave: closed=%v, newest=%d, want closed with message %d", closed.Closed, closed.Newest, saved[0].ID)
+	}
+	if reopened := c.command(t, c.status, "/join #HELP"); reopened.Opened != help.ID {
+		t.Fatalf("reopened %d, want the original conversation %d", reopened.Opened, help.ID)
+	}
+	var closedEvent bool
+	c.waitFor(t, "rejoining #help", func(event domain.Event) bool {
+		switch e := event.(type) {
+		case domain.BufferChanged:
+			if e.Buffer.ID == help.ID && e.Buffer.Closed {
+				closedEvent = true
+			}
+		case domain.MessageAppended:
+			if e.Message.Buffer == c.status && e.Message.Kind == domain.KindError {
+				t.Errorf("unexpected server error: %s", e.Message.Text)
+			}
+		}
+		return ownLine(domain.KindJoin, help.ID)(event)
+	})
+	if !closedEvent || c.bufferNamed(t, "#help").Closed {
+		t.Fatal("expected a close event followed by an open channel")
+	}
+}
+
 func TestTheServerBufferJoinsAndLeavesChannelsThatStayThatWay(t *testing.T) {
 	started := startChat(t)
 	ctx := t.Context()
