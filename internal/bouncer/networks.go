@@ -211,7 +211,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 	if edit.Address == "" || edit.Nick == "" || strings.ContainsAny(edit.Nick, " ,*?!@") {
 		return domain.NetworkStatus{}, fmt.Errorf("%w: a network needs a server and a nick without spaces", ErrInvalid)
 	}
-	if strings.TrimSpace(edit.Name) != "" {
+	if edit.Name = strings.TrimSpace(edit.Name); edit.Name != "" {
 		name, ok := domain.CleanNetworkName(edit.Name)
 		if !ok {
 			return domain.NetworkStatus{}, fmt.Errorf("%w: keep the network's name on one line, within 64 characters", ErrInvalid)

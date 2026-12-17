@@ -610,9 +610,11 @@ func TestRenamingANetworkKeepsItConnectedAndRefusesATakenName(t *testing.T) {
 		}
 		return ok && changed.Status.ID == settings.ID && changed.Status.Name == "Friends"
 	})
-	edit.Name = ""
-	if status, err := started.bouncer.EditNetwork(ctx, settings.ID, edit); err != nil || status.Name != "Friends" {
-		t.Errorf("an edit without a name answered %+v (%v), want the name kept", status, err)
+	for _, blank := range []string{"", "   "} {
+		edit.Name = blank
+		if status, err := started.bouncer.EditNetwork(ctx, settings.ID, edit); err != nil || status.Name != "Friends" {
+			t.Errorf("an edit named %q answered %+v (%v), want the name kept", blank, status, err)
+		}
 	}
 	edit.Name = "friends"
 	if status, err := started.bouncer.EditNetwork(ctx, settings.ID, edit); err != nil || status.Name != "friends" {
