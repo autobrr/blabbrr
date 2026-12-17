@@ -96,6 +96,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     confirmCleanup: () => Promise.reject(new Error("No cleanup preview")),
     saveLogging: () => Promise.reject(new Error("No logging choices")),
     setChannelType: () => Promise.reject(new Error("No channel selected")),
+    saveDestination: () => Promise.reject(Error("No destination")),
+    removeDestination: () => Promise.resolve(undefined),
     saveMentionWords: (words) => Promise.resolve([...words]),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
     upload: (file, onCancel) => new Promise<Uploaded>((resolve, reject) => {
@@ -2345,6 +2347,111 @@ describe("uploads", () => {
     if (!current || !("prompt" in current) || !current.prompt) throw Error("No upload prompt")
     return current.prompt
   }
+
+  const photos = {
+    version: { id: "p", configuration: "first", credential: "one" },
+    service: "chibisafe", name: "Photos", credential: "saved" as const, allowed: true,
+    uploadBase: "https://photos.test/", readBase: "https://public.test/",
+  }
+  const collection = (...destinations: typeof photos[]) => ({ services: ["chibisafe"], destinations })
+
+  it("keeps a transfer across a reconnect and discards stale batches without interrupting other destinations", async () => {
+    const built = await connect()
+    const links: string[] = []
+    const attach = (name: string) => built.session.attach(1, [file(name)], url => links.push(url))
+    built.emit({ type: "destinations", list: collection(photos) })
+    const done = attach("external")
+    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting", "Photos · https://photos.test/"] })
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "external", uploadBase: photos.uploadBase, readBase: photos.readBase })
+    built.session.answerUpload(1, prompt(built).id, true)
+    const stale = attach("unselected")
+    built.link("reconnecting")
+    expect(built.uploads[0]?.aborted).toBe(false)
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences, uploads: collection({ ...photos, name: "Renamed" }) } })
+    await built.flush()
+    expect(built.uploads[0]?.aborted).toBe(false)
+    built.emit({ type: "destinations", list: collection() })
+    await Promise.all([done, stale])
+    expect(built.uploads[0]?.aborted).toBe(true)
+    built.uploads[0]!.resolve(link("external"))
+    const local = attach("local")
+    built.emit({ type: "destinations", list: collection(photos) })
+    const dropped = attach("choice")
+    await built.flush()
+    built.session.answerUpload(1, prompt(built).id, true)
+    built.emit({ type: "destinations", list: collection() })
+    await dropped
+    expect(built.uploads[1]?.aborted).toBe(false)
+    built.uploads[1]!.resolve(link("local"))
+    await local
+    expect(links).toEqual([link("local").url])
+  })
+
+  it("keeps recipient approval across key replacement and renames but stops old work on changes and sign-out", async () => {
+    const built = await connect()
+    const links: string[] = []
+    async function select(destination: typeof photos) {
+      built.emit({ type: "destinations", list: collection(destination) })
+      void built.session.attach(1, [file("one"), file("two")], url => links.push(url))
+      built.session.answerUpload(1, prompt(built).id, 1)
+      await built.flush()
+    }
+    await select(photos)
+    built.session.answerUpload(1, prompt(built).id, true)
+    const replacement = { ...photos, name: "Renamed", version: { ...photos.version, credential: "two" } }
+    await select(replacement)
+    expect(built.uploads[0]?.aborted).toBe(true)
+    expect(built.uploads[1]?.aborted).toBe(false)
+    const moved = { ...photos, uploadBase: "https://new.test/", version: { ...photos.version, configuration: "second", credential: "three" } }
+    await select(moved)
+    expect(built.uploads[1]?.aborted).toBe(true)
+    expect(prompt(built)).toMatchObject({ kind: "external", uploadBase: moved.uploadBase })
+    built.session.answerUpload(1, prompt(built).id, true)
+    await built.session.signOut()
+    expect(built.uploads[2]?.aborted).toBe(true)
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    for (const upload of built.uploads) upload.resolve(link("old"))
+    await built.flush()
+    expect(links).toEqual([])
+    expect(built.uploads).toHaveLength(3)
+  })
+
+  it("asks on every external transfer when this device cannot save approvals", async () => {
+    const built = await connect({ site, approval() { throw Error("No storage") } })
+    built.emit({ type: "destinations", list: collection(photos) })
+    const done = built.session.attach(1, [file("one"), file("two")], () => undefined)
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    expect(prompt(built).kind).toBe("external")
+    built.session.answerUpload(1, prompt(built).id, true)
+    built.uploads[0]!.resolve(link("one"))
+    await built.flush()
+    expect(prompt(built).kind).toBe("external")
+    built.session.answerUpload(1, prompt(built).id, false)
+    await done
+    expect(built.uploads).toHaveLength(1)
+  })
+
+  it("does not silently retry an unconfirmed external upload on another host", async () => {
+    const built = await started([], { uploads: collection(photos) })
+    const done = built.session.attach(1, [file("one")], () => undefined)
+    built.session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("malformed", "reply lost"))
+    await done
+    const failure = progress(built)
+    if (!failure || !("attempt" in failure)) throw Error("No retry")
+    built.emit({ type: "destinations", list: collection() })
+    const retry = built.session.attach(1, [file("one")], () => undefined, failure.attempt)
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting"] })
+    built.session.answerUpload(1, prompt(built).id, false)
+    await retry
+    expect(built.uploads).toHaveLength(1)
+  })
 
   async function connectedImages(image: NonNullable<SessionOptions["image"]>, local = { site, approval: () => true }) {
     const built = rig([], {}, undefined, undefined, local, image)

@@ -11,6 +11,7 @@ import { Panel, useMediaQuery, useSessionState } from "../kit"
 import { PingWords, usePingEditor } from "../mentions"
 import { NetworkSettings } from "../networks"
 import { Button, DialogClose } from "../primitives"
+import { Destinations } from "./Destinations"
 import { PreferenceControls } from "./PreferenceControls"
 import { sections, type SettingsSection } from "./sections"
 import { textSize } from "./text"
@@ -180,7 +181,7 @@ function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNet
     case "networks":
       return <NetworkSettings onAdd={onAddNetwork} onEdit={onEditNetwork} onRemove={onRemoveNetwork} />
     case "uploads":
-      return <PreferenceControls section="uploads" />
+      return <PreferenceControls section="uploads"><Destinations /></PreferenceControls>
     case "storage":
       return <StorageSettings />
     case "account":

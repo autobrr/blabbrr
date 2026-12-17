@@ -20,7 +20,7 @@ import {
   type SetupState,
   type Attachment,
   type UploadProgress,
-  type ImageMode,
+  type ImageMode, type DestinationList,
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -91,6 +91,7 @@ export type SessionState = {
   }
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
+  readonly destinations: DestinationList
   readonly localHosting: ReturnType<typeof hostingFor> | typeof checkingHosting
   readonly imageMode: ImageMode | null
   readonly attachmentMenu: boolean
@@ -148,11 +149,13 @@ export type SessionOptions = {
     | "saveLogging"
     | "setChannelType"
     | "confirmRetention"
+    | "saveDestination" | "removeDestination"
     | "saveMentionWords"
     | "changePreferences"
     | "upload"
   >
   readonly uploadDevice: {
+    readonly browser?: boolean
     readonly site: string
     readonly approval: (key: string, version: string, save: boolean) => boolean
   }
@@ -203,7 +206,7 @@ export type Session = {
   readonly command: (buffer: BufferId, text: string) => Promise<void>
   readonly attachmentMenu: (open: boolean) => void
   readonly imageMode: (mode: ImageMode | null) => void
-  readonly answerUpload: (room: BufferId, id: number, accept: boolean | ImageMode) => void
+  readonly answerUpload: (room: BufferId, id: number, accept: boolean | number | ImageMode) => void
   readonly cancelUpload: (room: BufferId) => void
   readonly attach: (buffer: BufferId, files: readonly Attachment[], attached: (link: string) => void, retry?: number, picked?: boolean) => Promise<void>
   readonly resend: (buffer: BufferId, tag: string) => void
@@ -229,6 +232,8 @@ export type Session = {
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
   readonly confirmRetention: Api["confirmRetention"]
+  readonly saveDestination: Api["saveDestination"]
+  readonly removeDestination: Api["removeDestination"]
   readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
   readonly changePreferences: (change: PreferencesChange) => void
   readonly dismissNotice: () => void
@@ -240,6 +245,7 @@ const initial: SessionState = {
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   method: null,
   username: null,
+  destinations: { services: [], destinations: [] },
   localHosting: checkingHosting,
   imageMode: null,
   attachmentMenu: false,
@@ -339,11 +345,12 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
-    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || next.localHosting.status === "disabled" ||
+    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || (next.localHosting.status === "disabled" && !next.destinations.services.length) ||
         (next.buffers !== state.buffers && !next.buffers.some(room => room.id === next.active && !room.closed)))) {
       next = { ...next, imageMode: null, attachmentMenu: false }
     }
-    const checkUploads = next.buffers !== state.buffers || next.localHosting !== state.localHosting
+    const routesChanged = next.destinations !== state.destinations || next.localHosting !== state.localHosting
+    const checkUploads = routesChanged || next.buffers !== state.buffers
     const prompt = next.operatorPrompt
     const network = prompt && next.networks.find((entry) => entry.id === prompt.network)
     if (prompt && (next.auth !== "open" || next.link !== "live" || next.active !== prompt.room ||
@@ -357,7 +364,7 @@ export function createSession(options: SessionOptions): Session {
     } else {
       state = next
     }
-    if (checkUploads) transfers.reconcile()
+    if (checkUploads) transfers.reconcile(routesChanged)
     if (!streaming) {
       tell()
     } else if (owed === null) {
@@ -895,6 +902,9 @@ export function createSession(options: SessionOptions): Session {
 
   const applyEvent = (event: StreamEvent) => {
     switch (event.type) {
+      case "destinations":
+        patch({ destinations: event.list })
+        return
       case "snapshot": {
         roster.invalidate()
         const first = !state.synced
@@ -906,6 +916,7 @@ export function createSession(options: SessionOptions): Session {
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
+          destinations: event.snapshot.uploads ?? { services: [], destinations: [] },
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
@@ -1601,6 +1612,8 @@ export function createSession(options: SessionOptions): Session {
     saveLogging: change => api.saveLogging(change),
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
+    saveDestination: api.saveDestination,
+    removeDestination: api.removeDestination,
     saveMentionWords: (words) => api.saveMentionWords(words),
     changePreferences: (change) => settle(asked(book, change)),
     async moveSoju(move) {

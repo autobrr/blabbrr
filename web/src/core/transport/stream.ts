@@ -1,5 +1,6 @@
 import {
   buffer,
+  destinationList, type DestinationList,
   membersChanged,
   message,
   messagesRevised,
@@ -30,6 +31,7 @@ const firstRetryMs = 500
 const maxRetryMs = 15_000
 
 export type StreamEvent =
+  | { type: "destinations"; list: DestinationList }
   | { type: "snapshot"; snapshot: Snapshot; resumed: boolean }
   | { type: "message"; message: Message }
   | { type: "buffer"; buffer: Buffer }
@@ -143,6 +145,7 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     opened.addEventListener("networks-ordered", (raw) => read(networkOrder, raw, (value) => handlers.onEvent({ type: "networksOrdered", networks: value.networks })))
     opened.addEventListener("members", (raw) => read(membersChanged, raw, (value) => handlers.onEvent({ type: "members", buffer: value.buffer })))
     opened.addEventListener("revised", (raw) => read(messagesRevised, raw, (value) => handlers.onEvent({ type: "revised", buffer: value.buffer, messages: value.messages })))
+    opened.addEventListener("upload-destinations", raw => read(destinationList, raw, list => handlers.onEvent({ type: "destinations", list })))
     opened.addEventListener("preferences", (raw) => read(preferences, raw, (value) => handlers.onEvent({ type: "preferences", preferences: value })))
     opened.addEventListener("ping", armSilenceTimer)
     opened.addEventListener("error", () => {

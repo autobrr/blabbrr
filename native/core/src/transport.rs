@@ -13,6 +13,18 @@ use std::{
     thread,
     time::Duration,
 };
+#[derive(serde::Deserialize)]
+pub(crate) struct ProviderUpload {
+    key: String,
+    name: String,
+}
+
+impl std::fmt::Debug for ProviderUpload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProviderUpload")
+    }
+}
+
 type Notify = dyn Fn(Event) + Send + Sync;
 
 pub trait SessionStore: Send + Sync {
@@ -172,6 +184,23 @@ impl Chat {
     }
 }
 
+#[cfg(feature = "test-clock")]
+impl Chat {
+    pub fn trust_upload_fixture(&mut self, pem: &[u8]) {
+        self.connection.as_mut().unwrap().uploader = upload_client()
+            .add_root_certificate(reqwest::Certificate::from_pem(pem).unwrap())
+            .build()
+            .unwrap();
+    }
+}
+
+fn upload_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(6))
+}
+
 impl Connection {
     pub fn connect(
         login: Login,
@@ -202,10 +231,7 @@ impl Connection {
             stream: None,
             held: HashMap::new(),
             transfers: HashMap::new(),
-            uploader: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(6))
+            uploader: upload_client()
                 .build()
                 .map_err(|_| "Couldn’t start the upload client")?,
         };
@@ -402,6 +428,7 @@ impl Connection {
                 file,
                 size,
                 media_type,
+                provider,
                 timeout_ms,
                 session,
             } => {
@@ -411,7 +438,7 @@ impl Connection {
                         handle,
                         &path,
                         size,
-                        media_type,
+                        (media_type, provider),
                         Duration::from_millis(timeout_ms),
                     );
                     return;
@@ -460,22 +487,26 @@ impl Connection {
         handle: String,
         path: &str,
         size: Option<u64>,
-        media_type: Option<String>,
+        (media_type, provider): (Option<String>, Option<ProviderUpload>),
         timeout: Duration,
     ) {
-        let url = Url::parse(&self.url(path)).expect("validated API path");
-        let mut request = self
-            .uploader
-            .post(url.clone())
-            .header("X-Requested-With", "blabbrr")
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                media_type.as_deref().unwrap_or("application/octet-stream"),
-            )
-            .timeout(timeout);
-        if let Some(cookie) = self.jar.cookies(&url) {
-            request = request.header(reqwest::header::COOKIE, cookie);
-        }
+        let media_type = media_type.unwrap_or_else(|| "application/octet-stream".into());
+        let (request, multipart) = if let Some(provider) = provider {
+            let request = self.uploader.post(path).header("X-API-Key", provider.key);
+            (request, Some((provider.name, media_type)))
+        } else {
+            let url = Url::parse(&self.url(path)).expect("validated API path");
+            let mut request = self
+                .uploader
+                .post(url.clone())
+                .header("X-Requested-With", "blabbrr")
+                .header(reqwest::header::CONTENT_TYPE, media_type);
+            if let Some(cookie) = self.jar.cookies(&url) {
+                request = request.header(reqwest::header::COOKIE, cookie);
+            }
+            (request, None)
+        };
+        let request = request.timeout(timeout);
         let file = self.held.remove(&handle);
         let (cancel, stopped) = tokio::sync::oneshot::channel();
         self.transfers.insert(handle, cancel);
@@ -489,7 +520,7 @@ impl Connection {
                     tokio::select! {
                         biased;
                         _ = stopped => None,
-                        answer = send_file(request, file, size) => Some(answer),
+                        answer = send_file(request, file, size, multipart) => Some(answer),
                     }
                 }),
                 Err(_) => Some((0, String::new())),
@@ -538,6 +569,7 @@ async fn send_file(
     request: reqwest::RequestBuilder,
     file: Option<Held>,
     size: Option<u64>,
+    multipart: Option<(String, String)>,
 ) -> (i32, String) {
     let unreadable = (-2, String::new());
     let Some(size) = size else { return unreadable };
@@ -571,12 +603,32 @@ async fn send_file(
                 _ => return unreadable,
             },
         };
-    match request
-        .header(reqwest::header::CONTENT_LENGTH, size)
-        .body(body)
-        .send()
-        .await
-    {
+    let external = multipart.is_some();
+    let request = if let Some((name, media_type)) = multipart {
+        let part = reqwest::multipart::Part::stream_with_length(body, size).file_name(name);
+        let Ok(part) = part.mime_str(&media_type) else {
+            return unreadable;
+        };
+        request.multipart(reqwest::multipart::Form::new().part("file", part))
+    } else {
+        request
+            .header(reqwest::header::CONTENT_LENGTH, size)
+            .body(body)
+    };
+    match request.send().await {
+        Ok(mut response) if external => {
+            let status = i32::from(response.status().as_u16());
+            let mut body = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) if body.len() + chunk.len() <= 65536 => {
+                        body.extend_from_slice(&chunk)
+                    }
+                    Ok(None) => return (status, String::from_utf8(body).unwrap_or_default()),
+                    _ => return (status, String::new()),
+                }
+            }
+        }
         Ok(response) => (
             i32::from(response.status().as_u16()),
             response.text().await.unwrap_or_default(),
@@ -766,7 +818,7 @@ mod tests {
                 "original".into(),
                 "/api/uploads",
                 Some(5),
-                None,
+                (None, None),
                 Duration::from_secs(3),
             );
             assert_eq!(next(), (3, 200, String::new()), "immediate = {immediate}");

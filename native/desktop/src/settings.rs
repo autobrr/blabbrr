@@ -1,5 +1,7 @@
 use super::*;
 mod chips;
+mod destinations;
+pub use destinations::Editor as DestinationEditor;
 mod notifications;
 mod profile;
 mod storage;
@@ -173,6 +175,9 @@ impl Window {
         match section {
             Section::Uploads => {
                 body = self.preference_controls(body, section, panel);
+                if let Some(destinations) = &panel.destinations {
+                    body = body.child(self.destination_settings(destinations));
+                }
             }
             Section::Chat => {
                 body = self.preference_controls(body, section, panel);

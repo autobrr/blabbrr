@@ -410,7 +410,11 @@ SQLite may need extra space while it builds the indexes. It reuses freed pages f
 
 ## Share files
 
-`blabbrr serve` and `blabbrr demo` start with file uploads off on both new and upgraded servers. When uploads stay off, blabbrr refuses new uploads and returns `404` for existing upload links. blabbrr has no read-only mode for older links.
+You can [upload directly to Chibisafe v7](docs/uploads.md#before-attaching-a-file) without hosting files on blabbrr. Set `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true`, then add a destination in **Settings → Uploads**.
+
+### Built-in file hosting
+
+`blabbrr serve` and `blabbrr demo` start with built-in file hosting off on both new and upgraded servers. When hosting stays off, blabbrr refuses new uploads and returns `404` for existing upload links. blabbrr has no read-only mode for older links.
 
 Existing files in `data/uploads` stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
 

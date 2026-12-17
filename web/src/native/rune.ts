@@ -72,7 +72,7 @@ import {
   appendSearchFilter,
   insertMention,
   insertLink,
-  uploadDialog,
+  uploadDialog, destinationChange, destinationPanel,
   composerPanel,
   createComposer,
   createCopyFeedback,
@@ -103,7 +103,7 @@ import {
   withoutSite,
   withSite,
 } from "@/core/presentation"
-import { createSession, type Session, type SessionState } from "@/core/session"
+import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type QuoteMode, type SojuNetwork } from "@/protocol"
@@ -208,9 +208,9 @@ type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const api = createApi({
   site: () => site,
-  exchange: (method, path, { body, file, size, mediaType, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
+  exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
-    effects.push({ kind: "http", id, method, path, body, file, size, mediaType, session: change, timeoutMs })
+    effects.push({ kind: "http", id, method, path, body, file, size, mediaType, provider, session: change, timeoutMs })
     onCancel?.(() => {
       outstanding.delete(id)
       reject(new Error("cancelled"))
@@ -241,7 +241,7 @@ type Input =
   | { op: "visibility"; visible: boolean }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
-  | { op: "answerUpload"; room: number; id: number; accept: boolean | ImageMode }
+  | { op: "answerUpload"; room: number; id: number; accept: boolean | number | ImageMode }
   | { op: "attachmentMenu"; open: boolean }
   | { op: "imageMode"; mode: ImageMode | null }
   | { op: "cancelUpload"; room: number }
@@ -273,6 +273,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: api.signOut,
+      saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
+      removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: (room, command) => session.submitForm(session.command(room, command)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
@@ -401,7 +403,7 @@ export function input(raw: string) {
             } else resolve({ file: output, size: payload, release })
           })
         }),
-        uploadDevice: { site, approval: (key, version, save) => typeof uploadApproval === "function" && uploadApproval(key, version, save) },
+        uploadDevice: { site, browser: false, approval: (key, version, save) => typeof uploadApproval === "function" && uploadApproval(key, version, save) },
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
       composer = createComposer(session)
@@ -586,7 +588,7 @@ export function drain() {
   const result = JSON.stringify({
     composer: !last || command !== last.command || active !== last.state.active || networks !== last.state.networks ||
       room?.name !== last.room?.name || room?.kind !== last.room?.kind || room?.network !== last.room?.network ||
-      room?.closed !== last.room?.closed || state.localHosting.limit !== last.state.localHosting.limit ||
+      room?.closed !== last.room?.closed || state.localHosting !== last.state.localHosting || state.destinations !== last.state.destinations ||
       state.imageMode !== last.state.imageMode || state.uploads !== last.state.uploads || state.auth !== last.state.auth || state.username !== last.state.username,
     roster: rosterChanged ? {
       state: roster.state,
@@ -738,7 +740,7 @@ function answer(request: QueryInput) {
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
     const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
-    return { ...panel, menu, textSetting, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
+    return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {
@@ -836,7 +838,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { limit: state.localHosting.limit, progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), limit: state.localHosting.limit, progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
     return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
   }
   if (request.kind === "people" || request.kind === "moderation") {

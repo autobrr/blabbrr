@@ -370,3 +370,23 @@ func TestUploadDestinationDefaultKeepsBothVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestDamagedUploadEndpointRemainsRemovable(t *testing.T) {
+	ctx := t.Context()
+	store, service, ivy, _ := uploadFixture(t)
+	saved, err := service.Add(ctx, ivy, "Photos", chibi, uploadMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.writer.ExecContext(ctx, "UPDATE upload_destinations SET endpoint='[]' WHERE id=?", saved.Version.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := service.List(ctx, ivy)
+	if err != nil || len(list) != 1 || list[0].Allowed {
+		t.Fatalf("unavailable destination missing from snapshot: %v", err)
+	}
+	refuseUpload(t, service, ivy, saved.Version, prepared)
+	if err := service.Remove(ctx, ivy, saved.Version); err != nil {
+		t.Fatal(err)
+	}
+}

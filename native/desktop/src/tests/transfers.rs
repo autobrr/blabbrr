@@ -541,3 +541,104 @@ fn history_selection() {
     select(&mut rt, "text-2", "text-8");
     assert_eq!(copy_selected(&mut rt), web["across"]);
 }
+
+#[test]
+#[ignore = "web/e2e/destinations.mjs provides an approved HTTPS host"]
+fn external_uploads() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let base = std::fs::read_to_string(dir.join("provider")).unwrap();
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state
+        .chat
+        .trust_upload_fixture(&std::fs::read(dir.join("ca.pem")).unwrap());
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    edit_click(&mut rt, "destination-edit-0");
+    assert_eq!(rt.state.form.get("destination-apiKey"), "");
+    assert_eq!(rt.state.form.get("destination-uploadBase"), base);
+    {
+        let cases: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("destinations.json")).unwrap()).unwrap();
+        assert_eq!(cases.as_array().unwrap().len(), 4);
+        for case in cases.as_array().unwrap() {
+            let width = case["width"].as_f64().unwrap() as f32;
+            assert_eq!(case["fields"].as_object().unwrap().len(), 4);
+            rt.set_viewport((width, 840.), 1.);
+            rt.frame(0.016);
+            rt.settle_all();
+            rt.frame(0.016);
+            let elements = rt.elements();
+            for (key, expected) in case["fields"].as_object().unwrap() {
+                let [x, _, w, h] = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_ref() == Some(key))
+                    .unwrap()
+                    .rect;
+                let browser: [f32; 3] = serde_json::from_value(expected.clone()).unwrap();
+                let native = [x, w, h];
+                assert!(
+                    native
+                        .iter()
+                        .zip(browser)
+                        .all(|(a, b)| (a - b).abs() <= 1.1),
+                    "{width}px {key} x, width, height: {native:?} vs {browser:?}"
+                );
+            }
+        }
+    }
+    replace_input(&mut rt, "destination-name", "Travel photos");
+    edit_click(&mut rt, "destination-save");
+    settled(&mut rt);
+    wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    {
+        edit_click(&mut rt, "destination-add");
+        replace_input(&mut rt, "destination-name", "Disposable");
+        replace_input(&mut rt, "destination-uploadBase", &base);
+        replace_input(&mut rt, "destination-readBase", &base);
+        replace_input(&mut rt, "destination-apiKey", "fixture-disposable");
+        edit_click(&mut rt, "destination-save");
+        settled(&mut rt);
+        wait_until(&mut rt, |rt| rt.find("destination-edit-2").is_some());
+        edit_click(&mut rt, "destination-edit-2");
+        edit_click(&mut rt, "destination-clear");
+        edit_click(&mut rt, "destination-save");
+        settled(&mut rt);
+        wait_until(&mut rt, |rt| rt.find("destination-remove-2").is_some());
+        edit_click(&mut rt, "destination-remove-2");
+        edit_click(&mut rt, "destination-save");
+        settled(&mut rt);
+        wait_until(&mut rt, |rt| {
+            rt.find("destination-add").is_some() && rt.find("destination-edit-2").is_none()
+        });
+    }
+    click(&mut rt, "close");
+    rt.settle_all();
+    rt.frame(0.016);
+    let path = dir.join("rune.txt");
+    std::fs::write(
+        &path,
+        "Generated on Rune after integrating image settings.\n",
+    )
+    .unwrap();
+    for approve in [false, true] {
+        rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-dialog").is_some());
+        assert!(rt.find("upload-route-1").is_some());
+        click(&mut rt, "upload-route-0");
+        wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.title, "Upload to this service?");
+        assert_eq!(prompt.details[1].value, base);
+        if !approve {
+            click(&mut rt, "upload-cancel");
+            assert!(rt.state.draft.text.is_empty());
+        } else {
+            click(&mut rt, "upload-confirm");
+            wait_for(&mut rt, |s| s.draft.text.starts_with(&base));
+            std::fs::write(dir.join("rune-link"), rt.state.draft.text.trim()).unwrap();
+        }
+    }
+}

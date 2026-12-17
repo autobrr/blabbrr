@@ -2,6 +2,8 @@ package bouncer
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -10,12 +12,19 @@ import (
 )
 
 type UploadDestinations struct {
-	saved   *history.UploadDestinations
-	changes *hub.Hub
+	services []string
+	saved    *history.UploadDestinations
+	changes  *hub.Hub
 }
 
 func NewUploadDestinations(store *history.Store, accounts *auth.Accounts, policy history.UploadPolicy) *UploadDestinations {
-	return &UploadDestinations{saved: store.UploadDestinations(accounts.AllowsSession, policy), changes: hub.New()}
+	return &UploadDestinations{services: slices.Sorted(maps.Keys(policy)), saved: store.UploadDestinations(accounts.AllowsSession, policy), changes: hub.New()}
+}
+
+func (d *UploadDestinations) Services() []string { return slices.Clone(d.services) }
+
+func (d *UploadDestinations) List(ctx context.Context, session string) ([]history.UploadDestination, error) {
+	return d.saved.List(ctx, session)
 }
 
 func (d *UploadDestinations) Connect(ctx context.Context, session string) ([]history.UploadDestination, *hub.Subscription, error) {

@@ -114,3 +114,36 @@ it("checks the bytes to send and the size the server accepted", async () => {
   await expect(api.upload(file, undefined, "chat")).rejects.toMatchObject({ failure: "malformed" })
   expect(requests).toBe(1)
 })
+
+it("grants one prepared upload and shares only Chibisafe's stored filename, including duplicates", async () => {
+  const version = { id: "photos", configuration: "endpoint", credential: "first" }
+  const destination = { version, service: "chibisafe", name: "Photos", uploadBase: "https://put.test/", readBase: "https://get.test/files/", allowed: true, credential: "saved" as const }
+  const file = { name: "photo.png", size: 3, type: "image/png", file: new Blob(["png"]) }
+  let filename = "random.png"
+  let status = 201
+  let transfers = 0
+  const api = createApi({ fetch: async (url, init) => {
+    if (url === "/api/upload-destinations/photos/grant") {
+      expect(JSON.parse(init?.body as string)).toEqual({ version, size: 3, mediaType: "image/png" })
+      return Response.json({ ...destination, apiKey: "marker" })
+    }
+    transfers++
+    expect(url).toBe("https://put.test/api/v1/upload")
+    expect(init).toMatchObject({ credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })
+    expect(init?.headers).toEqual({ "X-API-Key": "marker" })
+    expect(await ((init?.body as FormData).get("file") as Blob).text()).toBe("png")
+    return Response.json({ filename, url: "https://put.test/management" }, { status })
+  } })
+  let current = true
+  const send = () => api.upload(file, undefined, undefined, { destination, current: () => current })
+  expect((await send()).url).toBe("https://get.test/files/random.png")
+  status = 200
+  expect((await send()).url).toBe("https://get.test/files/random.png")
+  current = false
+  await expect(send()).rejects.toThrow()
+  expect(transfers).toBe(2)
+  current = true
+  for (filename of ["", "../key", "x%2Fy", "https://bad.test/", "x?a", "a\n", "marker.png", "a".repeat(65536)]) await expect(send()).rejects.toThrow()
+  status = 401
+  await expect(send()).rejects.toMatchObject({ failure: "rejected" })
+})

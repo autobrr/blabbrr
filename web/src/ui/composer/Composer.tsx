@@ -18,10 +18,11 @@ type Props = {
   readonly members: Members
   readonly network: NetworkStatus | null
   readonly timeline: Timeline | null
+  readonly onSetupUploads?: () => void
   readonly uploads: { readonly limit: number; readonly progress: UploadProgress | null }
 }
 
-export function Composer({ drafts, buffer, members, network, timeline, uploads }: Props) {
+export function Composer({ drafts, buffer, members, network, timeline, uploads, onSetupUploads }: Props) {
   const lookups = useLookups()
   const session = useSession()
   const { draft, input, picker, change, clear, running, refusal } = useDraft(drafts, buffer.id)
@@ -306,7 +307,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
                 resumeTyping()
               }}
             />
-            <button type="button" className="icon-button attach" aria-label={panel.attach.label} title={panel.attach.hint} onClick={() => session.attachmentMenu(true)}>
+            <button type="button" className="icon-button attach" aria-label={panel.attach.label} title={panel.attach.hint} onClick={() => panel.attach && "setup" in panel.attach ? onSetupUploads?.() : session.attachmentMenu(true)}>
               <Paperclip size={18} aria-hidden />
             </button>
           </>
@@ -342,7 +343,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads }
             const files = [...event.clipboardData.files]
             if (server || files.length === 0 || event.clipboardData.getData("text/plain") !== "") return
             event.preventDefault()
-            if (panel.attach) void drafts.attach(buffer.id, files)
+            void drafts.attach(buffer.id, files)
           }}
           onChange={(event) => {
             setPointed(null)

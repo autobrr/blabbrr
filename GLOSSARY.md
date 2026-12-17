@@ -39,3 +39,15 @@ The service selected to receive a file and supply the link for the message draft
 **Destination approval**
 
 A device’s confirmation that a specific destination may receive files.
+
+**Upload service**
+
+An external file host, distinct from the sign-in provider.
+
+**External upload**
+
+A transfer from a device directly to another service that hosts the file and provides a shareable link.
+
+**Upload grant**
+
+Authorization for one prepared transfer to a specific destination version. An upload service may require a reusable token.

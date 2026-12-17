@@ -9,8 +9,8 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
-    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DeviceState,
-    DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
+    ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DestinationPanel,
+    DeviceState, DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
     MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
     MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
     MuteTarget, NetworkCommand, NetworkDraft, NetworkEditor, NetworkField, NetworkForm,
@@ -287,6 +287,7 @@ enum Effect {
         file: Option<String>,
         size: Option<u64>,
         media_type: Option<String>,
+        provider: Option<transport::ProviderUpload>,
         timeout_ms: u64,
         session: Option<transport::SessionChange>,
     },
@@ -331,6 +332,7 @@ pub struct ImageChoice {
 #[derive(Deserialize)]
 pub struct UploadDialog {
     pub original: Option<String>,
+    pub routes: Vec<String>,
     pub id: u64,
     pub title: String,
     pub warning: String,
@@ -939,6 +941,11 @@ impl Chat {
             self.apply(json!({"op":"imageMode","mode":mode}));
         } else if let Some(room) = self.active {
             self.apply(json!({"op":"answerUpload", "room":room, "id":id, "accept":mode}));
+        }
+    }
+    pub fn choose_route(&mut self, id: u64, index: usize) {
+        if let Some(room) = self.active {
+            self.apply(json!({"op":"answerUpload","room":room,"id":id,"accept":index}));
         }
     }
     pub fn answer_upload(&mut self, id: u64, accept: bool) {

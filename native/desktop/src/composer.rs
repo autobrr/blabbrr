@@ -80,6 +80,32 @@ impl Window {
                     ),
             );
         }
+        for (index, name) in prompt.routes.iter().enumerate() {
+            dialog = dialog.field(
+                row()
+                    .w_full()
+                    .key(format!("upload-route-{index}"))
+                    .role("button")
+                    .label(name)
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .border(1., edge())
+                    .radius(radius_md(rem))
+                    .padding(0.5 * rem)
+                    .center()
+                    .hover_fill(hover())
+                    .child(
+                        text(name.clone())
+                            .wrap_anywhere()
+                            .color(foreground())
+                            .font(TextStyle::new(0.875 * rem, 500.)),
+                    )
+                    .on_press(move |s: &mut Window, tx: &mut Tx| {
+                        s.chat.choose_route(id, index);
+                        tx.focus("composer", false);
+                    }),
+            );
+        }
         if !prompt.choices.is_empty() {
             let mut choices = col().w_full().gap(0.5 * rem);
             for choice in &prompt.choices {
@@ -148,10 +174,7 @@ impl Window {
         let room = self.chat.channel().filter(|c| c.kind != "server")?.id;
         matches!(
             self.chat.composer("", None)?.body,
-            ComposerBody::Write {
-                attach: Some(_),
-                ..
-            }
+            ComposerBody::Write { .. }
         )
         .then_some(room)
     }
@@ -240,6 +263,7 @@ impl Window {
 }
 
 fn attach_button(control: &AttachControl, rem: f32) -> El {
+    let setup = control.setup;
     row()
         .key("attach")
         .label(&control.label)
@@ -259,7 +283,13 @@ fn attach_button(control: &AttachControl, rem: f32) -> El {
                 .color(dim())
                 .group_color(foreground()),
         )
-        .on_press(|s: &mut Window, tx: &mut Tx| {
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            if setup {
+                s.show(Screen::Settings, tx);
+                s.choose_section(Some(layout::Section::Uploads));
+                tx.focus("destination-add", false);
+                return;
+            }
             s.chat.attachment_menu(true);
             tx.focus("upload-cancel", false);
         })

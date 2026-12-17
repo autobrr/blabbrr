@@ -1,0 +1,33 @@
+import { sameVersion, validAddress, type Destination, type DestinationList } from "@/protocol"
+
+import type { SessionState } from "./session"
+
+type Hosting = SessionState["localHosting"]
+export type Route = { local: Hosting; external?: undefined } | { external: Destination; local?: undefined }
+
+export function usable(list: DestinationList, d: Destination) {
+  return d.allowed && d.credential === "saved" && d.service === "chibisafe" && list.services.includes(d.service) &&
+    validAddress(d.uploadBase) && validAddress(d.readBase)
+}
+
+export function routes({ localHosting, destinations }: Pick<SessionState, "localHosting" | "destinations">): Route[] {
+  if (localHosting.status === "checking") return []
+  const choices: Route[] = localHosting.limit > 0 ? [{ local: localHosting }] : []
+  for (const external of destinations.destinations) if (usable(destinations, external)) choices.push({ external })
+  return choices
+}
+
+export function available(route: Route, { localHosting, destinations }: SessionState) {
+  const d = route.external
+  if (d) return destinations.destinations.some(next =>
+    sameVersion(next.version, d.version) && next.uploadBase === d.uploadBase && next.readBase === d.readBase && usable(destinations, next))
+  const saved = route.local
+  return localHosting.status === "checking" || (localHosting.limit > 0 && saved.status === localHosting.status &&
+    (saved.status !== "enabled" || localHosting.status !== "enabled" || saved.readBase === localHosting.readBase))
+}
+
+export function uploadAccess(state: Pick<SessionState, "localHosting" | "destinations">): "ready" | "setup" | "off" {
+  if (state.localHosting.status === "checking") return "off"
+  if (routes(state).length) return "ready"
+  return state.destinations.services.includes("chibisafe") ? "setup" : "off"
+}

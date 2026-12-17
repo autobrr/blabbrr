@@ -26,12 +26,22 @@ export function nextImage(mode: ImageMode) {
 
 export function uploadDialog(progress: UploadProgress | null, menu = false) {
   if (menu) return {
-    id: 0, original: null, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
+    routes: [] as string[], original: null, id: 0, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
     warning: "Choose files from your device or pick a mode for images in your next paste or drop in this chat.",
   }
   if (!progress || !("prompt" in progress) || !progress.prompt) return null
   const prompt = progress.prompt
-  const actions = { id: prompt.id, original: null, cancel: "Cancel", choices: [] }
+  const actions = { routes: [] as string[], original: null, id: prompt.id, cancel: "Cancel", choices: [] }
+  if (prompt.kind === "route") return {
+    ...actions, title: "Choose an upload destination", action: "",
+    warning: "Where should these files go?", details: [],
+    routes: prompt.names,
+  }
+  if (prompt.kind === "external") return {
+    ...actions, title: "Upload to this service?", action: "Allow uploads",
+    warning: "The service operator and anyone with a direct link can open the file before Send. The service sets expiry and limits and sees your IP address." + (prompt.browser ? " Your browser may also reveal your chat host." : ""),
+    details: [{ label: "Destination", value: prompt.name }, { label: "Upload URL", value: prompt.uploadBase }, { label: "Public file URL", value: prompt.readBase }],
+  }
   if (prompt.kind === "image") return {
     ...actions, title: "Upload this image?", action: "", choices: modes,
     warning: `Optimized uses ${optimizedLabel(prompt.optimized)}. Original resolution uses lossless PNG. Both remove metadata and use the SDR image for HDR photos. Original file keeps metadata.`,

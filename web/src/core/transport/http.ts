@@ -1,4 +1,5 @@
 import {
+  destination, uploadGrant, sameVersion, validAddress, type Destination, type DestinationChange, type UploadVersion,
   cleanupPreview,
   cleanupStatus,
   type CleanupRequest,
@@ -205,7 +206,9 @@ export type Api = {
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
-  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, readBase?: string) => Promise<Uploaded>
+  readonly saveDestination: (change: DestinationChange) => Promise<Destination>
+  readonly removeDestination: (version: UploadVersion) => Promise<undefined>
+  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, readBase?: string, external?: { destination: Destination; current(): boolean }) => Promise<Uploaded>
 }
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
@@ -218,11 +221,29 @@ const nothing: Parser<undefined> = { parse: () => undefined }
 
 const requestedWith = { "X-Requested-With": "blabbrr" }
 
-type RequestOptions = { onCancel?: (abort: () => void) => void; size?: number; mediaType?: string; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
+type RequestOptions = { provider?: { name: string; key: string }; onCancel?: (abort: () => void) => void; size?: number; mediaType?: string; sensitive?: boolean; session?: "save" | "clear"; body?: unknown; file?: unknown; signal?: AbortSignal; timeoutMs?: number }
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
 export type ApiOptions = { readonly root?: string; readonly site?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+
+async function providerResponse(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  let size = 0
+  let text = ""
+  const decoder = new TextDecoder()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return JSON.parse(text + decoder.decode())
+    size += value.byteLength
+    if (size > 65536) {
+      await reader.cancel()
+      return null
+    }
+    text += decoder.decode(value, { stream: true })
+  }
+}
 
 function browserExchange({ root = "", fetch: request = (input, init) => fetch(input, init) }: ApiOptions): Exchange {
   return async (method, path, options, timeoutMs) => {
@@ -236,10 +257,18 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
     const signal = external ? AbortSignal.any([external, timeout]) : timeout
     let response: Response
     try {
-      response = await request(`${root}${path}`, {
+      if (options.provider) {
+        const form = new FormData()
+        form.append("file", options.file as Blob, options.provider.name)
+        response = await request(path, {
+          method, signal, body: form, headers: { "X-API-Key": options.provider.key },
+          credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+        })
+      } else response = await request(`${root}${path}`, {
         method,
         signal,
         credentials: "same-origin",
+        cache: options.sensitive ? "no-store" : undefined,
         mode: options.sensitive ? "same-origin" : undefined,
         redirect: options.sensitive || options.file !== undefined ? "error" : undefined,
         ...(options.file === undefined ? {
@@ -259,7 +288,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
       }
       throw new ApiError("offline", "The server cannot be reached.")
     }
-    const payload: unknown = await response.json().catch(() => null)
+    const payload: unknown = await (options.provider ? providerResponse(response) : response.json()).catch(() => null)
     return { status: response.status, payload }
   }
 }
@@ -267,6 +296,9 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
 async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
   const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
   if (status < 200 || status >= 300) {
+    if (status === 409 && path.startsWith("/api/upload-destinations/")) {
+      throw new ApiError("rejected", "The destination changed or is unavailable. Check it in Settings.", status)
+    }
     const message = options.sensitive ? null : errorText(payload)
     throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
   }
@@ -389,8 +421,35 @@ export function createApi(options: ApiOptions = {}): Api {
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
     changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
-    upload: async ({ name, size, file, cleaned }, onCancel, readBase) => {
+    saveDestination: change => request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true }),
+    removeDestination: version => request("DELETE", "/api/upload-destinations/" + version.id, nothing, { body: version }),
+    upload: async ({ name, size, file, cleaned, type }, onCancel, readBase, external) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)
+      if (external) {
+        const { version, service, uploadBase, readBase } = external.destination
+        const mediaType = cleaned || type || "application/octet-stream"
+        if (service !== "chibisafe" || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
+        const grant = await request("POST", `/api/upload-destinations/${version.id}/grant`, uploadGrant, {
+          sensitive: true, onCancel, body: { version, size, mediaType },
+        })
+        if (!sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
+          throw new ApiError("rejected", "upload settings changed. Choose the file again")
+        }
+        const { status, payload } = await exchange("POST", uploadBase + "api/v1/upload", {
+          provider: { name, key: grant.apiKey }, file, size, mediaType, onCancel,
+        }, timeoutMs).catch(() => {
+          throw new ApiError("malformed", "The service didn’t confirm the upload.")
+        })
+        if (status === 401 || status === 403) throw new ApiError("rejected", "check the upload key in Settings")
+        if (status === 413) throw new ApiError("rejected", "the file exceeds the service’s size limit")
+        if (status === 400 || status === 415) throw new ApiError("rejected", "the service refused the file")
+        const filename = payload && typeof payload === "object" && "filename" in payload ? payload.filename : null
+        if ((status !== 200 && status !== 201) || typeof filename !== "string" ||
+            !/^[a-z0-9_-][a-z0-9_.-]*$/i.test(filename) || filename.includes(grant.apiKey)) {
+          throw new ApiError("malformed", "The service didn’t confirm the upload.")
+        }
+        return { url: readBase + filename, size, name }
+      }
       const saved = await request("POST", `/api/uploads?${new URLSearchParams({ name }).toString()}`, uploaded, { file, size, mediaType: cleaned, timeoutMs, onCancel })
       const whole = /^https?:\/\//i.test(saved.url)
       const base = readBase === "chat" ? "" : readBase

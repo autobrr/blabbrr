@@ -1,3 +1,4 @@
+import { destinationList } from "./destinations.ts"
 import { z } from "zod"
 
 export const messageKinds = ["message", "action", "notice", "join", "part", "quit", "kick", "nick", "topic", "mode", "error"] as const
@@ -193,6 +194,7 @@ export const linkPreview = z.object({
 })
 
 export const snapshot = z.object({
+  uploads: destinationList.optional(),
   bookmarks: z.array(id).optional(),
   networks: z.array(networkStatus),
   buffers: z.array(buffer),
@@ -418,6 +420,8 @@ export type OptimizedImage = Pick<Preferences, "imageFormat" | "imageQuality" | 
 export type UploadPrompt =
   | { readonly id: number; readonly kind: "image"; readonly name: string; readonly optimized: OptimizedImage }
   | { readonly id: number; readonly kind: "format"; readonly name: string; readonly reason: "transparent" | "unavailable"; readonly requested: OptimizedImage["imageFormat"]; readonly alternative: OptimizedImage["imageFormat"] }
+  | { readonly id: number; readonly kind: "route"; readonly names: string[] }
+  | { readonly id: number; readonly kind: "external"; readonly name: string; readonly uploadBase: string; readonly readBase: string; readonly browser: boolean }
   | { readonly id: number; readonly kind: "destination"; readonly chatServer: string; readonly publicBase: string | null }
   | { readonly id: number; readonly kind: "original"; readonly name: string; readonly failed?: boolean }
 export type UploadProgress = { readonly attempt: number; readonly failure: "prepare" | "unconfirmed"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number; readonly prompt?: UploadPrompt }

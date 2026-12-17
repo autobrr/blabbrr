@@ -41,15 +41,16 @@ const (
 )
 
 type Parts struct {
-	OIDC     *oidc.Provider
-	Chat     *bouncer.Bouncer
-	History  *history.Reader
-	Accounts *auth.Accounts
-	Logins   scs.CtxStore
-	Notifier *push.Notifier
-	Uploads  *uploads.Store
-	Web      fs.FS
-	Log      zerolog.Logger
+	Destinations *bouncer.UploadDestinations
+	OIDC         *oidc.Provider
+	Chat         *bouncer.Bouncer
+	History      *history.Reader
+	Accounts     *auth.Accounts
+	Logins       scs.CtxStore
+	Notifier     *push.Notifier
+	Uploads      *uploads.Store
+	Web          fs.FS
+	Log          zerolog.Logger
 }
 
 type Config struct {
@@ -61,21 +62,22 @@ type Config struct {
 }
 
 type Server struct {
-	rune      *oidc.RuneGrants
-	oidc      *oidc.Provider
-	disk      *capacity.Budget
-	chat      *bouncer.Bouncer
-	history   *history.Reader
-	accounts  *auth.Accounts
-	web       fs.FS
-	log       zerolog.Logger
-	base      Base
-	heartbeat time.Duration
-	sessions  *scs.SessionManager
-	notifier  *push.Notifier
-	pushMu    guard.Mutex
-	uploads   *uploads.Store
-	public    Public
+	destinations *bouncer.UploadDestinations
+	rune         *oidc.RuneGrants
+	oidc         *oidc.Provider
+	disk         *capacity.Budget
+	chat         *bouncer.Bouncer
+	history      *history.Reader
+	accounts     *auth.Accounts
+	web          fs.FS
+	log          zerolog.Logger
+	base         Base
+	heartbeat    time.Duration
+	sessions     *scs.SessionManager
+	notifier     *push.Notifier
+	pushMu       guard.Mutex
+	uploads      *uploads.Store
+	public       Public
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -88,19 +90,20 @@ func New(parts Parts, config Config) http.Handler {
 	sessions.Cookie.Secure = config.SecureCookies || (parts.OIDC != nil && parts.OIDC.Secure())
 	sessions.Cookie.Persist = false
 	server := &Server{
-		oidc:      parts.OIDC,
-		disk:      config.Storage,
-		chat:      parts.Chat,
-		history:   parts.History,
-		accounts:  parts.Accounts,
-		web:       parts.Web,
-		log:       parts.Log,
-		base:      config.Base,
-		heartbeat: cmp.Or(config.heartbeat, heartbeatInterval),
-		sessions:  sessions,
-		notifier:  parts.Notifier,
-		uploads:   parts.Uploads,
-		public:    config.Public,
+		destinations: parts.Destinations,
+		oidc:         parts.OIDC,
+		disk:         config.Storage,
+		chat:         parts.Chat,
+		history:      parts.History,
+		accounts:     parts.Accounts,
+		web:          parts.Web,
+		log:          parts.Log,
+		base:         config.Base,
+		heartbeat:    cmp.Or(config.heartbeat, heartbeatInterval),
+		sessions:     sessions,
+		notifier:     parts.Notifier,
+		uploads:      parts.Uploads,
+		public:       config.Public,
 	}
 
 	site := chi.NewRouter()
@@ -132,6 +135,13 @@ func New(parts Parts, config Config) http.Handler {
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.me)
+				if server.destinations != nil {
+					bounded.Get("/upload-destinations", server.listDestinations)
+					bounded.Post("/upload-destinations", server.saveDestination)
+					bounded.Put("/upload-destinations/{destination}", server.saveDestination)
+					bounded.Delete("/upload-destinations/{destination}", server.removeDestination)
+					bounded.Post("/upload-destinations/{destination}/grant", server.grantUpload)
+				}
 				bounded.Put("/auth/password", server.changePassword)
 				bounded.Get("/buffers/{buffer}/messages", server.page)
 				bounded.Post("/buffers/{buffer}/messages", server.send)

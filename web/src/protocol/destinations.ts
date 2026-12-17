@@ -1,0 +1,22 @@
+import { z } from "zod"
+
+const version = z.object({ id: z.string().regex(/^[\w-]+$/), configuration: z.string().min(1), credential: z.string().min(1) })
+const endpoint = z.object({ version, uploadBase: z.string(), readBase: z.string() })
+export const uploadGrant = endpoint.extend({ apiKey: z.string().min(1) })
+export const destination = endpoint.extend({
+  name: z.string(), service: z.string(), allowed: z.boolean(), credential: z.enum(["none", "saved", "unreadable"]),
+})
+export const destinationList = z.object({ services: z.array(z.string()), destinations: z.array(destination) })
+export type DestinationList = z.infer<typeof destinationList>
+export type Destination = z.infer<typeof destination>
+export type UploadVersion = z.infer<typeof version>
+export type DestinationChange = Pick<Destination, "service" | "uploadBase" | "readBase"> & { name?: string; version?: UploadVersion; apiKey?: string }
+
+export function sameVersion(a: UploadVersion, b: UploadVersion) {
+  return a.id === b.id && a.configuration === b.configuration && a.credential === b.credential
+}
+
+export function validAddress(base: string) {
+  return /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]+)?\/(?:[\w.~-]+\/)*$/i.test(base) &&
+    !/\/\.{1,2}\//.test(base) && URL.canParse(base)
+}
