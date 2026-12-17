@@ -869,6 +869,9 @@ impl Chat {
     pub fn open(&mut self, id: u64) {
         self.apply(json!({"op":"open","room":id}));
     }
+    pub fn travel(&mut self, back: bool) {
+        self.apply(json!({"op":"travel","back":back}));
+    }
     pub fn follow_channel(&mut self, room: u64, channel: &str) {
         self.apply(json!({"op":"followChannel","room":room,"channel":channel}));
     }

@@ -381,6 +381,79 @@ describe("notification taps", () => {
   })
 })
 
+describe("visited conversations", () => {
+  const rooms = { buffers: [buffer(1), buffer(2), buffer(3), buffer(4)] }
+
+  it("steps back and forward through opened rooms and drops the way forward at a new room", async () => {
+    const { session } = await started([], rooms)
+    const active = () => session.getState().active
+    expect(session.travel(true)).toBe(false)
+    expect(session.travel(false)).toBe(false)
+    session.open(2)
+    session.open(2)
+    session.jump(3, 7)
+    expect([session.travel(true), active()]).toEqual([true, 2])
+    expect([session.travel(true), active()]).toEqual([true, 1])
+    expect([session.travel(true), active()]).toEqual([false, 1])
+    expect([session.travel(false), active()]).toEqual([true, 2])
+    session.open(4)
+    expect([session.travel(false), active()]).toEqual([false, 4])
+    expect([session.travel(true), active()]).toEqual([true, 2])
+    expect([session.travel(false), active()]).toEqual([true, 4])
+  })
+
+  it("passes over closed rooms, removed rooms and repeats of the open room", async () => {
+    const { session, emit } = await started([], { buffers: [...rooms.buffers, buffer(5, { network: 2 })], networks: [network, { ...network, id: 2 }] })
+    for (const room of [2, 5, 3, 2, 4]) session.open(room)
+    emit({ type: "buffer", buffer: buffer(3, { closed: true }) })
+    emit({ type: "networkRemoved", network: 2 })
+    session.open(2)
+    expect([session.travel(true), session.getState().active]).toEqual([true, 4])
+    expect([session.travel(true), session.getState().active]).toEqual([true, 2])
+    expect([session.travel(true), session.getState().active]).toEqual([true, 1])
+    expect(session.travel(true)).toBe(false)
+    emit({ type: "buffer", buffer: buffer(3) })
+    expect([session.travel(false), session.getState().active]).toEqual([true, 2])
+    expect([session.travel(false), session.getState().active]).toEqual([true, 3])
+  })
+
+  it("forgets the trail on sign-out", async () => {
+    const { session, emit, link } = await started([], rooms)
+    session.open(2)
+    await session.signOut()
+    expect(session.travel(true)).toBe(false)
+    await session.signIn({ username: "silt", password: "example", rememberMe: false })
+    link("live")
+    emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: rooms.buffers, head: 0, preferences: defaultPreferences } })
+    session.open(2)
+    expect([session.travel(true), session.getState().active]).toEqual([true, 1])
+    expect(session.travel(true)).toBe(false)
+  })
+
+  it("marks the room it returns to as read", async () => {
+    const built = await started([message(1), message(2, { buffer: 2 })], { buffers: [buffer(1), buffer(2)] })
+    const { session, emit } = built
+    session.open(2)
+    await built.flush()
+    emit({ type: "message", message: message(3) })
+    emit({ type: "buffer", buffer: buffer(1, { unread: 1, newest: 3 }) })
+    built.reads.length = 0
+    session.travel(true)
+    await built.flush()
+    built.runTimers()
+    await built.flush()
+    expect(built.reads).toContainEqual({ buffer: 1, upTo: 3 })
+  })
+
+  it("remembers only the latest rooms", async () => {
+    const { session } = await started([], rooms)
+    for (let visit = 0; visit < 120; visit++) session.open(2 + (visit % 3))
+    let steps = 0
+    while (session.travel(true)) steps++
+    expect(steps).toBe(49)
+  })
+})
+
 describe("channel members", () => {
   const roster = (nick: string): MemberList => ({ members: [{ nick }], may: [], byAccount: { ban: undefined, quiet: undefined } })
 

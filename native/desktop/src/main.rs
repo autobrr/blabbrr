@@ -5,7 +5,7 @@ use blabbrr_core::{
 };
 use chrono::Local;
 use rune::{
-    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col,
+    App, AppSpec, Color, Cursor, Cx, El, Key, KeyEvent, PointerButton, ScrollSpec, TextEdit, TextStyle, Tx, col,
     el, row, spacer, text,
 };
 use std::{collections::HashMap, env};
@@ -339,6 +339,21 @@ impl Window {
             self.switch(previous, tx)
         }
         self.show(Screen::None, tx);
+    }
+    fn travel(&mut self, back: bool, tx: &mut Tx) -> bool {
+        if self.chat.auth != Auth::Open
+            || self.screen != Screen::None
+            || self.overlay.is_some()
+            || self.chat.upload.is_some()
+        {
+            return false;
+        }
+        let previous = self.chat.active;
+        self.chat.travel(back);
+        if self.chat.active != previous {
+            self.switch(previous, tx)
+        }
+        true
     }
     fn jump(&mut self, room: u64, id: u64, tx: &mut Tx) {
         let previous = self.chat.active;
@@ -745,7 +760,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .fill(bg())
-        .on_key_preview(Window::key);
+        .on_key_preview(Window::key)
+        .on_button(|s: &mut Window, button, tx| match button {
+            PointerButton::Back => s.travel(true, tx),
+            PointerButton::Forward => s.travel(false, tx),
+            _ => false,
+        });
     if !drawer
         && s.chat.upload.is_none()
         && sides.channels == Placement::Pane

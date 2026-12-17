@@ -10,7 +10,7 @@ export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-const applePlatform = /Mac|iPhone|iPad/.test(navigator.platform)
+export const applePlatform = /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function keys(letter: string): string {
   return applePlatform ? `⌘${letter}` : `Ctrl ${letter}`

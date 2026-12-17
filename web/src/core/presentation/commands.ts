@@ -6,13 +6,15 @@ export type Score = (value: string, query: string) => number
 
 export const panelKeys = { jump: "K", search: "F", settings: ",", shortcuts: "/" } as const
 export const shortcutsTitle = "Keyboard shortcuts"
-export const shortcuts = [
+export const shortcuts = (apple: boolean) => [
   ["Jump to a conversation or action", panelKeys.jump, true],
   ["Search history", panelKeys.search, true],
   ["Settings", panelKeys.settings, true],
   [shortcutsTitle, panelKeys.shortcuts, true],
   ["Next unread conversation", "Alt Shift ↓", false],
   ["Previous unread conversation", "Alt Shift ↑", false],
+  ["Go back a conversation", apple ? "[" : "Alt ←", apple],
+  ["Go forward a conversation", apple ? "]" : "Alt →", apple],
   ["Send a message", "Enter", false],
   ["Start a new line", "Shift Enter", false],
   ["Recall sent text", "↑ or ↓", false],

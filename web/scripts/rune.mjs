@@ -161,7 +161,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const TEMPORARY_MUTE:&str=" + JSON.stringify(temporaryMuteTitle) + ";",
   "pub const CLOSE_CHAT:&str=" + JSON.stringify(closePrivateChat) + ";",
   "pub const SHORTCUTS_TITLE:&str=" + JSON.stringify(shortcutsTitle) + ";",
-  "pub const SHORTCUT_ROWS:&[(&str,&str,bool)]=&[" + shortcuts.map(([label, key, modifier]) => "(" + JSON.stringify(label) + "," + JSON.stringify(key) + "," + String(modifier) + ")").join(",") + "];",
+  "pub const SHORTCUT_ROWS:&[(&str,&str,bool)]=if cfg!(target_os=\"macos\"){" + [true, false].map((apple) => "&[" + shortcuts(apple).map(([label, key, modifier]) => "(" + JSON.stringify(label) + "," + JSON.stringify(key) + "," + String(modifier) + ")").join(",") + "]").join("}else{") + "};",
   "pub const JUMP_TITLE:&str=" + JSON.stringify(jumpTitle) + ";",
   "pub const JUMP_PLACEHOLDER:&str=" + JSON.stringify(jumpPlaceholder) + ";",
   "pub const PANEL_GAP:[f32;3]=[" + panelGap.slice(1).map((n) => n + "f32").join(",") + "];",

@@ -42,6 +42,7 @@ const lift = (page, mask) =>
   }, mask)
 
 const { browser, page, problems } = await openPage({ width: 1000, height: 800 })
+await openRoom(page, "#help")
 await openRoom(page, "#lounge")
 const ruling = await until(page, async () => (await roster(page)).may?.includes("kick") === true, 25_000)
 check(ruling, "the demo makes you an operator in #lounge", JSON.stringify((await roster(page)).may))
@@ -171,6 +172,34 @@ await until(page, async () => (await box.inputValue()) === "")
 guest.send("JOIN #lounge")
 const back = await until(page, async () => (await roster(page)).members.some((member) => member.nick === visitor))
 check(back && (await page.locator(".composer-refusal").count()) === 0, "/unban with the mask lifts the ban, so they can join again")
+
+await page.setViewportSize({ width: 1280, height: 800 })
+const dockSearch = page.locator("input[role='searchbox']")
+await dockSearch.fill(visitor)
+const dockRow = page.locator(".members-row").filter({ has: page.locator(".member-nick", { hasText: visitor }) })
+await dockRow.waitFor()
+await dockRow.hover()
+await dockRow.locator(`button[aria-label='Moderate ${visitor}']`).click()
+await page.locator("[role='menu'][data-state='open'] [role='menuitem']", { hasText: "Kick…" }).click()
+await dialog.waitFor()
+await reason.fill("kept through back")
+const pointer = await page.context().newCDPSession(page)
+for (const type of ["mousePressed", "mouseReleased"]) {
+  await pointer.send("Input.dispatchMouseEvent", { type, x: 20, y: 400, button: "back", buttons: type === "mousePressed" ? 8 : 0, clickCount: 1 })
+}
+await pointer.detach()
+await page.keyboard.press(process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft")
+await page.keyboard.press("Alt+Shift+ArrowUp")
+await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+check(
+  (await dialog.isVisible()) && (await reason.inputValue()) === "kept through back" && (await page.locator(".stage-title h1").textContent()) === "#lounge",
+  "going back or to an unread room leaves the open confirmation and its reason alone",
+  await page.locator(".stage-title h1").textContent(),
+)
+await page.keyboard.press("Escape")
+await dialog.waitFor({ state: "hidden" })
+await dockSearch.fill("")
+await page.setViewportSize({ width: 1000, height: 800 })
 
 await openRoom(page, "#help")
 await box.fill("/topic mine now")
