@@ -2,6 +2,7 @@ use super::*;
 use blabbrr_core::Link;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
+mod background;
 mod conversations;
 mod direct;
 mod provider;
@@ -2068,6 +2069,54 @@ fn inspect_editor(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     action(rt, "save");
 }
 
+fn inspect_closing(rt: &mut Runtime<Window>, width: f32) {
+    let place = if cfg!(target_os = "macos") {
+        "menu bar"
+    } else {
+        "tray"
+    };
+    let keep = format!("Keep in the {place}");
+    let kept = format!(
+        "Keep blabbrr running in the {place} after its window closes. Click the icon to open it again."
+    );
+    let missing = format!("No {place} is showing the icon, so closing the window quits blabbrr.");
+    let check = |rt: &mut Runtime<Window>, on: bool, hint: &str| {
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}"))
+        };
+        let group = find("tray");
+        assert_eq!(group.role, "group");
+        assert_eq!(group.label.as_deref(), Some("Closing the window"));
+        assert_eq!(find("tray-title").text.as_deref(), group.label.as_deref());
+        assert_eq!(find("tray-hint").text.as_deref(), Some(hint));
+        assert_eq!(group.description.as_deref(), Some(hint));
+        let choices: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&group.path) && e.role == "radio")
+            .map(|e| (e.label.clone().unwrap(), e.item_selected))
+            .collect();
+        assert_eq!(
+            choices,
+            [("Quit blabbrr".to_owned(), !on), (keep.clone(), on)],
+            "closing choices at {width}"
+        );
+        assert_eq!(rt.state.settings["tray"] == true, on);
+    };
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("drawer"));
+    check(rt, false, &kept);
+    click(rt, "tray-true");
+    check(rt, true, &kept);
+    rt.update(|s, _| s.tray_host(false));
+    check(rt, true, &missing);
+    click(rt, "tray-false");
+    check(rt, false, &kept);
+}
+
 fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
     for view in at_widths(measured, &[1280, 640, 639, 390]) {
         let width = view["width"].as_f64().unwrap() as f32;
@@ -2250,6 +2299,9 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 rt.frame(0.016);
                 assert_eq!(rt.find("section-Chat"), nav);
                 assert!(rt.find("setting-options-3").unwrap().1 < last.1);
+            }
+            if title == "Interface" {
+                inspect_closing(rt, width);
             }
             if small {
                 click(rt, "sections");
@@ -5614,12 +5666,15 @@ fn follow_replies() {
         rt.state.chat.flash, None,
         "Latest retained a reply highlight"
     );
-    rt.state.settings["background"] = json!(true);
+    rt.state.settings[tray::SETTING] = json!(true);
+    rt.state.tray.host = Some(true);
     assert_eq!(
         rt.request_close(),
-        rune::CloseResponse::Close,
-        "a saved Minimize on close choice kept the window open"
+        rune::CloseResponse::Defer,
+        "closing quit instead of hiding behind the tray icon"
     );
+    rt.state.tray.host = Some(false);
+    assert_eq!(rt.request_close(), rune::CloseResponse::Close);
 }
 
 #[test]
@@ -8591,6 +8646,7 @@ fn device_permission() {
         );
         assert_eq!(rt.state.settings["silent"] == true, muted.get());
         assert!(rt.find("background").is_none());
+        assert!(rt.find("tray").is_none());
     };
     compare(&mut rt, "off");
     click(&mut rt, "silent");

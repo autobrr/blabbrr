@@ -1,10 +1,17 @@
 use super::*;
 use blabbrr_core::{AlertsPanel, PingAction, PingHit};
 
-const MUTE_SOUNDS: &str = "Mute notification sounds";
+pub(crate) const MUTE_SOUNDS: &str = "Mute notification sounds";
 const MUTE_HINT: &str = "Notifications still appear on this device, without a sound.";
 
 impl Window {
+    pub(crate) fn toggle_mute(&mut self) {
+        self.settings["silent"] = json!(self.settings["silent"] != true);
+        self.version += 1;
+        self.persist();
+        self.sync_tray();
+    }
+
     fn edit_pings(&mut self, action: PingAction<'_>, tx: &mut Tx) {
         let typing = matches!(action, PingAction::Type(_));
         self.chat.ping(action);
@@ -97,11 +104,7 @@ impl Window {
             .description(MUTE_HINT)
             .disabled(!active);
         if active {
-            mute = mute.on_press(move |s: &mut Window| {
-                s.settings["silent"] = json!(!muted);
-                s.version += 1;
-                s.persist()
-            });
+            mute = mute.on_press(Window::toggle_mute);
         } else {
             mute = mute.cursor(Cursor::Default).opacity(0.5);
         }

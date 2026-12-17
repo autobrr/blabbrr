@@ -6,6 +6,7 @@ mod storage;
 use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
 use chips::*;
 use layout::{SIZES, Section, TEXT_LABELS};
+pub(crate) use notifications::MUTE_SOUNDS;
 pub use profile::AccountForm;
 
 impl Window {
@@ -195,6 +196,7 @@ impl Window {
                 let text = &panel.text_setting;
                 body = body.child(setting(0, &text.title, &text.hint, rem).child(sizes));
                 body = self.preference_controls(body, section, panel);
+                body = body.child(self.close_setting());
             }
             Section::Notifications => {
                 if let Some(alerts) = &panel.alerts {
@@ -248,6 +250,9 @@ impl Window {
                     body = self.account_settings(account);
                 }
             }
+        }
+        if let (Section::Chat | Section::Interface, Some(problem)) = (section, &panel.problem) {
+            body = body.child(feedback("preferences-error", problem, rem));
         }
         body
     }
@@ -363,10 +368,34 @@ impl Window {
             }
             body = body.child(group);
         }
-        if let Some(problem) = &panel.problem {
-            body = body.child(feedback("preferences-error", problem, rem));
-        }
         body
+    }
+
+    /// Lives on this device, so it sits apart from the preferences shared with the web client.
+    fn close_setting(&self) -> El {
+        let rem = self.rem();
+        let kept = self.tray_enabled();
+        let mut choices = chrome::radios("tray-options", tray::TITLE)
+            .w_full()
+            .h(9. * layout::SPACING * rem);
+        for (i, (on, name)) in [(false, tray::QUIT.to_owned()), (true, tray::keep())]
+            .into_iter()
+            .enumerate()
+        {
+            choices = choices.child(
+                chrome::Segment::Preference
+                    .render(&format!("tray-{on}"), &name, on == kept, rem, i, 2)
+                    .on_press(move |s: &mut Window| s.set_tray(on)),
+            );
+        }
+        let hint = tray::hint(kept, self.tray.host);
+        described(
+            titled("tray", "tray-title", true, tray::TITLE, rem),
+            "tray-hint",
+            &hint,
+            rem,
+        )
+        .child(choices)
     }
     fn size_index(&self) -> usize {
         self.settings["size"]
@@ -416,31 +445,49 @@ pub(super) fn title(value: &str, rem: f32) -> El {
 }
 
 fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {
-    let group = setting_group(i, name, rem);
+    described(
+        setting_group(i, name, rem),
+        &format!("setting-hint-{i}"),
+        hint,
+        rem,
+    )
+}
+
+fn described(group: El, key: &str, hint: &str, rem: f32) -> El {
     group.description(hint).child(
         text(hint.to_owned())
             .color(dim())
             .font(TextStyle::new(0.875 * rem, 400.).lh(0.875 * rem * layout::LINEHEIGHT))
-            .key(format!("setting-hint-{i}"))
+            .key(key.to_owned())
             .w_full()
             .wrap(),
     )
 }
 
 fn setting_group(i: usize, name: &str, rem: f32) -> El {
+    titled(
+        &format!("setting-{i}"),
+        &format!("setting-title-{i}"),
+        i > 0,
+        name,
+        rem,
+    )
+}
+
+fn titled(key: &str, title: &str, divided: bool, name: &str, rem: f32) -> El {
     let mut group = col()
-        .key(format!("setting-{i}"))
+        .key(key.to_owned())
         .role("group")
         .label(name)
         .w_full()
         .padding(rem)
         .gap(0.75 * rem);
-    if i > 0 {
+    if divided {
         group = group.pt(rem + 1.).border_sides(TOP_DIVIDER, edge());
     }
     group.child(
         body_text(name, rem, 700., foreground())
-            .key(format!("setting-title-{i}"))
+            .key(title.to_owned())
             .w_full()
             .wrap(),
     )

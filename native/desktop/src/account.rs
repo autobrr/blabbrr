@@ -94,6 +94,7 @@ impl Window {
             if !s.form.get("server").is_empty() {
                 s.check_server();
             }
+            s.sync_tray();
         }
         s
     }
@@ -118,6 +119,7 @@ impl Window {
             settings,
             handle: self.handle.take(),
             device: self.device.take(),
+            tray: std::mem::take(&mut self.tray),
             #[cfg(test)]
             test_store: self.test_store.take(),
             session: self.session + 1,
