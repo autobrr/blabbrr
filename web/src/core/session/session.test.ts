@@ -3085,6 +3085,38 @@ describe("uploads", () => {
     expect(links).toEqual([link("first").url, link("second").url])
   })
 
+  it("asks again if a server without hosting details answers the refresh", async () => {
+    const built = await started([], {}, { me: () => Promise.resolve({ username: "silt", uploadLimit }) })
+    const done = built.session.attach(1, [file("note")], () => { throw Error("Unexpected link") })
+    await built.flush()
+    const first = prompt(built)
+    built.session.answerUpload(1, first.id, true)
+    built.uploads[0]!.reject(new ApiError("destinationChanged", "changed", 409))
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "destination", publicBase: null })
+    expect(prompt(built).id).not.toBe(first.id)
+    built.session.answerUpload(1, prompt(built).id, false)
+    await done
+    expect(built.uploads).toHaveLength(1)
+  })
+
+  it("stops queued files across rooms even if the refresh repeats the refused destination", async () => {
+    const built = await started([])
+    const released: string[] = []
+    const held = (name: string) => ({ ...file(name), release: () => released.push(name) })
+    const first = built.session.attach(1, [held("note"), held("queued")], () => undefined)
+    const other = built.session.attach(2, [held("other.png"), held("later")], () => undefined)
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    built.uploads[0]!.reject(new ApiError("destinationChanged", "changed", 409))
+    await built.flush()
+    expect(released).toEqual(["queued", "other.png", "later"])
+    expect(progress(built, 2)).toBeUndefined()
+    built.session.answerUpload(1, prompt(built).id, false)
+    await Promise.all([first, other])
+    expect(built.uploads).toHaveLength(1)
+  })
+
   it("holds the refused file through a failed refresh and a full disk, then releases it on cancel", async () => {
     let calls = 0
     const built = await started([], {}, { me: () => {

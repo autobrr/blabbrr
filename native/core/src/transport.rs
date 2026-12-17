@@ -57,6 +57,18 @@ enum Source {
 }
 
 impl Held {
+    fn for_upload(&mut self) -> Option<Self> {
+        match self {
+            Self::Path(path) => Some(Self::Path(path.clone())),
+            Self::Ready(source) => Some(Self::Ready(source.clone())),
+            Self::Pending { opened, .. } => {
+                let source = opened.try_recv().ok()?;
+                *self = Self::Ready(source.clone());
+                Some(Self::Ready(source))
+            }
+        }
+    }
+
     fn source(self) -> Option<Source> {
         match self {
             Self::Ready(source) => Some(source),
@@ -508,13 +520,10 @@ impl Connection {
             (request, None)
         };
         let request = request.timeout(timeout);
-        let file = match self.held.remove(&handle) {
-            Some(held) if multipart.is_none() && size != Some(0) => held.source().map(|source| {
-                self.held
-                    .insert(handle.clone(), Held::Ready(source.clone()));
-                Held::Ready(source)
-            }),
-            file => file,
+        let file = if multipart.is_none() {
+            self.held.get_mut(&handle).and_then(Held::for_upload)
+        } else {
+            self.held.remove(&handle)
         };
         let (cancel, stopped) = tokio::sync::oneshot::channel();
         self.transfers.insert(handle, cancel);
@@ -768,6 +777,52 @@ mod tests {
         let result = received.recv_timeout(Duration::from_secs(3));
         std::fs::remove_file(path).unwrap();
         assert_eq!(result.unwrap(), (21, -2, "null".into()));
+    }
+
+    #[test]
+    fn empty_file_reaches_the_server_again_after_a_destination_change() {
+        use std::{io::Write, net::TcpListener};
+
+        let (mut connection, received) = upload_connection();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        let path = std::env::temp_dir().join(format!("blabbrr-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, []).unwrap();
+        connection.hold("empty".into(), Attachment::Path(path.clone()));
+        let server = thread::spawn(move || {
+            for status in ["409 Conflict", "400 Bad Request"] {
+                let (mut client, _) = listener.accept().unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                for line in BufReader::new(&client).lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    client,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        for status in [409, 400] {
+            connection.upload(
+                1,
+                "empty".into(),
+                "/api/uploads",
+                Some(0),
+                (None, None),
+                Duration::from_secs(3),
+            );
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(5)).unwrap().1,
+                status
+            );
+        }
+        server.join().unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

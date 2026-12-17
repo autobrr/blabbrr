@@ -116,6 +116,8 @@ export function createUploads(
 
   function reconcile(routesChanged: boolean) {
     const { buffers, localHosting } = state()
+    const refused = routesChanged && [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "changed")
+    const stillValid = (route: Route) => !(refused && route.local) && available(route, state())
     for (const [room, queue] of rooms) {
       if (!buffers.some(b => b.id === room && !b.closed)) {
         const sending = queue.items[0]?.phase.kind === "sending"
@@ -123,28 +125,27 @@ export function createUploads(
         if (sending) patch({ notice: "Upload stopped because the chat closed. The file may already be public." })
       } else if (routesChanged) {
         const previous = queue.items[0]
-        if (previous?.phase.kind === "changed" && localHosting.status === "enabled") {
-          const route = { local: localHosting }
-          previous.batch = { route, choices: [route] }
-          previous.phase = {
-            kind: "ready", output: previous.phase.output, warnOriginal: false,
-            prompt: destinationPrompt(localHosting.readBase),
-          }
-          publish(room, queue)
-        }
         const batches = new Set(queue.items.map(item => item.batch))
         for (const batch of batches) {
-          if (batch.route ? available(batch.route, state()) : batch.choices.every(choice => available(choice, state()))) batches.delete(batch)
+          if (batch.route ? stillValid(batch.route) : batch.choices.every(stillValid)) batches.delete(batch)
         }
         if (batches.size) {
+          const before = queue.items.length
           queue.items = queue.items.filter(item => {
-            if (item.phase.kind === "changed" && (localHosting.status === "full" || localHosting.status === "unavailable")) return true
+            if (item.phase.kind === "changed") {
+              if (localHosting.limit > 0) {
+                const route = { local: localHosting }
+                item.batch = { route, choices: [route] }
+                return true
+              }
+              if (localHosting.status === "checking" || localHosting.status === "full" || localHosting.status === "unavailable") return true
+            }
             if (!batches.has(item.batch)) return true
             item.abort?.()
             finish(item)
             return false
           })
-          if (previous?.phase.kind !== "changed") patch({ notice: previous?.phase.kind === "sending" && batches.has(previous.batch)
+          if (queue.items.length < before) patch({ notice: previous?.phase.kind === "sending" && batches.has(previous.batch)
             ? "Upload settings changed. The file may already be public."
             : "Upload settings changed. Uploads were stopped." })
           publish(room, queue)
@@ -231,10 +232,6 @@ export function createUploads(
     void run(room, queue, item)
   }
 
-  function destinationPrompt(base: string | null) {
-    return { id: ++attempt, kind: "destination" as const, chatServer: device.site, publicBase: base === "chat" ? device.site : base }
-  }
-
   async function run(room: BufferId, queue: Queue, item: Item) {
     if (state().localHosting.status === "checking") return
     const route = item.batch.route
@@ -263,6 +260,10 @@ export function createUploads(
       return prepareImage(room, queue, item, output)
     }
     const current = state().localHosting
+    const changed = item.phase.kind === "changed"
+    if (item.phase.kind === "changed" && current.limit > 0) {
+      item.phase = { kind: "ready", output: item.phase.output, warnOriginal: false }
+    }
     if (item.phase.kind !== "ready" || current.status === "checking") return
     if (!available(route, state())) {
       drop(room, queue)
@@ -274,11 +275,11 @@ export function createUploads(
       patch({ notice: `${name} is larger than the ${sizeLabel(current.limit)} this server takes.` })
     } else if (item.phase.prompt) {
       return
-    } else if (!item.phase.confirmed && !approved(route, false)) {
+    } else if (changed || (!item.phase.confirmed && !approved(route, false))) {
       const base = current.status === "enabled" ? current.readBase : null
       item.phase.prompt = route.external
         ? { id: ++attempt, kind: "external", browser: device.browser !== false, name: route.external.name, uploadBase: route.external.uploadBase, readBase: route.external.readBase }
-        : destinationPrompt(base)
+        : { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
       publish(room, queue)
       return
     } else if (item.phase.warnOriginal) {

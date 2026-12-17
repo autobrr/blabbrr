@@ -28,7 +28,7 @@ Enable direct Chibisafe v7 uploads with `--external-uploads-enabled` or `BLABBRR
 
 ### File uploads in chat
 
-Each device now asks you to approve the upload destination. For built-in hosting, the updated server refuses to store a file if the approved address or configuration revision has changed. Update the web client and Rune to keep your draft and file while you review the new destination. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.
+Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
 
