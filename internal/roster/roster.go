@@ -62,11 +62,12 @@ type channel struct {
 }
 
 type member struct {
-	nick    string
-	user    string
-	host    string
-	account string
-	ranks   uint32
+	nick     string
+	user     string
+	host     string
+	account  string
+	realname string
+	ranks    uint32
 }
 
 const (
@@ -108,11 +109,13 @@ func (r *Roster) Apply(event Event) []string {
 		}
 	case "JOIN":
 		if len(params) >= 1 {
-			account := ""
+			// With extended-join the account and the real name follow the
+			// channel.
+			joining := member{nick: event.Nick, user: event.User, host: event.Host}
 			if len(params) >= 3 {
-				account = signedIn(params[1], "*")
+				joining.account, joining.realname = signedIn(params[1], "*"), params[2]
 			}
-			return r.join(params[0], event.Nick, event.User, event.Host, account, isMe(event, event.Nick))
+			return r.join(params[0], joining, isMe(event, event.Nick))
 		}
 	case "ACCOUNT":
 		if len(params) >= 1 {
@@ -148,6 +151,10 @@ func (r *Roster) Apply(event Event) []string {
 		if len(params) >= 2 {
 			return r.rehost(event.Nick, params[0], params[1])
 		}
+	case "SETNAME":
+		if len(params) >= 1 {
+			r.describe(event.Nick, params[0])
+		}
 	}
 	return nil
 }
@@ -171,7 +178,7 @@ func (r *Roster) Members(name string) []domain.Member {
 	})
 	members := make([]domain.Member, len(ordered))
 	for index, each := range ordered {
-		members[index] = domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account, User: each.user, Prefix: r.prefixOf(each.ranks)}
+		members[index] = domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account, User: each.user, Prefix: r.prefixOf(each.ranks), Realname: each.realname}
 	}
 	return members
 }
@@ -183,6 +190,21 @@ func (r *Roster) Listed(name string) bool {
 	defer r.mu.RUnlock()
 	found := r.channels[domain.Fold(name)]
 	return found != nil && found.listed
+}
+
+// Shared returns the names of the joined channels someone is in, sorted.
+func (r *Roster) Shared(nick string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	folded := domain.Fold(nick)
+	var names []string
+	for _, each := range r.channels {
+		if _, present := each.members[folded]; present {
+			names = append(names, each.name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // Channels returns the names of the joined channels, sorted.
@@ -300,9 +322,10 @@ func (r *Roster) endNames(name string) []string {
 		found.listed = true
 		return []string{found.name}
 	}
+	// A names list says nothing of accounts and real names, so they stay.
 	for folded, each := range fill {
-		if known := found.members[folded]; known != nil && each.account == "" {
-			each.account = known.account
+		if known := found.members[folded]; known != nil {
+			each.account, each.realname = known.account, known.realname
 		}
 	}
 	found.members = fill
@@ -310,7 +333,7 @@ func (r *Roster) endNames(name string) []string {
 	return []string{found.name}
 }
 
-func (r *Roster) join(name, nick, user, host, account string, me bool) []string {
+func (r *Roster) join(name string, joining member, me bool) []string {
 	key := domain.Fold(name)
 	found := r.channels[key]
 	if found == nil || me {
@@ -319,7 +342,7 @@ func (r *Roster) join(name, nick, user, host, account string, me bool) []string 
 		delete(r.filling, key)
 		delete(r.asking, key)
 	}
-	found.members[domain.Fold(nick)] = &member{nick: nick, user: user, host: host, account: account}
+	found.members[domain.Fold(joining.nick)] = &joining
 	return []string{found.name}
 }
 
@@ -436,6 +459,17 @@ func (r *Roster) rehost(nick, user, host string) []string {
 	}
 	slices.Sort(touched)
 	return touched
+}
+
+// describe keeps a new real name. The member lists the chat view shows do
+// not carry it, so no channel counts as changed.
+func (r *Roster) describe(nick, realname string) {
+	folded := domain.Fold(nick)
+	for _, each := range r.channels {
+		if found, present := each.members[folded]; present {
+			found.realname = realname
+		}
+	}
 }
 
 func (r *Roster) mode(name, changes string, args []string) []string {

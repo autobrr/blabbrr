@@ -27,6 +27,7 @@ type recorder struct {
 	statuses []ircconn.Status
 	rosters  []string
 	topics   []heardTopic
+	people   []domain.PersonChange
 	changed  chan struct{}
 }
 
@@ -56,6 +57,13 @@ func (r *recorder) Status(status ircconn.Status) {
 func (r *recorder) Members(channel string) {
 	r.mu.Lock()
 	r.rosters = append(r.rosters, channel)
+	r.mu.Unlock()
+	r.signal()
+}
+
+func (r *recorder) Person(change domain.PersonChange) {
+	r.mu.Lock()
+	r.people = append(r.people, change)
 	r.mu.Unlock()
 	r.signal()
 }
@@ -181,7 +189,7 @@ func TestSessionLogsInRunsTheInviteAndJoinsAnInviteOnlyChannel(t *testing.T) {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#private"
 	}))
 	sink.waitFor(t, "member list", func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Equal(session.Members("#private"), []domain.Member{{Nick: "silt", User: "silt", Host: "silt.sim", Account: "silt"}, {Nick: "zeph", User: "zeph", Host: "zeph.sim"}})
+		return slices.Equal(session.Members("#private"), []domain.Member{{Nick: "silt", User: "silt", Host: "silt.sim", Account: "silt", Realname: "silt"}, {Nick: "zeph", User: "zeph", Host: "zeph.sim"}})
 	})
 }
 
@@ -197,6 +205,10 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 		for index := range want {
 			want[index].User = strings.ToLower(want[index].Nick)
 			want[index].Host = want[index].User + ".sim"
+			if want[index].Nick == "silt" {
+				// The server names the real name in the person's own JOIN.
+				want[index].Realname = "silt"
+			}
 		}
 		return func([]ircconn.Line, []ircconn.Status) bool { return slices.Equal(session.Members("#chat"), want) }
 	}

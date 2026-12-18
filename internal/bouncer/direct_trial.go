@@ -127,6 +127,10 @@ func (t *directTrial) Members(channel string) {
 	t.accept(true, nil, func(live networkSink) { live.Members(channel) })
 }
 
+func (t *directTrial) Person(change domain.PersonChange) {
+	t.accept(true, nil, func(live networkSink) { live.Person(change) })
+}
+
 func (t *directTrial) Topic(channel string, topic domain.Topic) {
 	t.accept(true, nil, func(live networkSink) { live.Topic(channel, topic) })
 }
