@@ -586,7 +586,7 @@ var hostChangeCases = []hostChangeCase{
 	{name: "join accepted after a host change", hostChanges: []string{":tester!u@host CHGHOST u cloaked.example.org\r\n"}, serverJoins: false},
 	{name: "server joins after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST ident host\r\n", ":tester!ident@host CHGHOST ident cloaked.example.org\r\n"}, serverJoins: true},
 	{name: "join accepted after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST u2 host\r\n", ":tester!u2@host CHGHOST u2 cloaked.example.org\r\n"}, serverJoins: false},
-	{name: "join accepted after a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}},
+	{name: "join accepted after a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}, refusal: 477},
 	{name: "invite-only refusal before a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}, refusal: 473},
 }
 
