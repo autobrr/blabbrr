@@ -236,18 +236,26 @@ impl Window {
         let wide = look == "wide";
         let thumb = look == "thumb";
         let leading = (size * layout::LINEHEIGHT).round();
-        let mut words = col().min_w(0.).gap(0.125 * rem).child(
-            label(v["name"].as_str().unwrap_or(site), 0.75 * rem, 400., dim())
-                .font(TextStyle::new(0.75 * rem, 400.).lh(leading))
-                .wrap(),
-        );
+        let caption = |value: &str, font: TextStyle, color| {
+            text(value.to_owned())
+                .font(font.lh(leading))
+                .color(color)
+                .wrap_anywhere()
+        };
+        let mut words = col()
+            .shrink()
+            .clip_rounded(0.)
+            .gap(0.125 * rem)
+            .child(caption(
+                v["name"].as_str().unwrap_or(site),
+                TextStyle::new(0.75 * rem, 400.),
+                dim(),
+            ));
         let source = conversation::LinkSource::Card(id);
         if let Some(title) = v["title"].as_str() {
-            let font = TextStyle::new(size, 650.).lh(leading);
-            let mut heading = label(title, size, 650., blue())
+            let font = TextStyle::new(size, 650.);
+            let mut heading = caption(title, font, blue())
                 .key(format!("card-title-{id}"))
-                .font(font)
-                .wrap()
                 .max_lines(2);
             if self.hovered_link == Some((source, 0)) {
                 heading = heading.text_decoration(underline(
@@ -261,12 +269,8 @@ impl Window {
             words = words.child(heading);
         }
         if let Some(info) = v["description"].as_str() {
-            words = words.child(
-                label(info, 0.8125 * rem, 400., dim())
-                    .font(TextStyle::new(0.8125 * rem, 400.).lh(leading))
-                    .wrap()
-                    .max_lines(3),
-            );
+            words =
+                words.child(caption(info, TextStyle::new(0.8125 * rem, 400.), dim()).max_lines(3));
         }
         let mut card = if wide {
             col().gap(0.5 * rem)
@@ -274,7 +278,7 @@ impl Window {
             row().gap(0.75 * rem)
         };
         card = card
-            .min_w(0.)
+            .shrink()
             .max_w(layout::PREVIEWMAX * rem)
             .radius(radius_md(rem));
         if !picture {
@@ -298,7 +302,7 @@ impl Window {
             let image = if thumb {
                 el().size(4.5 * rem, 4.5 * rem)
             } else {
-                el().w(width).h(height).max_w_frac(1.)
+                el().w(width).max_w_frac(1.).aspect_ratio(width / height)
             };
             let image = image
                 .key(format!("card-image-{id}"))
@@ -398,7 +402,7 @@ impl Window {
                         .on_secondary_press(move |s: &mut Window, point, _| {
                             s.open_preview_menu(room, id, &site, Some(point))
                         })
-                        .min_w(0.)
+                        .shrink()
                         .child(press(
                             card.key(format!("card-{id}"))
                                 .focus_ring(2., 2., ring())
