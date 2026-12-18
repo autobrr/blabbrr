@@ -64,15 +64,17 @@ fn failure(status: StatusCode, body: &Value) -> Outcome {
                 && detail["errorCode"] == name
         })
     };
-    let token_rejected = details
+    let other_field_rejected = details
         .iter()
         .filter(|detail| detail["@type"] == "type.googleapis.com/google.rpc.BadRequest")
         .filter_map(|detail| detail["fieldViolations"].as_array())
         .flatten()
-        .any(|violation| violation["field"] == "message.token");
+        .any(|violation| violation["field"] != "message.token");
     match status {
         StatusCode::NOT_FOUND if code("UNREGISTERED") => Outcome::Gone,
-        StatusCode::BAD_REQUEST if code("INVALID_ARGUMENT") && token_rejected => Outcome::Refused,
+        StatusCode::BAD_REQUEST if code("INVALID_ARGUMENT") && !other_field_rejected => {
+            Outcome::Refused
+        }
         StatusCode::FORBIDDEN if code("SENDER_ID_MISMATCH") => Outcome::Refused,
         _ => Outcome::Failed,
     }
@@ -298,6 +300,17 @@ mod tests {
         };
         let invalid = error("INVALID_ARGUMENT", "message.token");
         assert_eq!(failure(StatusCode::BAD_REQUEST, &invalid), Outcome::Refused);
+        let bare_token = json!({"error":{"details":[
+            {"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"INVALID_ARGUMENT"},
+        ]}});
+        assert_eq!(
+            failure(StatusCode::BAD_REQUEST, &bare_token),
+            Outcome::Refused
+        );
+        let bad_data = json!({"error":{"details":[
+            {"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data[0].value"}]},
+        ]}});
+        assert_eq!(failure(StatusCode::BAD_REQUEST, &bad_data), Outcome::Failed);
         assert_eq!(
             failure(
                 StatusCode::BAD_REQUEST,
