@@ -52,6 +52,8 @@ Each device now asks you to approve the upload destination. With an updated serv
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
 
+If the connection drops after the host saves your file, your browser can repeat the upload and leave two copies even if you see one link and no warning.
+
 ### HEIC photos
 
 The web client and Rune now [clean HEIC stills](uploads.md#before-attaching-a-file) on your device using your image upload settings. If you use a reverse proxy, make sure it serves the bundled `.wasm` files.
