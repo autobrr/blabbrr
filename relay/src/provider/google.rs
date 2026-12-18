@@ -188,7 +188,7 @@ impl Google {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Relay, Sender};
+    use crate::Sender;
     use aws_lc_rs::{
         encoding::{AsDer, Pkcs8V1Der},
         rsa::KeySize,
@@ -249,7 +249,7 @@ mod tests {
             .route(
                 "/send",
                 post(|headers: HeaderMap, Json(data): Json<Value>| async move {
-                    assert_eq!(data["message"]["token"], "local-token");
+                    assert_eq!(data["message"]["token"], "test-phone-token");
                     let body = data["message"]["data"]["ciphertext"].as_str().unwrap();
                     assert_eq!(URL.decode(body).unwrap().len(), 2048);
                     if headers["authorization"] == "Bearer mock-0" {
@@ -260,49 +260,8 @@ mod tests {
                 }),
             );
         let fake = tokio::spawn(async move { axum::serve(service, provider).await.unwrap() });
-        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let host = format!("http://{}", server.local_addr().unwrap());
-        let s: Value =
-            serde_json::from_str(include_str!("../../../internal/push/testdata/relay.json"))
-                .unwrap();
-        let t = s["time"].as_u64().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let relay = Relay::with_clock(&root.path().join("db"), sender, move || t).unwrap();
-        let (stop, done) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(relay.serve(server, async move {
-            let _ = done.await;
-        }));
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap();
-        let registered = client
-            .post(format!("{host}/v1/devices"))
-            .json(&json!({"platform":"google","token":"local-token","publicKey":s["publicKey"]}))
-            .send()
-            .await
-            .unwrap()
-            .json::<Value>()
-            .await
-            .unwrap();
-        let path = registered["endpoint"]
-            .as_str()
-            .unwrap()
-            .strip_prefix(crate::ORIGIN)
-            .unwrap();
-        for expected in [502, 201, 201] {
-            let mut req = client
-                .post(format!("{host}{path}"))
-                .body(URL.decode(s["body"].as_str().unwrap()).unwrap());
-            for (k, v) in s["headers"].as_object().unwrap() {
-                req = req.header(k, v[0].as_str().unwrap());
-            }
-            assert_eq!(req.send().await.unwrap().status().as_u16(), expected);
-        }
+        super::super::tests::send_through(sender, crate::Platform::Google, &[502, 201, 201]).await;
         assert_eq!(tokens.load(Ordering::SeqCst), 2);
-        stop.send(()).unwrap();
-        task.await.unwrap().unwrap();
         fake.abort();
         let _ = fake.await;
     }

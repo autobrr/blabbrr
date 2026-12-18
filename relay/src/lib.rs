@@ -417,7 +417,12 @@ async fn status<S: Sender>(
 ) -> Result<Json<Value>> {
     let hash = device_secret(&headers)?;
     let now = (service.clock)();
-    let pause = service.db.run(move |db| db.status(&id, &hash, now)).await?;
+    let (platform, pause) = service.db.run(move |db| db.status(&id, &hash, now)).await?;
+    if pause.is_none()
+        && service.health.lock().map_err(|_| Error::Unavailable)?[platform as usize].failed
+    {
+        return Err(Error::Unavailable);
+    }
     Ok(Json(json!({"pause":pause})))
 }
 

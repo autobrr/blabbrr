@@ -4,8 +4,46 @@ use crate::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    io::ErrorKind,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    time::Duration,
+};
 use tokio::sync::{mpsc, oneshot};
+
+fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    let path = std::path::absolute(path).map_err(|_| Error::Unavailable)?;
+    let parent = path
+        .parent()
+        .ok_or(Error::Unavailable)?
+        .canonicalize()
+        .map_err(|_| Error::Unavailable)?;
+    let path = parent.join(path.file_name().ok_or(Error::Unavailable)?);
+    if flags.contains(OpenFlags::SQLITE_OPEN_CREATE)
+        && let Err(e) = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        && e.kind() != ErrorKind::AlreadyExists
+    {
+        return Err(Error::Unavailable);
+    }
+    let meta = fs::symlink_metadata(&path).map_err(|_| Error::Unavailable)?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(Error::Unavailable);
+    }
+    Ok(Connection::open_with_flags(
+        path,
+        (flags - OpenFlags::SQLITE_OPEN_CREATE) | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?)
+}
 
 type Job = Box<dyn FnOnce(&mut Store) + Send>;
 
@@ -14,7 +52,10 @@ pub struct Database(mpsc::Sender<Job>);
 
 impl Database {
     pub fn open(path: &Path, now: u64) -> Result<Self> {
-        let mut db = Connection::open(path)?;
+        let mut db = connect(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
         db.busy_timeout(Duration::from_millis(500))?;
         db.execute_batch(include_str!("schema.sql"))?;
         prune(&mut db, now)?;
@@ -94,6 +135,14 @@ fn account(tx: &Transaction<'_>, key: &str) -> Result<()> {
     Ok(())
 }
 
+fn platform_for(name: &str) -> Result<Platform> {
+    match name {
+        "apple" => Ok(Platform::Apple),
+        "google" => Ok(Platform::Google),
+        _ => Err(Error::Unavailable),
+    }
+}
+
 fn counts(db: &Connection, key: &str) -> Result<Counts> {
     Ok(db
         .prepare_cached("SELECT day, accepted, second, buckets FROM accounts WHERE public_key = ?")?
@@ -167,21 +216,28 @@ impl Store {
         Ok(())
     }
 
-    pub fn status(&mut self, id: &str, hash: &[u8], now: u64) -> Result<Option<Pause>> {
+    pub fn status(&mut self, id: &str, hash: &[u8], now: u64) -> Result<(Platform, Option<Pause>)> {
         self.maintain(now)?;
-        let key: String = self
+        let (key, platform, blocked): (String, String, bool) = self
             .db
-            .query_row(
-                "SELECT public_key FROM devices
+            .prepare_cached(
+                "SELECT public_key, platform, blocked FROM devices JOIN accounts USING(public_key)
             WHERE id = ? AND secret_hash = ? AND (last_used IS NOT NULL OR created > ? - 86400)",
-                params![id, hash, now],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![id, hash, now], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .optional()?
             .ok_or(Error::Missing)?;
+        if blocked {
+            return Err(Error::Forbidden);
+        }
         let mut current = counts(&self.db, &key)?;
         current.advance(now);
-        Ok(current.pause(now, self.pending.get(&key).copied().unwrap_or(0)))
+        Ok((
+            platform_for(&platform)?,
+            current.pause(now, self.pending.get(&key).copied().unwrap_or(0)),
+        ))
     }
 
     pub fn destination(&mut self, id: String, now: u64) -> Result<Device> {
@@ -212,11 +268,7 @@ impl Store {
             token,
             key,
             revision,
-            platform: if platform == "apple" {
-                Platform::Apple
-            } else {
-                Platform::Google
-            },
+            platform: platform_for(&platform)?,
         })
     }
 
@@ -266,12 +318,14 @@ impl Store {
             }
         }
         let tx = self.db.transaction()?;
-        let day = now / DAY;
+        let mut day = now / DAY;
         let success = result == Outcome::Accepted;
         let mut answer = result;
         if success {
             let mut current = counts(&tx, &target.key)?;
-            if current.accept(now) {
+            let at = now.max(current.second);
+            day = at / DAY;
+            if current.accept(at) {
                 tx.prepare_cached(
                     "INSERT INTO active VALUES (?,?,?,1)
                     ON CONFLICT(day, version, country) DO UPDATE SET accounts = accounts + 1",
@@ -312,7 +366,7 @@ impl Store {
 
 pub fn set_blocked(path: &Path, public_key: &str, blocked: bool) -> Result<()> {
     auth::key(public_key).ok_or(Error::Invalid)?;
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.execute(
         "INSERT INTO accounts(public_key, blocked) VALUES (?,?)
         ON CONFLICT(public_key) DO UPDATE SET blocked = excluded.blocked",
@@ -322,7 +376,7 @@ pub fn set_blocked(path: &Path, public_key: &str, blocked: bool) -> Result<()> {
 }
 
 pub fn stats(path: &Path) -> Result<Value> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let phones: u64 = db.query_row("SELECT COUNT(*) FROM devices", [], |row| row.get(0))?;
     let daily = db.prepare("SELECT date(day*86400, 'unixepoch'),accepted,refused,failures FROM totals ORDER BY day")?
         .query_map([], |row| Ok(json!({"day":row.get::<_,String>(0)?, "accepted":row.get::<_,u64>(1)?,

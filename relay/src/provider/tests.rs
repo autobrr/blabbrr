@@ -109,6 +109,13 @@ struct Reply {
 
 impl Rig {
     fn new() -> Self {
+        let sender = Fake::default();
+        let mut rig = Self::with_sender(sender.clone());
+        rig.provider = sender;
+        rig
+    }
+
+    fn with_sender(sender: impl Sender) -> Self {
         let root = tempfile::tempdir().unwrap();
         let now = Arc::new(AtomicU64::new(sample().time));
         let provider = Fake::default();
@@ -118,7 +125,7 @@ impl Rig {
             now,
             root,
         };
-        rig.restart();
+        rig.attach(sender);
         rig
     }
 
@@ -127,11 +134,13 @@ impl Rig {
     }
 
     fn restart(&mut self) {
+        self.attach(self.provider.clone());
+    }
+
+    fn attach(&mut self, sender: impl Sender) {
         let now = self.now.clone();
-        let relay = Relay::with_clock(&self.db(), self.provider.clone(), move || {
-            now.load(Ordering::SeqCst)
-        })
-        .unwrap();
+        let relay =
+            Relay::with_clock(&self.db(), sender, move || now.load(Ordering::SeqCst)).unwrap();
         self.app = relay.router().layer(Extension(ConnectInfo(
             "192.0.2.55:9876".parse::<SocketAddr>().unwrap(),
         )));
@@ -216,6 +225,19 @@ impl Rig {
     }
 }
 
+pub(super) async fn send_through(sender: impl Sender, platform: Platform, expected: &[u16]) {
+    let s = sample();
+    let rig = Rig::with_sender(sender);
+    let body = match platform {
+        Platform::Apple => apple(&s),
+        Platform::Google => google(&s),
+    };
+    let phone = rig.phone(body).await;
+    for &status in expected {
+        assert_eq!(rig.push(&phone, &s).await.status, status);
+    }
+}
+
 fn apple(s: &Sample) -> Value {
     json!({"platform":"apple","environment":"production","token":"0123456789abcdef".repeat(4),"publicKey":s.public_key})
 }
@@ -293,6 +315,35 @@ async fn go_records_reach_both_providers_unchanged_and_leave_no_trace_in_storage
     }
 }
 
+#[test]
+fn alert_and_address_markers_do_not_reach_the_process_logs() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact","provider::tests::go_records_reach_both_providers_unchanged_and_leave_no_trace_in_storage","--nocapture"])
+        .output().unwrap();
+    let log = [output.stdout, output.stderr].concat();
+    let text = String::from_utf8_lossy(&log);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "privacy fixture did not run"
+    );
+    let s = sample();
+    for marker in [
+        "/v1/push/",
+        "192.0.2.55",
+        "zeph",
+        "fox: bl",
+        "test-phone-token",
+        "0123456789abcdef",
+        &s.public_key,
+        &s.body[150..214],
+        &s.headers["Authorization"][0],
+    ] {
+        assert!(!text.contains(marker), "private data in relay output");
+    }
+    let sealed = URL.decode(s.body).unwrap();
+    assert!(!log.windows(64).any(|w| w == &sealed[120..184]));
+}
+
 #[tokio::test]
 async fn owned_device_can_rotate_tokens_switch_accounts_and_leave() {
     let r = Rig::new();
@@ -363,6 +414,20 @@ async fn invalid_credentials_and_records_never_reach_a_sender() {
         request.headers.insert(header.into(), vec![bad.into()]);
         assert_eq!(r.push(&phone, &request).await.status, 400);
     }
+    for header in [
+        "Authorization",
+        "Content-Type",
+        "Content-Encoding",
+        "Ttl",
+        "Topic",
+        "Urgency",
+    ] {
+        let mut request = valid.clone();
+        let values = request.headers.get_mut(header).unwrap();
+        values.push(values[0].clone());
+        let status = if header == "Authorization" { 403 } else { 400 };
+        assert_eq!(r.push(&phone, &request).await.status, status);
+    }
     let mut too_large = valid.clone();
     too_large.body = URL.encode(vec![1; 2561]);
     assert_eq!(r.push(&phone, &too_large).await.status, 413);
@@ -425,6 +490,8 @@ async fn daily_limit_lifts_at_midnight_with_rolling_minute_still_enforced() {
     let a = signed(ORIGIN, 86_400);
     let left = r.phone(apple(&a)).await;
     let right = r.phone(google(&a)).await;
+    let b = signed(ORIGIN, 86_400);
+    let other = r.phone(google(&b)).await;
     for i in 0..1000 {
         if i > 0 && i % 60 == 0 {
             r.advance(61);
@@ -440,8 +507,42 @@ async fn daily_limit_lifts_at_midnight_with_rolling_minute_still_enforced() {
     assert_eq!(paused.status, 429);
     assert_eq!(paused.body["reason"], "daily");
     assert_eq!(paused.body["until"], 946_771_200);
+    for phone in [&left, &right] {
+        assert_eq!(
+            r.change(phone, "GET", Value::Null).await.body["pause"],
+            paused.body
+        );
+    }
+    assert_eq!(r.push(&other, &b).await.status, 201);
+    assert!(r.change(&other, "GET", Value::Null).await.body["pause"].is_null());
+    assert_eq!(stats(&r.db()).unwrap()["active"][0]["accounts"], 2);
     r.advance(paused.retry.unwrap());
     assert_eq!(r.push(&right, &a).await.status, 201);
+}
+
+#[tokio::test]
+async fn a_phone_sees_only_its_own_provider_outage_and_can_recover() {
+    let r = Rig::new();
+    let s = sample();
+    let a = r.phone(apple(&s)).await;
+    let g = r.phone(google(&s)).await;
+    r.provider.0.lock().unwrap().outcome = Some(Outcome::Failed);
+    assert_eq!(r.push(&a, &s).await.status, 502);
+    r.provider.0.lock().unwrap().outcome = None;
+    assert_eq!(r.push(&g, &s).await.status, 201);
+    r.advance(12);
+    let health = r.health().await;
+    assert_eq!(health.status, 503);
+    assert_eq!(health.body["apple"]["lastFailureSecondsAgo"], 12);
+    assert_eq!(health.body["google"]["failed"], false);
+    assert_eq!(r.change(&a, "GET", Value::Null).await.status, 503);
+    assert_eq!(r.change(&g, "GET", Value::Null).await.status, 200);
+    assert_eq!(r.push(&a, &s).await.status, 201);
+    assert_eq!(r.change(&a, "GET", Value::Null).await.status, 200);
+    assert_eq!(r.health().await.status, 200);
+    set_blocked(&r.db(), &s.public_key, true).unwrap();
+    assert_eq!(r.change(&a, "GET", Value::Null).await.status, 403);
+    assert_eq!(r.change(&a, "DELETE", Value::Null).await.status, 204);
 }
 
 #[tokio::test]
@@ -644,11 +745,53 @@ async fn stopped_listener_drains_a_send_and_refuses_new_work() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn database_and_journals_are_private_and_links_are_refused() {
+    let r = Rig::new();
+    r.phone(apple(&sample())).await;
+    for path in fs::read_dir(r.root.path()).unwrap() {
+        assert_eq!(
+            path.unwrap().metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    let alias = r.root.path().join("alias");
+    std::os::unix::fs::symlink(r.db(), &alias).unwrap();
+    assert!(Relay::open(&alias, Fake::default()).is_err());
+    assert!(stats(&alias).is_err());
+    let other = r.root.path().join("other");
+    fs::write(&other, b"").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(Relay::open(&other, Fake::default()).is_err());
+    assert_eq!(fs::metadata(other).unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_late_completion_across_midnight_cannot_reset_the_new_days_totals() {
+    let r = Rig::new();
+    let a = sample();
+    let phone = r.phone(apple(&a)).await;
+    for at in [a.time, a.time - 4, a.time + 1] {
+        r.now.store(at, Ordering::SeqCst);
+        assert_eq!(r.push(&phone, &a).await.status, 201);
+    }
+    let counts = stats(&r.db()).unwrap();
+    assert_eq!(
+        counts["active"],
+        json!([{"day":"2000-01-01", "version":"dev", "country":"ZZ", "accounts":1}])
+    );
+    assert_eq!(
+        counts["daily"],
+        json!([{"day":"2000-01-01", "accepted":3, "failures":0, "refused":0}])
+    );
+}
+
 #[test]
 fn refuses_damaged_databases_without_overwriting_them() {
     let root = tempfile::tempdir().unwrap();
     let db = root.path().join("relay.db");
     fs::write(&db, b"an invalid database").unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(Relay::open(&db, Fake::default()).is_err());
     assert_eq!(fs::read(&db).unwrap(), b"an invalid database");
 }

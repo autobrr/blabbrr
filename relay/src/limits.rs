@@ -32,6 +32,7 @@ impl Counts {
     }
 
     pub fn pause(&self, now: u64, pending: u64) -> Option<Pause> {
+        let now = now.max(self.second);
         let today = now / DAY;
         let accepted = if self.day == today as i64 {
             self.accepted
