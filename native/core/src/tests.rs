@@ -1731,6 +1731,7 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
         let north = &chat.sidebar.following[0];
         assert_eq!(north.server_badge.as_ref().unwrap().label, "21");
         assert_eq!(chat.sidebar.networks_badge.as_ref().unwrap().label, "21");
+        assert!(chat.sidebar.has_unread());
     }
     assert_eq!(
         batch.sidebar.following[0].unread,

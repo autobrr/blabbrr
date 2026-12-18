@@ -14,6 +14,7 @@ mod account;
 mod activity;
 mod alerts;
 mod appearance;
+mod attention;
 mod channel;
 mod chrome;
 mod composer;
@@ -81,6 +82,7 @@ struct Window {
     alerts: alerts::Alerts,
     device: Option<Box<dyn alerts::Device>>,
     tray: tray::Tray,
+    taskbar: attention::Count,
     frame: frame::Watch,
     /// Whether this window opened asking Rune for blabbrr's own title bar.
     own_titlebar: bool,
@@ -914,7 +916,13 @@ fn app() -> App<Window> {
     .on_window_geometry(Window::window_geometry)
     .on_close_request(Window::close_requested)
     .on_quit(|s, _| s.save_frame())
-    .turn_scope(|_| {}, Window::refresh_tray)
+    .turn_scope(
+        |_| {},
+        |s| {
+            s.refresh_tray();
+            s.refresh_taskbar();
+        },
+    )
     .chrome(rune::Chrome {
         full_size_content: false,
         ..rune::Chrome::DEFAULT
@@ -927,7 +935,12 @@ fn app() -> App<Window> {
     if !cfg!(test) && account::demo().is_none() {
         account::notifications(handle.clone())
     }
-    app.init(move || Window::initialize(handle, saved))
+    let state = handle.clone();
+    app.on_window(move |window| {
+        let window = window.clone();
+        state.update(move |s, _| s.taskbar.attach(window));
+    })
+    .init(move || Window::initialize(handle, saved))
 }
 
 const APP_ID: &str = "org.autobrr.blabbrr";
