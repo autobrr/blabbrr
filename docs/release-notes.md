@@ -4,6 +4,8 @@
 
 ### S3-compatible uploads
 
+Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.
+
 Add an S3-compatible bucket in **Settings → Uploads**. With external uploads enabled, allow `s3` if you restrict providers. The server signs a five-minute upload URL and keeps the secret access key. Each device sends files directly to the bucket. Files can be public before Send and after a failed upload. See [bucket permissions, CORS and expiration](uploads.md#host-files-in-an-s3-compatible-bucket).
 
 ### Run commands on connect
@@ -49,6 +51,8 @@ If Zipline returns a link outside the Public file URL, both clients warn that th
 Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
+
+If the connection drops after the host saves your file, your browser can repeat the upload and leave two copies even if you see one link and no warning.
 
 ### HEIC photos
 

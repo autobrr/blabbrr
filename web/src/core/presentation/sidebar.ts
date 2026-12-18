@@ -1,4 +1,5 @@
 import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
+import { trustLabel } from "./certificates"
 import { closePrivateChat } from "./command"
 import { groupNetworks } from "./groups"
 import { choiceFor, previewsShown } from "./previews"
@@ -160,7 +161,8 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
       for (const { buffer } of rooms) inNetworks.push(buffer)
     }
     return {
-      network, detail: network.phase === "waiting" ? network.detail : undefined,
+      network, trust: network.phase === "waiting" && network.untrusted ? trustLabel : undefined,
+      detail: network.phase === "waiting" ? network.detail : undefined,
       dot: phaseDots[network.phase], tooltip: phaseTooltip(network),
       server, rooms, serverBadge: server ? roomBadge(server) : null,
       unread: own.filter(behind).map((room) => room.id),

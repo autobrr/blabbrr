@@ -126,6 +126,8 @@ pub struct Form {
     pub tracker: Option<usize>,
     pub trackers: blabbrr_core::Trackers,
     pub setup: Option<SetupDraft>,
+    pub pins: Vec<String>,
+    pub pin_base: Vec<String>,
     pub invite_keys: Vec<usize>,
     pub command_keys: Vec<usize>,
     pub command_options: Option<usize>,
@@ -695,6 +697,11 @@ impl Window {
         {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
             return backdrop.child(self.conversation_drawer(drawer, network, private_chat, small));
+        }
+        if small && self.certificate_prompt() {
+            return backdrop
+                .justify_end()
+                .child(self.soju_drawer(drawer.max_h(h), small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

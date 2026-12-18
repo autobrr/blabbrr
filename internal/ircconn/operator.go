@@ -37,7 +37,8 @@ func (s *Session) operatorTransportAllowed() bool {
 	if !ok || peer == nil || peer.IP.To16() == nil {
 		return false
 	}
-	return peer.IP.IsLoopback() || s.conn.UseTLS && s.conn.TLSConfig != nil && !s.conn.TLSConfig.InsecureSkipVerify
+	_, verified := s.transport.(verifiedTLS)
+	return peer.IP.IsLoopback() || verified
 }
 
 func (s *Session) SignInOperator(ctx context.Context, connection, name, password string) error {

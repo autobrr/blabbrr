@@ -3,6 +3,10 @@ use blabbrr_core::{DirectControl, DirectDraft};
 use settings::{body_text, settings_button};
 
 impl Window {
+    pub(crate) fn certificate_prompt(&self) -> bool {
+        self.screen == Screen::Soju && !self.form.get("direct-certificate").is_empty()
+    }
+
     fn direct_draft(&self) -> DirectDraft {
         DirectDraft {
             review: self.form.data["review"].clone(),
@@ -75,7 +79,13 @@ impl Window {
             return;
         }
         if panel.next.is_empty() {
-            self.fetch(Call::MoveSoju(draft), Self::finish);
+            self.fetch(Call::MoveSoju(draft), |s, mut result, tx| {
+                if result["draft"].is_object() {
+                    s.review_direct(result["draft"].take(), tx);
+                } else {
+                    s.finish(result, tx);
+                }
+            });
         } else {
             self.direct_step(&panel.next, tx);
         }
@@ -99,6 +109,9 @@ impl Window {
         for field in panel.controls {
             let item = match field {
                 DirectControl::Input(input) => self.setup_input(input, small, busy),
+                DirectControl::Hint { key, text } if key == "certificate" => {
+                    certificate_notice(&text, rem, 0.875 * rem, dim())
+                }
                 DirectControl::Hint { key, text } => body_text(&text, 0.875 * rem, 400., dim())
                     .key(format!("hint-{key}"))
                     .w_full()

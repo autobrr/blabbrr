@@ -3148,7 +3148,9 @@ function uploadStream(start) {
   }
 }
 
-const server = createServer((req, res) => {
+const server = createServer(serveActivity)
+
+function serveActivity(req, res) {
   const path = req.url.split("?")[0].replace(/^\/other(?=\/api\/)/, "")
   if (path === "/api/uploads" && req.method === "POST") return void takeUpload(req, res)
   if (path === "/empty/api/auth/me") {
@@ -3212,7 +3214,7 @@ const server = createServer((req, res) => {
     case "/api/mention-words": return res.end('{"words":[]}')
     default: res.writeHead(404); res.end("{}")
   }
-})
+}
 
 function openHistory(url, ready, theme = "meridian", options = {}) {
   return openPage(undefined, { reducedMotion: "reduce", ...options }, {
@@ -4379,6 +4381,78 @@ async function sessionNotice(url) {
   }
 }
 
+async function signOutOffline() {
+  const old = createServer(serveActivity)
+  const stop = async () => {
+    const closed = once(old, "close")
+    old.close()
+    old.closeAllConnections()
+    await closed
+  }
+  const listen = async () => {
+    old.listen(0, "127.0.0.1")
+    await once(old, "listening")
+    return "http://127.0.0.1:" + old.address().port
+  }
+  try {
+    const { browser, page } = await openHistory(await listen(), ".composer")
+    try {
+      const settings = await openSettings(page, "account")
+      await stop()
+      const logout = settings.getByRole("button", { name: "Sign out" })
+      await logout.click()
+      assert.equal(await settings.locator(".form-error[data-shown]").textContent(), "The server cannot be reached. You’re still signed in.")
+      assert(await logout.isEnabled())
+    } finally {
+      await browser.close()
+    }
+
+    const original = await listen()
+    const replies = [204, "timeout", 503, "timeout", 503, 204]
+    const logoutStarted = Promise.withResolvers()
+    let rotated = false
+    let stream
+    stageStream = (path, res) => {
+      if (path === "/api/events") stream = res
+      if (path === "/advance") {
+        void stop().then(() => res.writeHead(204).end())
+      } else if (path === "/api/auth/me") res.writeHead(401).end("{}")
+      else if (path === "/api/auth/check-setup") res.end('{"setupRequired":false}')
+      else if (path === "/api/auth/login") {
+        res.setHeader("Set-Cookie", "session=fixture; Path=/; HttpOnly")
+        res.end('{"username":"fox"}')
+      } else if (path === "/api/auth/password") {
+        if (rotated) {
+          res.writeHead(401).end("{}")
+          return true
+        }
+        void logoutStarted.promise.then(() => {
+          res.setHeader("Set-Cookie", "session=rotated; Path=/; HttpOnly")
+          res.end('{"username":"fox"}')
+          rotated = true
+        })
+      } else if (path === "/api/auth/logout") {
+        assert.equal(res.req.method, "POST")
+        assert.equal(res.req.headers.cookie, "session=fixture")
+        const reply = replies.shift()
+        if (reply === "timeout") {
+          stream.end()
+          logoutStarted.resolve()
+        } else res.writeHead(reply).end()
+      } else return false
+      return true
+    }
+    await checkNative("blabbrr-desktop", "tests::provider::sign_out_offline", {
+      BLABBRR__DEMO_PORT: String(server.address().port), BLABBRR__URL: original,
+    })
+    assert.deepEqual(replies, [])
+    assert(rotated)
+  } finally {
+    stageStream = undefined
+    if (old.listening) await stop()
+  }
+}
+
 async function run(test, read, steps, lines = messages, history) {
   const startStream = typeof steps === "function" ? steps : () => steps && controlledStream(steps)
   failure = history?.()
@@ -4406,6 +4480,7 @@ try {
   const wrapped = messages.map((line, i) => i % 3 === 2 || line.kind !== "message" ? line : {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
+  await signOutOffline()
   await run("passwordless_account", passwordlessAccount, removedProvider)
   await run("provider_account", providerAccount, providerSession)
   await run("order_headers", orderHeaders, orderStream)

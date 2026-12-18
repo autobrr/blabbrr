@@ -23,6 +23,21 @@ impl SessionStore for Keyring {
     }
 }
 
+struct SessionSlot {
+    keyring: Arc<dyn SessionStore>,
+    id: String,
+}
+
+impl SessionStore for SessionSlot {
+    fn load(&self, api: &str) -> Option<String> {
+        self.keyring.load(&format!("{api}#{}", self.id))
+    }
+
+    fn save(&self, api: &str, cookie: Option<&str>) -> bool {
+        self.keyring.save(&format!("{api}#{}", self.id), cookie)
+    }
+}
+
 /// The password the demo signs in with. One reading decides both the settings the window opens
 /// with and whether it may save them.
 pub(super) fn demo() -> Option<String> {
@@ -96,6 +111,7 @@ impl Window {
             s.check_server();
         } else if !cfg!(test) {
             s.device = Some(Box::new(alerts::System));
+            s.keyring = Some(Arc::new(Keyring));
             s.form.set("server", string(&s.settings["server"]));
             s.form.set("username", string(&s.settings["username"]));
             if !s.form.get("server").is_empty() {
@@ -118,7 +134,25 @@ impl Window {
         self.interrupted_sends = sends;
     }
 
+    pub(super) fn start_sign_out(&mut self) {
+        if self.signing_out.is_some() {
+            return;
+        }
+        self.ticket += 1;
+        self.signing_out = Some((self.ticket, None));
+        if self.settings["remember"] == true {
+            self.settings["remember"] = json!(false);
+            self.persist();
+        }
+        self.chat.request(self.ticket, Call::Logout);
+    }
+
     pub fn sign_out(&mut self) {
+        self.clear_local_session();
+        self.check_server();
+    }
+
+    pub(super) fn clear_local_session(&mut self) {
         let mut settings = self.settings.take();
         settings["remember"] = json!(false);
         settings["notificationSession"] = Value::Null;
@@ -130,8 +164,7 @@ impl Window {
             taskbar: std::mem::take(&mut self.taskbar),
             frame: std::mem::take(&mut self.frame),
             own_titlebar: self.own_titlebar,
-            #[cfg(test)]
-            test_store: self.test_store.take(),
+            keyring: self.keyring.take(),
             session: self.session + 1,
             demo: self.demo,
             focused: self.focused,
@@ -142,15 +175,20 @@ impl Window {
         self.form
             .set("username", string(&self.settings["username"]));
         self.persist();
-        self.check_server();
     }
 
     pub(super) fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {
-        #[cfg(test)]
-        if remember {
-            return self.test_store.clone();
+        if !remember {
+            return None;
         }
-        (remember && !self.demo).then(|| Arc::new(Keyring) as Arc<dyn SessionStore>)
+        let keyring = self.keyring.clone()?;
+        Some(match self.settings["sessionSlot"].as_str() {
+            Some(id) => Arc::new(SessionSlot {
+                keyring,
+                id: id.to_owned(),
+            }),
+            None => keyring,
+        })
     }
 
     pub(super) fn check_server(&mut self) {

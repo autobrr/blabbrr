@@ -20,6 +20,55 @@ const button = name => dialog.getByRole("button", { name, exact: true })
 const check = name => dialog.getByRole("checkbox", { name, exact: true })
 const move = name => button("Move to direct IRC · " + name)
 const result = {}
+const trust = "Trust this certificate"
+const fingerprints = "SHA-256 certificate fingerprints"
+const wrong = "ab".repeat(32)
+const settings = id => page.evaluate(async id => (await fetch("/api/networks/" + id)).json(), id)
+
+async function certificates(server, pin) {
+  await page.click(".add-network")
+  await dialog.getByRole("button", { name: /Another network/ }).click()
+  await field("Server").fill(server)
+  await field("Nick").fill("willow")
+  await field("Name").fill("Willow")
+  await field(fingerprints).fill(wrong.toUpperCase())
+  const added = page.waitForResponse(r => r.url() === origin + "/api/networks/pinned" && r.request().method() === "POST")
+  await button("Connect").click()
+  const { id } = await (await added).json()
+  const network = page.locator(".network", { has: page.locator(".network-name", { hasText: /^Willow$/ }) })
+  const review = network.getByRole("button", { name: trust })
+  await review.waitFor()
+  const detail = await network.locator(".network-detail").innerText()
+  assert(detail.includes(pin))
+  await review.click()
+  const edit = page.locator('[data-panel="edit-network"]')
+  const checkTrust = edit.getByRole("checkbox", { name: trust })
+  await checkTrust.waitFor()
+  assert(!await checkTrust.isChecked())
+  assert((await edit.innerText()).includes(pin))
+  await checkTrust.click()
+  assert.deepEqual((await settings(id)).pins, [wrong])
+  const save = async name => {
+    await edit.getByRole("button", { name, exact: true }).click()
+    await edit.waitFor({ state: "detached" })
+  }
+  await save("Trust and reconnect")
+  await network.locator('[data-phase="ready"]').waitFor()
+  assert.deepEqual((await settings(id)).pins, [wrong, pin])
+  await network.locator(".network-head").click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Edit network" }).click()
+  await edit.getByRole("button", { name: "Remove fingerprint 2" }).click()
+  await edit.getByRole("button", { name: "Remove fingerprint 1" }).click()
+  await save("Save and reconnect")
+  await review.click()
+  assert.deepEqual((await settings(id)).pins, [])
+  await edit.getByLabel(fingerprints).fill(pin.match(/../g).join(":"))
+  await save("Save and reconnect")
+  await network.locator('[data-phase="ready"]').waitFor()
+  assert.deepEqual((await settings(id)).pins, [pin])
+  result.certificate = { server, pin, wrong, trust, fingerprints, remove: "Remove fingerprint 2", action: "Trust and reconnect" }
+  return id
+}
 async function discover() {
   await page.click(".add-network")
   await dialog.getByRole("button", { name: /^Import from soju/ }).click()
@@ -60,6 +109,7 @@ async function view(step) {
       }
       const overflow = [node, read(".sheet-fields"), ...node.querySelectorAll(".form-check, .direct-hint, button")].some(el => el.scrollWidth > el.clientWidth + 1)
       return {
+        certificate: read(".direct-hint:has(code)")?.innerText,
         title: read(".sheet-title").textContent, action: action.textContent, disabled: action.disabled, boxes, overflow,
         labels: Array.from(node.querySelectorAll(".form-field label, .form-check > span:last-child"), el => el.textContent)
       }
@@ -120,8 +170,8 @@ async function switchToDirect(name, failed = false) {
       await route.continue()
     }, { times: 1 })
   }
-  const reply = page.waitForResponse(response => response.url() === origin + "/api/soju/move")
-  await button("Connect and switch").click()
+  const reply = page.waitForResponse(response => response.url() === origin + (name === "Harbor" ? "/api/soju/move/pinned" : "/api/soju/move"))
+  await button(name === "Harbor" ? "Trust and retry" : "Connect and switch").click()
   const response = await reply
   const body = response.request().postDataJSON()
   assert(!JSON.stringify(body).includes("correct horse"))
@@ -154,7 +204,21 @@ try {
   assert(!await check("#dock · Disconnected").isChecked())
   await check("#dock · Disconnected").click()
   await confirm()
+  const refusal = page.waitForResponse(r => r.url() === origin + "/api/soju/move")
+  await button("Connect and switch").click()
+  const failedTrial = await refusal
+  assert.equal(failedTrial.status(), 400)
+  const { untrusted } = await failedTrial.json()
+  assert.match(untrusted, /^[a-f0-9]{64}$/)
+  const server = failedTrial.request().postDataJSON().address
+  await dialog.getByText(untrusted, { exact: false }).waitFor()
+  await view("refusal")
+  await button(trust).click()
+  assert((await dialog.innerText()).includes(untrusted))
+  await view("trust")
   const harbor = await switchToDirect("Harbor")
+  assert.deepEqual((await settings(harbor)).pins, [untrusted])
+  const willow = await certificates(server, untrusted)
   await discover()
   assert.equal(await move("Harbor").count(), 0)
   const response = page.waitForResponse(response => response.url() === origin + "/api/soju/imports")
@@ -189,7 +253,7 @@ try {
   assert(await button("Import 0 networks").isDisabled())
   const remaining = problems.filter(problem => !problem.includes("status of 400") && !problem.includes("Service Worker registration blocked"))
   assert.deepEqual(remaining, [])
-  for (const id of [harbor, lantern]) {
+  for (const id of [harbor, lantern, willow]) {
     const status = await page.evaluate(async id => (await fetch("/api/networks/" + id, { method: "DELETE", headers: { "X-Requested-With": "blabbrr-e2e" } })).status, id)
     assert.equal(status, 204)
   }

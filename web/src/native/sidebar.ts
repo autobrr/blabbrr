@@ -10,9 +10,9 @@ function sidebar({ link, active, networks, buffers, preferences }: State) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
-  function section({ network, server, rooms, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }: NetworkSection) {
+  function section({ network, server, rooms, serverBadge, unread, detail, trust, dot, tooltip, holdsActive, up, down }: NetworkSection) {
     const foldedRooms = rooms.filter(entry => entry.visibleWhenFolded).map(indexOf)
-    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedRooms, serverBadge, unread, detail, dot, tooltip, holdsActive, up, down }
+    return { id: network.id, server: server?.id, rooms: rooms.map(indexOf), foldedRooms, serverBadge, unread, detail, trust, dot, tooltip, holdsActive, up, down }
   }
   const room = buffers.find((entry) => entry.id === active)
   const network = networks.find((entry) => entry.id === room?.network)

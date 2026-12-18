@@ -1,3 +1,4 @@
+export { CertificateNotice, Fingerprint } from "./Fingerprint"
 export { ActionMenu, ActionMenuArea, ActionMenuButton, dismissActionMenus, type Action, type Actions } from "./ActionMenu"
 export { NickActions, ServicesProvider, useAlerts, useAlertsState, useBrowserSignIn, useLookups, useSession, useSessionState } from "./context"
 export { messageMenu } from "./messageMenu"

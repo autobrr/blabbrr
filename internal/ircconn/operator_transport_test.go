@@ -42,11 +42,12 @@ func TestOperatorSignInRefusesUnprotectedPeersBeforeWriting(t *testing.T) {
 func TestOperatorTransportUsesTheConnectedPeer(t *testing.T) {
 	session := &Session{config: Config{Address: "irc.example.invalid:6697", TLS: true}}
 	session.conn = session.newConnection(t.Context())
-	session.transport = operatorTransport{peer: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 6697}}
+	remote := operatorTransport{peer: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 6697}}
+	session.transport = verifiedTLS{remote}
 	if !session.operatorTransportAllowed() {
 		t.Fatal("a remote IRC connection with certificate verification should allow operator sign-in")
 	}
-	session.conn.UseTLS = false
+	session.transport = remote
 	if session.operatorTransportAllowed() {
 		t.Fatal("the saved TLS preference must not override a plaintext connection")
 	}

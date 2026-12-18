@@ -195,6 +195,11 @@ func (b *Bouncer) AddNetwork(ctx context.Context, config domain.NetworkConfig) (
 		return domain.NetworkStatus{}, fmt.Errorf("%w: a network needs a name, an address and a nick", ErrInvalid)
 	}
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
+		pins, err := domain.CertificatePins(config.Pins, config.TLS)
+		if err != nil {
+			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		config.Pins = pins
 		if b.runs(config.Name) {
 			return domain.NetworkStatus{}, fmt.Errorf("%w: a network named %q already runs", ErrInvalid, config.Name)
 		}
@@ -459,6 +464,7 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		Username: config.Username, Realname: config.Realname, RequireSASL: config.FromSoju != "" && config.Account != "" && config.Secrets.AccountPassword != "",
 		Address:         config.Address,
 		TLS:             config.TLS,
+		Pins:            config.Pins,
 		Nick:            config.Nick,
 		Account:         config.Account,
 		AccountPassword: config.Secrets.AccountPassword,
@@ -503,6 +509,7 @@ func (b *Bouncer) settle(running *network, phase domain.NetworkPhase, detail str
 	running.status.Connection, running.status.Operator = "", false
 	running.status.Phase = phase
 	running.status.Detail = detail
+	running.status.Untrusted = ""
 	running.status.Nick = running.config.Nick
 	running.status.Revision++
 	status := running.status
@@ -691,6 +698,7 @@ func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	running.status.Connection, running.status.Operator = status.Connection, status.Operator
 	running.status.Phase = status.Phase
 	running.status.Detail = status.Detail
+	running.status.Untrusted = string(status.Untrusted)
 	if status.Nick != "" {
 		running.status.Nick = status.Nick
 	}

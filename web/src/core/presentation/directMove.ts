@@ -1,5 +1,6 @@
-import type { SojuReview } from "@/protocol"
+import { UntrustedCertificate, type SojuReview } from "@/protocol"
 
+import { certificateWarning, trustLabel, verifyCertificate } from "./certificates"
 import { input, type Input } from "./networkSetup"
 
 type Room = SojuReview["targets"][number]["channels"][number]
@@ -91,9 +92,25 @@ function channelFields(draft: Draft, names: string[], controls: Control[]) {
   }
 }
 
+export function refused(draft: Draft, pin: string): Draft {
+  const { fields, review } = draft
+  return { review, fields: {
+    ...fields, "direct-stage": "certificate", "direct-certificate": pin,
+    "direct-pins": request(draft).pins?.join(" ") ?? "",
+  } }
+}
+
 export function step(draft: Draft, stage: string): Draft {
   if (stage === match) return initial(draft.review)
-  return { review: draft.review, fields: { ...draft.fields, "direct-stage": stage, "direct-backup": "", "direct-paused": "" } }
+  const fields: Fields = { ...draft.fields, "direct-stage": stage }
+  if (stage === "trust") return { review: draft.review, fields }
+  delete fields["direct-certificate"]
+  delete fields["direct-pins"]
+  if (draft.fields["direct-stage"] !== "certificate" && draft.fields["direct-stage"] !== "trust") {
+    fields["direct-backup"] = ""
+    fields["direct-paused"] = ""
+  }
+  return { review: draft.review, fields }
 }
 
 export const backLabel = (previous: string) => previous ? "Back" : "Back to networks"
@@ -102,6 +119,8 @@ export function header(draft: Draft) {
   switch (draft.fields["direct-stage"] ?? match) {
     case login: return { title: "Connect directly to " + draft.review.name, previous: draft.review.targets.length > 1 ? match : "" }
     case channels: return { title: "Channels and invites", previous: login }
+    case "certificate": return { title: "Certificate not trusted", previous: confirm }
+    case "trust": return { title: trustLabel, previous: confirm }
     case confirm: return { title: "Move to direct IRC", previous: channels }
     default: return { title: "Choose the connection to replace", previous: "" }
   }
@@ -157,6 +176,18 @@ export function panel(draft: Draft, working: boolean) {
     else if (invites(fields).some((command) => !/^\S+ .+/.test(command))) issue = "An invite needs a bot nick followed by a message."
     next = confirm
     action = "Review switch"
+  } else if (stage === "certificate" || stage === "trust") {
+    const address = fields["direct-address"]?.trim() ?? ""
+    const pin = fields["direct-certificate"] ?? ""
+    if (stage === "certificate") {
+      controls.push(hint("certificate", certificateWarning(address, pin)))
+      action = trustLabel
+      next = "trust"
+    } else {
+      controls.push(hint("certificate", verifyCertificate(address, pin)),
+        hint("retry", "Only this network will use the fingerprint."))
+      action = working ? "Checking connection…" : "Trust and retry"
+    }
   } else {
     const destination = fields["direct-address"]?.trim()
     const count = invites(fields).length
@@ -171,21 +202,34 @@ export function panel(draft: Draft, working: boolean) {
     action = working ? "Checking connection…" : "Connect and switch"
   }
   const back = backLabel(previous)
-  const confirmed = stage !== confirm || (checked(fields, "direct-backup") && checked(fields, "direct-paused"))
+  const confirmed = (stage !== confirm && stage !== "trust") || (checked(fields, "direct-backup") && checked(fields, "direct-paused"))
   return { title, back, previous, next, controls, action, issue, disabled: working || !target || !confirmed || Boolean(issue) }
 }
 
 export function request(draft: Draft) {
   const { review, fields } = draft
   const target = destination(draft)
-  if (!target || fields["direct-stage"] !== confirm || panel(draft, false).disabled) throw new Error("Review the switch first.")
+  const trust = fields["direct-stage"] === "trust"
+  if (!target || (!trust && fields["direct-stage"] !== confirm) || panel(draft, false).disabled) throw new Error("Review the switch first.")
+  const pin = fields["direct-certificate"]
+  if (trust && (!pin || !checked(fields, "direct-tls"))) throw new Error("Review the certificate first.")
   return {
+    ...(trust && pin ? { pins: [...(fields["direct-pins"] ?? "").split(" ").filter(Boolean), pin] } : {}),
     token: review.token, target: target.id,
     address: fields["direct-address"]?.trim() ?? "", tls: checked(fields, "direct-tls"),
     nick: fields["direct-nick"]?.trim() ?? "", username: fields["direct-user"]?.trim() ?? "", realname: fields["direct-realname"]?.trim() ?? "",
     account: fields["direct-account"]?.trim() ?? "", accountPassword: fields["direct-password"] ?? "", serverPassword: fields["direct-pass"] ?? "",
     channels: joining(draft).map((name) => ({ name, key: checked(fields, "direct-keys") ? fields[channelKey(name)] ?? "" : "" })),
     inviteCommands: invites(fields), backedUp: checked(fields, "direct-backup"), paused: checked(fields, "direct-paused"),
+  }
+}
+
+export async function submit(draft: Draft, move: (body: ReturnType<typeof request>) => Promise<{ name: string }>) {
+  try {
+    return { note: success((await move(request(draft))).name) }
+  } catch (error) {
+    if (error instanceof UntrustedCertificate) return { draft: refused(draft, error.fingerprint) }
+    throw error
   }
 }
 
