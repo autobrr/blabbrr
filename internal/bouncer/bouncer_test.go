@@ -24,6 +24,8 @@ import (
 
 const waitLimit = 10 * time.Second
 
+const refusedJoinWait = 500 * time.Millisecond
+
 var fastTiming = ircconn.Timing{
 	Timeout:        2 * time.Second,
 	KeepAlive:      4 * time.Second,
@@ -51,6 +53,12 @@ func startChat(t *testing.T) chat {
 
 func startChatOn(t *testing.T, network simnet.Options) chat {
 	t.Helper()
+	return startChatWith(t, network, Options{})
+}
+
+func startChatWith(t *testing.T, network simnet.Options, options Options) chat {
+	t.Helper()
+	options.Timing, options.RefusedJoinWait = fastTiming, refusedJoinWait
 	ctx := t.Context()
 	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", network)
@@ -66,7 +74,7 @@ func startChatOn(t *testing.T, network simnet.Options) chat {
 			t.Error(err)
 		}
 	})
-	started := chat{bouncer: New(store, hub.New(), zerolog.Nop(), Options{Timing: fastTiming}), server: server, reader: store.Reader()}
+	started := chat{bouncer: New(store, hub.New(), zerolog.Nop(), options), server: server, reader: store.Reader()}
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {

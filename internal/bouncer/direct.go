@@ -141,7 +141,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 
 	saveCtx, cancelSave := context.WithCancelCause(ctx)
 	defer cancelSave(nil)
-	trial := newDirectTrial(config, cancelSave)
+	trial := newDirectTrial(config, cmp.Or(b.options.RefusedJoinWait, 30*time.Second), cancelSave)
 	var previous *network
 	var away string
 	session, err := b.moveStep(ctx, func(run context.Context) (*ircconn.Session, error) {
@@ -185,7 +185,10 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 	case <-b.draining:
 		return zero, ErrStopped
 	case <-ctx.Done():
-		return zero, fmt.Errorf("%w: the direct login or a channel join did not finish in time. Check the server, keys and invites", ErrInvalid)
+		trial.mu.Lock()
+		err = trial.timedOutLocked()
+		trial.mu.Unlock()
+		return zero, err
 	}
 	if previous != nil {
 		select {

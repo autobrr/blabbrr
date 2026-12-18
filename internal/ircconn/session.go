@@ -171,6 +171,7 @@ type Session struct {
 	mu            guard.Mutex
 	transport     net.Conn
 	channels      []Channel
+	refused       []string
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
@@ -400,6 +401,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
 	conn.AddCallback("CHGHOST", s.onRoster)
+	conn.AddCallback("CHGHOST", s.onHostChanged)
+	conn.AddCallback("396", s.onHostChanged)
 	conn.AddCallback("ACCOUNT", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
@@ -550,6 +553,7 @@ func (s *Session) onDisconnected() {
 		s.stopConnect = nil
 	}
 	s.connectReplies = nil
+	s.refused = nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -985,9 +989,31 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	if _, configured := s.configured(line.Target); configured && !s.roster.Seat(line.Target, "", "").Joined {
+		s.mu.Lock()
+		if folded := domain.Fold(line.Target); !slices.Contains(s.refused, folded) {
+			s.refused = append(s.refused, folded)
+		}
+		s.mu.Unlock()
+	}
 	s.sink.Line(line)
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
+	}
+}
+
+func (s *Session) onHostChanged(message ircmsg.Message) {
+	if message.Command == "CHGHOST" && !s.isSelf(message.Nick()) {
+		return
+	}
+	s.mu.Lock()
+	refused := s.refused
+	s.refused = nil
+	s.mu.Unlock()
+	for _, name := range refused {
+		if channel, ok := s.configured(name); ok && !s.roster.Seat(name, "", "").Joined {
+			_ = s.join(channel)
+		}
 	}
 }
 

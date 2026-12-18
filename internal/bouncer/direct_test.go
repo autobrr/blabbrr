@@ -20,6 +20,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
@@ -28,7 +29,12 @@ import (
 
 func directFixture(t *testing.T) (chat, *simnet.Server, SojuLogin) {
 	t.Helper()
-	started := startChat(t)
+	return directFixtureWith(t, Options{})
+}
+
+func directFixtureWith(t *testing.T, options Options) (chat, *simnet.Server, SojuLogin) {
+	t.Helper()
+	started := startChatWith(t, simnet.Options{}, options)
 	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{
 		Accounts:  map[string]string{"upstream": "different"},
 		InviteBot: "Gate", InviteKey: "ok-crystal",
@@ -170,6 +176,10 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 			d.InviteSecrets = map[string]string{"large": strings.Repeat("ø", 245)}
 		}},
 		{"partially joined", "could not join #invite", func(d *DirectRequest) { d.Channels[1].Name = "#invite" }},
+		{"two channels missing", "could not join #invite, #locked", func(d *DirectRequest) {
+			d.Channels[1].Key = ""
+			d.Channels = append(d.Channels, DirectChannel{Name: "#invite"})
+		}},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			d := request
@@ -563,10 +573,216 @@ func TestDirectMoveRespectsTheServersCaseMapping(t *testing.T) {
 	}
 }
 
+func TestDirectMoveWaitsForJoinsAfterAHostChange(t *testing.T) {
+	for _, test := range []struct {
+		name, caps, hostChange string
+		serverJoins            bool
+	}{
+		{"server joins the account", "", ":server 396 tester cloaked.example.org :is now your displayed host\r\n", true},
+		{"second join accepted", "chghost", ":tester!u@host CHGHOST u cloaked.example.org\r\n", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+			defer cancel()
+			s, _, login := directFixture(t)
+			server, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			var joins atomic.Int32
+			go func() {
+				conn, err := server.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				refused, cloaked := 0, false
+				lines := bufio.NewScanner(conn)
+				for lines.Scan() {
+					line := lines.Text()
+					switch {
+					case strings.HasPrefix(line, "CAP LS"):
+						fmt.Fprintf(conn, ":server CAP * LS :%s\r\n", test.caps)
+					case strings.HasPrefix(line, "CAP REQ "):
+						fmt.Fprintf(conn, ":server CAP * ACK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
+					case line == "CAP END":
+						fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+					case strings.HasPrefix(line, "JOIN "):
+						joins.Add(1)
+						channel := strings.Fields(line)[1]
+						switch {
+						case !cloaked:
+							refused++
+							fmt.Fprintf(conn, ":server %d tester %s :Cannot join channel yet\r\n", 473+refused, channel)
+							if refused == 2 {
+								cloaked = true
+								fmt.Fprint(conn, test.hostChange)
+								if test.serverJoins {
+									fmt.Fprint(conn, ":tester!u@cloaked.example.org JOIN #lobby\r\n:tester!u@cloaked.example.org JOIN #announce\r\n:tester!u@cloaked.example.org JOIN #chat\r\n")
+								}
+							}
+						case test.serverJoins:
+							fmt.Fprintf(conn, ":server 443 tester tester %s :is already on channel\r\n", channel)
+						default:
+							fmt.Fprintf(conn, ":tester!u@cloaked.example.org JOIN %s\r\n", channel)
+						}
+					}
+				}
+			}()
+			d := reviewedDirect(reviewDirect(t, s, login))
+			d.Address, d.Account, d.AccountPassword = server.Addr().String(), "", ""
+			d.Channels = []DirectChannel{{Name: "#announce"}, {Name: "#chat"}}
+			moved, err := s.bouncer.MoveSoju(ctx, d)
+			if err != nil || moved.Phase != domain.PhaseReady {
+				t.Fatalf("switch returned %+v: %v", moved, err)
+			}
+			for joins.Load() < 4 {
+				select {
+				case <-ctx.Done():
+					t.Fatalf("sent %d joins, want one refused and one retried join per channel", joins.Load())
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+		})
+	}
+}
+
+func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*waitLimit)
+	defer cancel()
+	s, _, login := directFixtureWith(t, Options{Autobrr: true})
+	if _, _, err := auth.New(s.bouncer.store, auth.Options{}).Create(ctx, auth.Credentials{Username: "tester", Password: "fixture-only"}); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var mu guard.Mutex
+	var current net.Conn
+	var connections, refusals atomic.Int32
+	write := func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if current != nil {
+			fmt.Fprint(current, line)
+		}
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connections.Add(1)
+			mu.Lock()
+			current = conn
+			mu.Unlock()
+			go func() {
+				defer conn.Close()
+				var joined, cloaking atomic.Bool
+				lines := bufio.NewScanner(conn)
+				for lines.Scan() {
+					line := lines.Text()
+					switch {
+					case strings.HasPrefix(line, "CAP LS"):
+						fmt.Fprint(conn, ":server CAP * LS :\r\n")
+					case strings.HasPrefix(line, "CAP REQ "):
+						fmt.Fprintf(conn, ":server CAP * NAK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
+					case line == "CAP END":
+						fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+					case strings.HasPrefix(line, "JOIN #announce") && joined.Load():
+						fmt.Fprint(conn, ":server 443 tester tester #announce :is already on channel\r\n")
+					case strings.HasPrefix(line, "JOIN #announce"):
+						refusals.Add(1)
+						fmt.Fprint(conn, ":server 477 tester #announce :Cannot join channel yet\r\n")
+						if !cloaking.Swap(true) {
+							fmt.Fprint(conn, ":server 396 tester cloaked.example.org :is now your displayed host\r\n")
+							time.AfterFunc(150*time.Millisecond, func() {
+								joined.Store(true)
+								fmt.Fprint(conn, ":tester!u@cloaked.example.org JOIN #announce\r\n:server 353 tester = #announce :tester Announcer\r\n:server 366 tester #announce :End of /NAMES list.\r\n")
+							})
+						}
+					}
+				}
+			}()
+		}
+	}()
+	d := reviewedDirect(reviewDirect(t, s, login))
+	d.Address, d.Account, d.AccountPassword = listener.Addr().String(), "", ""
+	d.Channels = []DirectChannel{{Name: "#announce"}}
+	moved, err := s.bouncer.MoveSoju(ctx, d)
+	if err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	password, err := IssueAutobrrGrant(ctx, s.bouncer.store, moved.Name, []string{"#announce"})
+	if err != nil {
+		t.Fatalf("grant for the switched channel: %v", err)
+	}
+	buffers, err := s.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(buffers, func(b domain.Buffer) bool { return b.Network == moved.ID && b.Name == "#announce" })
+	if index < 0 {
+		t.Fatal("the switched channel has no room")
+	}
+	room := buffers[index].ID
+	for round := range 3 {
+		var feed *Feed
+		for feed == nil {
+			feed, err = s.bouncer.OpenFeed(ctx, password)
+			if errors.Is(err, ErrOffline) {
+				select {
+				case <-ctx.Done():
+					t.Fatalf("round %d: the feed never found the channel after %d refused joins", round, refusals.Load())
+				case <-time.After(10 * time.Millisecond):
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("round %d: open feed: %v", round, err)
+			}
+		}
+		members, err := s.bouncer.Members(ctx, room)
+		if err != nil || !slices.ContainsFunc(members, func(m domain.Member) bool { return m.Nick == "Announcer" }) {
+			t.Fatalf("round %d: members %+v: %v", round, members, err)
+		}
+		if err := feed.Join(ctx, "#announce"); err != nil {
+			t.Fatal(err)
+		}
+		text := fmt.Sprintf("release %d", round)
+		write(":Announcer!a@example.org PRIVMSG #announce :" + text + "\r\n")
+		select {
+		case got := <-feed.Messages():
+			if got.Text != text {
+				t.Fatalf("round %d: announced %q", round, got.Text)
+			}
+		case <-ctx.Done():
+			t.Fatalf("round %d: no announcement", round)
+		}
+		write("ERROR :Closing link\r\n")
+		mu.Lock()
+		_ = current.Close()
+		mu.Unlock()
+		select {
+		case <-feed.Done():
+		case <-ctx.Done():
+			t.Fatalf("round %d: the feed outlived the connection", round)
+		}
+		feed.Close()
+	}
+	if connections.Load() < 3 || refusals.Load() < 3 {
+		t.Fatalf("%d connections and %d refused joins, want a refused join on every connection", connections.Load(), refusals.Load())
+	}
+}
+
 func TestDirectMoveKickCancelsAnInProgressSave(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
-	trial := newDirectTrial(domain.NetworkConfig{Nick: "reader", Channels: []domain.ChannelConfig{{Name: "#open"}}}, cancel)
+	trial := newDirectTrial(domain.NetworkConfig{Nick: "reader", Channels: []domain.ChannelConfig{{Name: "#open"}}}, time.Minute, cancel)
 	trial.Status(ircconn.Status{Phase: domain.PhaseReady, Nick: "reader"})
 	trial.Line(ircconn.Line{Kind: domain.KindJoin, Self: true, Target: "#open"})
 	select {
