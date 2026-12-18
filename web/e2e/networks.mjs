@@ -423,7 +423,9 @@ const real = (problems) => problems.filter((problem) => !problem.includes("Servi
 check(real(desktop.problems).length === 0, "no console errors on the desktop beyond the refusals this check asked for", real(desktop.problems).join(" | "))
 await desktop.browser.close()
 
-const phone = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
+const phone = await openPage({ width: 390, height: 844 }, {
+  hasTouch: true, isMobile: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+})
 const tiny = phone.page
 await tiny.getByRole("button", { name: "Show networks and channels" }).click()
 const phoneSimnet = tiny.locator(".network", { has: tiny.locator(".network-name", { hasText: /^Simnet$/ }) })
@@ -435,6 +437,23 @@ await phoneEditor.waitFor()
 await settled(tiny, "[data-panel='edit-network']")
 const box = await phoneEditor.boundingBox()
 check(box !== null && Math.abs(box.y + box.height - 844) < 2, "the editor slides up from the bottom on a phone", JSON.stringify(box))
+const server = phoneEditor.frameLocator('iframe[title="Server password"]').getByLabel("Server password")
+await phoneEditor.locator("label", { hasText: /^Server password$/ }).tap()
+check(await server.evaluate(input => input === document.activeElement && input.type === "password" && !input.form &&
+  input.autocomplete === "off" && parseFloat(getComputedStyle(input).fontSize) >= 16), "the label focuses a secure field outside the network form on iOS")
+const scheme = await phoneEditor.evaluate(panel => getComputedStyle(panel).colorScheme)
+check(await server.evaluate(input => getComputedStyle(input).colorScheme) === scheme, "the password field uses the editor's color scheme")
+await server.fill("harbor")
+await server.press("ArrowLeft")
+await server.press("Shift+ArrowLeft")
+await server.press("a")
+check((await server.inputValue()) === "harbar" && await phoneEditor.getByRole("button", { name: "Save and reconnect" }).isEnabled(),
+  "editing a selection updates the network draft")
+const showServer = phoneEditor.getByRole("button", { name: "Show", exact: true })
+await showServer.tap()
+check((await server.getAttribute("type")) === "text" && (await server.inputValue()) === "harbar", "Show reveals only the edited value")
+await server.fill("")
+check((await server.getAttribute("type")) === "password" && !(await showServer.count()), "clearing the visible draft hides the next password")
 for (let added = 0; added < 4; added++) {
   await phoneEditor.getByRole("button", { name: "Add an invite command" }).tap()
 }
@@ -456,6 +475,23 @@ if (shots !== null) {
 }
 await phoneEditor.getByRole("button", { name: "Close" }).tap()
 await phoneEditor.waitFor({ state: "detached" })
+if (!(await tiny.locator(".panes[data-shown='start']").count())) {
+  await tiny.getByRole("button", { name: "Show networks and channels" }).tap()
+}
+await tiny.locator(".add-network").tap()
+const phoneSetup = tiny.locator("[data-panel='setup']")
+await phoneSetup.getByRole("button", { name: /^Import from soju/ }).tap()
+const sojuPassword = phoneSetup.frameLocator('iframe[title="Password"]').getByLabel("Password")
+await sojuPassword.evaluate(input => input.addEventListener("invalid", () => { input.dataset.warned = "" }))
+const findNetworks = phoneSetup.getByRole("button", { name: "Find networks" })
+await findNetworks.tap()
+const sojuServer = phoneSetup.getByLabel("Server", { exact: true })
+check(await sojuServer.evaluate(input => input === document.activeElement) && await sojuPassword.getAttribute("data-warned") === null,
+  "missing server details take priority over a missing password")
+await sojuServer.fill(address)
+await phoneSetup.getByLabel("Username", { exact: true }).fill("silt")
+await findNetworks.tap()
+check(await sojuPassword.getAttribute("data-warned") !== null, "the empty password reports its error once the other fields are valid")
 check(real(phone.problems).length === 0, "no console errors on the phone", real(phone.problems).join(" | "))
 await phone.browser.close()
 

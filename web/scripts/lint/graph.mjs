@@ -27,7 +27,7 @@ export const modules = {
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },
   "ui/theme": { imports: ["ui/primitives", "core/presentation"], packages: screen },
-  "ui/kit": { imports: ["core/presentation", "protocol", "core/transport", "core/session", "core/alerts", "core/roster", "ui/primitives"], packages: screen },
+  "ui/kit": { imports: ["core/presentation", "protocol", "core/transport", "core/session", "core/alerts", "core/roster", "ui/primitives"], packages: [...screen, "react-dom"] },
   "ui/viewer": { imports: ["core/presentation", "ui/kit", "ui/primitives"], packages: screen },
   "ui/previews": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/viewer"], packages: screen },
   "ui/timeline": { imports: ["core/presentation", "protocol", "core/timeline", "core/roster", "ui/kit", "ui/previews"], packages: screen },

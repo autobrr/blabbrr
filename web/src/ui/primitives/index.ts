@@ -8,7 +8,7 @@ export { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 export { Dialog, DialogClose, DialogContent, DialogDescription, DialogFrame, DialogHeader, DialogOverlay, DialogPortal, DialogTitle } from "./dialog"
 export { Drawer, DrawerContent, DrawerTitle } from "./drawer"
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "./dropdown-menu"
-export { Input } from "./input"
+export { Input, inputClassName } from "./input"
 export { Kbd } from "./kbd"
 export { Label } from "./label"
 export { Popover, PopoverAnchor, PopoverContent } from "./popover"
