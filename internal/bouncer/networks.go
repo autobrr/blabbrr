@@ -16,7 +16,7 @@ import (
 )
 
 func reachedDifferently(before, after domain.NetworkConfig) bool {
-	return ((before.OnConnect.Enabled || after.OnConnect.Enabled) && before.OnConnect.Revision != after.OnConnect.Revision) || before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
+	return ((before.OnConnect.Enabled || after.OnConnect.Enabled) && before.OnConnect.Revision != after.OnConnect.Revision) || !slices.Equal(before.Pins, after.Pins) || before.Address != after.Address || before.TLS != after.TLS || before.Nick != after.Nick || before.Account != after.Account ||
 		before.Username != after.Username || before.Realname != after.Realname ||
 		before.Secrets.AccountPassword != after.Secrets.AccountPassword || before.Secrets.ServerPassword != after.Secrets.ServerPassword ||
 		!slices.Equal(before.Invites, after.Invites) || !maps.Equal(before.Secrets.Commands, after.Secrets.Commands) ||
@@ -42,6 +42,8 @@ type InviteSecretSetting struct {
 }
 
 type NetworkSettings struct {
+	Pins                 []string           `json:"pins"`
+	Untrusted            string             `json:"untrusted,omitempty"`
 	OnConnect            ConnectSettings    `json:"onConnect"`
 	ID                   domain.NetworkID   `json:"id"`
 	Name                 string             `json:"name"`
@@ -72,6 +74,9 @@ type InviteEdit struct {
 }
 
 type NetworkEdit struct {
+	Pins            []string
+	PinBase         []string
+	Trust           string
 	OnConnect       *ConnectEdit
 	Name            string
 	Address         string
@@ -99,6 +104,8 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 		}
 		config := b.configOf(running)
 		settings := NetworkSettings{
+			Pins:                 slices.Clone(config.Pins),
+			Untrusted:            b.statusOf(running).Untrusted,
 			OnConnect:            connectSettings(config),
 			ID:                   id,
 			Name:                 config.Name,
@@ -234,6 +241,22 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 		config := b.configOf(running)
 		before := config
+		if edit.Pins != nil {
+			if !slices.Equal(edit.PinBase, before.Pins) {
+				return domain.NetworkStatus{}, fmt.Errorf("%w: trusted certificates changed. Open Edit network again", ErrInvalid)
+			}
+			config.Pins = edit.Pins
+		}
+		if edit.Trust != "" {
+			if !before.TLS || edit.Address != before.Address || edit.Trust != b.statusOf(running).Untrusted {
+				return domain.NetworkStatus{}, fmt.Errorf("%w: the server or certificate changed. Open Edit network again", ErrInvalid)
+			}
+			config.Pins = append(slices.Clone(config.Pins), edit.Trust)
+		}
+		config.Pins, err = domain.CertificatePins(config.Pins, edit.TLS)
+		if err != nil {
+			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
 		if edit.Name != "" && edit.Name != config.Name {
 			if _, ok := domain.CleanNetworkName(edit.Name); !ok {
 				return domain.NetworkStatus{}, fmt.Errorf("%w: keep the network's name on one line, within 64 characters", ErrInvalid)

@@ -17,6 +17,7 @@ import (
 const sojuClient = "blabbrr"
 
 type SojuLogin struct {
+	pins     string
 	Address  string
 	TLS      bool
 	Username string
@@ -155,7 +156,7 @@ func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ir
 	if login.Password == "" {
 		return nil, fmt.Errorf("%w: soju needs the password of that user", ErrInvalid)
 	}
-	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
+	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Pins: strings.Fields(login.pins), ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
 	if err == nil {
 		return found, nil
 	}

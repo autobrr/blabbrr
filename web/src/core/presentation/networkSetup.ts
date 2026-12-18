@@ -1,4 +1,5 @@
 import type { Preset, PresetField } from "@/protocol"
+import { fingerprints, pinField } from "./certificates"
 import { inviteDraft, inviteParts, inviteSegments, inviteTemplate, partValue } from "./invite"
 
 export type Draft = {
@@ -85,8 +86,10 @@ export function request(draft: Draft) {
     values[name] = filled.command.trim()
     Object.assign(secrets, filled.secrets)
   }
+  const { pins } = fingerprints(fields.pinText)
   const typed = preset.address === "" ? fields[nameKey]?.trim() : ""
   return {
+    ...(pins.length ? { pins } : {}),
     ...(typed ? { name: typed } : {}),
     preset: preset.id, values, secrets, joinAnnounce, tls,
     address: fields.address ?? "",
@@ -111,6 +114,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
     input("address", "Server", true, false, "irc.example.net:6697"),
     { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" },
   ]
+  if (draft.tls || fields.pinText) server.push({ ...input(pinField.key, pinField.label, false), ...pinField })
   const named: Control = {
     ...input(nameKey, "Name", false),
     hint: "What blabbrr calls this network. Leave it empty to use the server's address.",
@@ -158,10 +162,13 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   const missing = [...main, ...more]
     .flatMap((item) => item.kind === "check" ? [] : item.kind === "input" ? [item] : item.inputs)
     .find((field) => field.required && (fields[field.key] ?? field.fallback) === "")
+  const pinError = !draft.tls && fields.pinText?.trim()
+    ? { field: "tls", reason: "Remove the certificate fingerprints before turning off TLS." }
+    : fingerprints(fields.pinText).invalid
   return {
     main, more, title: title(preset), summary: "More options", back,
     action: saving ? "Connecting" : unlisted ? "Connect" : title(preset),
-    invalid: missing && { field: missing.key, reason: `${missing.label} is required` },
+    invalid: missing ? { field: missing.key, reason: `${missing.label} is required` } : pinError,
     hint: invites.some((field) => field.name !== "once_command")
       ? "blabbrr signs in, sends the invite command and joins the channels for you, and does it again after every reconnect."
       : "blabbrr signs in and joins the channels for you, and does it again after every reconnect.",

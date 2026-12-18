@@ -25,6 +25,8 @@ import {
   networkOrder,
   networkSettings,
   networkStatus,
+  certificateRefusal,
+  UntrustedCertificate,
   page,
   preferences,
   presetCatalog,
@@ -101,6 +103,7 @@ export type { PageCursor }
 export type SendBody = { follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
 
 export type NetworkSetup = {
+  pins?: string[]
   preset: string
   name?: string
   values: Record<string, string>
@@ -112,6 +115,9 @@ export type NetworkSetup = {
 }
 
 export type NetworkEdit = {
+  pins?: string[]
+  pinBase?: string[]
+  trust?: string
   onConnect?: ConnectChange
   name: string
   address: string
@@ -127,6 +133,7 @@ export type NetworkEdit = {
 }
 
 export type DirectRequest = {
+  pins?: string[]
   token: string
   target: number
   address: string
@@ -309,6 +316,13 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
 async function send<T>(exchange: Exchange, method: string, path: string, parser: Parser<T>, options: RequestOptions = {}): Promise<T> {
   const { status, payload } = await exchange(method, path, options, options.timeoutMs ?? defaultTimeoutMs)
   if (status < 200 || status >= 300) {
+    if ((status === 404 || status === 405) && path.endsWith("/pinned")) {
+      throw new ApiError("rejected", "Update the blabbrr server to use certificate fingerprints.", status)
+    }
+    if (status === 400 && (path === "/api/soju/move" || path === "/api/soju/move/pinned")) {
+      const refusal = certificateRefusal.safeParse(payload)
+      if (refusal.success) throw new UntrustedCertificate(refusal.data.untrusted)
+    }
     if (status === 409 && path.startsWith("/api/uploads?") && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "destination_changed") {
       throw new ApiError("destinationChanged", "The upload destination changed.", status)
     }
@@ -358,6 +372,10 @@ function cursorQuery(cursor: PageCursor, limit: number): string {
   return query.toString()
 }
 
+function pinRoute(path: string, change: { pins?: string[]; pinBase?: string[]; trust?: string }) {
+  return change.pins?.length || change.pinBase?.length || change.trust ? path + "/pinned" : path
+}
+
 export function createApi(options: ApiOptions = {}): Api {
   const exchange = options.exchange ?? browserExchange(options)
   const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
@@ -399,13 +417,13 @@ export function createApi(options: ApiOptions = {}): Api {
       return request("GET", `/api/search?${query.toString()}`, searchResult, { signal, timeoutMs: 5_000 })
     },
     presets: (signal) => request("GET", "/api/presets", presetCatalog, { signal }),
-    addNetwork: (setup) => request("POST", "/api/networks", networkStatus, { body: setup }),
+    addNetwork: (setup) => request("POST", pinRoute("/api/networks", setup), networkStatus, { body: setup }),
     networkSettings: (network, signal) => request("GET", `/api/networks/${network}`, networkSettings, { signal }),
     editNetwork: async (network, edit) => {
       const plan = edit.onConnect
       const sensitive = !!plan && (!!plan.operatorPassword || Object.values(plan.secrets).some(Boolean) || plan.rows.some(({ text }) => text && /^\/msg /i.test(text) && !text.includes("${secret:")))
       if (sensitive) checkTransport("saving On connect credentials")
-      return request("PUT", `/api/networks/${network}`, networkStatus, { body: edit, sensitive })
+      return request("PUT", pinRoute(`/api/networks/${network}`, edit), networkStatus, { body: edit, sensitive })
     },
     checkOperatorTransport,
     signInOperator: async (network, connection, name, password) => {
@@ -426,7 +444,7 @@ export function createApi(options: ApiOptions = {}): Api {
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
     reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
-    moveSoju: (move) => request("POST", "/api/soju/move", networkStatus, { body: move, timeoutMs: 75_000 }),
+    moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),
     importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
     pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),

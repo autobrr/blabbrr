@@ -47,3 +47,21 @@ it("uses the soju login only to discover settings and submits a separate direct 
     {path:"/api/soju/move",body:move},
   ])
 })
+
+it("never submits pinned credentials to endpoints that can ignore fingerprints", async () => {
+  const paths: string[] = []
+  const api = createApi({
+    exchange: (_method, path) => {
+      paths.push(path)
+      return Promise.resolve({ status: 404, payload: null })
+    },
+  })
+  const pins = ["ab".repeat(32)]
+  await expect(api.addNetwork({ preset: "custom", values: {}, channels: [], joinAnnounce: false, tls: true, pins })).rejects.toThrow()
+  const network = { name: "One", address: "irc.example.test:6697", tls: true, nick: "N", account: "", website: "" }
+  await expect(api.editNetwork(1, { ...network, pins })).rejects.toThrow()
+  await expect(api.editNetwork(1, { ...network, pinBase: pins, pins: [] })).rejects.toThrow()
+  await expect(api.moveSoju({ ...network, token: "once", target: 0, username: "", realname: "", accountPassword: "",
+    serverPassword: "", channels: [], inviteCommands: [], backedUp: true, paused: true, pins })).rejects.toThrow()
+  expect(paths).toEqual(["/api/networks/pinned", "/api/networks/1/pinned", "/api/networks/1/pinned", "/api/soju/move/pinned"])
+})

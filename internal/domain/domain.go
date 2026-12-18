@@ -193,6 +193,7 @@ func (p NetworkPhase) CanSend() bool {
 }
 
 type NetworkStatus struct {
+	Untrusted  string       `json:"untrusted,omitempty"`
 	ID         NetworkID    `json:"id"`
 	Name       string       `json:"name"`
 	Phase      NetworkPhase `json:"phase"`
@@ -394,6 +395,7 @@ type ConnectRow struct {
 func (row ConnectRow) SecretName() string { return "row/" + row.ID }
 
 type NetworkConfig struct {
+	Pins           []string        `json:"pins,omitempty"`
 	OnConnect      ConnectPlan     `json:"onConnect,omitzero"`
 	Username       string          `json:"username,omitempty"`
 	Realname       string          `json:"realname,omitempty"`

@@ -258,3 +258,26 @@ it("requires fresh consent before saved commands follow a changed bouncer login"
     expect(panel(network, draft, false).clears).toMatchObject({ account: "confirmDestination", serverPassword: "confirmDestination", nick: "confirmDestination", accountPassword: "confirmDestination" })
   }
 })
+
+it("never includes a presented fingerprint without confirming it for the original server", () => {
+  const pin = "de".repeat(32)
+  const saved = "ab".repeat(32)
+  const network = { ...current, pins: [saved], untrusted: pin }
+  const draft = initial(network)
+  const view = panel(network, draft, false)
+  const confirmation = view.fields.find(f => f.key === "trustCertificate")
+  expect(confirmation?.kind).toBe("check")
+  expect(confirmation && "hint" in confirmation && confirmation.hint).toContain(pin)
+  expect(change(draft)).toMatchObject({ pins: [saved] })
+  expect(change(draft).trust).toBeUndefined()
+  draft.trustCertificate = true
+  expect(change(draft).trust).toBe(pin)
+  expect(panel(network, draft, false).action).toBe("Trust and reconnect")
+  draft.address = "different.test:6697"
+  expect(change(draft).trust).toBeUndefined()
+  draft.pins = []
+  draft.pinText = "ff".repeat(32)
+  expect(change(draft)).toMatchObject({ pinBase: [saved], pins: ["ff".repeat(32)] })
+  draft.pinText = "aa:bb"
+  expect(panel(network, draft, false).invalid?.field).toBe("pinText")
+})

@@ -82,6 +82,19 @@ export const buffer = z.object({
   previews: z.enum(["on", "off"]).optional().catch(undefined),
 })
 
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/)
+
+export const certificateRefusal = z.object({ untrusted: fingerprint })
+
+export class UntrustedCertificate extends Error {
+  readonly fingerprint: string
+
+  constructor(fingerprint: string) {
+    super("The TLS certificate is not trusted.")
+    this.fingerprint = fingerprint
+  }
+}
+
 export const networkStatus = z.object({
   id,
   name: z.string(),
@@ -90,6 +103,7 @@ export const networkStatus = z.object({
   operator: z.boolean().optional(),
   nick: z.string(),
   detail: z.string().optional(),
+  untrusted: fingerprint.optional(),
   muted: z.boolean().default(false),
   icon: z.string().optional(),
   iconTone: z.enum(["dark", "light"]).optional().catch(undefined),
@@ -101,6 +115,8 @@ export const networkMute = z.object({ network: networkStatus, buffers: z.array(b
 const secretState = z.enum(["none", "saved", "unreadable"])
 
 export const networkSettings = z.object({
+  pins: z.array(fingerprint).optional(),
+  untrusted: fingerprint.optional(),
   onConnect: z.object({
     revision: z.string(), enabled: z.boolean(), saveOperator: z.boolean(), operator: secretState,
     rows: z.array(z.object({ id: z.string(), template: z.string().optional(), state: secretState })),

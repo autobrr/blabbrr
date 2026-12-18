@@ -1,5 +1,6 @@
 import type { NetworkSettings } from "@/protocol"
 
+import { fingerprints, pinField, trustLabel, verifyCertificate } from "./certificates"
 import { secretLabel, secretReference, secretReferences, validSecretName } from "./invite"
 import { type ConnectDraft, connectChange, connectChanged, connectFields, connectResets, initialConnect, invalidConnect } from "./onConnect"
 
@@ -14,6 +15,12 @@ type State = "none" | "saved" | "unreadable"
 export type CommandRow = { key: number; value: string; id?: string }
 
 export type Draft = ConnectDraft & Pick<NetworkSettings, "name" | "address" | "tls" | "nick" | "account" | "website"> & {
+  pins: string[]
+  pinBase: string[]
+  pinText: string
+  trustCertificate: boolean
+  untrusted: string
+  originalAddress: string
   accountPassword: string | null
   serverPassword: string | null
   invites: CommandRow[]
@@ -30,6 +37,8 @@ export function initial(settings: NetworkSettings): Draft {
   const { name, address, tls, nick, account, website, inviteCommands, invites } = settings
   return {
     ...initialConnect(settings.onConnect),
+    pins: settings.pins ?? [], pinBase: settings.pins ?? [], pinText: "", trustCertificate: false,
+    untrusted: settings.untrusted ?? "", originalAddress: address,
     name, address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
     inviteBase: invites?.map(({ id }) => id) ?? [],
     inviteRevision: settings.inviteRevision ?? "",
@@ -57,6 +66,9 @@ function names(draft: Draft): string[] {
 type InviteEdit = { id?: string; text?: string }
 
 export type Change = {
+  pins: string[]
+  pinBase: string[]
+  trust?: string
   onConnect?: ReturnType<typeof connectChange>
   name: string
   address: string
@@ -74,7 +86,10 @@ export type Change = {
 }
 
 export function change(draft: Draft): Change {
+  const trust = draft.trustCertificate && draft.tls && draft.address.trim() === draft.originalAddress && draft.untrusted
   const edit = {
+    pins: [...new Set([...draft.pins, ...fingerprints(draft.pinText).pins])], pinBase: draft.pinBase,
+    ...(trust ? { trust } : {}),
     name: draft.name.trim(),
     address: draft.address.trim(),
     tls: draft.tls,
@@ -138,7 +153,7 @@ function invitesChanged(settings: NetworkSettings, draft: Draft) {
 
 export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) {
   const edit = change(draft)
-  const reconnects = edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
+  const reconnects = edit.pins.join() !== draft.pinBase.join() || edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
     edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft) || connectChanged(settings.onConnect, edit.onConnect)
   const website = settings.guessedWebsite
   const used = draft.legacy ? [] : names(draft)
@@ -158,10 +173,22 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
   const once = pending.length === 0 ? "" : pending.length === 1
     ? ` Command ${pending[0]} runs once and disappears after sending.`
     : ` Commands ${list(pending)} run once and disappear after sending.`
+  const certificate = draft.tls && draft.address.trim() === draft.originalAddress && draft.untrusted
   const fields = [
     { kind: "text", key: "name", label: "Name", required: true, hint: "What blabbrr calls this network in the sidebar and in Settings." },
     { kind: "text", key: "address", label: "Server", required: true, hint: "The address and port, like irc.example.org:6697." },
-    { kind: "check", key: "tls", label: "Use an encrypted connection (TLS)" },
+    { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" },
+    ...(certificate ? [{
+      kind: "check", key: "trustCertificate", label: trustLabel,
+      hint: verifyCertificate("", certificate),
+    } as const] : []),
+    ...draft.pins.map((pin, index) => ({
+      kind: "pin", key: "pin-" + pin, title: "Trusted SHA-256 fingerprint", label: pin, remove: `Remove fingerprint ${index + 1}`,
+    } as const)),
+    ...(draft.tls || draft.pinText ? [{
+      kind: "text", ...pinField, required: false,
+      ...(draft.pins.length ? { placeholder: "Paste additional fingerprints here" } : {}),
+    } as const] : []),
     { kind: "text", key: "nick", label: "Nick", required: true },
     { kind: "text", key: "account", label: "Account", required: false, hint: "Leave it empty when the network has no accounts." },
     secret("accountPassword", "Account password", state(settings, "accountPassword"), draft.accountPassword),
@@ -190,7 +217,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
   ] as const
   return {
     hint: "Changing sign-in or active commands reconnects the network. Channels stay as they are.",
-    action: saving ? "Saving" : reconnects && settings.connected ? "Save and reconnect" : "Save",
+    action: saving ? "Saving" : edit.trust ? "Trust and reconnect" : reconnects && settings.connected ? "Save and reconnect" : "Save",
     clears: connectResets(draft),
     pasteError: "Enter one command per row.",
     invalid: invalid(draft, used, known) ?? invalidConnect(settings, draft),
@@ -199,6 +226,11 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
 }
 
 function invalid(draft: Draft, used: readonly string[], known: ReadonlyMap<string, State>) {
+  if (!draft.tls && (draft.pins.length || draft.pinText.trim())) {
+    return { field: "tls", reason: "Remove the certificate fingerprints before turning off TLS." }
+  }
+  const problem = fingerprints(draft.pinText).invalid
+  if (problem) return problem
   for (const key of ["name", "address", "nick"] as const) {
     if (!draft[key].trim()) return { field: key, reason: "Fill in this field." }
   }

@@ -203,7 +203,7 @@ func missingUpstream(config domain.NetworkConfig) (SojuLogin, string, bool) {
 	if config.Upstream != "" || !soju {
 		return SojuLogin{}, "", false
 	}
-	login := SojuLogin{Address: config.Address, TLS: config.TLS, Username: username, Password: config.Secrets.AccountPassword}
+	login := SojuLogin{pins: strings.Join(config.Pins, " "), Address: config.Address, TLS: config.TLS, Username: username, Password: config.Secrets.AccountPassword}
 	return login, strings.ToLower(name), true
 }
 

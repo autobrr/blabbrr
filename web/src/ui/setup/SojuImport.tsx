@@ -50,8 +50,12 @@ export function SojuImport({ state, onChange, onDone }: Props) {
     return <DirectMove draft={draft} working={working} error={error}
       onChange={(draft) => choose({ ...picker, draft })}
       onSubmit={() => void run("switching", async () => {
-        const connected = await session.submitForm(session.moveSoju(directMove.request(draft)))
-        toast(directMove.success(connected.name))
+        const result = await directMove.submit(draft, body => session.submitForm(session.moveSoju(body)))
+        if (result.draft) {
+          choose({ ...picker, draft: result.draft })
+          return
+        }
+        toast(result.note)
         onDone()
       })} />
   }

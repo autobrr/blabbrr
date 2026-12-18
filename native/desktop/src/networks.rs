@@ -29,6 +29,52 @@ pub(super) fn phase_dot_color(dot: blabbrr_core::NetworkDot, sidebar: bool) -> C
     }
 }
 
+fn fingerprint(pin: &str, size: f32) -> El {
+    let lines = match pin.split_at_checked(32) {
+        Some((first, second)) => format!("{first}\n{second}"),
+        None => pin.to_owned(),
+    };
+    text(lines)
+        .font(
+            TextStyle::new(size, 400.)
+                .mono()
+                .lh(size * layout::LINEHEIGHT),
+        )
+        .color(foreground())
+        .min_w(0.)
+        .wrap()
+}
+
+fn certificate_notice(value: &str, rem: f32, size: f32, color: Color) -> El {
+    let Some((message, pin)) = value.rsplit_once('\n') else {
+        return settings::body_text(value, size, 400., color)
+            .w_full()
+            .wrap();
+    };
+    let (message, label) = message.rsplit_once('\n').unwrap_or((message, ""));
+    let pin_size = if size == layout::SIDENOTE * rem {
+        0.65 * rem
+    } else {
+        0.8125 * rem
+    };
+    col()
+        .w_full()
+        .child(
+            settings::body_text(message, size, 400., color)
+                .key("certificate-message")
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            settings::body_text(label, size, 500., foreground())
+                .key("certificate-label")
+                .mt(0.75 * rem)
+                .w_full()
+                .wrap(),
+        )
+        .child(fingerprint(pin, pin_size).key("certificate-pin"))
+}
+
 fn sidebar_note(value: &str, rem: f32) -> El {
     let size = layout::SIDENOTE * rem;
     col().w_full().pl(NAME_START * rem).pr(0.5 * rem).child(
@@ -476,7 +522,21 @@ impl Window {
         let options = if open { options.fill(hover()) } else { options };
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
-            rooms.push(sidebar_note(detail, rem).pb(0.25 * rem));
+            let note = if section.trust.is_some() {
+                certificate_notice(detail, rem, layout::SIDENOTE * rem, sidebar_colors().quiet)
+                    .pl(NAME_START * rem)
+                    .pr(0.5 * rem)
+            } else {
+                sidebar_note(detail, rem)
+            };
+            rooms.push(note.pb(0.25 * rem));
+        }
+        if let Some(trust) = &section.trust {
+            rooms.push(
+                editor::edit_link(&format!("trust-{id}"), trust, false, rem)
+                    .pl(NAME_START * rem)
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Network(id), tx)),
+            );
         }
         let visible = if folded {
             &section.folded_rooms

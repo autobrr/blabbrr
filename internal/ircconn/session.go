@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	cryptorand "crypto/rand"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +77,7 @@ func cmpDuration(value, fallback time.Duration) time.Duration {
 }
 
 type Config struct {
+	Pins            []string
 	OnConnect       ConnectCommands
 	Username        string
 	Realname        string
@@ -140,6 +140,7 @@ type Line struct {
 }
 
 type Status struct {
+	Untrusted  domain.UntrustedCertificateError
 	Phase      domain.NetworkPhase
 	Connection string
 	Operator   bool
@@ -341,15 +342,12 @@ func (s *Session) onRoster(message ircmsg.Message) {
 }
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
-	dialer := &net.Dialer{Timeout: s.timing.Timeout}
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
 		User:          cmp.Or(s.config.Username, s.config.Nick),
 		RealName:      cmp.Or(s.config.Realname, s.config.Nick),
 		Password:      s.config.ServerPassword,
-		UseTLS:        s.config.TLS,
-		TLSConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		RequestCaps:   []string{"cap-notify", "server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", batchCap, echoCap, labelCap},
 		Timeout:       s.timing.Timeout,
 		KeepAlive:     s.timing.KeepAlive,
@@ -358,7 +356,10 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			transport, err := dialer.DialContext(ctx, network, address)
+			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
+			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
+				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -425,15 +426,20 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 func (s *Session) run(ctx context.Context) {
 	defer close(s.done)
 	backoff := s.timing.InitialBackoff
+	var refused bool
 	for {
-		s.report(domain.PhaseConnecting, "")
+		if !refused {
+			s.report(domain.PhaseConnecting, "")
+		}
 		stop := context.AfterFunc(ctx, s.conn.Quit)
 		err := s.conn.Connect()
 		stop()
 		if err == nil {
 			break
 		}
-		s.report(domain.PhaseWaiting, err.Error())
+		if _, refused = errors.AsType[domain.UntrustedCertificateError](err); !refused {
+			s.report(domain.PhaseWaiting, err.Error())
+		}
 		timer := time.NewTimer(backoff + rand.N(backoff/2+1)) //nolint:gosec // G404: reconnect jitter is not a secret
 		select {
 		case <-ctx.Done():

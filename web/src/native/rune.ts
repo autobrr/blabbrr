@@ -324,7 +324,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
       },
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
-      moveSoju: async (draft) => ({ note: directMove.success((await session.submitForm(session.moveSoju(directMove.request(draft)))).name) }),
+      moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
       bookmark: (message, saved) => session.bookmark(message, saved),
       markUnread: (buffer, from) => session.markUnread(buffer, from),

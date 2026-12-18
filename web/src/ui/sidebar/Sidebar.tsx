@@ -16,7 +16,7 @@ import { memo, useId, type ReactNode } from "react"
 
 import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, IconAction, keys, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
 import { useNetworkSwitch } from "../networks"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
@@ -137,7 +137,10 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
             <Badge value={section.serverBadge} />
           </button>
         </NetworkRow>
-        {section.detail !== undefined && <p className="network-detail">{section.detail}</p>}
+        {section.detail !== undefined && <p className="network-detail">
+          {section.trust ? <CertificateNotice text={section.detail} /> : section.detail}
+          {section.trust && <button type="button" className="block text-sidebar-foreground underline underline-offset-2" onClick={() => onEditNetwork(network.id)}>{section.trust}</button>}
+        </p>}
         <div className="network-rooms" id={`${listId}-${network.id}`}>
           {rooms.length > 0 && <ul>{rooms.map(entry => room(entry, false, shut && !entry.visibleWhenFolded))}</ul>}
         </div>

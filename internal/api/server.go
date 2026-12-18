@@ -131,7 +131,9 @@ func New(parts Parts, config Config) http.Handler {
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.previewCleanup)
 			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.reviewSoju)
-			private.With(middleware.Timeout(70*time.Second)).Post("/soju/move", server.moveSoju)
+			move := private.With(middleware.Timeout(70 * time.Second))
+			move.Post("/soju/move", server.moveSoju)
+			move.Post("/soju/move/pinned", server.moveSoju)
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.me)
@@ -174,9 +176,11 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Patch("/preferences", server.changePreferences)
 				bounded.Get("/presets", server.presets)
 				bounded.Post("/networks", server.addNetwork)
+				bounded.Post("/networks/pinned", server.addNetwork)
 				bounded.Put("/networks/order", server.orderNetworks)
 				bounded.Get("/networks/{network}", server.networkSettings)
 				bounded.Put("/networks/{network}", server.editNetwork)
+				bounded.Put("/networks/{network}/pinned", server.editNetwork)
 				bounded.Put("/networks/{network}/connected", server.setConnected)
 				bounded.Post("/networks/{network}/operator", server.signInOperator)
 				bounded.Put("/networks/{network}/muted", server.muteNetwork)
@@ -567,6 +571,7 @@ func (s *Server) presets(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		Pins         []string          `json:"pins"`
 		Preset       string            `json:"preset"`
 		Name         string            `json:"name"`
 		Values       map[string]string `json:"values"`
@@ -595,6 +600,7 @@ func (s *Server) addNetwork(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	config.Pins = body.Pins
 	status, err := s.chat.AddNetwork(r.Context(), config)
 	if err != nil {
 		s.fail(w, err)
@@ -625,6 +631,9 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		Name            string               `json:"name"`
 		Address         string               `json:"address"`
 		TLS             bool                 `json:"tls"`
+		Pins            []string             `json:"pins"`
+		PinBase         []string             `json:"pinBase"`
+		Trust           string               `json:"trust"`
 		Nick            string               `json:"nick"`
 		Account         string               `json:"account"`
 		AccountPassword *string              `json:"accountPassword"`
@@ -645,6 +654,9 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
+		Pins:            body.Pins,
+		PinBase:         body.PinBase,
+		Trust:           body.Trust,
 		Name:            body.Name,
 		Address:         body.Address,
 		TLS:             body.TLS,
@@ -789,6 +801,10 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status, err := s.chat.MoveSoju(r.Context(), body)
+	if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
+		respond(w, http.StatusBadRequest, map[string]string{"error": pin.Error(), "untrusted": string(pin)})
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"math"
@@ -82,12 +83,27 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		return nil, fmt.Errorf("the demo data in this folder is for a simulated network at %s: pass --sim-listen %s or another --data-dir", saved[0].Config.Address, saved[0].Config.Address)
 	}
 	direct, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
-		Channels: []simnet.ChannelOptions{{Name: "#beacon"}, {Name: "#berth", Key: "ticket"}, {Name: "#dock"}},
+		Channels: []simnet.ChannelOptions{{Name: "#beacon"}, {Name: "#berth", Key: "ticket"}},
 	})
 	if err != nil {
 		return nil, err
 	}
 	endpoint, err := netip.ParseAddrPort(direct.Addr())
+	if err != nil {
+		return nil, err
+	}
+	cert, err := simnet.Certificate(time.Now().Add(24 * time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	harbor, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
+		TLS:      &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}},
+		Channels: []simnet.ChannelOptions{{Name: "#dock"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	secure, err := netip.ParseAddrPort(harbor.Addr())
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +134,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		MotdOnAsk: true,
 		Upstreams: []simnet.Upstream{
 			{Name: "Lantern", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick, State: "connected", Channels: []string{"#beacon [joined]", "#berth [parted, detached]"}},
-			{Name: "Harbor", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick + "H", State: "disconnected", Channels: []string{"#dock [disconnected]"}},
+			{Name: "Harbor", TLS: true, Host: secure.Addr().String(), Port: int(secure.Port()), Nick: nick + "H", State: "disconnected", Channels: []string{"#dock [disconnected]"}},
 		},
 	})
 	if err != nil {
