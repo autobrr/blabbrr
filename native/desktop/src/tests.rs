@@ -9791,14 +9791,17 @@ fn preview_bounds() {
                 for glyph in rt.instances().iter().filter(|p| rune::compose::is_glyph(p)) {
                     let [gx, gy, gw, gh] = glyph.rect;
                     let center = gy + gh / 2. - y;
-                    if (left..left + available).contains(&(gx + gw / 2.))
-                        && (0.0..height).contains(&center)
-                    {
+                    if gx + gw / 2. >= left && (0.0..height).contains(&center) {
                         assert!(
-                            gx >= x - 2. && gx + gw <= x + field_width + 2.,
-                            "glyph outside {id}: {:?} vs {:?}",
+                            gx >= x - 2.
+                                && gx + gw <= x + field_width + 2.
+                                && gx + gw <= card.rect[0] + card.rect[2]
+                                && gx + gw <= left + available,
+                            "{width}px glyph outside {id}: {:?} vs {:?} in {:?}, body ends at {}",
                             glyph.rect,
-                            field.rect
+                            field.rect,
+                            card.rect,
+                            left + available
                         );
                         painted.insert((center / leading) as usize);
                     }

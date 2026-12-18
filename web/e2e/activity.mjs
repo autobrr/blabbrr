@@ -953,6 +953,7 @@ async function previewBounds(url) {
     await page.locator(".link-preview-picture").evaluateAll(images => Promise.all([document.fonts.ready, ...images.map(image => image.decode())]))
     const chooseSize = async name => {
       await page.keyboard.press("Control+,")
+      await page.locator("[data-panel='settings']").waitFor()
       const panel = await openSettings(page, "interface")
       await panel.locator(`button[data-size="${name}"]`).click()
       await dismissPanel(page, "settings")
