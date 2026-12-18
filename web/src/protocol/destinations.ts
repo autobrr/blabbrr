@@ -3,6 +3,7 @@ import { z } from "zod"
 const version = z.object({ id: z.string().regex(/^[\w-]+$/), configuration: z.string().min(1), credential: z.string().min(1) })
 const endpoint = z.object({ version, uploadBase: z.string(), readBase: z.string() })
 export const uploadGrant = z.union([
+  endpoint.extend({ service: z.literal("s3"), putUrl: z.string(), expiresIn: z.number().int().positive(), disposition: z.string().regex(/^(?:inline|attachment); [ -~]+$/) }),
   endpoint.extend({ service: z.literal("chibisafe").default("chibisafe"), apiKey: z.string().min(1) }),
   endpoint.extend({ service: z.literal("zipline"), token: z.string().regex(/^[!-~]+$/) }),
 ])
@@ -12,13 +13,14 @@ const filename = z.string().min(1).regex(/^[^/\\\p{Cc}\p{Cs}]+$/u).refine(name =
 export const ziplineResult = z.object({ files: z.tuple([z.object({ name: filename, url: z.string() })]) })
 
 export const destination = endpoint.extend({
+  bucket: z.string().optional(), region: z.string().optional(), addressing: z.string().optional(),
   name: z.string(), service: z.string(), allowed: z.boolean(), credential: z.enum(["none", "saved", "unreadable"]),
 })
 export const destinationList = z.object({ default: z.string().optional(), services: z.array(z.string()), destinations: z.array(destination) })
 export type DestinationList = z.infer<typeof destinationList>
 export type Destination = z.infer<typeof destination>
 export type UploadVersion = z.infer<typeof version>
-export type DestinationChange = Pick<Destination, "service" | "uploadBase" | "readBase"> & { name?: string; version?: UploadVersion; apiKey?: string }
+export type DestinationChange = Pick<Destination, "service" | "uploadBase" | "readBase" | "bucket" | "region" | "addressing"> & { name?: string; version?: UploadVersion; apiKey?: string; accessKeyId?: string; sessionToken?: string }
 
 export function sameVersion(a: UploadVersion, b: UploadVersion) {
   return a.id === b.id && a.configuration === b.configuration && a.credential === b.credential

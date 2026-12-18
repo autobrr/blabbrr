@@ -1,6 +1,6 @@
 import { sameVersion } from "@/protocol"
 
-import { uploadService, usable, type Route } from "../uploads"
+import { receivingAddress, uploadService, usable, type Route } from "../uploads"
 import type { SessionState } from "./session"
 
 export function routes({ localHosting, destinations }: Pick<SessionState, "localHosting" | "destinations">): Route[] {
@@ -13,7 +13,7 @@ export function routes({ localHosting, destinations }: Pick<SessionState, "local
 export function available(route: Route, { localHosting, destinations }: SessionState) {
   const d = route.external
   if (d) return destinations.destinations.some(next =>
-    sameVersion(next.version, d.version) && next.service === d.service && next.uploadBase === d.uploadBase && next.readBase === d.readBase && usable(destinations, next))
+    sameVersion(next.version, d.version) && next.service === d.service && next.uploadBase === d.uploadBase && receivingAddress(next) === receivingAddress(d) && next.region === d.region && next.readBase === d.readBase && usable(destinations, next))
   const saved = route.local
   if (localHosting.status === "checking") return true
   if (!localHosting.limit || saved.status !== localHosting.status) return false

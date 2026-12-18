@@ -1,4 +1,4 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { ApiError, createApi } from "./http"
 
@@ -330,4 +330,50 @@ it.each([
   } })
   const file = { name, size: 3, file: new Blob(["abc"]) }
   expect(await api.upload(file, undefined, undefined, { destination, current: () => true })).toEqual({ name, size: 3, url })
+})
+
+it("sends one raw PUT to the approved bucket, keeping its query out of the draft", async () => {
+  const version = { id: "s", configuration: "v1", credential: "c1" }
+  const uploadBase = "https://put.test/"
+  const readBase = "https://get.test/photos/"
+  const destination = { version, service: "s3", name: "Team", uploadBase, readBase, allowed: true, credential: "saved" as const, bucket: "team", region: "auto", addressing: "virtual" }
+  const file = { name: "photo.webp", size: 3, cleaned: "image/webp" as const, file: new Blob(["png"]) }
+  const key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ.webp"
+  const target = "https://team.put.test/" + key + "?X-Amz-Signature=marker"
+  const grant = { version, service: "s3", uploadBase, readBase, putUrl: target, expiresIn: 300, disposition: "inline; filename=photo.webp" }
+  let puts = 0
+  let delay = 0
+  let now = Date.now() + 600000
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+  let site = "http://chat.test/"
+  const api = createApi({ site: () => site, fetch: async (url, init) => {
+    if (url === "/api/upload-destinations/s/grant") {
+      expect(JSON.parse(init?.body as string)).toEqual({ version, name: file.name, size: 3, mediaType: "image/webp" })
+      now += delay
+      return Response.json(grant)
+    }
+    puts++
+    expect(url).toBe(target)
+    expect(init).toMatchObject({ method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" })
+    expect(init?.headers).toEqual({ "Content-Type": "image/webp", "Content-Disposition": grant.disposition })
+    expect(init?.body).toBe(file.file)
+    expect(await file.file.text()).toBe("png")
+    return new Response(null)
+  } })
+  const send = () => api.upload(file, undefined, undefined, { destination, current: () => true })
+  await expect(api.saveDestination({ ...destination, sessionToken: "marker" })).rejects.toThrow("HTTPS")
+  await expect(send()).rejects.toThrow("HTTPS")
+  site = "https://chat.test/"
+  expect(await send()).toEqual({ name: file.name, size: 3, url: readBase + key })
+  await expect(api.upload({ ...file, size: 5 * 1024 ** 3 + 1 }, undefined, undefined, { destination, current: () => true })).rejects.toThrow("5 GiB")
+  delay = 300000
+  await expect(send()).rejects.toThrow("expired")
+  clock.mockRestore()
+  grant.expiresIn = 0
+  await expect(send()).rejects.toThrow()
+  grant.expiresIn = 300
+  for (grant.putUrl of [target.replace("team.", ""), target.replace(key, "../other"), target.replace(key, key + "/extra"), target.replace("https:", "http:")]) {
+    await expect(send()).rejects.toThrow()
+  }
+  expect(puts).toBe(1)
 })

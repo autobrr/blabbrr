@@ -35,3 +35,19 @@ it("offers only ready defaults and keeps excluded destinations for removal", () 
   expect(full?.rows[0]?.status).toBe("Storage full")
   expect(full?.hint).toContain("unavailable")
 })
+
+it("replaces S3 credentials together and requires separate setup after a move", () => {
+  const panel = destinationPanel({ services: ["s3"], destinations: [] })
+  const initial = panel!.forms[0]!.initial
+  const draft = { ...initial, name: "Photos", uploadBase: "https://put.test/", readBase: "https://read.test/", bucket: "photos", region: "auto", accessKeyId: "id", apiKey: "secret", sessionToken: "token" }
+  expect(destinationChange(draft)).toMatchObject({ addressing: "path", bucket: "photos", region: "auto", accessKeyId: "id", apiKey: "secret", sessionToken: "token" })
+  const saved = { service: "s3", version: { id: "p", configuration: "a", credential: "b" }, name: draft.name, uploadBase: draft.uploadBase, readBase: draft.readBase, bucket: draft.bucket, region: draft.region, addressing: "path", allowed: true, credential: "saved" as const }
+  const edit = destinationPanel({ services: ["s3"], destinations: [saved] })!.rows[0]!.draft!
+  expect(destinationChange(edit).apiKey).toBeUndefined()
+  expect(destinationChange({ ...edit, clear: true }).apiKey).toBe("")
+  expect(() => destinationChange({ ...edit, sessionToken: "new" })).toThrow()
+  for (const change of [{ bucket: "other" }, { region: "us-east-1" }, { addressing: "virtual" }]) {
+    expect(() => destinationChange({ ...draft, saved, ...change })).toThrow(/Save/)
+    expect(destinationChange({ ...edit, ...change }).apiKey).toBeUndefined()
+  }
+})

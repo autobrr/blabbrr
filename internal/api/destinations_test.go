@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json/v2"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -137,5 +138,73 @@ func TestZiplineGrantUsesApprovedOriginAndPreparedSize(t *testing.T) {
 		if err := json.Unmarshal([]byte(request("POST", path, strings.Replace(body, "12,", size, 1), 200)), &grant); err != nil || grant["service"] != "zipline" || grant["token"] != "test-marker" || grant["apiKey"] != nil || grant["uploadBase"] != d.UploadBase || grant["readBase"] != d.ReadBase {
 			t.Fatal("wrong Zipline grant")
 		}
+	}
+}
+
+func TestS3GrantBindsOnePreparedObject(t *testing.T) {
+	r := startRig(t, Config{})
+	parts := newParts(t, r.store, r.chat, nil)
+	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, history.SupportedUploads())
+	h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/upload-destinations"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		out := w.Body.String()
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(out, "secret-marker") || (!strings.HasSuffix(path, "/grant") && strings.Contains(out, "marker")) {
+			t.Fatalf("unsafe or unexpected %s response (%d)", method, w.Code)
+		}
+		return out
+	}
+	const fields = `"service":"s3","uploadBase":"https://put.test/","readBase":"https://read.test/files/","bucket":"travel","region":"auto","addressing":"path"`
+	const keys = `"accessKeyId":"id-marker","apiKey":"secret-marker","sessionToken":"session-marker"`
+	const add = `{"name":"Photos",` + fields + `,` + keys + `}`
+	var d destination
+	if err := json.Unmarshal([]byte(request("POST", "", add, 200)), &d); err != nil || d.Credential != "saved" {
+		t.Fatal("missing credential")
+	}
+	request("GET", "", "", 200)
+	v, _ := json.Marshal(d.Version)
+	path := "/" + d.Version.ID
+	prefix := `{"version":` + string(v) + `,`
+	file := prefix + `"size":12,"mediaType":"image/jpeg","name":"clean.jpg"}`
+	grant := func(body string) string {
+		var g struct {
+			PutURL      string `json:"putUrl"`
+			Disposition string `json:"disposition"`
+		}
+		if json.Unmarshal([]byte(request("POST", path+"/grant", body, 200)), &g) != nil {
+			t.Fatal("invalid response")
+		}
+		u, err := url.Parse(g.PutURL)
+		if err != nil || u.Host != "put.test" || !strings.HasPrefix(u.Path, "/travel/") || strings.Contains(u.Path, "clean") || u.Query().Get("X-Amz-SignedHeaders") != "content-disposition;content-length;content-type;host" || u.Query().Get("X-Amz-Expires") != "300" || u.Query().Get("X-Amz-Security-Token") != "session-marker" {
+			t.Fatal("wrong signed request")
+		}
+		if strings.HasPrefix(g.Disposition, "inline") != (body == file) {
+			t.Fatal("wrong display policy")
+		}
+		return u.Path
+	}
+	if first := grant(file); first == grant(file) {
+		t.Fatal("reused object")
+	}
+	grant(strings.Replace(file, ".jpg", ".html", 1))
+	grant(strings.Replace(file, "image/jpeg", "text/html", 1))
+	request("POST", path+"/grant", strings.Replace(file, "12,", "5368709121,", 1), 409)
+	request("PUT", path, prefix+strings.Replace(fields, "travel", "archive", 1)+"}", 200)
+	request("POST", path+"/grant", file, 409)
+	if !strings.Contains(request("GET", "", "", 200), `"credential":"none"`) {
+		t.Fatal("credentials survived a bucket change")
+	}
+	virtual := strings.Replace(add, `"path"`, `"virtual"`, 1)
+	if err := json.Unmarshal([]byte(request("POST", "", virtual, 200)), &d); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = json.Marshal(d.Version)
+	response := request("POST", "/"+d.Version.ID+"/grant", `{"version":`+string(v)+`,"size":1,"name":"map.png","mediaType":"image/png"}`, 200)
+	if !strings.Contains(response, "https://travel.put.test/") || !strings.Contains(response, "%2Fauto%2Fs3%2Faws4_request") || !strings.Contains(response, ".png?") {
+		t.Fatal("wrong virtual host or region")
 	}
 }

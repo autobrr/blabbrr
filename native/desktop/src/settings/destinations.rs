@@ -22,7 +22,14 @@ impl Window {
 
     fn set_destination(&mut self, draft: Value) {
         self.close_destination();
-        for field in ["name", "uploadBase", "readBase"] {
+        for field in [
+            "name",
+            "uploadBase",
+            "readBase",
+            "bucket",
+            "region",
+            "addressing",
+        ] {
             self.form
                 .set(&format!("destination-{field}"), string(&draft[field]));
         }
@@ -48,6 +55,11 @@ impl Window {
                 "name":self.form.get("destination-name"),
                 "uploadBase":self.form.get("destination-uploadBase"),
                 "readBase":self.form.get("destination-readBase"),
+                "bucket":self.form.get("destination-bucket"),
+                "region":self.form.get("destination-region"),
+                "addressing":self.form.get("destination-addressing"),
+                "accessKeyId":self.form.get("destination-accessKeyId"),
+                "sessionToken":self.form.get("destination-sessionToken"),
                 "apiKey":self.form.get("destination-apiKey"),
                 "clear":self.form.on("destination-clear"),
             })),
@@ -230,6 +242,20 @@ impl Window {
                             .on_press(|s: &mut Window| s.close_destination()),
                     );
                 };
+                let segment = |key: &str, label: &str, active, index, count| {
+                    let choice = chrome::Segment::Preference
+                        .render(key, label, active, rem, index, count)
+                        .disabled(busy);
+                    if active {
+                        choice
+                            .pl(1.5 * rem)
+                            .pr(0.)
+                            .gap(0.5 * rem)
+                            .child(rune::icon(&chrome::CHECK, rem).color(primary()))
+                    } else {
+                        choice.px(0.75 * rem)
+                    }
+                };
                 if saved.is_null() && p.forms.len() > 1 {
                     let mut choices = chrome::radios("destination-services", &p.service_label)
                         .w_full()
@@ -237,25 +263,13 @@ impl Window {
                     for (i, option) in p.forms.iter().enumerate() {
                         let active = option.id == *service;
                         let initial = option.initial.clone();
-                        let choice = chrome::Segment::Preference
-                            .render(
-                                &format!("destination-service-{}", option.id),
-                                &option.label,
-                                active,
-                                rem,
-                                i,
-                                p.forms.len(),
-                            )
-                            .disabled(busy);
-                        let choice = if active {
-                            choice
-                                .pl(1.5 * rem)
-                                .pr(0.)
-                                .gap(0.5 * rem)
-                                .child(rune::icon(&chrome::CHECK, rem).color(primary()))
-                        } else {
-                            choice.px(0.75 * rem)
-                        };
+                        let choice = segment(
+                            &format!("destination-service-{}", option.id),
+                            &option.label,
+                            active,
+                            i,
+                            p.forms.len(),
+                        );
                         choices = choices.child(choice.on_press(move |s: &mut Window| {
                             if !active {
                                 let mut draft = initial.clone();
@@ -268,8 +282,36 @@ impl Window {
                 }
                 for field in &form.fields {
                     let key = format!("destination-{}", field.id);
+                    if !field.choices.is_empty() {
+                        let mut choices = chrome::radios(&key, &field.label)
+                            .w_full()
+                            .h(9. * layout::SPACING * rem);
+                        for (i, (value, text)) in field.choices.iter().enumerate() {
+                            let active = self.form.get(&key) == value;
+                            let choice = segment(
+                                &format!("{key}-{value}"),
+                                text,
+                                active,
+                                i,
+                                field.choices.len(),
+                            );
+                            let key = key.clone();
+                            let value = value.clone();
+                            choices =
+                                choices.child(choice.on_press(move |s: &mut Window| {
+                                    s.form.set(&key, value.clone())
+                                }));
+                        }
+                        fields = fields.child(
+                            stack()
+                                .gap(0.25 * rem)
+                                .child(label(&field.label, 0.875 * rem, 500., foreground()))
+                                .child(choices),
+                        );
+                        continue;
+                    }
                     let mut input = self.form_input(&key, &field.label, small);
-                    if field.id == "apiKey" {
+                    if field.secret {
                         input = input.secure();
                         if saved["credential"] == "saved" && !self.form.on("destination-clear") {
                             input = input.placeholder(&form.placeholder, dim());
@@ -280,7 +322,7 @@ impl Window {
                             .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
                             .grow(1.),
                     );
-                    if field.id == "apiKey" && !saved.is_null() && saved["credential"] != "none" {
+                    if field.clear && !saved.is_null() && saved["credential"] != "none" {
                         heading = heading.child(
                             self.form_check(
                                 "destination-clear",
@@ -291,15 +333,15 @@ impl Window {
                             .disabled(busy)
                             .on_press(|s: &mut Window| {
                                 s.form.flip("destination-clear");
-                                s.form.fields.remove("destination-apiKey");
+                                for id in ["apiKey", "accessKeyId", "sessionToken"] {
+                                    s.form.fields.remove(&format!("destination-{id}"));
+                                }
                             }),
                         );
                     }
                     let mut group = stack().gap(0.25 * rem).child(heading).child(
                         input
-                            .disabled(
-                                busy || field.id == "apiKey" && self.form.on("destination-clear"),
-                            )
+                            .disabled(busy || field.secret && self.form.on("destination-clear"))
                             .on_submit(Self::submit_destination),
                     );
                     let hint = if saved.is_null() {

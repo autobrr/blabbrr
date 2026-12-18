@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
@@ -14,6 +15,9 @@ import (
 )
 
 type destination struct {
+	Bucket     string                `json:"bucket,omitempty"`
+	Region     string                `json:"region,omitempty"`
+	Addressing string                `json:"addressing,omitempty"`
 	Version    history.UploadVersion `json:"version"`
 	Name       string                `json:"name"`
 	Service    string                `json:"service"`
@@ -30,7 +34,7 @@ type destinationList struct {
 }
 
 func describeDestination(d history.UploadDestination) destination {
-	return destination{d.Version, d.Name, d.Endpoint.Service, d.Endpoint.UploadBase, d.Endpoint.ReadBase, d.Credential, d.Allowed}
+	return destination{d.Endpoint.Bucket, d.Endpoint.Region, d.Endpoint.Addressing, d.Version, d.Name, d.Endpoint.Service, d.Endpoint.UploadBase, d.Endpoint.ReadBase, d.Credential, d.Allowed}
 }
 
 func (s *Server) collection(list history.UploadCollection) destinationList {
@@ -68,20 +72,29 @@ func uploadBase(raw string) string {
 	return baseAddress(u)
 }
 
+func validKeyPart(value string) bool {
+	return value != "" && !strings.ContainsFunc(value, func(c rune) bool { return c < 33 || c > 126 })
+}
+
 func (s *Server) saveDestination(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var in struct {
-		Version    history.UploadVersion `json:"version"`
-		Name       *string               `json:"name"`
-		Service    string                `json:"service"`
-		UploadBase string                `json:"uploadBase"`
-		ReadBase   string                `json:"readBase"`
-		Key        *string               `json:"apiKey"`
+		Bucket       string                `json:"bucket,omitempty"`
+		Region       string                `json:"region,omitempty"`
+		Addressing   string                `json:"addressing,omitempty"`
+		Version      history.UploadVersion `json:"version"`
+		Name         *string               `json:"name"`
+		Service      string                `json:"service"`
+		UploadBase   string                `json:"uploadBase"`
+		ReadBase     string                `json:"readBase"`
+		AccessKeyID  string                `json:"accessKeyId"`
+		SessionToken string                `json:"sessionToken"`
+		Key          *string               `json:"apiKey"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	endpoint := history.UploadEndpoint{Service: in.Service, UploadBase: uploadBase(in.UploadBase), ReadBase: uploadBase(in.ReadBase)}
+	endpoint := history.UploadEndpoint{Bucket: in.Bucket, Region: in.Region, Addressing: in.Addressing, Service: in.Service, UploadBase: uploadBase(in.UploadBase), ReadBase: uploadBase(in.ReadBase)}
 	if strings.TrimSpace(in.ReadBase) == "" {
 		endpoint.ReadBase = endpoint.DefaultReadBase()
 	}
@@ -93,8 +106,28 @@ func (s *Server) saveDestination(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Name = &name
 	}
-	if endpoint.UploadBase == "" || endpoint.ReadBase == "" || (in.Key != nil && strings.ContainsFunc(*in.Key, func(c rune) bool { return c < 33 || c > 126 })) {
+	if endpoint.UploadBase == "" || endpoint.ReadBase == "" || (in.Key != nil && *in.Key != "" && !validKeyPart(*in.Key)) {
 		respondError(w, http.StatusBadRequest, "check the name, HTTPS addresses and API key")
+		return
+	}
+	if in.Service == "s3" {
+		if in.Key != nil && *in.Key != "" {
+			if !validKeyPart(in.AccessKeyID) || (in.SessionToken != "" && !validKeyPart(in.SessionToken)) {
+				respondError(w, http.StatusBadRequest, "check the access key ID and session token")
+				return
+			}
+			blob, err := json.Marshal(history.S3Credentials{ID: in.AccessKeyID, Secret: *in.Key, Token: in.SessionToken})
+			if err != nil {
+				destinationError(w, err)
+				return
+			}
+			in.Key = new(string(blob))
+		} else if in.AccessKeyID != "" || in.SessionToken != "" {
+			respondError(w, http.StatusBadRequest, "enter both access keys")
+			return
+		}
+	} else if in.Bucket != "" || in.Region != "" || in.Addressing != "" || in.AccessKeyID != "" || in.SessionToken != "" {
+		respondError(w, http.StatusBadRequest, "unexpected bucket settings")
 		return
 	}
 	ctx := r.Context()
@@ -141,6 +174,7 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var in struct {
 		Version   history.UploadVersion `json:"version"`
+		Name      string                `json:"name"`
 		Size      int64                 `json:"size"`
 		MediaType string                `json:"mediaType"`
 	}
@@ -151,7 +185,12 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		destinationError(w, history.ErrUploadRefused)
 		return
 	}
-	grant, err := s.destinations.Grant(r.Context(), sessionOf(r.Context()).SessionID, in.Version, history.PreparedUpload{Size: in.Size, MediaType: in.MediaType})
+	file := history.PreparedUpload{Name: in.Name, Size: in.Size, MediaType: in.MediaType}
+	grant, err := s.destinations.Grant(r.Context(), sessionOf(r.Context()).SessionID, in.Version, file)
+	var put signedPut
+	if err == nil && grant.S3 != nil {
+		put, err = signS3(r.Context(), grant.Endpoint, *grant.S3, file)
+	}
 	if err != nil {
 		destinationError(w, err)
 		return
@@ -163,7 +202,11 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		Service    string                `json:"service"`
 		Key        string                `json:"apiKey,omitempty"`
 		Token      string                `json:"token,omitempty"`
-	}{in.Version, grant.Endpoint.UploadBase, grant.Endpoint.ReadBase, grant.Endpoint.Service, grant.APIKey, grant.Token})
+		signedPut
+	}{
+		Version: in.Version, UploadBase: grant.Endpoint.UploadBase, ReadBase: grant.Endpoint.ReadBase, Service: grant.Endpoint.Service,
+		Key: grant.APIKey, Token: grant.Token, signedPut: put,
+	})
 }
 
 func (s *Server) setUploadDefault(w http.ResponseWriter, r *http.Request) {

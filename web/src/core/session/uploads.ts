@@ -2,7 +2,7 @@ import type { Attachment, BufferId, ImageMode, OptimizedImage, UploadProgress, U
 
 import { alternatives, imageJob, originalMedia, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
-import { builtIn, routeDetails, routeId, sizeLabel, type Route } from "../uploads"
+import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, type Route } from "../uploads"
 import { available, routes } from "./routes"
 import type { Session, SessionOptions, SessionState } from "./session"
 
@@ -240,7 +240,7 @@ export function createUploads(
       if (item.phase.kind === "waiting" || item.phase.kind === "route") {
         const choices = item.batch.choices.map(route => ({
           name: route.external?.name ?? "Built-in hosting",
-          address: route.external?.uploadBase,
+          address: route.external && receivingAddress(route.external),
           detail: routeDetails(route),
           selected: routeId(route) === state().destinations.default ? "Default" : undefined,
         }))
@@ -286,7 +286,7 @@ export function createUploads(
     } else if (changed || (!item.phase.confirmed && !approved(route, false))) {
       const base = current.status === "enabled" ? current.readBase : null
       item.phase.prompt = route.external
-        ? { id: ++attempt, kind: "external", service: route.external.service, browser: device.browser !== false, name: route.external.name, uploadBase: route.external.uploadBase, readBase: route.external.readBase }
+        ? { id: ++attempt, kind: "external", service: route.external.service, browser: device.browser !== false, name: route.external.name, uploadBase: receivingAddress(route.external), readBase: route.external.readBase }
         : { id: ++attempt, kind: "destination", chatServer: device.site, publicBase: base === "chat" ? device.site : base }
       publish(room, queue)
       return

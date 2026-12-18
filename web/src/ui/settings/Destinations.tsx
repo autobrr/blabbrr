@@ -55,6 +55,22 @@ export function Destinations() {
   )
 }
 
+function Choices({ label, value, options, disabled, choose }: {
+  label: string; value: string; options: { id: string; label: string }[]; disabled: boolean; choose: (id: string) => void
+}) {
+  return (
+    <ToggleGroup type="single" variant="outline" className="w-full" aria-label={label}
+      value={value} disabled={disabled} onValueChange={id => { if (id) choose(id) }}>
+      {options.map(({ id, label }) => (
+        <ToggleGroupItem key={id} value={id} className="min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6">
+          {label}
+          {id === value && <Check className="text-primary" aria-hidden />}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+}
+
 function Editor({ action, panel, close }: { action: Action; panel: NonNullable<ReturnType<typeof destinationPanel>>; close: () => void }) {
   const session = useSession()
   const [draft, setDraft] = useState("edit" in action ? action.edit : null)
@@ -77,40 +93,38 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
     }}>
       {"remove" in action && <p className="text-sm wrap-anywhere">{panel.confirm} <strong>{action.remove.name}</strong></p>}
       {draft && service && <>
-        {!draft.saved && panel.forms.length > 1 && <ToggleGroup
-          type="single" variant="outline" className="w-full" aria-label={panel.serviceLabel}
-          value={service.id} disabled={busy} onValueChange={id => {
+        {!draft.saved && panel.forms.length > 1 && <Choices
+          label={panel.serviceLabel} value={service.id} options={panel.forms} disabled={busy} choose={id => {
             const next = panel.forms.find(item => item.id === id)
             if (next) setDraft({ ...next.initial, name: draft.name })
           }}
-        >
-          {panel.forms.map(({ id, label }) => (
-            <ToggleGroupItem key={id} value={id} className="min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6">
-              {label}
-              {id === service.id && <Check className="text-primary" aria-hidden />}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>}
+        />}
         {service.fields.map(field => {
           const { id, label } = field
+          if (field.choices) return <div key={id} className="form-field">
+            <Label>{label}</Label>
+            <Choices label={label} value={draft[id]} disabled={busy}
+              options={Object.entries(field.choices).map(([id, label]) => ({ id, label }))}
+              choose={value => setDraft({ ...draft, [id]: value })} />
+          </div>
           const props = {
             id: "destination-" + id, value: draft[id],
-            disabled: busy || (id === "apiKey" && draft.clear),
+            disabled: busy || (!!field.secret && draft.clear),
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [id]: event.target.value }),
           }
           return (
             <div className="form-field" key={id}>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <Label htmlFor={props.id}>{label}</Label>
-                {id === "apiKey" && draft.saved && draft.saved.credential !== "none" && <Label>
-                  <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "" })} />
+                {field.clear && draft.saved && draft.saved.credential !== "none" && <Label>
+                  <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true, apiKey: "", accessKeyId: "", sessionToken: "" })} />
                   {service.clear}
                 </Label>}
               </div>
-              {id === "apiKey"
+              {field.secret
                 ? <SecretInput {...props} revealable={false} placeholder={!draft.clear && draft.saved?.credential === "saved" ? service.placeholder : ""} />
-                : <TextInput {...props} required={!("optional" in field && field.optional)} />}
-              {"hint" in field && <small>{"editHint" in field && draft.saved ? field.editHint : field.hint}</small>}
+                : <TextInput {...props} required={!field.optional} />}
+              {field.hint && <small>{field.editHint && draft.saved ? field.editHint : field.hint}</small>}
             </div>
           )
         })}

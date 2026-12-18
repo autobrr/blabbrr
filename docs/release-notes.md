@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### S3-compatible uploads
+
+Add an S3-compatible bucket in **Settings → Uploads**. With external uploads enabled, allow `s3` if you restrict providers. The server signs a five-minute upload URL and keeps the secret access key. Each device sends files directly to the bucket. Files can be public before Send and after a failed upload. See [bucket permissions, CORS and expiration](uploads.md#host-files-in-an-s3-compatible-bucket).
+
 ### Run commands on connect
 
 In **Edit network**, turn on [Run commands on connect](../README.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
@@ -32,7 +36,7 @@ Switching hosts breaks old file links. Update proxy rules, monitors and saved Ru
 
 ### Direct external uploads
 
-Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe` and `zipline`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
+Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline` and `s3`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
 
 If Zipline returns a link outside the Public file URL, both clients warn that the file can already be public and point to that setting.
 

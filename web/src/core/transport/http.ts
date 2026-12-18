@@ -71,7 +71,7 @@ import {
   type Uploaded,
 } from "@/protocol"
 
-import { uploadService, type ProviderUpload } from "../uploads"
+import { s3MaxBytes, uploadService, type ProviderUpload } from "../uploads"
 
 const defaultTimeoutMs = 15_000
 const sendTimeoutMs = 25_000
@@ -263,10 +263,14 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
     let response: Response
     try {
       if (options.provider) {
+        const provider = options.provider
         const form = new FormData()
-        form.append("file", options.file as Blob, options.provider.name)
+        if ("name" in provider) form.append("file", options.file as Blob, provider.name)
         response = await request(path, {
-          method, signal, body: form, headers: { [options.provider.header]: options.provider.key },
+          method, signal,
+          ...("disposition" in provider
+            ? { body: options.file as Blob, headers: { "Content-Type": options.mediaType ?? "application/octet-stream", "Content-Disposition": provider.disposition } }
+            : { body: form, headers: { [provider.header]: provider.key } }),
           credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
         })
       } else response = await request(`${root}${path}`, {
@@ -292,6 +296,10 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
         throw new ApiError("timeout", "The server took too long to answer.")
       }
       throw new ApiError("offline", "The server cannot be reached.")
+    }
+    if (options.provider && "disposition" in options.provider) {
+      if (response.status === 200 && response.body && !(await response.body.getReader().read()).done) throw new ApiError("malformed", "Unexpected upload response.")
+      return { status: response.status, payload: null }
     }
     const payload: unknown = await (options.provider ? providerResponse(response) : response.json()).catch(() => null)
     return { status: response.status, payload }
@@ -439,7 +447,7 @@ export function createApi(options: ApiOptions = {}): Api {
     }), { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
-      if (change.apiKey) checkTransport("saving an upload key")
+      if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")
       return request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true })
     },
     setUploadDefault: version => request("PUT", "/api/upload-default", nothing, { body: version }),
@@ -451,15 +459,20 @@ export function createApi(options: ApiOptions = {}): Api {
         const mediaType = cleaned || type || "application/octet-stream"
         const host = uploadService(service)
         if (!host || !validAddress(uploadBase) || !validAddress(readBase)) throw new ApiError("rejected", "check the destination in Settings")
+        if (service === "s3" && size > s3MaxBytes) throw new ApiError("rejected", host.sizeError)
         checkTransport(`uploading to ${host.label}`)
+        const requestedAt = Date.now()
         const grant = await request("POST", `/api/upload-destinations/${version.id}/grant`, uploadGrant, {
-          sensitive: true, onCancel, body: { version, size, mediaType },
+          sensitive: true, onCancel, body: { version, size, mediaType, name: service === "s3" ? name : undefined },
         })
-        const transfer = host.request(grant, name)
+        if (grant.service === "s3" && Date.now() - requestedAt >= grant.expiresIn * 1000) {
+          throw new ApiError("rejected", "the upload link expired. Choose the file again")
+        }
+        const transfer = host.request(grant, name, external.destination)
         if (!transfer || !sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
           throw new ApiError("rejected", "upload settings changed. Choose the file again")
         }
-        const { status, payload } = await exchange("POST", transfer.url, {
+        const { status, payload } = await exchange("disposition" in transfer.provider ? "PUT" : "POST", transfer.url, {
           provider: transfer.provider, file, size, mediaType, onCancel,
         }, timeoutMs).catch(() => {
           throw new ApiError("malformed", "The service didn’t confirm the upload.")

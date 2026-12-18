@@ -1755,6 +1755,12 @@ pub struct DestinationForm {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationField {
+    #[serde(default)]
+    pub choices: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub clear: bool,
     pub edit_hint: Option<String>,
     pub hint: Option<String>,
     pub id: String,
