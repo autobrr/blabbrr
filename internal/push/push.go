@@ -114,7 +114,6 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 	}
 	client := *cmp.Or(options.Client, &http.Client{})
 	client.Transport = pushTransport{cmp.Or(client.Transport, http.DefaultTransport)}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	options.Client = &client
 	return &Notifier{
 		store:   store,

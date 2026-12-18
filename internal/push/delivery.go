@@ -20,6 +20,7 @@ import (
 
 const (
 	RecordSize = 2048
+	sealBytes  = 103
 	retryDelay = 5 * time.Second
 	relayHost  = "push.blabbrr.com"
 	userAgent  = "blabbrr/dev (" + runtime.GOOS + " " + runtime.GOARCH + ")"
@@ -31,8 +32,8 @@ type delivery struct {
 }
 
 type deliveryKey struct {
-	endpoint string
-	buffer   domain.BufferID
+	address string
+	buffer  domain.BufferID
 }
 
 type deliveries struct {
@@ -112,7 +113,7 @@ func encode(note Note, session string) ([]byte, error) {
 	}{note, SessionTag(session)}
 	for {
 		payload, err := json.Marshal(alert)
-		if err != nil || len(payload) <= RecordSize-103 {
+		if err != nil || len(payload) <= RecordSize-sealBytes {
 			return payload, err
 		}
 		title := []rune(alert.Title)
