@@ -20,6 +20,10 @@ type awayState struct {
 	auto    bool
 	// timer is the token of the grace period under way, or zero.
 	timer uint64
+	// since and wait are when that grace period started and how long it was
+	// set to last.
+	since time.Time
+	wait  time.Duration
 }
 
 type awayEventKind int
@@ -40,6 +44,7 @@ type awayEvent struct {
 	clients int
 	message string
 	token   uint64
+	at      time.Time
 }
 
 // next returns the state after event and how long to wait before the grace
@@ -58,6 +63,17 @@ func (s awayState) next(event awayEvent, policy domain.AutoAway, token uint64) (
 		s.auto = s.idle(policy)
 		return s, 0
 	case awayPolicy:
+		// A new delay counts from the start of the grace period under way.
+		// The old timer's token goes stale.
+		if s.timer != 0 && s.idle(policy) && policy.Wait() != s.wait {
+			left := policy.Wait() - event.at.Sub(s.since)
+			if left <= 0 {
+				s.timer, s.auto = 0, true
+				return s, 0
+			}
+			s.timer, s.wait = token, policy.Wait()
+			return s, left
+		}
 	}
 	if !s.idle(policy) {
 		s.auto, s.timer = false, 0
@@ -66,8 +82,8 @@ func (s awayState) next(event awayEvent, policy domain.AutoAway, token uint64) (
 	if s.auto || s.timer != 0 {
 		return s, 0
 	}
-	s.timer = token
-	return s, policy.Wait()
+	s.timer, s.since, s.wait = token, event.at, policy.Wait()
+	return s, s.wait
 }
 
 func (s awayState) idle(policy domain.AutoAway) bool {
@@ -148,6 +164,7 @@ func (b *Bouncer) autoAwayLocked(running *network) domain.AutoAway {
 func (b *Bouncer) awayEventLocked(running *network, event awayEvent) bool {
 	policy := b.autoAwayLocked(running)
 	b.awayTokens++
+	event.at = time.Now()
 	next, wait := running.awayState.next(event, policy, b.awayTokens)
 	running.awayState = next
 	if wait > 0 {

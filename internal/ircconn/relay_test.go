@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -256,5 +257,131 @@ func TestTheSessionNegotiatesPresenceCapabilitiesAndKeepsTheServerTokens(t *test
 	}
 	if heard := chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "zeph" }); len(heard) != 0 {
 		t.Fatalf("an away or invite notification reached the chat: %+v", heard)
+	}
+}
+
+// finished waits for the end of a downstream answer.
+func finished(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(3 * fastTiming.AnswerWait):
+		t.Fatalf("the answer to %s never finished", what)
+	}
+}
+
+func TestOnlyUnlabeledRawCommandsWaitForTheAnswerBeforeThem(t *testing.T) {
+	for _, each := range answering {
+		t.Run(each.name, func(t *testing.T) {
+			labeled := each.options.LabelAll
+			held, release := make(chan struct{}), make(chan struct{})
+			var hold sync.Once
+			var mu guard.Mutex
+			var order []string
+			// The server stops reading at the first fence, or at the first
+			// LIST when answers carry labels, so the first answer cannot end.
+			each.options.Received = func(line string) {
+				mark := ""
+				switch {
+				case strings.HasSuffix(line, "LIST"):
+					mark = "LIST"
+				case strings.HasPrefix(line, "PING blabbrr-"):
+					mark = "PING"
+				default:
+					return
+				}
+				mu.Lock()
+				order = append(order, mark)
+				mu.Unlock()
+				if mark == "PING" || labeled {
+					hold.Do(func() {
+						close(held)
+						select {
+						case <-release:
+						case <-time.After(5 * time.Second):
+						}
+					})
+				}
+			}
+			_, session, _ := chatting(t, each.kind, each.options, time.Minute)
+			first, second := &replies{}, &replies{}
+			firstDone, err := session.Passthrough(t.Context(), "LIST", first.take)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-held:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the first LIST never reached the server")
+			}
+			sent := make(chan (<-chan struct{}), 1)
+			go func() {
+				done, err := session.Passthrough(t.Context(), "LIST", second.take)
+				if err != nil {
+					t.Error(err)
+				}
+				sent <- done
+			}()
+			var secondDone <-chan struct{}
+			select {
+			case secondDone = <-sent:
+				if !labeled {
+					close(release)
+					t.Fatal("a second unlabeled LIST went out before the answer to the first ended")
+				}
+			case <-time.After(150 * time.Millisecond):
+				if labeled {
+					close(release)
+					t.Fatal("a labeled LIST waited for the answer to the one before it")
+				}
+			}
+			close(release)
+			if secondDone == nil {
+				select {
+				case secondDone = <-sent:
+				case <-time.After(2 * time.Second):
+					t.Fatal("the second LIST never went out")
+				}
+			}
+			if secondDone == nil {
+				t.FailNow()
+			}
+			finished(t, firstDone, "the first LIST")
+			finished(t, secondDone, "the second LIST")
+			for name, got := range map[string]*replies{"first": first, "second": second} {
+				commands := got.commands()
+				if len(commands) < 2 || commands[0] != "321" || commands[len(commands)-1] != "323" || slices.Index(commands, "323") != len(commands)-1 {
+					t.Errorf("the %s LIST got %v, want one whole list", name, commands)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if want := []string{"LIST", "PING", "LIST", "PING"}; !labeled && !slices.Equal(order, want) {
+				t.Fatalf("the server heard %v, want %v", order, want)
+			}
+		})
+	}
+}
+
+func TestAWhoxAnswerWithoutTheChannelReachesTheClientByItsToken(t *testing.T) {
+	for _, each := range answering {
+		t.Run(each.name, func(t *testing.T) {
+			_, session, _ := chatting(t, each.kind, each.options, time.Minute)
+			got := pass(t, session, "WHO #chat %tn,42")
+			var members []string
+			for _, message := range got.all() {
+				if message.Command != "354" {
+					continue
+				}
+				if len(message.Params) != 3 || message.Params[1] != "42" {
+					t.Fatalf("WHOX reply %q, want the token and a nick", message.Params)
+				}
+				members = append(members, message.Params[2])
+			}
+			slices.Sort(members)
+			if commands := got.commands(); !slices.Equal(members, []string{"silt", "zeph"}) || commands[len(commands)-1] != "315" {
+				t.Fatalf("WHOX got %v with members %v, want both members by token and the end of the list", commands, members)
+			}
+		})
 	}
 }

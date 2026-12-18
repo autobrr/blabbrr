@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"testing"
@@ -18,14 +19,24 @@ type awayStep struct {
 	policy   *domain.AutoAway
 	upstream string
 	waits    bool
+	// wait is the grace period the step should start, 30s when unset.
+	wait time.Duration
 }
 
 func clients(n int) awayEvent        { return awayEvent{kind: awayClients, clients: n} }
 func manual(text string) awayEvent   { return awayEvent{kind: awayManual, message: text} }
 func elapsed(token uint64) awayEvent { return awayEvent{kind: awayElapsed, token: token} }
 
+// changed reports a new auto away setting the given time after the last
+// client left.
+func changed(after time.Duration) awayEvent {
+	return awayEvent{kind: awayPolicy, at: time.Time{}.Add(after)}
+}
+
 func TestAwayStateFollowsClientsGraceAndTheirOwnAway(t *testing.T) {
 	on := domain.AutoAway{Enabled: true, Message: "detached", Delay: 30}
+	sooner := domain.AutoAway{Enabled: true, Message: "detached", Delay: 20}
+	later := domain.AutoAway{Enabled: true, Message: "detached", Delay: 60}
 	off := domain.AutoAway{}
 	cases := []struct {
 		name  string
@@ -68,6 +79,24 @@ func TestAwayStateFollowsClientsGraceAndTheirOwnAway(t *testing.T) {
 			{name: "auto away turns on", event: awayEvent{kind: awayPolicy}, policy: &on, waits: true},
 			{name: "the grace period ends", event: elapsed(4), upstream: "detached"},
 		}},
+		{"a shorter delay counts from the last client leaving", []awayStep{
+			{name: "the last leaves", event: clients(0), waits: true},
+			{name: "the same delay again", event: changed(5 * time.Second)},
+			{name: "a shorter delay", event: changed(10 * time.Second), policy: &sooner, waits: true, wait: 10 * time.Second},
+			{name: "the first timer is stale", event: elapsed(1)},
+			{name: "the new timer counts", event: elapsed(3), upstream: "detached"},
+		}},
+		{"a longer delay holds auto away back", []awayStep{
+			{name: "the last leaves", event: clients(0), waits: true},
+			{name: "a longer delay", event: changed(10 * time.Second), policy: &later, waits: true, wait: 50 * time.Second},
+			{name: "the first timer is stale", event: elapsed(1)},
+			{name: "the new timer counts", event: elapsed(2), upstream: "detached"},
+		}},
+		{"a delay that has already run out sets auto away at once", []awayStep{
+			{name: "the last leaves", event: clients(0), waits: true},
+			{name: "a delay already over", event: changed(25 * time.Second), policy: &sooner, upstream: "detached"},
+			{name: "the first timer does nothing", event: elapsed(1), upstream: "detached"},
+		}},
 		{"with auto away off nothing happens", []awayStep{
 			{name: "the last leaves", event: clients(0), policy: &off},
 			{name: "a timer cannot set it", event: elapsed(1), policy: &off},
@@ -86,8 +115,9 @@ func TestAwayStateFollowsClientsGraceAndTheirOwnAway(t *testing.T) {
 				if got := state.upstream(policy); got != step.upstream {
 					t.Fatalf("%s: the server should have %q, want %q (state %+v)", step.name, got, step.upstream, state)
 				}
-				if (wait > 0) != step.waits || step.waits && wait != 30*time.Second {
-					t.Fatalf("%s: waits %v, want a 30s grace period: %v", step.name, wait, step.waits)
+				want := cmp.Or(step.wait, 30*time.Second)
+				if (wait > 0) != step.waits || step.waits && wait != want {
+					t.Fatalf("%s: waits %v, want a %v grace period: %v", step.name, wait, want, step.waits)
 				}
 			}
 		})
@@ -216,6 +246,23 @@ func TestAutoAwayWaitsForTheLastClientAndYourOwnAwayWins(t *testing.T) {
 	if got := started.bouncer.configOf(running).AutoAway; got == nil || got.Enabled {
 		t.Fatalf("the network setting saved as %+v", got)
 	}
+}
+
+func TestAutoAwayFollowsANewDelayWhileTheGracePeriodRuns(t *testing.T) {
+	started := startChat(t)
+	away := func() string { return started.server.AwayOf("reader") }
+	if err := started.bouncer.SetAutoAway(t.Context(), domain.AutoAway{Enabled: true, Message: "detached", Delay: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	started.unwatch()
+	pause(t, 300*time.Millisecond)
+	if got := away(); got != "" {
+		t.Fatalf("auto away set %q within an hour's grace period", got)
+	}
+	if err := started.bouncer.SetAutoAway(t.Context(), domain.AutoAway{Enabled: true, Message: "detached", Delay: 1}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "auto away after the shorter delay", func() bool { return away() == "detached" })
 }
 
 func TestAutoAwayCarriesOverAReconnect(t *testing.T) {

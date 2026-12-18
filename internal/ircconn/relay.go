@@ -97,6 +97,9 @@ type relay struct {
 	shape    replyShape
 	known    bool
 	subjects []string
+	// token is the WHOX query token. A 354 reply with the token field names
+	// the request by it alone.
+	token    string
 	pong     string
 	fence    string
 	labeled  bool
@@ -104,6 +107,9 @@ type relay struct {
 	done     chan struct{}
 	timer    *time.Timer
 	finished bool
+	// turn is set while the relay holds the session's single slot for
+	// unlabeled requests.
+	turn bool
 }
 
 // Passthrough sends a raw line from a downstream IRC client upstream and
@@ -113,11 +119,14 @@ type relay struct {
 //
 // A server with labeled-response labels the answer. Otherwise the session
 // sends a PING after the line and takes the numerics that fit the command
-// until the PONG comes back. Answers are copies: blabbrr's own requests still
-// see them, answers about modes, topics and members still update what blabbrr
-// knows, and only the chat lines they would have made are left out. Echoes
-// that change shared state, such as a TOPIC or MODE, reach blabbrr as usual
-// and are not passed to reply.
+// until the PONG comes back. Such requests go out one at a time, so the next
+// waits for the PONG of the one before and cannot take its numerics.
+//
+// Answers are copies: blabbrr's own requests still see them, answers about
+// modes, topics and members still update what blabbrr knows, and only the
+// chat lines they would have made are left out. Echoes that change shared
+// state, such as a TOPIC or MODE, reach blabbrr as usual and are not passed
+// to reply.
 //
 // reply runs on the connection's reader and must not block.
 func (s *Session) Passthrough(ctx context.Context, line string, reply func(Answer)) (<-chan struct{}, error) {
@@ -144,7 +153,13 @@ func (s *Session) Passthrough(ctx context.Context, line string, reply func(Answe
 		return nil, ErrOffline
 	}
 	pending := newRelay(message, reply)
+	if !s.negotiated(labelCap) {
+		if err := s.awaitTurn(ctx, pending); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.limiter.Wait(ctx); err != nil {
+		s.finishRelay(pending)
 		return nil, fmt.Errorf("wait for send slot: %w", err)
 	}
 	var tags map[string]string
@@ -156,7 +171,12 @@ func (s *Session) Passthrough(ctx context.Context, line string, reply func(Answe
 	s.mu.Unlock()
 	err = s.conn.SendWithLabel(func(answer *ircevent.Batch) { s.onRelayLabeled(pending, answer) }, tags, message.Command, message.Params...)
 	if errors.Is(err, ircevent.CapabilityNotNegotiated) {
-		err = s.sendFenced(ctx, pending, tags, message)
+		// The connection lost labeled-response after the check above. The
+		// relay takes nothing until sendFenced marks it unlabeled.
+		err = s.awaitTurn(ctx, pending)
+		if err == nil {
+			err = s.sendFenced(ctx, pending, tags, message)
+		}
 	}
 	if err != nil {
 		s.finishRelay(pending)
@@ -174,12 +194,15 @@ func newRelay(message ircmsg.Message, reply func(Answer)) *relay {
 	shape, known := replyShapes[message.Command]
 	pending := &relay{command: message.Command, shape: shape, known: known, labeled: true, reply: reply, done: make(chan struct{})}
 	for index, param := range message.Params {
-		if param == "" || strings.ContainsAny(param, "*?,") {
+		// WHOX names its token after the comma in the field list. A reply
+		// without the channel field names the request only by the token.
+		if fields, token, whox := strings.Cut(param, ","); message.Command == "WHO" && index == 1 && whox {
+			if strings.Contains(fields, "t") {
+				pending.token = token
+			}
 			continue
 		}
-		// WHOX names its token after the comma in the field list.
-		if _, token, whox := strings.Cut(param, ","); message.Command == "WHO" && index == 1 && whox {
-			pending.subjects = append(pending.subjects, token)
+		if param == "" || strings.ContainsAny(param, "*?,") {
 			continue
 		}
 		pending.subjects = append(pending.subjects, domain.Fold(param))
@@ -188,6 +211,32 @@ func newRelay(message ircmsg.Message, reply func(Answer)) *relay {
 		pending.pong = message.Params[len(message.Params)-1]
 	}
 	return pending
+}
+
+// awaitTurn waits until no other unlabeled request is waiting for its
+// answer. The relay keeps the turn until it finishes.
+func (s *Session) awaitTurn(ctx context.Context, pending *relay) error {
+	s.mu.Lock()
+	held := pending.turn
+	s.mu.Unlock()
+	if held {
+		return nil
+	}
+	select {
+	case s.unlabeled <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("wait for earlier raw commands: %w", ctx.Err())
+	case <-pending.done:
+		return ErrOffline
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pending.finished {
+		<-s.unlabeled
+		return ErrOffline
+	}
+	pending.turn = true
+	return nil
 }
 
 func (s *Session) sendFenced(ctx context.Context, pending *relay, tags map[string]string, message ircmsg.Message) error {
@@ -222,6 +271,10 @@ func (s *Session) finishRelayLocked(pending *relay) {
 	pending.finished = true
 	if pending.timer != nil {
 		pending.timer.Stop()
+	}
+	if pending.turn {
+		pending.turn = false
+		<-s.unlabeled
 	}
 	s.relays = slices.DeleteFunc(s.relays, func(each *relay) bool { return each == pending })
 	close(pending.done)
@@ -265,6 +318,11 @@ func (r *relay) takes(message ircmsg.Message) (mine, last bool) {
 	}
 	if !slices.Contains(r.shape.codes, message.Command) {
 		return false, false
+	}
+	// The token comes first in a WHOX reply, and another query's token
+	// means another query's reply, even for the same channel.
+	if message.Command == "354" && r.token != "" {
+		return len(message.Params) > 1 && message.Params[1] == r.token, false
 	}
 	return !r.shape.subject || len(r.subjects) == 0 || r.refers(message, false), false
 }

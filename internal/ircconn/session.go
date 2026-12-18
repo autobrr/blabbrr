@@ -173,6 +173,9 @@ type Session struct {
 	limiter        *rate.Limiter
 	cancel         context.CancelFunc
 	done           chan struct{}
+	// unlabeled holds the one unlabeled raw request whose answer is under
+	// way. Its replies carry no label, so a second one would share them.
+	unlabeled chan struct{}
 
 	mu            guard.Mutex
 	transport     net.Conn
@@ -207,16 +210,17 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 	ctx, cancel := context.WithCancel(ctx)
 	timing := config.Timing.withDefaults()
 	session := &Session{
-		ctx:      ctx,
-		config:   config,
-		timing:   timing,
-		sink:     sink,
-		limiter:  rate.NewLimiter(rate.Every(timing.SendInterval), 4),
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		channels: slices.Clone(config.Channels),
-		roster:   roster.New(),
-		away:     config.Away,
+		ctx:       ctx,
+		config:    config,
+		timing:    timing,
+		sink:      sink,
+		limiter:   rate.NewLimiter(rate.Every(timing.SendInterval), 4),
+		unlabeled: make(chan struct{}, 1),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		channels:  slices.Clone(config.Channels),
+		roster:    roster.New(),
+		away:      config.Away,
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
