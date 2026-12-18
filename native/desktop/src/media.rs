@@ -456,16 +456,30 @@ impl Window {
             ),
         )
     }
-    pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {
-        let p = self
+    /// The site icon of a network, or its tinted initial on `behind`, while network icons are on.
+    pub fn network_mark(&self, network: u64, behind: Color) -> Option<El> {
+        if self.chat.preferences["networkIcons"] == false {
+            return None;
+        }
+        let n = self.chat.networks.iter().find(|n| n.id == network)?;
+        let rem = self.rem();
+        let icon = self
             .media
             .photos
-            .get(&Picture::Icon(n.id, n.icon.clone()))?
-            .as_ref()?;
-        Some(
-            el().size(self.rem(), self.rem())
-                .pixels_fit(p, rune::SurfaceFit::Fit),
-        )
+            .get(&Picture::Icon(n.id, n.icon.clone()))
+            .and_then(Option::as_ref);
+        Some(match icon {
+            Some(p) => el().size(rem, rem).pixels_fit(p, rune::SurfaceFit::Fit),
+            None => {
+                let ink = nick_color(&n.name);
+                row()
+                    .size(rem, rem)
+                    .center()
+                    .radius(0.25 * rem)
+                    .fill(mix(behind, ink, 0.18))
+                    .child(label(&n.initial, 0.625 * rem, 650., ink))
+            }
+        })
     }
 }
 

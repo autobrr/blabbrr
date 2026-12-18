@@ -499,6 +499,7 @@ fn jump_offers_matching_actions_and_excludes_the_current_room() {
     assert!(!all.iter().any(|c| c.room == Some(3)
         || c.target == Destination::People
         || c.target == Destination::Modes));
+    assert!(all.iter().all(|c| c.room.is_some() == c.network.is_some()));
     assert_eq!(
         chat.palette("stngs", None).choices().next().unwrap().target,
         Destination::Settings
@@ -525,6 +526,7 @@ fn jump_keeps_the_selected_room_when_a_mention_changes_the_order() {
     chat.frame("message", message);
     let after = chat.palette("", None);
     assert_eq!(after.choices().next().unwrap().room, Some(4));
+    assert_eq!(after.choices().next().unwrap().network, Some(2));
     for choice in before.choices() {
         let selected = after.choices().nth(after.selected(&choice.key)).unwrap();
         assert_eq!(selected.key, choice.key);

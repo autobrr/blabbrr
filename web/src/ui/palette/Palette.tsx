@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
-import { keys, Panel, useSession, useSessionState } from "../kit"
+import { keys, NetworkMark, Panel, useSession, useSessionState } from "../kit"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut, commandScore } from "../primitives"
 
 import { paletteIcons } from "./icons"
@@ -38,6 +38,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
   const active = useSessionState((state) => state.active)
+  const marked = useSessionState((state) => state.preferences.networkIcons)
   const [query, setQuery] = useState("")
 
   const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking)
@@ -91,6 +92,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
           <CommandGroup key={heading} heading={heading}>
             {items.map((item) => {
               const Icon = paletteIcons[item.glyph]
+              const mark = marked && item.target === "Room" ? networks.find((network) => network.id === item.network) : undefined
               const pick = () => {
                 if (item.target === "Room") onPick(item.room)
                 else if (item.target === "Settings") onSettings(item.section)
@@ -102,6 +104,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
                   <span className="truncate">{item.title}</span>
                   {item.target === "Room" ? (
                     <>
+                      {mark !== undefined && <NetworkMark network={mark} />}
                       <span className="truncate text-xs text-muted-foreground">{item.detail}</span>
                       <span className="ml-auto flex shrink-0 items-center gap-2 text-xs">
                         {item.muted && <BellOff aria-label="Muted" />}

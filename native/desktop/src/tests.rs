@@ -2679,6 +2679,15 @@ fn compare_jump(rt: &Runtime<Window>, web: &Value) {
             map.insert(to.to_string(), rect);
         }
     }
+    if let Some(rect) = map.remove("jump-mark") {
+        let mark = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.key.as_deref())
+            .find(|k| k.starts_with("jump-mark-"))
+            .expect("Jump to shows a network mark like the browser");
+        map.insert(mark.to_string(), rect);
+    }
     compare_boxes(rt, &elements, &boxes, 1040.);
 }
 
@@ -2817,6 +2826,7 @@ fn compare_search(rt: &Runtime<Window>, web: &Value) {
         ("hit-day-label", "hit-day-0".to_owned()),
         ("hit-meta", format!("hit-meta-{first}")),
         ("hit-text", format!("hit-text-{first}")),
+        ("hit-mark", format!("hit-mark-{first}")),
     ] {
         if let Some(rect) = map.remove(from) {
             map.insert(to, rect);

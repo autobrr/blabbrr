@@ -263,6 +263,9 @@ impl Window {
                 .min_w(0.)
                 .truncate(),
             );
+        if let Some(mark) = choice.network.and_then(|n| self.network_mark(n, bg())) {
+            item = item.child(mark.key(format!("jump-mark-{i}")));
+        }
         if let Some(detail) = &choice.detail {
             item = item.child(label(detail, 0.75 * rem, 400., dim()).min_w(0.).truncate())
         }

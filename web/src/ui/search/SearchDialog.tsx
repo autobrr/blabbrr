@@ -5,7 +5,7 @@ import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type 
 import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
-import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
+import { clockTime, dayLabel, filterDate, NetworkMark, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
 import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
@@ -47,6 +47,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const lookups = useLookups()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
+  const marked = useSessionState((state) => state.preferences.networkIcons)
   const waiting = useSessionState((state) => mentionCount(state.buffers))
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
   const room = scope?.id ?? null
@@ -109,6 +110,10 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     query: first?.query ?? null,
   })
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
+  const placeMark = (id: BufferId) => {
+    const network = marked ? networks.find((n) => n.id === buffers.find((buffer) => buffer.id === id)?.network) : undefined
+    return network && <NetworkMark network={network} />
+  }
   const active = Math.max(0, hits.findIndex(hit => hit.id === cursor))
   const stale = text.trim() !== settled || search.isPlaceholderData
   const busy = asked !== "" && (search.isFetching || stale)
@@ -303,6 +308,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                         <span className="hit-nick" style={{ "--hue": nickHue(hit.nick) } as CSSProperties}>
                           {hit.nick}
                         </span>
+                        {showPlace && placeMark(hit.buffer)}
                         {showPlace && <span className="hit-place">{names.get(hit.buffer) ?? "another channel"}</span>}
                         <time dateTime={new Date(hit.ts).toISOString()}>{clockTime(hit.ts)}</time>
                       </p>

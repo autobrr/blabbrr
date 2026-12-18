@@ -572,6 +572,15 @@ impl Window {
             .h(0.8125 * rem * layout::LINEHEIGHT)
             .child(label(nick, 0.8125 * rem, 700., nick_color(nick)));
         if show_place {
+            let network = self
+                .chat
+                .channels
+                .iter()
+                .find(|c| c.id == room)
+                .map(|c| c.network);
+            if let Some(mark) = network.and_then(|n| self.network_mark(n, bg())) {
+                meta = meta.child(mark.key(format!("hit-mark-{id}")));
+            }
             let place = hit["place"].as_str().unwrap_or_else(|| {
                 self.chat
                     .channels
