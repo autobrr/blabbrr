@@ -148,9 +148,6 @@ func parseTime(value string) (domain.UnixMilli, error) {
 	if err != nil {
 		return 0, err
 	}
-	if at.Before(time.UnixMilli(0)) {
-		return 0, errors.New("time before 1970")
-	}
 	return domain.UnixMilli(at.UnixMilli()), nil
 }
 

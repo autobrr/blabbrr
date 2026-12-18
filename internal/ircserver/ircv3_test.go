@@ -763,6 +763,11 @@ func TestChatHistoryChecksLimitsMomentsAndNames(t *testing.T) {
 	if _, lines := client.readBatch("draft/chathistory-targets"); !has(lines, "CHATHISTORY", func(message ircmsg.Message) bool { return message.Params[1] == "#lounge" }) {
 		t.Fatalf("TARGETS from the epoch gave %s", render(lines))
 	}
+	// Clients like Halloy fuzz an epoch start bound to 1969-12-31T23:59:59.999Z.
+	client.send("CHATHISTORY TARGETS timestamp=1969-12-31T23:59:59.999Z timestamp=" + formatTime(base+minuteLater) + " 10")
+	if _, lines := client.readBatch("draft/chathistory-targets"); !has(lines, "CHATHISTORY", func(message ircmsg.Message) bool { return message.Params[1] == "#lounge" }) {
+		t.Fatalf("TARGETS from before the epoch gave %s", render(lines))
+	}
 
 	for command, want := range map[string][]int{
 		// The stored upstream msgid wins over blabbrr's reading of it.
