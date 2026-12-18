@@ -88,6 +88,7 @@ func (s *Server) awayLocked(c *client, message string) {
 	} else {
 		s.away[domain.Fold(c.nick)] = message
 	}
+	s.awayNotifyLocked(c.nick, message)
 	answer := func() {
 		if _, connected := s.clients[c]; connected {
 			s.numericLocked(c, numeric, text)

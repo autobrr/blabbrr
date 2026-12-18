@@ -148,7 +148,8 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	if err != nil {
 		return
 	}
-	if !s.operatorReply(message) && !s.settlePending(message) {
+	relayed := s.relayAnswer(message)
+	if !s.operatorReply(message) && !s.settlePending(message) && !relayed {
 		s.serverReply(message)
 	}
 }

@@ -103,10 +103,15 @@ type Bouncer struct {
 	prefs           atomic.Pointer[domain.Preferences]
 	iconWake        chan struct{}
 
-	mu       guard.RWMutex
-	networks map[domain.NetworkID]*network
-	sites    map[string]domain.SiteIcon
-	relays   map[relayKey]relayVerdict
+	mu         guard.RWMutex
+	networks   map[domain.NetworkID]*network
+	sites      map[string]domain.SiteIcon
+	relays     map[relayKey]relayVerdict
+	presence   presence
+	autoAway   domain.AutoAway
+	awayTokens uint64
+	// life is the context of Run, for away changes that no request asked for.
+	life context.Context
 }
 
 type network struct {
@@ -122,7 +127,9 @@ type network struct {
 	buffers     map[string]domain.BufferID
 	site        string
 	awaySlot    chan struct{}
-	away        string
+	awayState   awayState
+	// applied is the away message the server has, as far as blabbrr knows.
+	applied string
 }
 
 func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Options) *Bouncer {
@@ -149,10 +156,16 @@ func (b *Bouncer) Run(ctx context.Context) error {
 	defer close(b.stopped)
 	defer b.stopSessions()
 	defer b.cleanup.worker.Wait()
+	b.mu.Lock()
+	b.life = ctx
+	b.mu.Unlock()
 	if err := b.loadMentionWords(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
 	if err := b.loadPreferences(ctx); err != nil && ctx.Err() == nil {
+		return err
+	}
+	if err := b.loadAutoAway(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
 	if err := b.loadSiteIcons(ctx); err != nil && ctx.Err() == nil {
@@ -227,6 +240,8 @@ func (b *Bouncer) runs(name string) bool {
 	return false
 }
 
+// Watch subscribes to events. The watcher counts as an attached client on
+// every network until ctx ends.
 func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error) {
 	subscription := b.hub.Subscribe(subscriberQueue)
 	snapshot, err := b.Snapshot(ctx)
@@ -234,6 +249,7 @@ func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error
 		subscription.Close()
 		return Snapshot{}, nil, err
 	}
+	context.AfterFunc(ctx, b.Attach())
 	return snapshot, subscription, nil
 }
 
@@ -412,6 +428,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 	b.mu.Lock()
 	b.dressLocked(running)
 	b.networks[saved.ID] = running
+	b.awayEventLocked(running, awayEvent{kind: awayClients, clients: b.presence.on(saved.ID)})
 	b.mu.Unlock()
 	b.hub.Publish(created...)
 	b.wakeIcons()
@@ -428,7 +445,8 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	b.mu.Lock()
 	running.generation++
 	generation := running.generation
-	config, away := running.config, running.away
+	config, away := running.config, b.upstreamAwayLocked(running)
+	running.applied = away
 	b.mu.Unlock()
 	for _, field := range []domain.SecretField{domain.SecretAccountPassword, domain.SecretServerPassword} {
 		if !config.Secrets.Readable(field) {
@@ -704,8 +722,12 @@ func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	}
 	running.status.Revision++
 	published := running.status
+	stale := status.Phase == domain.PhaseReady && b.upstreamAwayLocked(running) != running.applied
 	b.mu.Unlock()
 	b.hub.Publish(domain.NetworkChanged{Status: published})
+	if stale {
+		b.syncAway(running)
+	}
 }
 
 func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string, beforeCreate func()) (domain.BufferID, string, domain.BufferKind, error) {

@@ -40,6 +40,7 @@ type chat struct {
 	server  *simnet.Server
 	reader  *history.Reader
 	events  *hub.Subscription
+	unwatch context.CancelFunc
 	lounge  domain.BufferID
 	status  domain.BufferID
 }
@@ -80,7 +81,9 @@ func startChatOn(t *testing.T, network simnet.Options) chat {
 		<-stopped
 	})
 
-	_, started.events, err = started.bouncer.Watch(ctx)
+	watching, unwatch := context.WithCancel(ctx)
+	started.unwatch = unwatch
+	_, started.events, err = started.bouncer.Watch(watching)
 	if err != nil {
 		t.Fatal(err)
 	}
