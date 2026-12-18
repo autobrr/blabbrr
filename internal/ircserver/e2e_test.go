@@ -61,6 +61,43 @@ type person struct {
 	// private is the channel only this user's network joins.
 	private string
 	watch   *hub.Subscription
+	// secrets is what only this user's chat may carry.
+	secrets secrets
+}
+
+// secrets is what only one user's chat holds. Any of it reaching another
+// user's IRC client or web client is a leak.
+type secrets struct {
+	// channel is a conversation only they are in.
+	channel string
+	// marks are texts only their chat carries, such as their lines and
+	// their channel's topic.
+	marks []string
+	// networks are the names of their networks.
+	networks []string
+}
+
+// inIRC reports a line that carries one of the secrets. An answer that
+// names the channel only because the client asked about it, a history
+// batch, a FAIL or a MARKREAD of *, says nothing of it; the lines inside
+// such a batch are checked on their own.
+func (s secrets) inIRC(message ircmsg.Message) bool {
+	answer := message.Command == "BATCH" || message.Command == "FAIL" || (message.Command == "MARKREAD" && last(message) == "*")
+	return slices.ContainsFunc(message.Params, func(param string) bool {
+		if param == s.channel {
+			return !answer
+		}
+		return strings.Contains(param, s.channel) ||
+			slices.ContainsFunc(s.marks, func(mark string) bool { return strings.Contains(param, mark) }) ||
+			slices.ContainsFunc(s.networks, func(name string) bool { return strings.Contains(param, "name="+name) })
+	})
+}
+
+// inWeb reports an event that carries one of the secrets.
+func (s secrets) inWeb(event webEvent) bool {
+	return strings.Contains(event.data, `"`+s.channel+`"`) ||
+		slices.ContainsFunc(s.marks, func(mark string) bool { return strings.Contains(event.data, mark) }) ||
+		slices.ContainsFunc(s.networks, func(name string) bool { return strings.Contains(event.data, `"name":"`+name+`"`) })
 }
 
 func startSite(t *testing.T) *site {
@@ -133,8 +170,16 @@ func startSite(t *testing.T) *site {
 	})
 
 	s := &site{network: network, registry: registry, accounts: accounts, http: web, address: listener.Addr().String()}
-	s.ada = &person{name: "ada", password: "ada's password", nick: "ada", private: "#ada-only"}
-	s.bryn = &person{name: "bryn", password: "bryn's password", nick: "bryn", private: "#bryn-only"}
+	s.ada = &person{name: "ada", password: "ada's password", nick: "ada", private: "#ada-only", secrets: secrets{
+		channel:  "#ada-only",
+		marks:    []string{"ada's room", "only ada hears this", "a secret for ada", "ada answers", "ada's last word"},
+		networks: []string{"simnet"},
+	}}
+	s.bryn = &person{name: "bryn", password: "bryn's password", nick: "bryn", private: "#bryn-only", secrets: secrets{
+		channel:  "#bryn-only",
+		marks:    []string{"bryn's room", "only bryn hears this", "a secret for bryn", "bryn's barrier", "bryn's last word"},
+		networks: []string{"spare", "bnet", "brynonly"},
+	}}
 	s.ada.web = s.browser(t)
 	s.ada.web.expect("ada sets up the server", http.MethodPost, "api/auth/setup", `{"username":"ada","password":"ada's password"}`, http.StatusCreated)
 	if _, err := accounts.AddUser(ctx, auth.Credentials{Username: "bryn", Password: s.bryn.password}, control.Member); err != nil {
@@ -320,6 +365,10 @@ type webStream struct {
 	events   chan webEvent
 	close    func()
 	snapshot bouncer.Snapshot
+	first    webEvent
+	// leak, when set, fails the test on any event it matches, including the
+	// events next reads past on the way to the one it wants.
+	leak func(webEvent) bool
 }
 
 func (b *webClient) stream(query string) *webStream {
@@ -374,26 +423,54 @@ func (b *webClient) stream(query string) *webStream {
 		_ = response.Body.Close()
 	}
 	b.t.Cleanup(opened.close)
-	if err := json.Unmarshal([]byte(opened.next("snapshot", nil).data), &opened.snapshot); err != nil {
+	opened.first = opened.next("snapshot", nil)
+	if err := json.Unmarshal([]byte(opened.first.data), &opened.snapshot); err != nil {
 		b.t.Fatal(err)
 	}
 	return opened
 }
 
+// forbid fails the test on every event leak matches from now on, and on
+// the snapshot the stream opened with.
+func (s *webStream) forbid(leak func(webEvent) bool) *webStream {
+	s.t.Helper()
+	s.leak = leak
+	s.check(s.first)
+	return s
+}
+
+func (s *webStream) check(event webEvent) {
+	s.t.Helper()
+	if s.leak != nil && s.leak(event) {
+		s.t.Fatalf("the stream carried %s meant for someone else: %s", event.kind, event.data)
+	}
+}
+
 // next returns the next event of a kind whose data matches.
 func (s *webStream) next(kind string, match func(data string) bool) webEvent {
 	s.t.Helper()
+	event, _ := s.upTo(kind, match)
+	return event
+}
+
+// upTo returns the next event of a kind whose data matches, with every
+// event before it.
+func (s *webStream) upTo(kind string, match func(data string) bool) (webEvent, []webEvent) {
+	s.t.Helper()
 	deadline := time.NewTimer(waitLimit)
 	defer deadline.Stop()
+	var seen []webEvent
 	for {
 		select {
 		case event, ok := <-s.events:
 			if !ok {
 				s.t.Fatalf("the stream ended before a %q event", kind)
 			}
+			s.check(event)
 			if event.kind == kind && (match == nil || match(event.data)) {
-				return event
+				return event, seen
 			}
+			seen = append(seen, event)
 		case <-deadline.C:
 			s.t.Fatalf("timed out waiting for a %q event", kind)
 		}
@@ -422,6 +499,7 @@ func (s *webStream) none(kind string, match func(data string) bool, wait time.Du
 			if !ok {
 				return
 			}
+			s.check(event)
 			if event.kind == kind && (match == nil || match(event.data)) {
 				s.t.Fatalf("the stream carried %s %s", event.kind, event.data)
 			}
@@ -435,6 +513,9 @@ func contains(text string) func(string) bool {
 	return func(data string) bool { return strings.Contains(data, text) }
 }
 
+// Every IRC client and web stream in this test fails on the first line that
+// carries something of the other user's, including lines a wait reads past,
+// and ends on a barrier both users can see, so a late leak still fails it.
 func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 	s := startSite(t)
 	ctx := t.Context()
@@ -442,24 +523,63 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 	s.network.Join("zeph", "#lounge")
 	s.network.Join("zeph", "#ada-only")
 	s.network.Join("zeph", "#bryn-only")
-	adaIRC := s.dial(t, "senpai")
+	dial := func(p *person, name string) *ircClient {
+		other := bryn
+		if p == bryn {
+			other = ada
+		}
+		client := s.dial(t, name)
+		client.leak = other.secrets.inIRC
+		return client
+	}
+	adaIRC := dial(ada, "senpai")
 	adaIRC.signInSASL("ada", ada.password, "draft/chathistory", "draft/read-marker", "batch", "server-time", "message-tags", "echo-message")
 	adaJoined := adaIRC.sync("ready")
-	brynIRC := s.dial(t, "weechat")
+	brynIRC := dial(bryn, "weechat")
 	brynIRC.signInSASL("bryn/bnet", bryn.password, "draft/chathistory", "draft/read-marker", "batch", "server-time", "message-tags")
 	brynJoined := brynIRC.sync("ready")
-	adaManager := s.dial(t, "goguma")
+	adaManager := dial(ada, "goguma")
 	adaManager.signInSASL("ada", ada.password, "soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "batch")
-	brynManager := s.dial(t, "goguma")
+	brynManager := dial(bryn, "goguma")
 	brynManager.signInSASL("bryn", bryn.password, "soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "batch")
-	adaWeb, brynWeb := ada.web.stream(""), bryn.web.stream("")
-	for _, client := range []*ircClient{adaManager, brynManager} {
-		if seen := client.sync("ready"); has(seen, "JOIN", nil) {
-			t.Fatalf("%s joined channels without binding: %s", client.name, render(seen))
+	adaWeb := ada.web.stream("").forbid(bryn.secrets.inWeb)
+	brynWeb := bryn.web.stream("").forbid(ada.secrets.inWeb)
+
+	networkNames := func(lines []ircmsg.Message) []string {
+		var names []string
+		for _, line := range lines {
+			if line.Command != "BOUNCER" || len(line.Params) < 3 {
+				continue
+			}
+			for attr := range strings.SplitSeq(line.Params[2], ";") {
+				if name, ok := strings.CutPrefix(attr, "name="); ok {
+					names = append(names, name)
+				}
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	// A client with bouncer-networks-notify gets its own networks right
+	// after the welcome, and joins nothing until it binds.
+	{
+		for _, tc := range []struct {
+			client *ircClient
+			want   []string
+		}{{adaManager, []string{"simnet"}}, {brynManager, []string{"bnet", "spare"}}} {
+			seen := tc.client.sync("ready")
+			if has(seen, "JOIN", nil) {
+				t.Fatalf("%s joined channels without binding: %s", tc.client.name, render(seen))
+			}
+			if got := networkNames(seen); !slices.Equal(got, tc.want) {
+				t.Fatalf("%s was first told of networks %v, want %v: %s", tc.client.name, got, tc.want, render(seen))
+			}
 		}
 	}
 
-	// Each user's IRC client joins only their own channels.
+	// Each user's IRC client joins only their own channels and learns
+	// nothing of the other user's channel by asking about it.
 	{
 		for _, tc := range []struct {
 			client  *ircClient
@@ -481,9 +601,15 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 			if _, lines := tc.client.readBatch("chathistory"); len(lines) != 0 {
 				t.Fatalf("%s read the other user's channel %s: %s", tc.client.name, tc.foreign, render(lines))
 			}
+			// The other user's channel is a conversation this user has not
+			// seen, so nothing in it is read, and it cannot be marked.
 			tc.client.send("MARKREAD " + tc.foreign)
-			if fail := tc.client.expectCommand("FAIL"); fail.Params[1] != "INVALID_PARAMS" {
-				t.Fatalf("%s: MARKREAD of the other user's channel answered %s", tc.client.name, render([]ircmsg.Message{fail}))
+			if marker := tc.client.expectCommand("MARKREAD"); marker.Params[0] != tc.foreign || last(marker) != "*" {
+				t.Fatalf("%s: MARKREAD of the other user's channel answered %s", tc.client.name, render([]ircmsg.Message{marker}))
+			}
+			tc.client.send("MARKREAD " + tc.foreign + " timestamp=" + formatTime(domain.UnixMilli(time.Now().UnixMilli())))
+			if fail := tc.client.expectCommand("FAIL"); fail.Params[0] != "MARKREAD" || fail.Params[1] != "INVALID_PARAMS" {
+				t.Fatalf("%s: moving the other user's read marker answered %s", tc.client.name, render([]ircmsg.Message{fail}))
 			}
 		}
 	}
@@ -491,13 +617,11 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 	// Bouncer-networks lists and binds only the user's own networks.
 	{
 		adaManager.send("BOUNCER LISTNETWORKS")
-		_, listed := adaManager.readBatch("soju.im/bouncer-networks")
-		if len(listed) != 1 || !strings.HasPrefix(listed[0].Params[2], "name=simnet;") {
+		if _, listed := adaManager.readBatch("soju.im/bouncer-networks"); !slices.Equal(networkNames(listed), []string{"simnet"}) {
 			t.Fatalf("ada's networks are %s", render(listed))
 		}
 		brynManager.send("BOUNCER LISTNETWORKS")
-		_, listed = brynManager.readBatch("soju.im/bouncer-networks")
-		if len(listed) != 2 || has(listed, "BOUNCER", mentions("name=simnet")) {
+		if _, listed := brynManager.readBatch("soju.im/bouncer-networks"); !slices.Equal(networkNames(listed), []string{"bnet", "spare"}) {
 			t.Fatalf("bryn's networks are %s", render(listed))
 		}
 
@@ -532,7 +656,9 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 		adaManager.quiet("bryn added a network", func(message ircmsg.Message) bool { return message.Command == "BOUNCER" })
 	}
 
-	// Live lines reach only the user they were for.
+	// Live lines reach only the user they were for. Every wait below fails
+	// on a line of the other user's, so one that arrives before the line a
+	// client waits for cannot slip past.
 	{
 		s.network.Say("zeph", "#ada-only", "only ada hears this")
 		s.network.Say("zeph", "ada", "a secret for ada")
@@ -551,17 +677,26 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 		adaWeb.message("ada answers")
 		brynIRC.quiet("ada's lines", mentions("ada"))
 		adaIRC.quiet("bryn's lines", mentions("bryn"))
-		brynWeb.none("message", contains("ada"), 300*time.Millisecond)
-		adaWeb.none("message", contains("bryn"), 0)
 
 		// Both networks are in #lounge, so both users hear it, each as
-		// their own nick.
+		// their own nick. It is the barrier for the lines above: each
+		// client reads everything before it.
 		s.network.Say("zeph", "#lounge", "hello both")
 		for _, client := range []*ircClient{adaIRC, brynIRC} {
 			client.expect("the shared line", func(message ircmsg.Message) bool { return last(message) == "hello both" })
 		}
-		adaWeb.message("hello both")
-		brynWeb.message("hello both")
+		for _, tc := range []struct {
+			web     *webStream
+			foreign string
+		}{{adaWeb, "bryn"}, {brynWeb, "ada"}} {
+			_, seen := tc.web.upTo("message", func(data string) bool {
+				var message domain.Message
+				return json.Unmarshal([]byte(data), &message) == nil && message.Text == "hello both"
+			})
+			if i := slices.IndexFunc(seen, func(event webEvent) bool { return event.kind == "message" && strings.Contains(event.data, tc.foreign) }); i >= 0 {
+				t.Fatalf("the stream carried a message of %s's: %s", tc.foreign, seen[i].data)
+			}
+		}
 	}
 
 	// History and read markers stay with their user.
@@ -597,9 +732,36 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 		adaIRC.expectCommand("MARKREAD")
 		adaWeb.next("read", contains(`"unread":0`))
 		brynIRC.quiet("ada's read marker", func(message ircmsg.Message) bool { return message.Command == "MARKREAD" })
-		brynWeb.none("read", nil, 300*time.Millisecond)
+		// A line in bryn's own channel is the barrier for her web client.
+		s.network.Say("zeph", "#bryn-only", "bryn's barrier")
+		if _, seen := brynWeb.upTo("message", contains("bryn's barrier")); slices.ContainsFunc(seen, func(event webEvent) bool { return event.kind == "read" }) {
+			t.Fatalf("ada's read marker reached bryn's web client: %v", seen)
+		}
 		if lounge := bryn.buffer(t, "#lounge"); lounge.ReadUpTo != brynRead {
 			t.Fatalf("ada's read marker moved bryn's from %d: %+v", brynRead, lounge)
+		}
+	}
+
+	// Revoking one user's IRC token ends only the connection that used it.
+	{
+		adaToken, adaSecret, err := s.accounts.IssueIRCToken(ctx, "ada", "phone")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, brynSecret, err := s.accounts.IssueIRCToken(ctx, "bryn", "phone")
+		if err != nil {
+			t.Fatal(err)
+		}
+		adaPhone := dial(ada, "phone")
+		adaPhone.signInPass("ada", adaSecret)
+		brynPhone := dial(bryn, "phone")
+		brynPhone.signInPass("bryn/bnet", brynSecret)
+		if err := s.accounts.RevokeIRCToken(ctx, "ada", adaToken.ID); err != nil {
+			t.Fatal(err)
+		}
+		endedForSignIn(t, adaPhone, "revoking ada's token")
+		for _, client := range []*ircClient{brynPhone, adaIRC, brynIRC, adaManager, brynManager} {
+			client.sync("after ada's token was revoked")
 		}
 	}
 
@@ -607,14 +769,14 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 	{
 		for _, tc := range []struct {
 			p        *person
+			other    *person
 			own      string
-			foreign  []string
 			networks []string
 		}{
-			{ada, "#ada-only", []string{"#bryn-only", "bryn"}, []string{"simnet"}},
-			{bryn, "#bryn-only", []string{"#ada-only", "ada"}, []string{"spare", "bnet", "brynonly"}},
+			{ada, bryn, "#ada-only", []string{"simnet"}},
+			{bryn, ada, "#bryn-only", []string{"spare", "bnet", "brynonly"}},
 		} {
-			opened := tc.p.web.stream("")
+			opened := tc.p.web.stream("").forbid(tc.other.secrets.inWeb)
 			snapshot := opened.snapshot
 			opened.close()
 			var networks []string
@@ -630,10 +792,26 @@ func TestEndToEndTwoUsersSeeNothingOfEachOtherOverIRCAndHTTP(t *testing.T) {
 			for _, buffer := range snapshot.Buffers {
 				buffers = append(buffers, buffer.Name)
 			}
-			if !slices.Contains(buffers, tc.own) || slices.ContainsFunc(tc.foreign, func(name string) bool { return slices.Contains(buffers, name) }) {
+			if !slices.Contains(buffers, tc.own) || slices.ContainsFunc(buffers, func(name string) bool { return name == tc.other.private || name == tc.other.nick }) {
 				t.Fatalf("%s's conversations are %v", tc.p.name, buffers)
 			}
 		}
+	}
+
+	// A last line both users hear ends the test, so a leak that arrived
+	// late is read, and fails, before it.
+	{
+		s.network.Say("zeph", "#ada-only", "ada's last word")
+		s.network.Say("zeph", "#bryn-only", "bryn's last word")
+		s.network.Say("zeph", "#lounge", "goodbye both")
+		for _, client := range []*ircClient{adaIRC, brynIRC} {
+			client.expect("the last shared line", func(message ircmsg.Message) bool { return last(message) == "goodbye both" })
+		}
+		for _, client := range []*ircClient{adaManager, brynManager} {
+			client.sync("the end")
+		}
+		adaWeb.next("message", contains("goodbye both"))
+		brynWeb.next("message", contains("goodbye both"))
 	}
 }
 
