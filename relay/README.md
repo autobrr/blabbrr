@@ -22,6 +22,8 @@ The Go notifier writes [the shared test record](../internal/push/testdata/relay.
 
 With cargo-fuzz and nightly installed, run `cargo +nightly fuzz run record -- -runs=50000 -max_len=3000` here to exercise the record parser, and `cargo +nightly fuzz run authorization -- -runs=50000 -max_len=3000` for the `Authorization` header. The fuzz targets live in a separate workspace under `fuzz/`.
 
+The load and fault harness in `eval/` drives the relay process against a local provider stand-in. Run `cargo run --locked --release -- smoke` there for the short version that CI runs. Its other commands measure throughput, fairness, restarts, limits and storage faults.
+
 ## Run one instance
 
 Use a dedicated user, a local disk and a private directory with mode `0700`. The process expects both provider key files to be regular files owned by its user, readable by that user and inaccessible to group and other users. Use `0400` or `0600`. The database must also be private and owned by the service user.
