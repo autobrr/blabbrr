@@ -111,7 +111,9 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   })
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
   const placeMark = (id: BufferId) => {
-    const network = marked ? networks.find((n) => n.id === buffers.find((buffer) => buffer.id === id)?.network) : undefined
+    if (!marked) return undefined
+    const buffer = buffers.find((b) => b.id === id)
+    const network = buffer && networks.find((n) => n.id === buffer.network)
     return network && <NetworkMark network={network} />
   }
   const active = Math.max(0, hits.findIndex(hit => hit.id === cursor))
