@@ -728,7 +728,6 @@ async function measureSettings(width) {
     })
     const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
-    // upload-default.mjs compares destination cards and their actions separately from preferences.
     const controls = Array.from(node.querySelectorAll(".setting:not([aria-label=Destinations])"), (group, i) => {
       if (!pings || i === 0) box("setting-" + i, group)
       box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
