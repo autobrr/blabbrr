@@ -77,7 +77,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "publicUrlMismatch"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -457,9 +457,13 @@ export function createApi(options: ApiOptions = {}): Api {
         if (status === 401 || status === 403) throw new ApiError("rejected", host.authError)
         if (status === 413) throw new ApiError("rejected", host.sizeError)
         if (status === 400 || status === 415) throw new ApiError("rejected", host.fileError)
-        const url = transfer.link(status, payload)
-        if (!url) throw new ApiError("malformed", "The service didn’t confirm the upload.")
-        return { url, size, name }
+        const linked = transfer.link(status, payload)
+        if (!linked.ok) {
+          throw linked.reason === "publicUrlMismatch"
+            ? new ApiError("publicUrlMismatch", "Zipline returned a link outside the Public file URL.")
+            : new ApiError("malformed", "The service didn’t confirm the upload.")
+        }
+        return { url: linked.url, size, name }
       }
       const readBase = hosting?.readBase
       const query = new URLSearchParams({ name, readBase: readBase ?? "unverified", configuration: hosting?.configuration ?? "unverified" })

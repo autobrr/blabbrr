@@ -89,6 +89,9 @@ export function uploadDialog(progress: UploadProgress | null, menu = false) {
 export function uploadNote(progress: UploadProgress, compact = false): string {
   if ("failure" in progress) {
     if (progress.failure === "prepare") return `Couldn’t prepare ${progress.name}. Choose the file again.`
+    if (progress.failure === "publicUrlMismatch") {
+      return `Zipline accepted ${progress.name}, but the link did not match the Public file URL. The file can already be public. Update the Public file URL in Settings.`
+    }
     const warning = `${progress.name} may be public.`
     return compact ? warning : `Couldn’t confirm the upload of ${progress.name}. It may be public.`
   }
