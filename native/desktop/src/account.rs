@@ -135,7 +135,25 @@ impl Window {
         self.interrupted_sends = sends;
     }
 
+    pub(super) fn start_sign_out(&mut self) {
+        if self.signing_out.is_some() {
+            return;
+        }
+        self.ticket += 1;
+        self.signing_out = Some((self.ticket, None));
+        if self.settings["remember"] == true {
+            self.settings["remember"] = json!(false);
+            self.persist();
+        }
+        self.chat.request(self.ticket, Call::Logout);
+    }
+
     pub fn sign_out(&mut self) {
+        self.clear_local_session();
+        self.check_server();
+    }
+
+    pub(super) fn clear_local_session(&mut self) {
         let mut settings = self.settings.take();
         settings["remember"] = json!(false);
         settings["notificationSession"] = Value::Null;
@@ -158,7 +176,6 @@ impl Window {
         self.form
             .set("username", string(&self.settings["username"]));
         self.persist();
-        self.check_server();
     }
 
     pub(super) fn session_store(&self, remember: bool) -> Option<Arc<dyn SessionStore>> {

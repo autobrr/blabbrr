@@ -10,7 +10,7 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Seek},
-    sync::{Arc, Weak, mpsc},
+    sync::{Arc, Mutex, Weak, mpsc},
     thread,
     time::Duration,
 };
@@ -114,7 +114,7 @@ pub(crate) struct Connection {
     timer: mpsc::Sender<Option<u64>>,
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
-    store: Option<Arc<dyn SessionStore>>,
+    store: Option<Arc<SessionWriter>>,
     held: HashMap<String, Held>,
     transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
     uploader: reqwest::Client,
@@ -146,18 +146,31 @@ pub(super) enum SessionChange {
     Clear,
 }
 
-impl SessionChange {
-    fn commit(&self, jar: &Jar, api: &str, store: &dyn SessionStore) -> bool {
-        match self {
-            Self::Clear => store.save(api, None),
-            Self::Save => {
-                let url = Url::parse(&format!("{api}/events")).expect("validated URL");
-                jar.cookies(&url)
-                    .as_ref()
-                    .and_then(|header| header.to_str().ok())
-                    .is_some_and(|cookie| store.save(api, Some(cookie)))
-            }
-        }
+struct SessionWriter(Mutex<Option<Arc<dyn SessionStore>>>);
+
+impl SessionWriter {
+    fn new(store: Arc<dyn SessionStore>) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Some(store))))
+    }
+
+    fn clear(&self, api: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .take()
+            .is_none_or(|store| store.save(api, None))
+    }
+
+    fn save(&self, api: &str, jar: &Jar) -> bool {
+        let writer = self.0.lock().unwrap();
+        let Some(store) = writer.as_ref() else {
+            return true;
+        };
+        let url = Url::parse(&format!("{api}/events")).expect("validated URL");
+        jar.cookies(&url)
+            .as_ref()
+            .and_then(|header| header.to_str().ok())
+            .is_some_and(|cookie| store.save(api, Some(cookie)))
     }
 }
 
@@ -174,7 +187,7 @@ impl Chat {
         store: Option<Arc<dyn SessionStore>>,
     ) -> Option<()> {
         let remember = store.is_some();
-        self.connection.as_mut()?.store = store;
+        self.connection.as_mut()?.store = store.map(SessionWriter::new);
         self.apply(json!({"op":"authenticate", "login":{
             "code":code, "verifier":verifier, "rememberMe":remember
         }}))?;
@@ -195,7 +208,7 @@ impl Chat {
         self.check_gate(username, password, again)?;
         let remember = store.is_some();
         if let Some(connection) = self.connection.as_mut() {
-            connection.store = store;
+            connection.store = store.map(SessionWriter::new);
         }
         self.apply(json!({"op":"authenticate", "login":{
             "username":username, "password":password, "rememberMe":remember
@@ -247,7 +260,7 @@ impl Connection {
             api: api.clone(),
             notify,
             jar: jar.clone(),
-            store: login.store.clone(),
+            store: login.store.clone().map(SessionWriter::new),
             timer,
             stream: None,
             held: HashMap::new(),
@@ -480,6 +493,14 @@ impl Connection {
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
                 thread::spawn(move || {
+                    if let Some((SessionChange::Clear, store, api, _)) = &pending
+                        && !store.clear(api)
+                        && let Some(send) = target.upgrade()
+                    {
+                        send(Event::Notice(
+                            "Couldn’t remove the saved session from the system keyring.".into(),
+                        ));
+                    }
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
                             let mut body = String::new();
@@ -491,9 +512,9 @@ impl Connection {
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
                     let Some(send) = target.upgrade() else { return };
-                    if let Some((change, store, api, jar)) = pending
+                    if let Some((SessionChange::Save, store, api, jar)) = pending
                         && (200..300).contains(&status)
-                        && !change.commit(&jar, &api, &*store)
+                        && !store.save(&api, &jar)
                     {
                         send(Event::Notice("Couldn’t update the system keyring.".into()));
                     }

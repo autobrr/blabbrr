@@ -2105,6 +2105,21 @@ describe("signing in", () => {
     expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
   })
 
+  it.each([
+    ["offline", "The server cannot be reached."],
+    ["timeout", "The server took too long to answer."],
+    ["unavailable", "The server answered 503."],
+    ["rejected", "Sign-out failed."],
+  ] as const)("keeps the browser signed in when sign out fails (%s)", async (failure, reason) => {
+    const { session } = await started([message(1)], {}, {
+      signOut: () => Promise.reject(new ApiError(failure, reason)),
+    })
+    await expect(session.submitForm(session.signOut())).rejects.toMatchObject({
+      failure, message: reason + " You’re still signed in.",
+    })
+    expect(session.getState()).toMatchObject({ auth: "open", username: "silt" })
+  })
+
   it("finishes a pending logout before opening a new session after expiry", async () => {
     const logout = Promise.withResolvers<undefined>()
     const built = rig([message(1)], { signOut: () => logout.promise })

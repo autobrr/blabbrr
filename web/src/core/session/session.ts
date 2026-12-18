@@ -1343,7 +1343,12 @@ export function createSession(options: SessionOptions): Session {
     signOut() {
       if (transfers.mayBePublic()) patch({ notice: "Signing out stops uploads. A file may already be public." })
       transfers.clear()
-      leaving ??= api.signOut().then(() => lock("signOut")).finally(() => { leaving = undefined })
+      leaving ??= api.signOut().then(() => lock("signOut"), (error: unknown) => {
+        if (state.auth === "open" && error instanceof ApiError && error.failure !== "unauthorized") {
+          throw new ApiError(error.failure, error.message + " You’re still signed in.", error.status)
+        }
+        throw error
+      }).finally(() => { leaving = undefined })
       return leaving
     },
     async changePassword(currentPassword, newPassword) {

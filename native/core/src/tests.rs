@@ -1192,7 +1192,12 @@ fn check_session_storage(writable: bool) {
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
                 .unwrap();
             if let Event::Notice(reason) = event {
-                assert_eq!(reason, "Couldn’t update the system keyring.");
+                let expected = if notices.get() == 0 {
+                    "Couldn’t update the system keyring."
+                } else {
+                    "Couldn’t remove the saved session from the system keyring."
+                };
+                assert_eq!(reason, expected);
                 notices.set(notices.get() + 1);
             } else {
                 break event;

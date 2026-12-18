@@ -5,7 +5,6 @@ use blabbrr_core::{AccountPanel, PasswordCheck, PasswordField};
 pub struct AccountForm {
     fields: [TextEdit; 3],
     change: Change,
-    pub logout_error: String,
 }
 
 #[derive(Default)]
@@ -145,13 +144,9 @@ impl Window {
     }
 
     pub(super) fn account_settings(&self, panel: &AccountPanel) -> El {
-        let account = &self.form.account;
         let rem = self.rem();
         let password = !panel.fields.is_empty();
         let mut device = setting(usize::from(password), &panel.device, &panel.signed_in, rem);
-        if !account.logout_error.is_empty() {
-            device = device.child(feedback("logout-error", &account.logout_error, rem));
-        }
         let leaving = self.signing_out.is_some();
         let logout = if leaving {
             &panel.leaving
@@ -163,14 +158,7 @@ impl Window {
                 .w_full()
                 .help(string(&self.settings["server"]).to_owned())
                 .disabled(leaving)
-                .on_press(|s: &mut Window| {
-                    if s.signing_out.is_none() {
-                        s.form.account.logout_error.clear();
-                        s.ticket += 1;
-                        s.signing_out = Some(s.ticket);
-                        s.chat.request(s.ticket, Call::Logout);
-                    }
-                }),
+                .on_press(Self::start_sign_out),
         );
         if !password {
             return device;

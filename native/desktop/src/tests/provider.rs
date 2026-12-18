@@ -4,20 +4,29 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpStream},
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Default)]
-struct Keyring(Mutex<HashMap<String, String>>);
+struct Keyring {
+    items: Mutex<HashMap<String, String>>,
+    block_removal: AtomicBool,
+}
 impl SessionStore for Keyring {
     fn load(&self, api: &str) -> Option<String> {
-        self.0.lock().unwrap().get(api).cloned()
+        self.items.lock().unwrap().get(api).cloned()
     }
     fn save(&self, api: &str, cookie: Option<&str>) -> bool {
-        let mut items = self.0.lock().unwrap();
+        let mut items = self.items.lock().unwrap();
         if let Some(value) = cookie {
             items.insert(api.to_owned(), value.to_owned());
         } else {
+            if self.block_removal.load(Ordering::Relaxed) {
+                return false;
+            }
             items.remove(api);
         }
         true
@@ -140,11 +149,11 @@ fn browser_sign_in() {
     .unwrap();
     wait_for(&mut rt, |s| !s.form.error.is_empty() && !s.submitting());
     closed(&rejected);
-    assert!(store.0.lock().unwrap().is_empty());
+    assert!(store.items.lock().unwrap().is_empty());
     browser(choose(&mut rt), "Ada");
     wait_for(&mut rt, |s| s.chat.synced && !s.chat.lines.is_empty());
     assert_eq!(rt.state.chat.username.as_deref(), Some("demo"));
-    assert_eq!(store.0.lock().unwrap().len(), 1);
+    assert_eq!(store.items.lock().unwrap().len(), 1);
     let settings = rt.state.settings.clone();
     drop(rt);
     let mut restored = start(settings);
@@ -154,7 +163,7 @@ fn browser_sign_in() {
     assert!(restored.find("save-password").is_none());
     edit_click(&mut restored, "logout");
     wait_until(&mut restored, |rt| rt.find("sign-in-oidc").is_some());
-    assert!(store.0.lock().unwrap().is_empty());
+    assert!(store.items.lock().unwrap().is_empty());
     assert!(restored.state.session_store(true).is_some());
     assert!(restored.state.form.on("remember"));
     click(&mut restored, "remember");
@@ -162,8 +171,84 @@ fn browser_sign_in() {
     browser(choose(&mut restored), "Bryn");
     wait_for(&mut restored, |s| s.chat.synced);
     assert_eq!(restored.state.chat.username.as_deref(), Some("demo"));
-    assert!(store.0.lock().unwrap().is_empty());
+    assert!(store.items.lock().unwrap().is_empty());
     let settings = restored.state.settings.clone();
     drop(restored);
     assert_eq!(start(settings).state.chat.auth, Auth::Locked);
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs stops the first server and controls logout on the next"]
+fn sign_out_offline() {
+    let original = env::var("BLABBRR__URL").unwrap();
+    assert!(original.starts_with("http://127.0.0.1:"));
+    let next = format!(
+        "http://127.0.0.1:{}",
+        env::var("BLABBRR__DEMO_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    );
+    let store = Arc::new(Keyring::default());
+    let mut rt = focused_window((1280., 800.));
+    rt.state.test_store = Some(store.clone());
+    rt.frame(0.016);
+    for outcome in ["offline", "timeout", "503", "keyring", "success"] {
+        let server = if outcome == "offline" {
+            &original
+        } else {
+            &next
+        };
+        let api = format!("{server}/api");
+        replace_input(&mut rt, "server", server);
+        click(&mut rt, "login");
+        wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+        replace_input(&mut rt, "username", "fox");
+        replace_input(&mut rt, "password", "local fixture");
+        click(&mut rt, "login");
+        wait_for(&mut rt, |s| s.chat.synced);
+        assert!(store.load(&api).is_some());
+        replace_input(&mut rt, "composer", "discard this draft");
+        click(&mut rt, "settings");
+        click(&mut rt, "section-Account");
+        if outcome == "offline" {
+            advance_fixture();
+        } else if outcome == "timeout" {
+            replace_input(&mut rt, "password-input-0", "local fixture");
+            replace_input(&mut rt, "password-input-1", "new password");
+            replace_input(&mut rt, "password-input-2", "new password");
+            edit_click(&mut rt, "save-password");
+        }
+        let blocked = outcome == "keyring";
+        store.block_removal.store(blocked, Ordering::Relaxed);
+        edit_click(&mut rt, "logout");
+        wait_for(&mut rt, |s| {
+            s.signing_out.is_none() && s.chat.auth != Auth::Checking
+        });
+        assert_eq!(store.load(&api).is_some(), blocked, "{outcome}");
+        assert!(rt.state.draft.text.is_empty());
+        assert_eq!(rt.state.settings["remember"], false);
+        let notice = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("gate-feedback"))
+            .and_then(|e| e.text);
+        if outcome == "success" {
+            assert_eq!(rt.state.chat.auth, Auth::Locked);
+            assert!(notice.is_none());
+        } else {
+            assert_eq!(rt.state.chat.auth, Auth::Server);
+            assert!(rt.find("server").is_some());
+            let notice = notice.unwrap();
+            if blocked {
+                assert!(notice.contains("keyring"));
+            } else {
+                assert!(notice.contains("Signed out on this device"));
+            }
+            assert!(notice.contains("until it expires"));
+            if outcome == "offline" {
+                assert!(notice.contains("couldn’t reach the server"));
+            }
+        }
+    }
 }

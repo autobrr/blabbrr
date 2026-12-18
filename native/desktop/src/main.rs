@@ -76,7 +76,7 @@ struct Window {
     test_store: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
     demo: bool,
     session: u64,
-    signing_out: Option<u64>,
+    signing_out: Option<(u64, Option<String>)>,
     changing_password: Option<(u64, String)>,
     alerts: alerts::Alerts,
     device: Option<Box<dyn alerts::Device>>,
@@ -153,17 +153,19 @@ impl Window {
     fn receive(&mut self, event: Event, tx: &mut Tx) {
         let input = match event {
             Event::Response(id, result) => {
-                if self.signing_out == Some(id) {
-                    self.signing_out = None;
-                    match result {
-                        Ok(_) => self.sign_out(),
-                        Err(reason) => {
-                            if self.form.section() == Some(layout::Section::Account) {
-                                self.form.account.logout_error = reason;
-                            } else {
-                                self.chat.problem = reason;
-                            }
-                        }
+                if let Some((_, warning)) = self.signing_out.take_if(|(ticket, _)| *ticket == id) {
+                    let notice = result
+                        .err()
+                        .into_iter()
+                        .chain(warning)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if notice.is_empty() {
+                        self.sign_out();
+                    } else {
+                        self.clear_local_session();
+                        self.form.error = notice;
+                        tx.focus("server", false);
                     }
                 } else if self.notification_response(id, result.is_ok(), tx) {
                     return;
@@ -184,7 +186,11 @@ impl Window {
                 return;
             }
             Event::Notice(reason) => {
-                self.chat.problem = reason;
+                if let Some((_, warning)) = &mut self.signing_out {
+                    *warning = Some(reason);
+                } else {
+                    self.chat.problem = reason;
+                }
                 return;
             }
             Event::Input(input) => input,
