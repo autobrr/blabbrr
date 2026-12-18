@@ -144,6 +144,7 @@ impl Window {
             handle: self.handle.take(),
             device: self.device.take(),
             tray: std::mem::take(&mut self.tray),
+            taskbar: std::mem::take(&mut self.taskbar),
             frame: std::mem::take(&mut self.frame),
             own_titlebar: self.own_titlebar,
             #[cfg(test)]

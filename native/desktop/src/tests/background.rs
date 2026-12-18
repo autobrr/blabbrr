@@ -251,3 +251,15 @@ fn taskbar_counts_mentions() {
         "a new window cleared a count it never had"
     );
 }
+
+#[test]
+fn signing_out_clears_the_count() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let mut rt = app().headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.016);
+    rt.state.taskbar.attach(FakeButton(sent.clone()));
+    rt.state.taskbar.show(Waiting::Mentions(2));
+    rt.state.sign_out();
+    rt.frame(0.016);
+    assert_eq!(*sent.lock().unwrap(), [2, 0], "the last account's count");
+}
