@@ -215,15 +215,22 @@ func (c *client) register() (string, error) {
 		}
 		switch cmd.name {
 		case "CAP":
-			sub, _, _ := strings.Cut(cmd.arg, " ")
+			const nak = ":blabbrr CAP * NAK :"
+			sub, args, _ := strings.Cut(cmd.arg, " ")
 			switch sub {
 			case "LS":
 				caps = true
 				err = c.send(":blabbrr CAP * LS :")
+			case "REQ":
+				requested := strings.TrimPrefix(strings.TrimLeft(args, " "), ":")
+				if len(nak)+len(requested)+2 > maxFrame {
+					requested = ""
+				}
+				err = c.send(nak + requested)
 			case "END":
 				caps = false
 			default:
-				err = c.send(":blabbrr CAP * NAK :")
+				err = c.send(nak)
 			}
 		case "PASS":
 			if password != "" || cmd.arg == "" {
