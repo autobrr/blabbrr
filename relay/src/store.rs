@@ -5,7 +5,7 @@ use crate::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::ErrorKind,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -67,7 +67,9 @@ impl Database {
                     db,
                     pending: HashMap::new(),
                     unwritten: VecDeque::new(),
+                    refused: BTreeMap::new(),
                     next_prune: now + 3600,
+                    next_count: now + 60,
                 };
                 while let Some(job) = rx.blocking_recv() {
                     job(&mut store);
@@ -102,7 +104,9 @@ pub struct Store {
     db: Connection,
     pending: HashMap<String, u64>,
     unwritten: VecDeque<Receipt>,
+    refused: BTreeMap<u64, u64>,
     next_prune: u64,
+    next_count: u64,
 }
 
 pub struct Permit(Device);
@@ -162,6 +166,32 @@ impl Store {
             prune(&mut self.db, now)?;
             self.next_prune = now + 3600;
         }
+        if now >= self.next_count {
+            self.next_count = now + 60;
+            let _retried_next_minute = self.write_refusals();
+        }
+        Ok(())
+    }
+
+    pub fn close(&mut self, now: u64) -> Result<()> {
+        self.maintain(now)?;
+        self.write_refusals()
+    }
+
+    fn write_refusals(&mut self) -> Result<()> {
+        if self.refused.is_empty() {
+            return Ok(());
+        }
+        let tx = self.db.transaction()?;
+        for (day, count) in &self.refused {
+            tx.prepare_cached(
+                "INSERT INTO totals(day, refused) VALUES (?,?)
+                ON CONFLICT(day) DO UPDATE SET refused = refused + excluded.refused",
+            )?
+            .execute(params![day, count])?;
+        }
+        tx.commit()?;
+        self.refused.clear();
         Ok(())
     }
 
@@ -298,12 +328,7 @@ impl Store {
         current.advance(now);
         let pending = self.pending.get(&target.key).copied().unwrap_or(0);
         if let Some(pause) = current.pause(now, pending) {
-            self.db
-                .prepare_cached(
-                    "INSERT INTO totals(day, refused) VALUES (?,1)
-                ON CONFLICT(day) DO UPDATE SET refused = refused + 1",
-                )?
-                .execute([now / DAY])?;
+            *self.refused.entry(now / DAY).or_default() += 1;
             return Err(Error::Limited(pause, now));
         }
         *self.pending.entry(target.key.clone()).or_default() += 1;

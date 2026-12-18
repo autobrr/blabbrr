@@ -627,11 +627,84 @@ async fn concurrent_sends_reserve_capacity_without_charging_failures() {
     }
     assert_eq!(codes.iter().filter(|&&s| s == 201).count(), 60);
     assert_eq!(codes.iter().filter(|&&s| s == 429).count(), 20);
+    r.advance(60);
     assert_eq!(r.health().await.status, 200);
     let report = stats(&r.db()).unwrap();
     assert_eq!(
         report["daily"][0],
         json!({"day":"2000-01-01","accepted":60,"refused":20,"failures":3})
+    );
+}
+
+#[tokio::test]
+async fn refusals_at_the_limit_are_counted_without_a_write_per_request() {
+    let r = Rig::new();
+    let a = sample();
+    let phone = r.phone(google(&a)).await;
+    for _ in 0..60 {
+        assert_eq!(r.push(&phone, &a).await.status, 201);
+    }
+    for _ in 0..20 {
+        assert_eq!(r.push(&phone, &a).await.status, 429);
+    }
+    assert_eq!(stats(&r.db()).unwrap()["daily"][0]["refused"], 0);
+    r.advance(60);
+    assert_eq!(r.health().await.status, 200);
+    assert_eq!(stats(&r.db()).unwrap()["daily"][0]["refused"], 20);
+}
+
+#[tokio::test]
+async fn a_provider_that_hangs_leaves_room_for_the_other_and_for_health() {
+    let r = Arc::new(Rig::new());
+    let s = sample();
+    let other = r.phone(google(&s)).await;
+    let gate = Arc::new(Notify::new());
+    r.provider.0.lock().unwrap().gate = Some(gate.clone());
+    let answered = Arc::new(AtomicU64::new(0));
+    let mut held = tokio::task::JoinSet::new();
+    let attempts = crate::CAPACITY;
+    for account in 0..attempts.div_ceil(57) {
+        let s = signed(ORIGIN, 3600);
+        let phone = r.phone(apple(&s)).await;
+        for _ in 0..57.min(attempts - account * 57) {
+            let (r, phone, s, answered) = (r.clone(), phone.clone(), s.clone(), answered.clone());
+            held.spawn(async move {
+                let status = r.push(&phone, &s).await.status;
+                answered.fetch_add(1, Ordering::SeqCst);
+                status
+            });
+        }
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while r.provider.0.lock().unwrap().bodies.len() as u64 + answered.load(Ordering::SeqCst)
+            < attempts as u64
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let waiting = r.provider.0.lock().unwrap().bodies.len();
+    r.provider.0.lock().unwrap().gate = None;
+    assert_eq!(r.push(&other, &s).await.status, 201);
+    assert_eq!(r.health().await.status, 200);
+    let mut codes = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while codes.len() < attempts {
+            gate.notify_waiters();
+            if let Ok(Some(reply)) =
+                tokio::time::timeout(std::time::Duration::from_millis(5), held.join_next()).await
+            {
+                codes.push(reply.unwrap());
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(codes.iter().filter(|&&c| c == 201).count(), waiting);
+    assert_eq!(
+        codes.iter().filter(|&&c| c == 503).count(),
+        attempts - waiting
     );
 }
 

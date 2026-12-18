@@ -39,6 +39,7 @@ use tokio::{
 
 pub const ORIGIN: &str = "https://push.blabbrr.com";
 const CAPACITY: usize = 512;
+const SENDING: usize = CAPACITY * 3 / 4;
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn now() -> u64 {
@@ -198,6 +199,7 @@ struct Service<S> {
     proxy: Option<IpAddr>,
     stopping: AtomicBool,
     active: Arc<Semaphore>,
+    sending: [Arc<Semaphore>; 2],
 }
 
 impl<S> Service<S> {
@@ -267,6 +269,7 @@ impl<S: Sender> Relay<S> {
             proxy: None,
             stopping: AtomicBool::new(false),
             active: Arc::new(Semaphore::new(CAPACITY)),
+            sending: [(); 2].map(|()| Arc::new(Semaphore::new(SENDING))),
         })))
     }
 
@@ -333,7 +336,7 @@ impl<S: Sender> Relay<S> {
         let now = (self.0.clock)();
         self.0
             .db
-            .run(move |db| db.maintain(now))
+            .run(move |db| db.close(now))
             .await
             .map_err(|_| std::io::Error::other("relay storage unavailable during shutdown"))
     }
@@ -497,14 +500,19 @@ async fn push<S: Sender>(
 ) -> Result<StatusCode> {
     let now = (service.clock)();
     let device = service.db.run(move |db| db.destination(id, now)).await?;
+    let platform = device.platform;
     let verified = auth::verify(device, authorization(&headers)?, now)?;
     let alert = provider::Alert::parse(&headers, bytes)?;
     let country = service.country(service.client(peer, &headers)?);
     let version = version(&headers);
+    let sending = service.sending[platform as usize]
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Error::Unavailable)?;
     tokio::spawn(async move {
         let _guard = guard;
+        let _sending = sending;
         let permit = service.db.run(move |db| db.reserve(verified, now)).await?;
-        let platform = permit.device().platform;
         let result = timeout(
             DELIVERY_TIMEOUT,
             service.sender.send(Delivery::new(&permit, &alert)),

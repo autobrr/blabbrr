@@ -50,7 +50,7 @@ blabbrr-relay block "$PUBLIC_KEY"
 blabbrr-relay unblock "$PUBLIC_KEY"
 ```
 
-The JSON counters cover registered phones, daily delivery totals and active keys grouped by version and country. They do not identify installations. A blocked account can remove its phones. Its sends get the same refusal as an invalid signature.
+The JSON counters cover registered phones, daily delivery totals and active keys grouped by version and country. They do not identify installations. Refusals at the limit are written once a minute and at shutdown, so a crash can lose up to a minute of them. A blocked account can remove its phones. Its sends get the same refusal as an invalid signature.
 
 ## Register a phone
 
@@ -83,6 +83,8 @@ Use `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TT
 | `404`, `410` | Unknown push address or confirmed dead token. Remove the registration for this session. |
 | `429` | Too many sends. The body has `reason` and `until`. `Retry-After` is in seconds. Skip the alert. |
 | `502`, `503` or no response | Provider or relay unavailable. Wait five seconds, recheck the session, device and conversation, then retry at most once. |
+
+The relay handles up to 512 requests at once and lets at most 384 of them wait on one provider. When either limit is full it answers `503`, so a provider that hangs leaves room for the other provider and for health checks.
 
 If a provider accepts an alert and SQLite rolls back the counter update, the relay still answers `201`. It holds only the unfinished accounting data for in-flight requests in memory. It returns `503` on new work until it can commit those updates. A health check, another request, periodic maintenance and graceful shutdown all retry the write. Stopping before storage recovers can lose those counter updates.
 
