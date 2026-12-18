@@ -20,7 +20,7 @@ This crate has its own workspace. Neither the client build nor `make parity` bui
 
 The Go notifier writes [the shared test record](../internal/push/testdata/relay.json). To check it, run `go test ./internal/push -run '^TestRelayRecord$'` at the repository root. After an intentional wire change, inspect the change, rerun with `BLABBRR__RECORD_RELAY=1` and check all consumers. The sample uses a fixed test clock and test keys. No real account or provider key is needed.
 
-With cargo-fuzz and nightly installed, run `cargo +nightly fuzz run record -- -runs=50000 -max_len=3000` here to exercise the record parser. The fuzz target lives in a separate workspace under `fuzz/`.
+With cargo-fuzz and nightly installed, run `cargo +nightly fuzz run record -- -runs=50000 -max_len=3000` here to exercise the record parser, and `cargo +nightly fuzz run authorization -- -runs=50000 -max_len=3000` for the `Authorization` header. The fuzz targets live in a separate workspace under `fuzz/`.
 
 ## Run one instance
 
@@ -33,7 +33,7 @@ Use a dedicated user, a local disk and a private directory with mode `0700`. The
 | `RELAY_APNS_TOPIC` | Bundle identifier of the receiving app. |
 | `RELAY_FCM_KEY` | Path to the Google service account JSON for the sending project. |
 | `RELAY_LISTEN` | Loopback socket address. Defaults to `127.0.0.1:8787`. |
-| `RELAY_PROXY` | Optional IP of the trusted local TLS proxy. Set it in production. Requests from that peer must carry a single `X-Real-IP` set by the proxy. |
+| `RELAY_PROXY` | IP of the trusted local TLS proxy, normally `127.0.0.1`. Requests from that peer must carry a single `X-Real-IP` set by the proxy. The relay refuses to start without it, because every phone would otherwise share one registration limit. |
 | `RELAY_COUNTRIES` | Optional path to a local MaxMind country database. Missing country results use `ZZ`. |
 
 Start `blabbrr-relay` with no arguments. Terminate it with SIGTERM or SIGINT to drain active sends. Keep its clock synchronized. The [Apple provider token](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns) is signed with ES256 and reused for 50 minutes. The [FCM HTTP v1 client](https://firebase.google.com/docs/cloud-messaging/auth-server) uses short-lived OAuth tokens. Both clients connect directly to fixed provider hosts and refuse redirects.
@@ -84,4 +84,4 @@ Use `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TT
 
 If a provider accepts an alert and SQLite rolls back the counter update, the relay still answers `201`. It holds only the unfinished accounting data for in-flight requests in memory. It returns `503` on new work until it can commit those updates. A health check, another request, periodic maintenance and graceful shutdown all retry the write. Stopping before storage recovers can lose those counter updates.
 
-`GET /health` reports `apple` and `google`. Each has `failed`, `lastSuccessSecondsAgo` and `lastFailureSecondsAgo`. A null age means there has been no such result since startup. A failed provider makes the endpoint return `503` until another request to that provider succeeds. A provider’s response confirming a dead device counts as a working connection. Health checks send no test notifications.
+`GET /health` reports `apple` and `google`. Each has `failed`, `lastSuccessSecondsAgo` and `lastFailureSecondsAgo`. A null age means there has been no such result since startup. A failed provider makes the endpoint return `503` until another request to that provider succeeds. A provider’s response confirming a dead device counts as a working connection. When a provider refuses one phone, for example a token issued to another app, the relay answers `502` and leaves health unchanged. Health checks send no test notifications.

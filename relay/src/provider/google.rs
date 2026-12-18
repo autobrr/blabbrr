@@ -54,19 +54,27 @@ pub(super) fn message(delivery: &Delivery<'_>) -> Value {
 }
 
 fn failure(status: StatusCode, body: &Value) -> Outcome {
-    let unregistered = body
+    let details = body
         .pointer("/error/details")
         .and_then(Value::as_array)
-        .is_some_and(|details| {
-            details.iter().any(|detail| {
-                detail["@type"] == "type.googleapis.com/google.firebase.fcm.v1.FcmError"
-                    && detail["errorCode"] == "UNREGISTERED"
-            })
-        });
-    if status == StatusCode::NOT_FOUND && unregistered {
-        Outcome::Gone
-    } else {
-        Outcome::Failed
+        .map_or(&[][..], Vec::as_slice);
+    let code = |name: &str| {
+        details.iter().any(|detail| {
+            detail["@type"] == "type.googleapis.com/google.firebase.fcm.v1.FcmError"
+                && detail["errorCode"] == name
+        })
+    };
+    let token_rejected = details
+        .iter()
+        .filter(|detail| detail["@type"] == "type.googleapis.com/google.rpc.BadRequest")
+        .filter_map(|detail| detail["fieldViolations"].as_array())
+        .flatten()
+        .any(|violation| violation["field"] == "message.token");
+    match status {
+        StatusCode::NOT_FOUND if code("UNREGISTERED") => Outcome::Gone,
+        StatusCode::BAD_REQUEST if code("INVALID_ARGUMENT") && token_rejected => Outcome::Refused,
+        StatusCode::FORBIDDEN if code("SENDER_ID_MISMATCH") => Outcome::Refused,
+        _ => Outcome::Failed,
     }
 }
 
@@ -278,5 +286,36 @@ mod tests {
             Outcome::Failed
         );
         assert_eq!(failure(StatusCode::BAD_REQUEST, &gone), Outcome::Failed);
+    }
+
+    #[test]
+    fn only_a_refused_token_spares_provider_health() {
+        let error = |code: &str, field: &str| {
+            json!({"error":{"details":[
+                {"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":code},
+                {"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":field}]},
+            ]}})
+        };
+        let invalid = error("INVALID_ARGUMENT", "message.token");
+        assert_eq!(failure(StatusCode::BAD_REQUEST, &invalid), Outcome::Refused);
+        assert_eq!(
+            failure(
+                StatusCode::BAD_REQUEST,
+                &error("INVALID_ARGUMENT", "message.data")
+            ),
+            Outcome::Failed
+        );
+        let foreign = error("SENDER_ID_MISMATCH", "");
+        assert_eq!(failure(StatusCode::FORBIDDEN, &foreign), Outcome::Refused);
+        for denied in [
+            json!({"error":{"status":"PERMISSION_DENIED"}}),
+            error("THIRD_PARTY_PERMISSION_DENIED", ""),
+        ] {
+            assert_eq!(failure(StatusCode::FORBIDDEN, &denied), Outcome::Failed);
+        }
+        assert_eq!(
+            failure(StatusCode::TOO_MANY_REQUESTS, &invalid),
+            Outcome::Failed
+        );
     }
 }

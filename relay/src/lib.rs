@@ -168,11 +168,16 @@ struct Health {
 
 impl Health {
     fn record(&mut self, outcome: Outcome, at: u64) {
-        self.failed = outcome == Outcome::Failed;
-        if self.failed {
-            self.failure = Some(at);
-        } else {
-            self.success = Some(at);
+        match outcome {
+            Outcome::Accepted | Outcome::Gone => {
+                self.failed = false;
+                self.success = Some(at);
+            }
+            Outcome::Failed => {
+                self.failed = true;
+                self.failure = Some(at);
+            }
+            Outcome::Refused => {}
         }
     }
 
@@ -365,7 +370,10 @@ async fn health<S: Sender>(State(service): Shared<S>) -> Result<impl IntoRespons
     };
     Ok((
         status,
-        Json(json!({"apple": health[0].report(now), "google": health[1].report(now)})),
+        Json(json!({
+            "apple": health[Platform::Apple as usize].report(now),
+            "google": health[Platform::Google as usize].report(now),
+        })),
     ))
 }
 
@@ -381,7 +389,7 @@ async fn register<S: Sender>(
     body.check()?;
     let id = auth::random::<24>()?;
     let secret = auth::random::<32>()?;
-    let endpoint = format!("{ORIGIN}/v1/push/{id}");
+    let address = format!("{ORIGIN}/v1/push/{id}");
     let hash = auth::hash(&secret);
     service
         .db
@@ -389,7 +397,7 @@ async fn register<S: Sender>(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"endpoint":endpoint, "secret":secret})),
+        Json(json!({"endpoint":address, "secret":secret})),
     ))
 }
 
@@ -513,7 +521,7 @@ async fn push<S: Sender>(
         match result {
             Outcome::Accepted => Ok(StatusCode::CREATED),
             Outcome::Gone => Err(Error::Gone),
-            Outcome::Failed => Err(Error::Provider),
+            Outcome::Refused | Outcome::Failed => Err(Error::Provider),
         }
     })
     .await
@@ -523,4 +531,16 @@ async fn push<S: Sender>(
 #[cfg(feature = "parser-tests")]
 pub fn check_record(headers: &HeaderMap, bytes: Bytes) -> bool {
     provider::Alert::parse(headers, bytes).is_ok()
+}
+
+#[cfg(feature = "parser-tests")]
+pub fn check_authorization(header: &str, public_key: &str, now: u64) -> bool {
+    let device = Device {
+        id: String::new(),
+        platform: Platform::Apple,
+        token: String::new(),
+        key: public_key.into(),
+        revision: 0,
+    };
+    auth::verify(device, header, now).is_ok()
 }

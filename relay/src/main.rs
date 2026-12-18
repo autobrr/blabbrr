@@ -43,10 +43,8 @@ async fn run() -> Result<(), &'static str> {
     if !listen.ip().is_loopback() {
         return Err("listen on loopback behind a TLS proxy");
     }
-    let proxy = env::var("RELAY_PROXY")
-        .ok()
-        .map(|address| address.parse())
-        .transpose()
+    let proxy = setting("RELAY_PROXY")?
+        .parse()
         .map_err(|_| "invalid proxy address")?;
     let countries = env::var_os("RELAY_COUNTRIES").map(PathBuf::from);
     let sender = Providers::new(
@@ -59,7 +57,7 @@ async fn run() -> Result<(), &'static str> {
     .map_err(|_| "invalid provider configuration or unsafe key permissions")?;
     let mut relay = Relay::open(&db, sender).map_err(|_| "cannot open database")?;
     relay
-        .configure(proxy, countries.as_deref())
+        .configure(Some(proxy), countries.as_deref())
         .map_err(|_| "cannot open country database")?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|_| "cannot observe shutdown")?;
     let listener = TcpListener::bind(listen)

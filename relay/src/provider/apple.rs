@@ -152,6 +152,7 @@ impl Apple {
             response.json::<ErrorBody>().await.map(|body| body.reason),
         ) {
             (StatusCode::BAD_REQUEST, Ok(ErrorReason::BadDeviceToken)) => Outcome::Gone,
+            (StatusCode::BAD_REQUEST, Ok(ErrorReason::DeviceTokenNotForTopic)) => Outcome::Refused,
             (StatusCode::FORBIDDEN, Ok(ErrorReason::ExpiredProviderToken)) => {
                 if let Ok(mut token) = self.token.lock()
                     && token

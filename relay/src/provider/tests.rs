@@ -485,6 +485,34 @@ async fn limits_survive_restart_and_are_shared_by_binding_only() {
 }
 
 #[tokio::test]
+async fn rebinding_a_phone_below_the_limits_resets_neither_allowance() {
+    let r = Rig::new();
+    let a = sample();
+    let b = signed(ORIGIN, 43_200);
+    let moved = r.phone(apple(&a)).await;
+    let kept = r.phone(google(&a)).await;
+    let other = r.phone(google(&b)).await;
+    for _ in 0..40 {
+        assert_eq!(r.push(&kept, &a).await.status, 201);
+    }
+    for _ in 0..50 {
+        assert_eq!(r.push(&other, &b).await.status, 201);
+    }
+    assert_eq!(r.change(&moved, "PUT", apple(&b)).await.status, 204);
+    assert_eq!(r.push(&moved, &a).await.status, 403);
+    for _ in 0..10 {
+        assert_eq!(r.push(&moved, &b).await.status, 201);
+    }
+    for phone in [&moved, &other] {
+        assert_eq!(r.push(phone, &b).await.status, 429);
+    }
+    for _ in 0..20 {
+        assert_eq!(r.push(&kept, &a).await.status, 201);
+    }
+    assert_eq!(r.push(&kept, &a).await.status, 429);
+}
+
+#[tokio::test]
 async fn daily_limit_lifts_at_midnight_with_rolling_minute_still_enforced() {
     let r = Rig::new();
     let a = signed(ORIGIN, 86_400);
@@ -543,6 +571,32 @@ async fn a_phone_sees_only_its_own_provider_outage_and_can_recover() {
     set_blocked(&r.db(), &s.public_key, true).unwrap();
     assert_eq!(r.change(&a, "GET", Value::Null).await.status, 403);
     assert_eq!(r.change(&a, "DELETE", Value::Null).await.status, 204);
+}
+
+#[tokio::test]
+async fn a_refused_phone_leaves_provider_health_as_it_was() {
+    let r = Rig::new();
+    let s = sample();
+    let foreign = r.phone(google(&s)).await;
+    let other = r.phone(google(&s)).await;
+    r.provider.0.lock().unwrap().outcome = Some(Outcome::Refused);
+    assert_eq!(r.push(&foreign, &s).await.status, 502);
+    let health = r.health().await;
+    assert_eq!(health.status, 200);
+    assert!(health.body["google"]["lastFailureSecondsAgo"].is_null());
+    assert!(health.body["google"]["lastSuccessSecondsAgo"].is_null());
+    assert_eq!(r.change(&other, "GET", Value::Null).await.status, 200);
+    r.provider.0.lock().unwrap().outcome = Some(Outcome::Failed);
+    assert_eq!(r.push(&other, &s).await.status, 502);
+    r.provider.0.lock().unwrap().outcome = Some(Outcome::Refused);
+    assert_eq!(r.push(&foreign, &s).await.status, 502);
+    assert_eq!(r.health().await.status, 503);
+    assert_eq!(r.change(&other, "GET", Value::Null).await.status, 503);
+    assert_eq!(r.change(&foreign, "GET", Value::Null).await.status, 503);
+    assert_eq!(
+        stats(&r.db()).unwrap()["daily"][0],
+        json!({"day":"2000-01-01","accepted":0,"refused":0,"failures":3})
+    );
 }
 
 #[tokio::test]
@@ -852,7 +906,36 @@ fn refuses_damaged_databases_without_overwriting_them() {
     assert_eq!(fs::read(&db).unwrap(), b"an invalid database");
 }
 
+fn authorizes(s: &Sample, header: &str) -> bool {
+    let device = crate::Device {
+        id: String::new(),
+        platform: Platform::Apple,
+        token: String::new(),
+        key: s.public_key.clone(),
+        revision: 0,
+    };
+    crate::auth::verify(device, header, s.time).is_ok()
+}
+
 proptest::proptest! {
+    #[test]
+    fn only_the_signed_authorization_reaches_a_sender(
+        position in 6usize..4096, replacement in proptest::char::range('0', '9'), junk in "\\PC{0,300}",
+    ) {
+        let s = sample();
+        let header = s.headers["Authorization"][0].clone();
+        proptest::prop_assert!(authorizes(&s, &header));
+        proptest::prop_assert!(!authorizes(&s, &junk));
+        let extended = format!("{header}{junk}x");
+        proptest::prop_assert!(!authorizes(&s, &extended));
+        let mut changed = header.into_bytes();
+        let at = 6 + position % (changed.len() - 6);
+        if changed[at] != replacement as u8 {
+            changed[at] = replacement as u8;
+            proptest::prop_assert!(!authorizes(&s, std::str::from_utf8(&changed).unwrap()));
+        }
+    }
+
     #[test]
     fn only_well_formed_records_can_reach_a_sender(
         size in 0usize..3000, declared in 0u32..5000, key_len in 63u8..67, first in 2u8..6,

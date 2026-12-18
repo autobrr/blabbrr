@@ -8,6 +8,8 @@ use rustix::fs::{Mode, OFlags, open};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 pub const MAX_BODY: usize = 2560;
+const HEADER: usize = 86;
+const SMALLEST: usize = HEADER + 17;
 
 pub(crate) struct Alert {
     sealed: Bytes,
@@ -35,7 +37,7 @@ impl Alert {
         };
         if header("content-encoding")? != Some("aes128gcm")
             || header("content-type")? != Some("application/octet-stream")
-            || body.len() < 103
+            || body.len() < SMALLEST
             || body[20] != 65
             || body[21] != 4
         {
@@ -43,7 +45,7 @@ impl Alert {
         }
         let size =
             u32::from_be_bytes(body[16..20].try_into().map_err(|_| Error::Invalid)?) as usize;
-        if size < 18 || size < body.len() - 86 {
+        if size < 18 || size < body.len() - HEADER {
             return Err(Error::Invalid);
         }
         let topic = header("topic")?.ok_or(Error::Invalid)?;
@@ -105,6 +107,7 @@ impl<'a> Delivery<'a> {
 pub enum Outcome {
     Accepted,
     Gone,
+    Refused,
     Failed,
 }
 
