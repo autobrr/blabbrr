@@ -71,3 +71,19 @@ An ordered list of commands that blabbrr runs on each new IRC connection for one
 **Invite command**
 
 A private message to a bot, written as the bot’s nick followed by the message.
+
+**Push relay**
+
+The service the project runs to forward encrypted alerts from a self-hosted blabbrr server to Apple's and Google's push services. It cannot read an alert.
+
+_Avoid_ push server, gateway, proxy
+
+**Push address**
+
+The address a device gives its blabbrr server to receive alerts. A browser's push address comes from the browser's push service. A phone app's comes from the push relay.
+
+_Avoid_ endpoint, subscription
+
+**Relay limit**
+
+The number of alerts the push relay accepts for one blabbrr account across all its phones per UTC day and per minute. The relay tracks this by VAPID public key.

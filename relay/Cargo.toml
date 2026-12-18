@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "blabbrr-relay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+parser-tests = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+apns-h2 = "0.11"
+aws-lc-rs = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+maxminddb = "0.34"
+pem = "3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "form"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
