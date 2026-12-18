@@ -4,6 +4,8 @@
 
 ### S3-compatible uploads
 
+Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.
+
 Add an S3-compatible bucket in **Settings → Uploads**. With external uploads enabled, allow `s3` if you restrict providers. The server signs a five-minute upload URL and keeps the secret access key. Each device sends files directly to the bucket. Files can be public before Send and after a failed upload. See [bucket permissions, CORS and expiration](uploads.md#host-files-in-an-s3-compatible-bucket).
 
 ### Run commands on connect
