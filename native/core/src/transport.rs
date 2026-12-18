@@ -12,7 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read, Seek},
     sync::{Arc, Mutex, Weak, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[derive(serde::Deserialize)]
 enum UploadHeader {
@@ -153,12 +153,13 @@ impl SessionWriter {
         Arc::new(Self(Mutex::new(Some(store))))
     }
 
-    fn clear(&self, api: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .take()
-            .is_none_or(|store| store.save(api, None))
+    fn clear(self: Arc<Self>, api: String) -> mpsc::Receiver<bool> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let store = self.0.lock().unwrap().take();
+            let _ = tx.send(store.is_none_or(|store| store.save(&api, None)));
+        });
+        rx
     }
 
     fn save(&self, api: &str, jar: &Jar) -> bool {
@@ -477,6 +478,7 @@ impl Connection {
                     );
                     return;
                 }
+                let timeout = Duration::from_millis(timeout_ms);
                 let mut req = self
                     .client
                     .request(
@@ -484,7 +486,7 @@ impl Connection {
                         self.url(&path),
                     )
                     .header("X-Requested-With", "blabbrr")
-                    .timeout(Duration::from_millis(timeout_ms));
+                    .timeout(timeout);
                 if let Some(body) = body {
                     req = req.json(&body)
                 }
@@ -493,14 +495,12 @@ impl Connection {
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
                 thread::spawn(move || {
-                    if let Some((SessionChange::Clear, store, api, _)) = &pending
-                        && !store.clear(api)
-                        && let Some(send) = target.upgrade()
-                    {
-                        send(Event::Notice(
-                            "Couldn’t remove the saved session from the system keyring.".into(),
-                        ));
-                    }
+                    let removal = match &pending {
+                        Some((SessionChange::Clear, store, api, _)) => {
+                            Some((Instant::now(), store.clone().clear(api.clone())))
+                        }
+                        _ => None,
+                    };
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
                             let mut body = String::new();
@@ -511,7 +511,15 @@ impl Connection {
                         }
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
+                    let removed = removal.is_none_or(|(started, rx)| {
+                        rx.recv_timeout(timeout.saturating_sub(started.elapsed())) == Ok(true)
+                    });
                     let Some(send) = target.upgrade() else { return };
+                    if !removed {
+                        send(Event::Notice(
+                            "Couldn’t remove the saved session from the system keyring.".into(),
+                        ));
+                    }
                     if let Some((SessionChange::Save, store, api, jar)) = pending
                         && (200..300).contains(&status)
                         && !store.save(&api, &jar)

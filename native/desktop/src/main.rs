@@ -72,8 +72,7 @@ struct Window {
     focused_link: Option<(conversation::LinkSource, usize)>,
     handle: Option<rune::AppHandle<Window>>,
     sign_in: SignIn,
-    #[cfg(test)]
-    test_store: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
+    keyring: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
     demo: bool,
     session: u64,
     signing_out: Option<(u64, Option<String>)>,
@@ -154,6 +153,9 @@ impl Window {
         let input = match event {
             Event::Response(id, result) => {
                 if let Some((_, warning)) = self.signing_out.take_if(|(ticket, _)| *ticket == id) {
+                    if warning.is_some() {
+                        self.settings["sessionSlot"] = json!(uuid::Uuid::new_v4().to_string());
+                    }
                     let notice = result
                         .err()
                         .into_iter()

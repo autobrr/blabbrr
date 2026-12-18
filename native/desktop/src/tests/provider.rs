@@ -7,6 +7,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
 };
 
@@ -14,20 +15,29 @@ use std::{
 struct Keyring {
     items: Mutex<HashMap<String, String>>,
     block_removal: AtomicBool,
+    prompt: Mutex<Option<mpsc::Receiver<()>>>,
 }
 impl SessionStore for Keyring {
     fn load(&self, api: &str) -> Option<String> {
         self.items.lock().unwrap().get(api).cloned()
     }
     fn save(&self, api: &str, cookie: Option<&str>) -> bool {
-        let mut items = self.items.lock().unwrap();
         if let Some(value) = cookie {
-            items.insert(api.to_owned(), value.to_owned());
+            self.items
+                .lock()
+                .unwrap()
+                .insert(api.to_owned(), value.to_owned());
         } else {
             if self.block_removal.load(Ordering::Relaxed) {
                 return false;
             }
-            items.remove(api);
+            let prompt = self.prompt.lock().unwrap().take();
+            if let Some(prompt) = prompt
+                && prompt.recv().is_err()
+            {
+                return false;
+            }
+            self.items.lock().unwrap().remove(api);
         }
         true
     }
@@ -88,7 +98,7 @@ fn browser_sign_in() {
     let store = Arc::new(Keyring::default());
     let start = |settings: Value| {
         let mut rt = focused_window((1280., 800.));
-        rt.state.test_store = Some(store.clone());
+        rt.state.keyring = Some(store.clone());
         rt.state.settings = settings;
         rt.state.form.set("server", &server);
         rt.state.check_server();
@@ -191,9 +201,18 @@ fn sign_out_offline() {
     );
     let store = Arc::new(Keyring::default());
     let mut rt = focused_window((1280., 800.));
-    rt.state.test_store = Some(store.clone());
+    rt.state.keyring = Some(store.clone());
     rt.frame(0.016);
-    for outcome in ["offline", "timeout", "503", "keyring", "success"] {
+    let mut release: Option<mpsc::Sender<()>> = None;
+    for outcome in [
+        "stalled",
+        "offline",
+        "timeout",
+        "503",
+        "both stalled",
+        "keyring",
+        "success",
+    ] {
         let server = if outcome == "offline" {
             &original
         } else {
@@ -207,7 +226,13 @@ fn sign_out_offline() {
         replace_input(&mut rt, "password", "local fixture");
         click(&mut rt, "login");
         wait_for(&mut rt, |s| s.chat.synced);
-        assert!(store.load(&api).is_some());
+        let saved = rt.state.session_store(true).unwrap();
+        if let Some(release) = release.take() {
+            assert_eq!(store.items.lock().unwrap().len(), 2);
+            release.send(()).unwrap();
+            wait_for(&mut rt, |_| store.items.lock().unwrap().len() == 1);
+        }
+        assert!(saved.load(&api).is_some());
         replace_input(&mut rt, "composer", "discard this draft");
         click(&mut rt, "settings");
         click(&mut rt, "section-Account");
@@ -221,11 +246,22 @@ fn sign_out_offline() {
         }
         let blocked = outcome == "keyring";
         store.block_removal.store(blocked, Ordering::Relaxed);
+        let stalled = matches!(outcome, "stalled" | "both stalled");
+        if stalled {
+            let (tx, rx) = mpsc::channel();
+            *store.prompt.lock().unwrap() = Some(rx);
+            release = Some(tx);
+        }
+        let started = Instant::now();
         edit_click(&mut rt, "logout");
         wait_for(&mut rt, |s| {
+            assert!(
+                !stalled || started.elapsed() < Duration::from_secs(3),
+                "sign-out waited for the keyring prompt"
+            );
             s.signing_out.is_none() && s.chat.auth != Auth::Checking
         });
-        assert_eq!(store.load(&api).is_some(), blocked, "{outcome}");
+        assert_eq!(saved.load(&api).is_some(), blocked || stalled, "{outcome}");
         assert!(rt.state.draft.text.is_empty());
         assert_eq!(rt.state.settings["remember"], false);
         let notice = rt
@@ -240,12 +276,12 @@ fn sign_out_offline() {
             assert_eq!(rt.state.chat.auth, Auth::Server);
             assert!(rt.find("server").is_some());
             let notice = notice.unwrap();
-            if blocked {
+            if blocked || stalled {
                 assert!(notice.contains("keyring"));
             } else {
                 assert!(notice.contains("Signed out on this device"));
             }
-            assert!(notice.contains("until it expires"));
+            assert_eq!(notice.contains("until it expires"), outcome != "stalled");
             if outcome == "offline" {
                 assert!(notice.contains("couldn’t reach the server"));
             }

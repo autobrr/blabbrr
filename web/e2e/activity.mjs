@@ -4408,7 +4408,7 @@ async function signOutOffline() {
     }
 
     const original = await listen()
-    const replies = ["timeout", 503, 503, 204]
+    const replies = [204, "timeout", 503, "timeout", 503, 204]
     const logoutStarted = Promise.withResolvers()
     let rotated = false
     let stream
