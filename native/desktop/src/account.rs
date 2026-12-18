@@ -23,7 +23,6 @@ impl SessionStore for Keyring {
     }
 }
 
-// An outstanding keyring prompt can finish after the next sign-in, even on the same server.
 struct SessionSlot {
     keyring: Arc<dyn SessionStore>,
     id: String,
