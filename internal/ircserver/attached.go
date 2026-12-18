@@ -77,8 +77,10 @@ type attached struct {
 	// partial holds the channels whose member list went out before the
 	// network finished sending it. The full list follows when it arrives.
 	partial map[domain.BufferID]bool
-	// replayed is the newest line of each buffer the backlog sent, which
-	// the events then skip.
+	// replayed is the newest line of each buffer the backlog sent. The
+	// events then skip conversation lines up to it, which the backlog sent
+	// or left out as too old. Joins and other events are never in the
+	// backlog, so they still go out.
 	replayed map[domain.BufferID]domain.MessageID
 	watch    *networkWatch
 	// selfUser is the user@host part of the client's own prefix. It is set
@@ -236,25 +238,41 @@ func (a *attached) replay() {
 }
 
 // playBacklog sends a client that cannot ask for history the latest lines
-// of each joined channel, and the unread lines of private conversations.
+// of each joined channel, and the unread lines of private conversations
+// from the oldest, up to bouncer.HistoryLimit of each. A notice says when a
+// conversation has more.
 func (a *attached) playBacklog() {
 	if a.backlog <= 0 || a.c.has("draft/chathistory") {
 		return
 	}
 	for _, joined := range a.down.Channels {
-		a.playback(joined.Buffer, bouncer.HistoryBound{})
+		a.playback(joined.Buffer, bouncer.HistoryQuery{Kind: bouncer.HistoryLatest, Limit: a.backlog})
 	}
 	for _, buffer := range a.down.Buffers {
-		if buffer.Kind == domain.BufferQuery && !buffer.Closed && buffer.Unread > 0 {
-			a.playback(buffer, bouncer.HistoryBound{Message: buffer.ReadUpTo})
+		if buffer.Kind != domain.BufferQuery || buffer.Closed || buffer.Unread == 0 {
+			continue
+		}
+		// The read marker is blabbrr's own cursor, so it counts even when
+		// its line has expired.
+		last := a.playback(buffer, bouncer.HistoryQuery{Kind: bouncer.HistoryAfter, Since: buffer.ReadUpTo, Limit: bouncer.HistoryLimit})
+		if last == 0 {
+			continue
+		}
+		more, err := a.chat.History(a.c.ctx, a.network.ID, bouncer.HistoryQuery{Kind: bouncer.HistoryAfter, Target: buffer.Name, Since: last, Limit: 1})
+		if err == nil && len(more.Messages) > 0 {
+			a.c.notice("More unread messages with " + buffer.Name + " are waiting in blabbrr")
 		}
 	}
 }
 
-func (a *attached) playback(buffer domain.Buffer, after bouncer.HistoryBound) {
-	messages, err := a.chat.History(a.c.ctx, a.network.ID, bouncer.HistoryQuery{Kind: bouncer.HistoryLatest, Target: buffer.Name, From: after, Limit: a.backlog})
+// playback sends the lines a query finds as a backlog of one buffer and
+// returns the newest, or 0 when there was none.
+func (a *attached) playback(buffer domain.Buffer, query bouncer.HistoryQuery) domain.MessageID {
+	query.Target = buffer.Name
+	page, err := a.chat.History(a.c.ctx, a.network.ID, query)
+	messages := page.Messages
 	if err != nil || len(messages) == 0 {
-		return
+		return 0
 	}
 	stamped := !a.c.has("server-time")
 	lines := make([]ircmsg.Message, 0, len(messages))
@@ -266,8 +284,10 @@ func (a *attached) playback(buffer domain.Buffer, after bouncer.HistoryBound) {
 			lines = append(lines, line)
 		}
 	}
-	a.replayed[buffer.ID] = messages[len(messages)-1].ID
+	last := messages[len(messages)-1].ID
+	a.replayed[buffer.ID] = last
 	a.c.direct().batch("chathistory", []string{buffer.Name}, lines)
+	return last
 }
 
 // withStamp starts the text of a replayed line with the time it was sent,
@@ -345,22 +365,29 @@ func (a *attached) sendNames(buffer domain.Buffer, channel string, members []dom
 }
 
 // pushMarker tells the client where it read up to in a conversation,
-// unless it already knows.
+// unless it already knows. Markers go out under markerMu, so they reach the
+// client in the order they were decided.
 func (a *attached) pushMarker(target string, at domain.UnixMilli) {
 	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
 	state := a.markerOf(target)
 	switch {
 	case state.busy > 0:
 		state.held = &at
-		a.markerMu.Unlock()
 		return
 	case state.known && state.sent == at:
-		a.markerMu.Unlock()
 		return
 	}
 	state.sent, state.known = at, true
-	a.markerMu.Unlock()
 	a.c.send(markerLine(target, at))
+}
+
+// forgetMarker drops what the client knows of a channel's read marker once
+// it leaves, so the next join brings the marker again.
+func (a *attached) forgetMarker(target string) {
+	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
+	a.markerOf(target).known = false
 }
 
 // markerOf returns the marker state of a target. The caller holds markerMu.
@@ -381,40 +408,29 @@ func (a *attached) holdMarkers(target string) {
 	a.markerOf(target).busy++
 }
 
-// releaseMarkers ends a MARKREAD that failed and passes on any marker that
-// arrived meanwhile.
-func (a *attached) releaseMarkers(target string) {
+// answerMarker ends the client's MARKREAD with the marker at, or with what
+// failed sends when there is none, followed by any later marker that
+// arrived meanwhile. The answer goes out before markerMu is released, even
+// when labeled, so no other marker overtakes it.
+func (a *attached) answerMarker(target string, at *domain.UnixMilli, out *response, failed func()) {
 	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
 	state := a.markerOf(target)
 	state.busy--
 	held := state.held
 	state.held = nil
-	if held == nil || (state.known && state.sent == *held) {
-		a.markerMu.Unlock()
+	if at != nil {
+		out.send(markerLine(target, *at))
+		state.sent, state.known = *at, true
+	} else {
+		failed()
+	}
+	out.flush()
+	if held == nil || (state.known && (state.sent == *held || (at != nil && *held < *at))) {
 		return
 	}
 	state.sent, state.known = *held, true
-	a.markerMu.Unlock()
 	a.c.send(markerLine(target, *held))
-}
-
-// answerMarker answers the client's MARKREAD with the marker, followed by
-// any later marker that arrived meanwhile.
-func (a *attached) answerMarker(target string, at domain.UnixMilli, out *response) {
-	a.markerMu.Lock()
-	state := a.markerOf(target)
-	state.busy--
-	held := state.held
-	state.held = nil
-	state.sent, state.known = at, true
-	if held != nil && *held > at {
-		state.sent = *held
-	}
-	a.markerMu.Unlock()
-	out.send(markerLine(target, at))
-	if held != nil && *held > at {
-		out.send(markerLine(target, *held))
-	}
 }
 
 func markerLine(target string, at domain.UnixMilli) ircmsg.Message {
@@ -542,7 +558,7 @@ func (a *attached) membersChanged(id domain.BufferID) {
 }
 
 func (a *attached) appended(m domain.Message) {
-	if m.ID <= a.replayed[m.Buffer] {
+	if m.ID <= a.replayed[m.Buffer] && m.Kind.Conversational() {
 		return
 	}
 	buffer, known := a.buffers[m.Buffer]
@@ -619,6 +635,7 @@ func (a *attached) leaveAll() {
 	source := a.selfSource(a.c.currentNick())
 	for _, name := range slices.Sorted(maps.Values(a.joined)) {
 		a.c.send(ircmsg.MakeMessage(nil, source, "PART", name, "Disconnected from "+a.network.Name))
+		a.forgetMarker(name)
 	}
 	clear(a.joined)
 	clear(a.pending)
@@ -747,10 +764,13 @@ func (a *attached) render(m domain.Message, buffer domain.Buffer) (ircmsg.Messag
 	return ircmsg.Message{}, false
 }
 
+// forget drops a channel the client left, and what it knows of the
+// channel's read marker, so the next join brings the marker again.
 func (a *attached) forget(channel string, id domain.BufferID) {
 	delete(a.joined, domain.Fold(channel))
 	delete(a.pending, id)
 	delete(a.partial, id)
+	a.forgetMarker(channel)
 }
 
 // once reports whether a QUIT or NICK line is new, rather than the same line
@@ -847,7 +867,7 @@ func (a *attached) command(message ircmsg.Message) bool {
 	case "MARKREAD":
 		a.markRead(params, out)
 	case "BOUNCER":
-		manageNetworks(c.ctx, a.chat, params, out)
+		manageNetworks(c.ctx, a.chat, a.watch, params, out)
 	default:
 		a.raw(message, out)
 	}
@@ -996,8 +1016,10 @@ func (a *attached) raw(message ircmsg.Message, out *response) {
 	if err != nil {
 		return
 	}
+	// A labeled answer ends when this command does. Replies that come after
+	// it are dropped, since they could no longer carry the label.
 	reply := func(answer ircconn.Answer) {
-		out.send(ircmsg.MakeMessage(answer.Tags, answer.Source, answer.Command, answer.Params...))
+		out.within(ircmsg.MakeMessage(answer.Tags, answer.Source, answer.Command, answer.Params...))
 	}
 	result, err := a.chat.Raw(a.c.ctx, a.network.ID, strings.TrimRight(line, "\r\n"), reply)
 	switch {
@@ -1013,6 +1035,7 @@ func (a *attached) raw(message ircmsg.Message, out *response) {
 		select {
 		case <-result.Done:
 		case <-timeout.C:
+			out.fail(message.Command, "TIMEOUT", "The network did not answer in time")
 		case <-a.c.ctx.Done():
 		}
 	}

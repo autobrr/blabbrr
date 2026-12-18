@@ -66,8 +66,10 @@ type registering struct {
 	payload   strings.Builder
 	failures  int
 	signed    *signedIn
-	// bind is the network ID from BOUNCER BIND, or "".
-	bind string
+	// bind is the network ID from BOUNCER BIND, and bound whether the
+	// client sent one, so an empty ID is refused like any other unknown ID.
+	bind  string
+	bound bool
 }
 
 // register runs the client through CAP, SASL, PASS, NICK and USER until it
@@ -114,9 +116,9 @@ func (s *server) register(c *client) (registration, bool) {
 			state.signed = &signed
 		}
 		reg := registration{signedIn: *state.signed, user: state.user}
-		if err := s.pick(c.ctx, &reg, state.bind, c.has("soju.im/bouncer-networks")); err != nil {
+		if err := s.pick(c.ctx, &reg, state.bind, state.bound, c.has("soju.im/bouncer-networks")); err != nil {
 			if errors.Is(err, errInvalidNetID) {
-				c.direct().fail("BOUNCER", "INVALID_NETID", "BIND", state.bind, "No network with that ID")
+				c.direct().fail("BOUNCER", "INVALID_NETID", "BIND", cmp.Or(state.bind, "*"), "No network with that ID")
 				c.quit("Closing link: unknown network ID")
 				return registration{}, false
 			}
@@ -135,12 +137,12 @@ var errInvalidNetID = errors.New("invalid network ID")
 // pick chooses the network a signed-in client attaches to: the one BOUNCER
 // BIND named, the one named in the login, none for a client that manages
 // networks itself, or the only one there is.
-func (s *server) pick(ctx context.Context, reg *registration, bind string, managing bool) error {
+func (s *server) pick(ctx context.Context, reg *registration, bind string, bound, managing bool) error {
 	networks, err := reg.chat.Networks(ctx)
 	if err != nil {
 		return err
 	}
-	if bind != "" {
+	if bound {
 		id, err := strconv.ParseInt(bind, 10, 64)
 		for _, network := range networks {
 			if err == nil && network.ID == domain.NetworkID(id) {
@@ -179,7 +181,7 @@ func (s *server) step(c *client, state *registering, message ircmsg.Message) (do
 			c.direct().fail("BOUNCER", "REGISTRATION_IS_NOT_COMPLETED", firstOr(params, "*"), "Sign in before managing networks")
 			break
 		}
-		state.bind = params[1]
+		state.bind, state.bound = params[1], true
 	case "AUTHENTICATE":
 		if !s.authenticate(c, state, params) {
 			return false, false

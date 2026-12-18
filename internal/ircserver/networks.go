@@ -11,6 +11,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 )
 
 // networkAttrNames are the soju.im/bouncer-networks attributes blabbrr
@@ -79,7 +80,7 @@ func networkLine(id domain.NetworkID, attrs string) ircmsg.Message {
 
 // manageNetworks answers BOUNCER after registration. blabbrr lists the
 // networks here, and the person adds and edits them in blabbrr itself.
-func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, params []string, out *response) {
+func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, watch *networkWatch, params []string, out *response) {
 	if len(params) == 0 {
 		out.fail("BOUNCER", "NEED_ATTRIBUTE", "*", "Missing subcommand")
 		return
@@ -87,6 +88,10 @@ func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, params []string,
 	sub := strings.ToUpper(params[0])
 	switch sub {
 	case "LISTNETWORKS":
+		// The list goes out under the watch's lock, so a change the watch
+		// reports comes after it, never before.
+		watch.mu.Lock()
+		defer watch.mu.Unlock()
 		summaries, err := chat.NetworkSummaries(ctx)
 		if err != nil {
 			out.fail("BOUNCER", "INTERNAL_ERROR", sub, "Could not list the networks")
@@ -94,9 +99,12 @@ func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, params []string,
 		}
 		lines := make([]ircmsg.Message, len(summaries))
 		for i, summary := range summaries {
-			lines[i] = networkLine(summary.Status.ID, formatAttrs(networkAttrs(summary)))
+			attrs := networkAttrs(summary)
+			lines[i] = networkLine(summary.Status.ID, formatAttrs(attrs))
+			watch.sent[summary.Status.ID] = attrs
 		}
 		out.batch("soju.im/bouncer-networks", nil, lines)
+		out.flush()
 	case "BIND":
 		out.fail("BOUNCER", "REGISTRATION_IS_COMPLETED", sub, "Bind to a network before CAP END")
 	case "ADDNETWORK", "CHANGENETWORK", "DELNETWORK":
@@ -108,10 +116,12 @@ func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, params []string,
 
 // networkWatch tells a client with soju.im/bouncer-networks-notify how the
 // networks change. It sends only the attributes that changed since it last
-// told the client. It belongs to the goroutine that follows events.
+// told the client.
 type networkWatch struct {
 	c    *client
 	chat *bouncer.Bouncer
+	// mu orders what the watch sends with the answer to LISTNETWORKS.
+	mu   guard.Mutex
 	sent map[domain.NetworkID]map[string]string
 }
 
@@ -129,6 +139,8 @@ func (w *networkWatch) event(event domain.Event) {
 	if !w.c.has("soju.im/bouncer-networks-notify") {
 		return
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	switch changed := event.(type) {
 	case domain.NetworkChanged:
 		summary, known := w.chat.NetworkSummaryOf(changed.Status.ID)
@@ -226,7 +238,7 @@ func (s *server) control(c *client, reg registration) {
 		case "PASS", "USER", "AUTHENTICATE":
 			out.reply("462", "You may not reregister")
 		case "BOUNCER":
-			manageNetworks(c.ctx, reg.chat, params, out)
+			manageNetworks(c.ctx, reg.chat, watch, params, out)
 		case "CHATHISTORY":
 			out.fail("CHATHISTORY", "INVALID_TARGET", firstOr(params, "*"), "*", "Bind to a network to read its history")
 		case "MARKREAD":

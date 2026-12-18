@@ -1,6 +1,7 @@
 package ircserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -362,6 +363,16 @@ func TestBouncerNetworksListsBindsAndFollowsNetworks(t *testing.T) {
 	if strings.Contains(renamed.Params[2], "host=") {
 		t.Fatalf("the rename repeated attributes that did not change: %s", render([]ircmsg.Message{renamed}))
 	}
+	// A network that is off still tells of a change to where it connects.
+	if _, err := w.chat.SetConnected(ctx, added.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.chat.EditNetwork(ctx, added.ID, bouncer.NetworkEdit{Name: "renamed", Address: "127.0.0.1:1", TLS: false, Nick: "silt"}); err != nil {
+		t.Fatal(err)
+	}
+	manager.expect("plain text on the disabled network", func(message ircmsg.Message) bool {
+		return isAdded(message) && strings.Contains(message.Params[2], "tls=0")
+	})
 
 	// A second client binds to the first network during registration.
 	bound := w.dial(t, "goguma-simnet")
@@ -401,6 +412,14 @@ func TestBouncerNetworksListsBindsAndFollowsNetworks(t *testing.T) {
 		seen := client.closed()
 		if !has(seen, "FAIL", func(message ircmsg.Message) bool { return message.Params[1] == "INVALID_NETID" }) || has(seen, "001", nil) {
 			t.Fatalf("an unknown network ID got %s", render(seen))
+		}
+	})
+	t.Run("empty network ID", func(t *testing.T) {
+		client := w.dial(t, "goguma")
+		client.send("PASS :"+w.token, "BOUNCER BIND :", "NICK goguma", "USER silt 0 * :goguma")
+		seen := client.closed()
+		if !has(seen, "FAIL", func(message ircmsg.Message) bool { return message.Params[1] == "INVALID_NETID" }) || has(seen, "001", nil) {
+			t.Fatalf("an empty network ID got %s", render(seen))
 		}
 	})
 	t.Run("user/network still binds without the capability", func(t *testing.T) {
@@ -460,6 +479,15 @@ func TestMarkReadSyncsWithTheWebClientAndOtherIRCClients(t *testing.T) {
 	second.send("MARKREAD #LOUNGE")
 	if marker := second.expectCommand("MARKREAD"); marker.Params[0] != "#LOUNGE" || last(marker) != "timestamp="+formatTime(stored[2].Time) {
 		t.Fatalf("a query answered %s", render([]ircmsg.Message{marker}))
+	}
+	// Leaving and joining again brings the marker again, although it did
+	// not move.
+	second.send("PART #lounge")
+	second.expect("the part", func(message ircmsg.Message) bool { return message.Command == "PART" && message.Nick() == "reader" })
+	second.send("JOIN #lounge")
+	_, joined := second.expect("the names after joining again", func(message ircmsg.Message) bool { return message.Command == "366" })
+	if !has(joined, "MARKREAD", func(message ircmsg.Message) bool { return last(message) == "timestamp="+formatTime(stored[2].Time) }) {
+		t.Fatalf("joining again came without the read marker: %s", render(joined))
 	}
 	for command, code := range map[string]string{
 		"MARKREAD #lounge yesterday": "INVALID_PARAMS",
@@ -585,6 +613,16 @@ func TestLabeledResponsesWrapEachAnswer(t *testing.T) {
 		t.Fatalf("LISTNETWORKS came as %s %s", render([]ircmsg.Message{outer}), render(inner))
 	}
 
+	// Turning labeled-response off still labels the answer to that request.
+	client.send("@label=eight CAP REQ :-labeled-response")
+	if ack := client.expectCommand("CAP"); tagOf(ack, "label") != "eight" || ack.Params[1] != "ACK" {
+		t.Fatalf("the CAP REQ that turned labels off came as %s", render([]ircmsg.Message{ack}))
+	}
+	client.send("@label=nine PING :after")
+	if pong := client.expectCommand("PONG"); pong.HasTag("label") {
+		t.Fatalf("a label came after turning them off: %s", render([]ircmsg.Message{pong}))
+	}
+
 	// Without the capability a label changes nothing.
 	plain := w.dial(t, "irssi")
 	plain.signInPass("silt", w.token, "message-tags")
@@ -592,5 +630,295 @@ func TestLabeledResponsesWrapEachAnswer(t *testing.T) {
 	plain.send("@label=seven PING :x")
 	if pong := plain.expectCommand("PONG"); pong.HasTag("label") {
 		t.Fatalf("a client without labeled-response got %s", render([]ircmsg.Message{pong}))
+	}
+}
+
+// put appends lines straight to history, without events, at the given
+// times. Line n of the drafts says "line <n>".
+func (w *world) put(t *testing.T, buffer domain.BufferID, drafts ...history.Draft) []domain.Message {
+	t.Helper()
+	for i := range drafts {
+		drafts[i].Buffer = buffer
+		drafts[i].Kind = cmp.Or(drafts[i].Kind, domain.KindMessage)
+		drafts[i].Nick = cmp.Or(drafts[i].Nick, "zeph")
+	}
+	stored, err := w.store.Append(t.Context(), drafts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
+func numbered(n int, at domain.UnixMilli) history.Draft {
+	return history.Draft{Time: at, Text: fmt.Sprintf("line %d", n)}
+}
+
+// unreadState returns a buffer with its unread count, which only the full
+// buffer list carries.
+func (w *world) unreadState(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	buffers, err := w.store.Reader().Buffers(ctx)
+	if err != nil {
+		return domain.Buffer{}, err
+	}
+	for _, buffer := range buffers {
+		if buffer.ID == id {
+			return buffer, nil
+		}
+	}
+	return domain.Buffer{}, fmt.Errorf("no buffer %d", id)
+}
+
+// The network gives each line its own time, so a line stored later can be
+// older than one stored before it.
+func TestHistoryAndReadMarkersFollowTimesOutOfOrder(t *testing.T) {
+	w := startWorld(t, testLimits)
+	ctx := t.Context()
+	lounge := w.lounge(t)
+	base := domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli())
+	const minute = 60_000
+	// Line 1 at base, line 2 two minutes later, then line 3 one minute
+	// later.
+	stored := w.put(t, lounge.ID, numbered(1, base), numbered(2, base+2*minute), numbered(3, base+minute))
+	half := formatTime(base + minute + minute/2)
+
+	client := w.dial(t, "goguma")
+	client.signInSASL("silt", w.token, "draft/chathistory", "draft/read-marker", "batch", "server-time", "message-tags")
+	client.expectCommand("366")
+	for command, want := range map[string][]int{
+		"CHATHISTORY BEFORE #lounge timestamp=" + half + " 10":                                       {1, 3},
+		"CHATHISTORY AFTER #lounge timestamp=" + half + " 10":                                        {2},
+		"CHATHISTORY LATEST #lounge timestamp=" + half + " 10":                                       {2},
+		"CHATHISTORY BETWEEN #lounge timestamp=" + formatTime(base-1) + " timestamp=" + half + " 10": {1, 3},
+		"CHATHISTORY BETWEEN #lounge timestamp=" + half + " timestamp=" + formatTime(base-1) + " 10": {1, 3},
+		"CHATHISTORY BETWEEN #lounge msgid=" + msgID(stored[0]) + " timestamp=" + half + " 10":       {3},
+		"CHATHISTORY AROUND #lounge timestamp=" + formatTime(base+2*minute) + " 10":                  {1, 3, 2},
+		"CHATHISTORY BEFORE #lounge timestamp=" + formatTime(base+minute) + " 10":                    {1},
+		"CHATHISTORY AFTER #lounge timestamp=" + formatTime(base+minute) + " 10":                     {2},
+	} {
+		client.send(command)
+		if _, lines := client.readBatch("chathistory"); !slices.Equal(texts(lines), want) {
+			t.Errorf("%s gave lines %v, want %v", command, texts(lines), want)
+		}
+	}
+
+	// Reading through line 3 cannot mark line 2 read, which is newer but
+	// stored before it.
+	client.send("MARKREAD #lounge timestamp=" + formatTime(stored[2].Time))
+	marker := client.expectCommand("MARKREAD")
+	state, err := w.unreadState(ctx, lounge.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ReadUpTo < stored[0].ID || state.ReadUpTo >= stored[1].ID || state.Unread != 2 {
+		t.Fatalf("reading through line 3 left the marker at %d with %d unread, want it between %d and %d with 2 unread",
+			state.ReadUpTo, state.Unread, stored[0].ID, stored[1].ID)
+	}
+	if at, err := w.chat.MessageTime(ctx, state.ReadUpTo); err != nil || last(marker) != "timestamp="+formatTime(at) {
+		t.Fatalf("MARKREAD answered %s, want the marker's own time: %v", render([]ircmsg.Message{marker}), err)
+	}
+	client.send("MARKREAD #lounge timestamp=" + formatTime(stored[1].Time))
+	client.expectCommand("MARKREAD")
+	if state, err := w.unreadState(ctx, lounge.ID); err != nil || state.ReadUpTo != stored[2].ID || state.Unread != 0 {
+		t.Fatalf("reading through line 2 left %+v: %v", state, err)
+	}
+}
+
+func TestChatHistoryChecksLimitsMomentsAndNames(t *testing.T) {
+	w := startWorld(t, testLimits)
+	lounge := w.lounge(t)
+	base := domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli())
+	plain := w.put(t, lounge.ID, numbered(1, base))[0]
+	// An upstream msgid shaped like blabbrr's own, naming no stored line.
+	ghost := numbered(2, base+1)
+	ghost.MsgID = msgidPrefix + "999999"
+	w.put(t, lounge.ID, ghost)
+	upstream := numbered(3, base+2)
+	upstream.MsgID = "up-3"
+	third := w.put(t, lounge.ID, upstream)[0]
+	// An upstream msgid shaped like blabbrr's own for line 3, which has a
+	// msgid of its own.
+	shadow := numbered(4, base+3)
+	shadow.MsgID = msgidPrefix + strconv.FormatInt(int64(third.ID), 10)
+	fourth := w.put(t, lounge.ID, shadow)[0]
+
+	client := w.dial(t, "goguma")
+	client.signInSASL("silt", w.token, "draft/chathistory", "draft/read-marker", "batch", "server-time", "message-tags")
+	client.expectCommand("366")
+
+	client.send("CHATHISTORY LATEST #lounge * 0")
+	if fail := client.expectCommand("FAIL"); fail.Params[1] != "INVALID_PARAMS" {
+		t.Fatalf("a zero limit answered %s", render([]ircmsg.Message{fail}))
+	}
+	client.send("CHATHISTORY LATEST #LOUNGE * 10")
+	if start, lines := client.readBatch("chathistory"); last(start) != "#lounge" || !slices.Equal(texts(lines), []int{1, 2, 3, 4}) {
+		t.Fatalf("LATEST #LOUNGE came as %s with %v", render([]ircmsg.Message{start}), texts(lines))
+	}
+
+	epoch := "timestamp=1970-01-01T00:00:00.000Z"
+	client.send("CHATHISTORY AFTER #lounge " + epoch + " 2")
+	if _, lines := client.readBatch("chathistory"); !slices.Equal(texts(lines), []int{1, 2}) {
+		t.Fatalf("AFTER the epoch gave %v", texts(lines))
+	}
+	client.send("CHATHISTORY TARGETS " + epoch + " timestamp=" + formatTime(base+minuteLater) + " 10")
+	if _, lines := client.readBatch("draft/chathistory-targets"); !has(lines, "CHATHISTORY", func(message ircmsg.Message) bool { return message.Params[1] == "#lounge" }) {
+		t.Fatalf("TARGETS from the epoch gave %s", render(lines))
+	}
+
+	for command, want := range map[string][]int{
+		// The stored upstream msgid wins over blabbrr's reading of it.
+		"CHATHISTORY BEFORE #lounge msgid=" + ghost.MsgID + " 10":  {1},
+		"CHATHISTORY BEFORE #lounge msgid=" + shadow.MsgID + " 10": {1, 2, 3},
+		// blabbrr's own msgid names a line that arrived without one.
+		"CHATHISTORY AFTER #lounge msgid=" + msgID(plain) + " 10": {2, 3, 4},
+	} {
+		client.send(command)
+		if _, lines := client.readBatch("chathistory"); !slices.Equal(texts(lines), want) {
+			t.Errorf("%s gave lines %v, want %v", command, texts(lines), want)
+		}
+	}
+	// Line 4 has a msgid of its own, so blabbrr never gave it one.
+	client.send("CHATHISTORY BEFORE #lounge msgid=" + msgidPrefix + strconv.FormatInt(int64(fourth.ID), 10) + " 10")
+	if fail := client.expectCommand("FAIL"); fail.Params[1] != "INVALID_MSGREFTOKEN" {
+		t.Fatalf("a made-up msgid for a line with its own answered %s", render([]ircmsg.Message{fail}))
+	}
+}
+
+const minuteLater = 60_000
+
+// The unread private lines start at the read marker even when its line is
+// gone, and a long run of them ends with a notice instead of disappearing.
+func TestUnreadPrivateBacklogStartsAtTheReadMarker(t *testing.T) {
+	w := startWorld(t, testLimits)
+	ctx := t.Context()
+	read := w.seed(t, "reader", 1)[0]
+	// The marker points at a line this conversation does not have, as it
+	// does once its own line expired.
+	gone := w.put(t, w.lounge(t).ID, history.Draft{Time: read.Time + 1, Text: "elsewhere"})[0]
+	base := domain.UnixMilli(time.Now().UnixMilli())
+	var drafts []history.Draft
+	for n := 2; n <= bouncer.HistoryLimit+6; n++ {
+		drafts = append(drafts, numbered(n, base+domain.UnixMilli(n)))
+	}
+	w.put(t, read.Buffer, drafts...)
+	if state, err := w.chat.SetRead(ctx, read.Buffer, domain.ReadChange{UpTo: gone.ID}); err != nil || state.ReadUpTo != gone.ID {
+		t.Fatalf("the read marker is %+v: %v", state, err)
+	}
+
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token)
+	client.expectCommand("366")
+	seen := client.sync("backlog")
+	var private []ircmsg.Message
+	for _, message := range seen {
+		if message.Command == "PRIVMSG" && !domain.IsChannelName(message.Params[0]) {
+			private = append(private, message)
+		}
+	}
+	numbers := texts(private)
+	if len(numbers) != bouncer.HistoryLimit || numbers[0] != 2 || numbers[len(numbers)-1] != bouncer.HistoryLimit+1 {
+		t.Fatalf("the unread private lines are %v", numbers)
+	}
+	if !has(seen, "NOTICE", func(message ircmsg.Message) bool {
+		return strings.Contains(last(message), "More unread messages with zeph")
+	}) {
+		t.Fatalf("the cut-off backlog came without a notice: %s", render(seen[len(seen)-3:]))
+	}
+}
+
+// fakeClient is a client with no connection whose queued lines tests read.
+func fakeClient(t *testing.T, enabled ...string) *client {
+	t.Helper()
+	c := &client{log: zerolog.Nop(), ctx: t.Context(), cancel: func() {}, queue: make(chan []byte, 64), caps: make(caps), nick: "silt"}
+	for _, name := range enabled {
+		c.caps[name] = true
+	}
+	return c
+}
+
+func queued(t *testing.T, c *client) []ircmsg.Message {
+	t.Helper()
+	var lines []ircmsg.Message
+	for {
+		select {
+		case line := <-c.queue:
+			message, err := ircmsg.ParseLine(strings.TrimRight(string(line), "\r\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, message)
+		default:
+			return lines
+		}
+	}
+}
+
+// A marker that arrives during the client's MARKREAD, or right after it,
+// goes out after the answer, even when the answer waits for its label.
+func TestMarkReadAnswersBeforeLaterMarkers(t *testing.T) {
+	c := fakeClient(t, "labeled-response", "batch", "message-tags", "draft/read-marker")
+	a := &attached{c: c, markers: make(map[string]*marker)}
+	out := c.respond(ircmsg.MakeMessage(map[string]string{"label": "mark"}, "", "MARKREAD", "#lounge", "timestamp=x"))
+	a.holdMarkers("#lounge")
+	a.pushMarker("#lounge", 2000)
+	a.answerMarker("#lounge", new(domain.UnixMilli(1000)), out, nil)
+	a.pushMarker("#lounge", 3000)
+	out.flush()
+	lines := queued(t, c)
+	var stamps []string
+	for _, line := range lines {
+		if line.Command == "MARKREAD" {
+			stamps = append(stamps, last(line))
+		}
+	}
+	want := []string{"timestamp=" + formatTime(1000), "timestamp=" + formatTime(2000), "timestamp=" + formatTime(3000)}
+	if !slices.Equal(stamps, want) || tagOf(lines[0], "label") != "mark" {
+		t.Fatalf("the markers went out as %s, want %v with the first labeled", render(lines), want)
+	}
+}
+
+// A labeled raw command keeps the replies that come before its answer goes
+// out and drops the ones after, which could no longer carry the label.
+func TestLabeledAnswersDropLateReplies(t *testing.T) {
+	c := fakeClient(t, "labeled-response", "batch")
+	out := c.respond(ircmsg.MakeMessage(map[string]string{"label": "who"}, "", "WHOIS", "zeph"))
+	out.within(ircmsg.MakeMessage(nil, serverName, "311", "silt", "zeph"))
+	out.fail("WHOIS", "TIMEOUT", "The network did not answer in time")
+	out.flush()
+	out.within(ircmsg.MakeMessage(nil, serverName, "318", "silt", "zeph"))
+	out.flush()
+	lines := queued(t, c)
+	if len(lines) != 4 || tagOf(lines[0], "label") != "who" || lines[1].Command != "311" || lines[2].Command != "FAIL" || lines[3].Command != "BATCH" {
+		t.Fatalf("the labeled answer went out as %s", render(lines))
+	}
+
+	unlabeled := fakeClient(t)
+	direct := unlabeled.respond(ircmsg.MakeMessage(nil, "", "WHOIS", "zeph"))
+	direct.flush()
+	direct.within(ircmsg.MakeMessage(nil, serverName, "318", "silt", "zeph"))
+	if lines := queued(t, unlabeled); len(lines) != 1 || lines[0].Command != "318" {
+		t.Fatalf("an unlabeled late reply went out as %s", render(lines))
+	}
+}
+
+// A join stored after the client attached comes through even when the
+// backlog already sent newer lines of the channel.
+func TestBacklogKeepsLaterJoins(t *testing.T) {
+	c := fakeClient(t)
+	lounge := domain.Buffer{ID: 7, Name: "#lounge", Kind: domain.BufferChannel}
+	a := &attached{
+		c:        c,
+		markers:  make(map[string]*marker),
+		buffers:  map[domain.BufferID]domain.Buffer{lounge.ID: lounge},
+		joined:   map[string]string{"#lounge": "#lounge"},
+		partial:  make(map[domain.BufferID]bool),
+		pending:  make(map[domain.BufferID]time.Time),
+		replayed: map[domain.BufferID]domain.MessageID{lounge.ID: 20},
+	}
+	a.appended(domain.Message{ID: 12, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "ivy"})
+	a.appended(domain.Message{ID: 15, Buffer: lounge.ID, Kind: domain.KindMessage, Nick: "zeph", Text: "in the backlog"})
+	a.appended(domain.Message{ID: 21, Buffer: lounge.ID, Kind: domain.KindMessage, Nick: "zeph", Text: "new"})
+	lines := queued(t, c)
+	if len(lines) != 2 || lines[0].Command != "JOIN" || lines[0].Nick() != "ivy" || last(lines[1]) != "new" {
+		t.Fatalf("after the backlog came %s", render(lines))
 	}
 }

@@ -39,13 +39,11 @@ func (a *attached) history(params []string, out *response) {
 		return
 	}
 	limit, err := strconv.Atoi(params[need-1])
-	if err != nil || limit < 0 {
+	if err != nil || limit <= 0 {
 		out.fail("CHATHISTORY", "INVALID_PARAMS", sub, params[need-1], "Invalid limit")
 		return
 	}
-	if limit == 0 || limit > bouncer.HistoryLimit {
-		limit = bouncer.HistoryLimit
-	}
+	limit = min(limit, bouncer.HistoryLimit)
 	if sub == "TARGETS" {
 		a.targets(params[1], params[2], limit, out)
 		return
@@ -68,7 +66,7 @@ func (a *attached) history(params []string, out *response) {
 			query.To = bound
 		}
 	}
-	messages, err := a.chat.History(a.c.ctx, a.network.ID, query)
+	page, err := a.chat.History(a.c.ctx, a.network.ID, query)
 	switch {
 	case errors.Is(err, bouncer.ErrUnknownMessage):
 		out.fail("CHATHISTORY", "INVALID_MSGREFTOKEN", sub, target, "No such message")
@@ -78,17 +76,22 @@ func (a *attached) history(params []string, out *response) {
 		out.fail("CHATHISTORY", "MESSAGE_ERROR", sub, target, "Could not read the history")
 		return
 	}
-	buffer := domain.Buffer{Name: target, Kind: domain.BufferQuery}
-	if domain.IsChannelName(target) {
-		buffer.Kind = domain.BufferChannel
+	// The batch names the conversation the way blabbrr stores it, whatever
+	// case the client asked in.
+	buffer := page.Buffer
+	if buffer.Name == "" {
+		buffer = domain.Buffer{Name: target, Kind: domain.BufferQuery}
+		if domain.IsChannelName(target) {
+			buffer.Kind = domain.BufferChannel
+		}
 	}
-	lines := make([]ircmsg.Message, 0, len(messages))
-	for _, m := range messages {
+	lines := make([]ircmsg.Message, 0, len(page.Messages))
+	for _, m := range page.Messages {
 		if line, ok := a.render(m, buffer); ok {
 			lines = append(lines, line)
 		}
 	}
-	out.batch("chathistory", []string{target}, lines)
+	out.batch("chathistory", []string{buffer.Name}, lines)
 }
 
 // targets answers CHATHISTORY TARGETS with the conversations that had a
@@ -96,7 +99,7 @@ func (a *attached) history(params []string, out *response) {
 func (a *attached) targets(fromRef, toRef string, limit int, out *response) {
 	from, okFrom := parseRef(fromRef)
 	to, okTo := parseRef(toRef)
-	if !okFrom || !okTo || from.Time == 0 || to.Time == 0 {
+	if !okFrom || !okTo || !from.Timed || !to.Timed {
 		out.fail("CHATHISTORY", "INVALID_PARAMS", "TARGETS", "Give two timestamps")
 		return
 	}
@@ -114,7 +117,8 @@ func (a *attached) targets(fromRef, toRef string, limit int, out *response) {
 }
 
 // parseRef reads a message reference: timestamp= with an ISO 8601 time, or
-// msgid=.
+// msgid=. A msgid shaped like the ones blabbrr makes up also carries the
+// line it would name, which counts only when no stored line has that msgid.
 func parseRef(ref string) (bouncer.HistoryBound, bool) {
 	name, value, _ := strings.Cut(ref, "=")
 	if value == "" {
@@ -126,14 +130,15 @@ func parseRef(ref string) (bouncer.HistoryBound, bool) {
 		if err != nil {
 			return bouncer.HistoryBound{}, false
 		}
-		return bouncer.HistoryBound{Time: at}, true
+		return bouncer.HistoryBound{Time: at, Timed: true}, true
 	case "msgid":
+		bound := bouncer.HistoryBound{MsgID: value}
 		if number, ok := strings.CutPrefix(value, msgidPrefix); ok {
 			if id, err := strconv.ParseInt(number, 10, 64); err == nil && id > 0 {
-				return bouncer.HistoryBound{Message: domain.MessageID(id)}, true
+				bound.Message = domain.MessageID(id)
 			}
 		}
-		return bouncer.HistoryBound{MsgID: value}, true
+		return bound, true
 	}
 	return bouncer.HistoryBound{}, false
 }
@@ -143,7 +148,7 @@ func parseTime(value string) (domain.UnixMilli, error) {
 	if err != nil {
 		return 0, err
 	}
-	if at.Before(time.UnixMilli(1)) {
+	if at.Before(time.UnixMilli(0)) {
 		return 0, errors.New("time before 1970")
 	}
 	return domain.UnixMilli(at.UnixMilli()), nil
@@ -173,13 +178,13 @@ func (a *attached) markRead(params []string, out *response) {
 	at, err := read()
 	switch {
 	case errors.Is(err, bouncer.ErrUnknownTarget):
-		a.releaseMarkers(target)
-		out.fail("MARKREAD", "INVALID_PARAMS", target, "No such conversation")
+		a.answerMarker(target, nil, out, func() { out.fail("MARKREAD", "INVALID_PARAMS", target, "No such conversation") })
 	case err != nil:
-		a.releaseMarkers(target)
 		a.c.log.Debug().Err(err).Msg("could not read or move a read marker for an IRC client")
-		out.fail("MARKREAD", "INTERNAL_ERROR", target, "Could not read or move the read marker")
+		a.answerMarker(target, nil, out, func() {
+			out.fail("MARKREAD", "INTERNAL_ERROR", target, "Could not read or move the read marker")
+		})
 	default:
-		a.answerMarker(target, at, out)
+		a.answerMarker(target, &at, out, nil)
 	}
 }

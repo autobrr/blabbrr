@@ -412,21 +412,39 @@ func (r *Reader) MsgID(ctx context.Context, id domain.MessageID) (string, error)
 	return msgid, nil
 }
 
-// Range returns up to limit messages of a buffer whose IDs lie strictly
-// between after and before, oldest first. With nearBefore it keeps the
-// messages next to before, otherwise those next to after. Unless everything
-// is set, only conversation lines count. It reads sealed blocks like any
-// other page.
-func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, after, before domain.MessageID, limit int, nearBefore, everything bool) ([]domain.Message, error) {
+// Span bounds the messages of a Range. Messages lie strictly after After
+// and before Before by ID, and strictly after Since and before Until by the
+// time they were sent. A zero ID bound is open, and so is a time bound
+// whose Has flag is unset, so the epoch still counts as a moment.
+type Span struct {
+	After, Before      domain.MessageID
+	Since, Until       domain.UnixMilli
+	HasSince, HasUntil bool
+}
+
+// Range returns up to limit messages of a buffer within a span, oldest
+// first. With nearBefore it keeps the messages with the highest IDs,
+// otherwise those with the lowest. Unless everything is set, only
+// conversation lines count. It reads sealed blocks like any other page.
+func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, span Span, limit int, nearBefore, everything bool) ([]domain.Message, error) {
 	limit = min(max(limit, 1), maxPageSize)
+	before := span.Before
 	if before <= 0 {
 		before = newestPossibleID
 	}
-	if after >= before-1 {
+	if span.After >= before-1 || (span.HasSince && span.HasUntil && span.Since >= span.Until-1) {
 		return []domain.Message{}, nil
 	}
 	where := ` WHERE m.buffer_id = ? AND m.id > ? AND m.id < ?`
-	args := []any{buffer, after, before}
+	args := []any{buffer, span.After, before}
+	if span.HasSince {
+		where += ` AND m.ts > ?`
+		args = append(args, span.Since)
+	}
+	if span.HasUntil {
+		where += ` AND m.ts < ?`
+		args = append(args, span.Until)
+	}
 	if !everything {
 		where += ` AND m.flags & ? != 0`
 		args = append(args, flagConversational)
@@ -448,13 +466,19 @@ func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, after, befor
 	return messages, nil
 }
 
-// LastBefore returns the ID of the newest message of a buffer stamped before
-// t, or 0 when there is none.
-func (r *Reader) LastBefore(ctx context.Context, buffer domain.BufferID, t domain.UnixMilli) (domain.MessageID, error) {
-	var id domain.MessageID
-	err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = ? AND ts < ?`, buffer, t).Scan(&id)
+// ReadThrough returns the highest message ID a buffer's read marker can move
+// to from after so that it covers the lines sent at or before t and no
+// unread line sent later. Lines arrive in ID order but keep the time the
+// network gave them, so a later line can have a lower ID than an earlier
+// one. It returns after when the marker cannot move.
+func (r *Reader) ReadThrough(ctx context.Context, buffer domain.BufferID, after domain.MessageID, t domain.UnixMilli) (domain.MessageID, error) {
+	id := after
+	err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(id), ?2) FROM message_log
+		WHERE buffer_id = ?1 AND id > ?2 AND ts <= ?3 AND id < coalesce(
+			(SELECT min(id) FROM message_log WHERE buffer_id = ?1 AND id > ?2 AND ts > ?3 AND flags & ?4 = ?5), ?6)`,
+		buffer, after, t, flagConversational|flagSelf, flagConversational, newestPossibleID).Scan(&id)
 	if err != nil {
-		return 0, fmt.Errorf("find a message by time: %w", err)
+		return 0, fmt.Errorf("find the read marker for a time: %w", err)
 	}
 	return id, nil
 }

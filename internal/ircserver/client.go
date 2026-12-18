@@ -168,8 +168,26 @@ func (c *client) send(message ircmsg.Message) {
 	c.sendNow(message)
 }
 
+// sendLabeled queues the line that carries a label, keeping the label even
+// when the command it answers turned labeled-response off.
+func (c *client) sendLabeled(message ircmsg.Message) {
+	if c.quitting.Load() {
+		return
+	}
+	present, label := message.GetTag("label")
+	c.filterTags(&message)
+	if present {
+		message.SetTag("label", label)
+	}
+	c.queueLine(message)
+}
+
 func (c *client) sendNow(message ircmsg.Message) {
 	c.filterTags(&message)
+	c.queueLine(message)
+}
+
+func (c *client) queueLine(message ircmsg.Message) {
 	line, err := message.LineBytesStrict(false, 0)
 	if err != nil {
 		c.log.Debug().Err(err).Str("command", message.Command).Msg("could not write a line for an IRC client")
