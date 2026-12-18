@@ -117,7 +117,11 @@ impl Window {
                 group().key("topic-actions").child(spacer()).child(
                     action(
                         "apply-topic",
-                        if sending { "Saving…" } else { &topic.action },
+                        if sending {
+                            layout::CHANNEL_SAVING
+                        } else {
+                            &topic.action
+                        },
                     )
                     .disabled(sending || topic.request.is_none())
                     .on_press(|s: &mut Window| s.submit_mode("topic")),
@@ -127,12 +131,12 @@ impl Window {
         body = failure(body, topic.status.failure);
         if let Some(error) = panel.error {
             body = body.child(hint(error)).child(
-                action("retry-modes", "Try again")
+                action("retry-modes", layout::ACTION_RETRY)
                     .on_press(|s: &mut Window| s.chat.refresh_modes()),
             );
         } else if panel.modes.is_none() {
             return body.child(
-                hint("Asking the server how the channel is set")
+                hint(layout::CHANNEL_ASKING)
                     .key("modes-pending")
                     .role("status"),
             );
@@ -154,7 +158,7 @@ impl Window {
             body = body.child(self.mode_field(room, field, &panel.waiting));
         }
         if !modes.lists.is_empty() {
-            body = body.child(heading("Lists").key("mode-lists"));
+            body = body.child(heading(layout::CHANNEL_LISTS).key("mode-lists"));
             for list in modes.lists {
                 body = body.child(self.mode_list(room, list));
             }
@@ -197,7 +201,7 @@ impl Window {
             if let Some(remove) = field.remove {
                 let slot = key.clone();
                 controls = controls.child(
-                    action(&format!("remove-{key}"), "Remove")
+                    action(&format!("remove-{key}"), layout::CHANNEL_REMOVE)
                         .disabled(sending)
                         .on_press(move |s: &mut Window| s.chat.change_mode(room, &slot, &remove)),
                 );
@@ -272,7 +276,11 @@ impl Window {
                 line = line.child(
                     action(
                         &format!("remove-{}", item.slot),
-                        if sending { "Removing…" } else { "Remove" },
+                        if sending {
+                            layout::CHANNEL_REMOVING
+                        } else {
+                            layout::CHANNEL_REMOVE
+                        },
                     )
                     .label(item.label)
                     .disabled(sending)

@@ -1,7 +1,8 @@
 import { isFoldable, rowBlocks, type Timeline, type WindowRows } from "@/core/timeline"
 import { isConversational, type Buffer, type Message, type MessageId, type StatusMode } from "@/protocol"
 
-import { sameDay } from "./day"
+import { dayBounds } from "./day"
+import { messageLabels } from "./layout"
 
 const groupWindowMs = 5 * 60_000
 const nearbyReplies = 3
@@ -33,7 +34,7 @@ export function timelineJumps(timeline: Pick<Timeline, "divider" | "status" | "e
   const mentions = unseen.mentions > 0
   const count = mentions ? unseen.mentions : unseen.count
   const noun = mentions ? "mention" : "message"
-  const text = count === 0 ? "Jump to latest" : `${count} new ${noun}${count === 1 ? "" : "s"}`
+  const text = count === 0 ? messageLabels.latest : `${count} new ${noun}${count === 1 ? "" : "s"}`
   return { unread, latest: { text, mentions } }
 }
 
@@ -60,6 +61,7 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   const rows: Row[] = []
   const recent: MessageId[] = previous !== null && isConversational(previous.kind) ? [previous.id] : []
   let before = previous
+  let [dayStart, dayEnd] = before !== null ? dayBounds(before.ts) : [Number.NaN, Number.NaN]
   let folding: [Message, ...Message[]] | null = null
 
   function flush() {
@@ -75,7 +77,15 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   for (const message of messages) {
     const status = isFoldable(message.kind)
     if (status && statusMode === "hidden") continue
-    const day = before !== null && !sameDay(before.ts, message.ts)
+    let day = false
+    if (before === null) {
+      ;[dayStart, dayEnd] = dayBounds(message.ts)
+    } else if (message.ts < dayStart || message.ts >= dayEnd) {
+      const [nextStart, nextEnd] = dayBounds(message.ts)
+      day = nextStart !== dayStart
+      dayStart = nextStart
+      dayEnd = nextEnd
+    }
     const unread = divider !== null && (before === null || before.id <= divider) && message.id > divider
     if (!status || statusMode === "each" || day || unread) flush()
     if (day) rows.push({ kind: "day", key: `day-${message.id}`, ts: message.ts })
@@ -99,7 +109,7 @@ export function buildRows(messages: readonly Message[], previous: Message | null
       before.role === message.role &&
       before.via === message.via &&
       message.ts - before.ts < groupWindowMs &&
-      sameDay(before.ts, message.ts) &&
+      !day &&
       rows.at(-1)?.kind === "message"
     const showReply = message.reply !== undefined && (message.reply.body !== undefined || !recent.slice(-nearbyReplies).includes(message.reply.to))
     rows.push({ kind: "message", key: `m${message.id}`, message, lead: !grouped || showReply, showReply })

@@ -46,8 +46,10 @@ function channelName(token: string): string {
 type Range = { readonly from: number; readonly to: number }
 
 function linksIn(text: string, buffer?: BufferId) {
+  if (!text.includes("://") && (buffer === undefined || !text.includes("#"))) return []
   const found: Array<Range & { readonly target: TextLink }> = []
-  for (const match of text.matchAll(linkToken)) {
+  linkToken.lastIndex = 0
+  for (let match = linkToken.exec(text); match !== null; match = linkToken.exec(text)) {
     const from = match.index
     if (match[0].startsWith("#")) {
       if (buffer === undefined) continue

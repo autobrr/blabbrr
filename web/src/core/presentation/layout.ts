@@ -102,7 +102,45 @@ export const groupLabels = {
   scheme: "Light or dark",
 } as const
 
+export const toolLabels = {
+  search: "Search history",
+  mentions: "Mentions",
+  add: "Add a network",
+  themes: "Change the theme",
+  settings: "Settings",
+  bookmarks: "Show bookmarks",
+} as const
+
+export const peopleLabels = {
+  find: "Find someone",
+  failed: "The member list did not load.",
+} as const
+
+export const channelLabels = {
+  asking: "Asking the server how the channel is set",
+  saving: "Saving…",
+  remove: "Remove",
+  removing: "Removing…",
+  lists: "Lists",
+} as const
+
+export const networkLabels = {
+  none: "No networks yet. Add one and blabbrr connects, signs in and joins its channels.",
+  find: "Find it on",
+  command: "The command: ",
+} as const
+
+export const actionLabels = {
+  retry: "Try again",
+  failed: "That did not work. Try again.",
+} as const
+
+export const roomLabels = {
+  server: "Server messages",
+} as const
+
 export const messageLabels = {
+  latest: "Jump to latest",
   reply: "Reply",
   copy: "Copy message text",
   more: "More message actions",

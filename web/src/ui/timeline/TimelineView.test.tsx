@@ -94,6 +94,77 @@ function renderPhone(room: Buffer) {
   return { host, rendered, reports, show, cleanup }
 }
 
+it.each([
+  [limits.chunks, "PageDown", ".scroller"],
+  [12, "PageDown", ".scroller"],
+  [limits.chunks, "PageDown", "article button"],
+  [limits.chunks, " ", ".scroller"],
+] as const)("keeps the reader's place when the browser snaps back after loading a page (%i chunks, %j on %s)", (size, key, selector) => {
+  const room: Buffer = { id: 217, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 120, newest: 120, unread: 0, mentions: 0 }
+  const chunks = Array.from({ length: size + 1 }, (_, i) => ({ key: String(i), messages: [message(100 + i)] }))
+  const reading: Timeline = { ...createTimeline(null, null), status: "ready", following: false, hasOlder: true, chunks: chunks.slice(0, -1) }
+  const { host, show, cleanup } = renderPhone(room)
+  try {
+    show(reading)
+    const box = host.querySelector<HTMLElement>(".scroller")!
+    let position = -900
+    const expanded = () => box.querySelector(`[data-row=m${String(100 + size)}]`) !== null
+    Object.defineProperties(box, {
+      scrollTop: { get: () => position, set: (value: number) => { position = value } },
+      clientHeight: { value: 874 },
+      scrollHeight: { get: () => expanded() ? 5545 : 3058 },
+    })
+    for (const [index, chunk] of box.querySelectorAll(".chunk").entries()) {
+      const bounds = () => new DOMRect(0, (expanded() ? -3250 : -715) - position + (index - 1) * 32, 400, 32)
+      chunk.getBoundingClientRect = bounds
+      for (const child of chunk.querySelectorAll(".row-group, article")) child.getBoundingClientRect = bounds
+    }
+    const scroll = (top: number) => {
+      position = top
+      box.dispatchEvent(new Event("scroll"))
+    }
+    const press = (input: string) => host.querySelector(selector)!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: input }))
+
+    scroll(-900)
+    press(key)
+    scroll(-715)
+    if (size === limits.chunks) expect(session.pageOnce.mock.calls).toEqual([[room.id, "newer"]])
+    show({ ...reading, chunks: size === limits.chunks ? chunks.slice(1) : chunks })
+    expect(position).toBe(-3250)
+    scroll(-3000)
+    const row = box.querySelector<HTMLElement>("[data-row=m109]")!
+    const offset = row.getBoundingClientRect().top
+    expect(offset).toBe(6)
+    session.pageOnce.mockClear()
+    session.near.mockClear()
+    press(key)
+    scroll(-4670)
+    expect(session.pageOnce).not.toHaveBeenCalled()
+    expect(session.near).not.toHaveBeenCalledWith(room.id, "older", true)
+    expect(row.getBoundingClientRect().top).toBe(offset)
+
+    press("PageUp")
+    scroll(-4670)
+    expect(position).toBe(-4670)
+    if (size === limits.chunks) expect(session.pageOnce.mock.calls).toEqual([[room.id, "older"]])
+    scroll(-500)
+    expect(position).toBe(-4670)
+    box.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }))
+    scroll(-500)
+    expect(position).toBe(-500)
+
+    press("PageDown")
+    scroll(0)
+    press("PageDown")
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1000)
+    scroll(-900)
+    expect(position).toBe(-900)
+  } finally {
+    vi.restoreAllMocks()
+    cleanup()
+  }
+})
+
 it("only requests a page on vertical input when hidden events fill the window", () => {
   const room: Buffer = { id: 1, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 900, newest: 1000, unread: 0, mentions: 0 }
   const chunks = Array.from({ length: limits.chunks }, (_, i) => ({

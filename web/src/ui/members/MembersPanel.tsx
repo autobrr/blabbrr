@@ -10,7 +10,7 @@ import { Button, Sheet, SheetContent, SheetTitle, toast, dialogFocus } from "../
 import { memberIcons } from "./icons"
 import type { Members } from "./members"
 import type { Asking } from "./ModerateDialog"
-import { layout, movesFor, type Move } from "@/core/presentation"
+import { layout, movesFor, type Move, peopleLabels, actionLabels } from "@/core/presentation"
 
 type Props = {
   readonly open: boolean
@@ -98,8 +98,8 @@ export function MembersList({ buffer, members, name, me, closeLabel = "Close", o
               role="searchbox"
               className="search-input"
               value={query}
-              placeholder="Find someone"
-              aria-label={`Find someone in ${name}`}
+              placeholder={peopleLabels.find}
+              aria-label={`${peopleLabels.find} in ${name}`}
               enterKeyHint="search"
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -119,9 +119,9 @@ export function MembersList({ buffer, members, name, me, closeLabel = "Close", o
       <div ref={scroller} className="sheet-body members" aria-busy={members.state === "loading"} aria-labelledby={headingId}>
         {members.state === "failed" && (
           <div className="search-message" role="alert">
-            <p>The member list did not load.</p>
+            <p>{peopleLabels.failed}</p>
             <Button type="button" variant="outline" onClick={members.retry}>
-              Try again
+              {actionLabels.retry}
             </Button>
           </div>
         )}

@@ -55,7 +55,8 @@ function checkNames(used: ReadonlyMap<string, string | undefined>, me: string) {
 function matchNicks(lookup: (key: string) => string | undefined, me: string): NickFinder {
   return (text) => {
     const hits: NickHit[] = []
-    for (const match of text.matchAll(word)) {
+    word.lastIndex = 0
+    for (let match = word.exec(text); match !== null; match = word.exec(text)) {
       const token = match[0]
       const whole = lookup(folded(token))
       if (whole !== undefined) {

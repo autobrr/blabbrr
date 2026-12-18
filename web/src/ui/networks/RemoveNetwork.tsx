@@ -1,6 +1,6 @@
 import { useState } from "react"
 
-import { networkControls } from "@/core/presentation"
+import { networkControls, actionLabels } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
 import { useSession } from "../kit"
@@ -30,7 +30,7 @@ function Confirm({ network, onDone }: { network: NetworkStatus; onDone: () => vo
       await session.submitForm(action === "remove" ? session.removeNetwork(network.id) : session.setConnected(network.id, false))
       onDone()
     } catch (error) {
-      setStep({ kind: "failed", reason: error instanceof Error ? error.message : "That did not work. Try again." })
+      setStep({ kind: "failed", reason: error instanceof Error ? error.message : actionLabels.failed })
     }
   }
 

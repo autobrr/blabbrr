@@ -106,9 +106,9 @@ impl Window {
             RosterState::Failed => {
                 return stack()
                     .padding(rem)
-                    .child(hint("The member list did not load."))
+                    .child(hint(layout::PEOPLE_FAILED))
                     .child(
-                        action("reload", "Try again")
+                        action("reload", layout::ACTION_RETRY)
                             .on_press(|s: &mut Window| s.chat.retry_members()),
                     );
             }

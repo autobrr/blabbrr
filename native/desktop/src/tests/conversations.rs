@@ -352,7 +352,13 @@ fn everyday_chat() {
     };
     let history = |back: bool| {
         if cfg!(target_os = "macos") {
-            Key::Command(if back { '[' } else { ']' }).into()
+            KeyEvent {
+                key: Key::Command(if back { '[' } else { ']' }),
+                mods: rune::Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            }
         } else {
             KeyEvent {
                 key: if back { Key::Left } else { Key::Right },

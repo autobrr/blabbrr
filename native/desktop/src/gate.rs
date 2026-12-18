@@ -136,11 +136,7 @@ impl Window {
             }
             (panel.action, panel.disabled, panel.oidc)
         } else {
-            return card.child(feedback(
-                "gate-feedback",
-                "That did not work. Try again.",
-                rem,
-            ));
+            return card.child(feedback("gate-feedback", layout::ACTION_FAILED, rem));
         };
         if !self.form.error.is_empty() {
             card = card.child(feedback("gate-feedback", &self.form.error, rem).color(danger()));

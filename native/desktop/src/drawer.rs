@@ -45,10 +45,10 @@ impl Screen {
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Quiet(None) => layout::QUIET_TITLE,
             Self::Quiet(Some(_)) => layout::TEMPORARY_MUTE,
-            Self::Search => "Search history",
-            Self::Settings => "Settings",
+            Self::Search => layout::TOOL_SEARCH,
+            Self::Settings => layout::TOOL_SETTINGS,
             Self::Themes => layout::THEME_TITLE,
-            Self::Add | Self::Setup => "Add a network",
+            Self::Add | Self::Setup => layout::TOOL_ADD,
             Self::Network(_) => "Network settings",
             Self::Conversation {
                 private_chat: true, ..

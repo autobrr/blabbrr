@@ -1,0 +1,509 @@
+use super::*;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+const DAY: i64 = 1_750_000_000_000;
+const MINUTE: i64 = 60_000;
+
+struct Session {
+    chat: Chat,
+    seen: Rc<RefCell<Vec<Value>>>,
+    updates: BTreeMap<&'static str, Vec<Value>>,
+    answers: BTreeMap<String, Vec<Value>>,
+}
+
+impl Session {
+    fn new() -> Self {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut chat = Chat {
+            model: Some(Model::new().unwrap()),
+            ..Default::default()
+        };
+        let heard = seen.clone();
+        chat.mirror(move |raw| heard.borrow_mut().push(serde_json::from_str(raw).unwrap()));
+        Self {
+            chat,
+            seen,
+            updates: BTreeMap::new(),
+            answers: BTreeMap::new(),
+        }
+    }
+
+    fn keep(&mut self, step: &'static str) {
+        let updates = std::mem::take(&mut *self.seen.borrow_mut());
+        assert!(!updates.is_empty(), "{step} sent no update");
+        assert!(
+            self.updates.insert(step, updates).is_none(),
+            "{step} is kept twice"
+        );
+    }
+
+    fn ask(&mut self, request: Value) -> Value {
+        let kind = request["kind"].as_str().unwrap().to_owned();
+        let model = self.chat.model.as_ref().unwrap();
+        let raw = model
+            .query_raw(&request.to_string())
+            .unwrap_or_else(|reason| panic!("{kind} failed: {reason}"));
+        let answer: Value = serde_json::from_str(&raw).unwrap();
+        self.answers
+            .entry(kind)
+            .or_default()
+            .push(json!({"request": request, "answer": answer}));
+        answer
+    }
+}
+
+fn said(id: u64, room: u64, minute: i64, nick: &str, text: &str) -> Value {
+    json!({"id":id,"buffer":room,"ts":DAY + minute * MINUTE,"nick":nick,"text":text,"kind":"message"})
+}
+
+fn with(mut message: Value, fields: Value) -> Value {
+    for (key, value) in fields.as_object().unwrap() {
+        message[key] = value.clone();
+    }
+    message
+}
+
+fn rooms() -> Value {
+    json!({"head":30,"bookmarks":[12],
+        "networks":[
+            {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1,"connection":"fixture","icon":"https://example.org/icon.png","iconTone":"dark"},
+            {"id":2,"name":"South","nick":"fox","phase":"waiting","detail":"Waiting to reconnect","muted":true,"revision":1},
+            {"id":3,"name":"East","nick":"fox","phase":"ready","revision":1}],
+        "buffers":[
+            {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
+            {"id":2,"network":1,"kind":"channel","name":"#lounge","readUpTo":14,"newest":20,"unread":3,"mentions":1,"historyVersion":1,"readVersion":1,
+                "topic":{"text":"Welcome to the lounge, see https://example.org/rules","by":"owl","at":DAY,
+                    "style":[{"text":"Welcome","bold":true},{"text":" to the lounge, see https://example.org/rules"}]}},
+            {"id":3,"network":1,"kind":"channel","name":"#help","pinned":true,"readUpTo":0,"newest":25,"unread":2,"mentions":0,"previews":"off"},
+            {"id":4,"network":1,"kind":"query","name":"bitowl","readUpTo":0,"newest":26,"unread":1,"mentions":1},
+            {"id":5,"network":2,"kind":"server","name":"South","readUpTo":0,"newest":0,"unread":0,"mentions":0},
+            {"id":6,"network":2,"kind":"channel","name":"#quiet","muted":true,"readUpTo":0,"newest":27,"unread":4,"mentions":0},
+            {"id":7,"network":3,"kind":"server","name":"East","readUpTo":0,"newest":0,"unread":0,"mentions":0},
+            {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0}]})
+}
+
+fn history() -> Vec<Value> {
+    let event = |id, minute, nick: &str, kind: &str| {
+        with(said(id, 2, minute, nick, ""), json!({"kind":kind}))
+    };
+    vec![
+        event(5, -2 * 24 * 60, "wren", "join"),
+        event(6, -2 * 24 * 60 + 1, "lark", "join"),
+        event(7, -2 * 24 * 60 + 2, "lark", "quit"),
+        with(said(8, 2, 0, "owl", "Morning all"), json!({"role":"op"})),
+        with(
+            said(9, 2, 1, "owl", "waves"),
+            json!({"kind":"action","role":"op"}),
+        ),
+        with(
+            said(10, 2, 2, "wren", "bold red and plain https://example.org/a"),
+            json!({"style":[
+                {"text":"bold red","bold":true,"fg":"#ff0000","bg":"#000000","italic":true,"underline":true,"strike":true,"mono":true,"reverse":true},
+                {"text":" and plain https://example.org/a"}]}),
+        ),
+        said(11, 2, 3, "wren", "> a quoted line"),
+        with(
+            said(12, 2, 4, "fox", "My own line, see #help"),
+            json!({"self":true,"bookmarked":true}),
+        ),
+        with(
+            said(13, 2, 5, "owl", "fox: yes, that one"),
+            json!({"role":"op","highlight":true,"reply":{"to":12,"nick":"fox","snippet":"My own line","body":"yes, that one","certainty":"addressed"}}),
+        ),
+        with(
+            said(14, 2, 6, "bridge", "<remote> hello from the other side"),
+            json!({"via":"bridge"}),
+        ),
+        said(15, 2, 7, "wren", "unread one"),
+        with(
+            said(16, 2, 8, "owl", "fox: unread two"),
+            json!({"highlight":true,"role":"op","reply":{"unavailable":true,"to":3,"nick":"lark","snippet":"long gone","certainty":"tagged"}}),
+        ),
+        with(
+            said(17, 2, 9, "North", "A notice"),
+            json!({"kind":"notice"}),
+        ),
+        said(18, 2, 10, "wren", "unread three"),
+        event(19, 11, "lark", "join"),
+        said(20, 2, 12, "lark", "back again"),
+    ]
+}
+
+fn open() -> Session {
+    let mut session = Session::new();
+    let chat = &mut session.chat;
+    chat.input(json!({"op":"start","preferred":2,"site":"https://chat.example/blabbrr/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","uploadLimit":1024}));
+    session.keep("start");
+    session.chat.frame("snapshot", rooms());
+    assert_eq!(session.chat.active, Some(2), "{}", session.chat.problem);
+    session.keep("sync");
+    let page = session.chat.http("/messages?");
+    session.chat.response(
+        page,
+        json!({"head":30,"messages":history(),"hasOlder":true,"hasNewer":false}),
+    );
+    session.keep("history");
+    let members = session.chat.http("/members");
+    session.chat.response(
+        members,
+        json!({"members":[
+            {"nick":"owl","role":"op","host":"owl@example.org","account":"owl"},
+            {"nick":"wren","role":"voice","host":"wren@example.net"},{"nick":"fox","role":"op"},{"nick":"lark"},{"nick":"bridge"}],
+            "may":["kick","ban","unban","quiet","unquiet","op","deop","voice","devoice","topic"]}),
+    );
+    session.keep("roster");
+    session
+        .chat
+        .frame("message", said(31, 2, 20, "wren", "a live line"));
+    session.keep("live");
+    session.chat.frame(
+        "message",
+        with(
+            said(32, 3, 21, "owl", "fox: over here"),
+            json!({"highlight":true}),
+        ),
+    );
+    session.keep("badges");
+    assert!(session.chat.send("hello from the samples"));
+    session.keep("sent");
+    let send = session.chat.http("/messages");
+    let echo = with(
+        said(33, 2, 22, "fox", "hello from the samples"),
+        json!({"self":true,"clientTag":session.chat.pending[0].tag}),
+    );
+    session
+        .chat
+        .response(send, json!({"messages":[echo.clone()],"partial":false}));
+    session.keep("confirmed");
+    session.chat.frame("message", echo);
+    session.keep("echo");
+    let target = session.chat.draft_reply(13).unwrap();
+    assert!(
+        session
+            .chat
+            .send_reply("this one is refused", Some((&target, QuoteMode::Never)))
+    );
+    let send = session.chat.http("/messages");
+    session
+        .chat
+        .http_result(send, 400, json!({"error":"rejected"}));
+    session.keep("failed");
+    session.chat.frame(
+        "notification",
+        json!({"title":"owl in #help","body":"fox: over here","buffer":3,"message":32}),
+    );
+    session.keep("notification");
+    session.chat.jump(2, Some(12));
+    session.keep("jump");
+    session.chat.input(json!({"op":"channel","room":2}));
+    let modes = session.chat.http("/settings");
+    session.chat.response(
+        modes,
+        json!({"settings":{"moderated":true,"inviteOnly":false,"topicLock":true,"key":"secret","limit":50,"note":"Set by services",
+            "lists":[
+                {"name":"bans","entries":[{"mask":"*!*@spam.example","by":"owl","at":"2025-06-15T12:00:00Z"}]},
+                {"name":"quiets","entries":[],"note":"Not available here"},
+                {"name":"exemptions","entries":[]},{"name":"invexes","entries":[]}]},
+            "may":["kick","ban","unban","quiet","unquiet","op","deop","voice","devoice","topic"]}),
+    );
+    session.keep("modes");
+    session
+}
+
+fn questions(session: &mut Session) {
+    let settings = json!({"id":1,"name":"North","address":"irc.example.org:6697","tls":true,"nick":"fox","account":"fox",
+        "hasAccountPassword":true,"hasServerPassword":false,"accountPasswordState":"saved","serverPasswordState":"none",
+        "inviteRevision":"1","inviteCommands":[],
+        "invites":[{"id":"a","template":"/msg bot invite {key}","state":"saved"},{"id":"b","once":true,"state":"saved"}],
+        "inviteSecrets":[{"name":"key","state":"saved","usedBy":["a"]}],
+        "connected":true,"website":"https://example.org","guessedWebsite":""});
+    let preset = json!({"id":"alpha","name":"Alpha","network":"AlphaNet","address":"irc.alpha.example:6697","tls":true,
+        "fields":[
+            {"name":"key","label":"Invite key","help":"From your profile","secret":true,"required":true,"fill":[]},
+            {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true}],
+        "announce":["#announce"],"bots":["alphabot"],"chat":["#alpha"],"keyPage":"https://alpha.example/profile"});
+    let review = json!({"token":"t","name":"soju","address":"bouncer.example:6697","tls":true,"nick":"fox","username":"fox",
+        "realname":"Fox","complete":true,"templates":[],
+        "targets":[{"id":1,"name":"North","channels":[
+            {"name":"#lounge","state":"joined","detached":false,"hidden":false,"join":true},
+            {"name":"#old","state":"parted","detached":true,"hidden":false,"join":false}]}]});
+    for request in [
+        json!({"kind":"interruptedSends"}),
+        json!({"kind":"copySelection","parts":[["owl","Morning all"],["fox","My own line"]]}),
+        json!({"kind":"draftReply","id":13}),
+        json!({"kind":"composer","text":"hello","prefix":null}),
+        json!({"kind":"composer","text":"owl: hello","prefix":"owl: "}),
+        json!({"kind":"composer","text":"/nonsense","prefix":null}),
+        json!({"kind":"composerPaste","files":[{"name":""}],"text":"pasted"}),
+        json!({"kind":"attachLink","text":"see ","caret":4,"link":"https://example.org/a.png"}),
+        json!({"kind":"pingDraft"}),
+        json!({"kind":"isWordList","text":"alpha, beta"}),
+        json!({"kind":"unavailable"}),
+        json!({"kind":"checkPassword","lengths":{"current":8,"next":3,"again":3},"same":true}),
+        json!({"kind":"checkPassword","lengths":{"current":8,"next":12,"again":12},"same":true}),
+        json!({"kind":"themes","query":""}),
+        json!({"kind":"themes","query":"no such theme"}),
+        json!({"kind":"appearance","choice":{"theme":"meridian","mode":"system","variations":{}},"preview":null,"dark":false}),
+        json!({"kind":"appearance","choice":{"theme":"meridian","mode":"dark","variations":{}},"preview":"darcula","dark":true}),
+        json!({"kind":"networkMenu","id":1,"folded":false}),
+        json!({"kind":"networkMenu","id":2,"folded":true}),
+        json!({"kind":"order","id":1,"over":3}),
+        json!({"kind":"order","id":1,"over":2}),
+        json!({"kind":"searchPanel","text":"","place":"here","status":{"failed":false,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),
+        json!({"kind":"searchPanel","text":"from:owl hello","place":"everywhere","status":{"failed":false,"empty":false,"count":2,"more":true,"loadingMore":false,"query":null}}),
+        json!({"kind":"searchPanel","text":"hello","place":"mentions","status":{"failed":true,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),
+        json!({"kind":"search","text":"hello","place":"here","move":0}),
+        json!({"kind":"site","site":"example.org","hide":true}),
+        json!({"kind":"previewOptions","id":2,"site":"example.org"}),
+        json!({"kind":"previewOptions","id":3,"site":"example.org"}),
+        json!({"kind":"anchor","id":12}),
+        json!({"kind":"conversation","id":1,"privateChat":false,"name":"","key":"","saving":false}),
+        json!({"kind":"conversation","id":1,"privateChat":true,"name":"wren","key":"","saving":false}),
+        json!({"kind":"conversation","id":1,"privateChat":false,"name":"#new","key":"secret","saving":true}),
+        json!({"kind":"nickActions","nick":"owl"}),
+        json!({"kind":"roomMenu","id":1}),
+        json!({"kind":"roomMenu","id":2}),
+        json!({"kind":"roomMenu","id":3}),
+        json!({"kind":"roomMenu","id":4}),
+        json!({"kind":"roomMenu","id":6}),
+        json!({"kind":"channelPanel","id":2,"drafts":{}}),
+        json!({"kind":"channelPanel","id":2,"drafts":{"topic":{"base":"Welcome","text":"A new topic"},"key":{"base":"secret","text":""}}}),
+        json!({"kind":"people","filter":""}),
+        json!({"kind":"people","filter":"no such person"}),
+        json!({"kind":"moderation","room":2,"nick":"wren"}),
+        json!({"kind":"moderation","room":2,"nick":"owl"}),
+        json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"ban","reason":"spam","reach":"host","kick":true}}),
+        json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"kick","reason":""}}),
+        json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"quiet","reason":""}}),
+        json!({"kind":"soju","networks":null,"username":"","skipped":[],"working":false}),
+        json!({"kind":"soju","username":"fox","skipped":["b"],"working":false,"networks":[
+            {"id":"a","name":"North","host":"irc.example.org","nick":"fox","state":"connected","added":false},
+            {"id":"b","name":"South","host":"irc.south.example","nick":"fox","state":"connected","added":true},
+            {"direct":true,"name":"Direct","host":"irc.direct.example","nick":"fox","state":"connected","added":false}]}),
+        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"},{"id":"beta","name":"Beta","network":"BetaNet"}],"open":true,"query":""}),
+        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"}],"open":true,"query":"zzz"}),
+        json!({"kind":"wheel","origin":"chat","dx":12.0,"at":0.0}),
+        json!({"kind":"wheel","origin":"chat","dx":600.0,"at":5000.0}),
+        json!({"kind":"quiet","room":null}),
+        json!({"kind":"quiet","room":2}),
+        json!({"kind":"unreadTarget","backwards":false}),
+        json!({"kind":"jump","query":"","docking":null}),
+        json!({"kind":"jump","query":"help","docking":null}),
+        json!({"kind":"jump","query":"zzzz no match","docking":null}),
+        json!({"kind":"appendSearchFilter","text":"hello","example":"from:zeph"}),
+        json!({"kind":"appendMention","text":"hi","nick":"owl"}),
+        json!({"kind":"guardDraft","text":"/quit"}),
+        json!({"kind":"guardDraft","text":"/oper fox a-password"}),
+        json!({"kind":"recall","text":"","direction":-1}),
+        json!({"kind":"mentionTrigger","text":"hi @ow","caret":6}),
+        json!({"kind":"mentionTrigger","text":"hi :smi","caret":7}),
+        json!({"kind":"mentions","recent":[],"text":"hi @ow","caret":6,"point":null,"dismissed":null,"key":null,"plain":false}),
+        json!({"kind":"mentions","recent":[],"text":"hi @","caret":4,"point":null,"dismissed":null,"key":"ArrowDown","plain":true}),
+        json!({"kind":"mentions","recent":[],"text":"hi @","caret":4,"point":null,"dismissed":null,"key":"Enter","plain":true}),
+        json!({"kind":"mentions","recent":[],"text":"hi @","caret":4,"point":null,"dismissed":null,"key":"Escape","plain":true}),
+        json!({"kind":"mentions","recent":[],"text":"hi @zzzz","caret":8,"point":null,"dismissed":null,"key":null,"plain":false}),
+        json!({"kind":"mentions","recent":["😄"],"text":"hi :smi","caret":7,"point":null,"dismissed":null,"key":null,"plain":false}),
+        json!({"kind":"mentions","recent":[],"text":"hi :smi","caret":7,"point":null,"dismissed":null,"key":"Enter","plain":true}),
+        json!({"kind":"emojiPicker","query":"","category":0,"recent":["😄"]}),
+        json!({"kind":"emojiPicker","query":"thumbs up","category":0,"recent":[]}),
+        json!({"kind":"emojiEdit","text":"hi :smile:","caret":10,"action":{"kind":"input"},"recent":[]}),
+        json!({"kind":"emojiEdit","text":"hi 😄","caret":5,"action":{"kind":"undo"},"recent":["😄"]}),
+        json!({"kind":"emojiEdit","text":"hi :smi","caret":7,"action":{"kind":"pick","base":"😄"},"recent":[]}),
+        json!({"kind":"emojiEdit","text":"hi ","caret":3,"action":{"kind":"insert","base":"👍","start":3},"recent":["😄"]}),
+        json!({"kind":"complete","text":"ow","caret":2,"nick":null,"previous":null}),
+        json!({"kind":"reply","direction":-1,"current":null}),
+    ] {
+        session.ask(request);
+    }
+    for chosen in [
+        Value::Null,
+        json!("chat"),
+        json!("interface"),
+        json!("notifications"),
+        json!("networks"),
+        json!("uploads"),
+        json!("storage"),
+        json!("account"),
+    ] {
+        for device in ["off", "blocked"] {
+            session.ask(json!({"kind":"settings","chosen":chosen,"split":false,"size":1,"device":device,"now":DAY}));
+        }
+    }
+    let attempt = session.ask(json!({"kind":"beginCopy","id":12}));
+    session.ask(json!({"kind":"finishCopy","id":12,"attempt":attempt.as_u64().unwrap_or(1),"accepted":true}));
+    let draft = session.ask(json!({"kind":"initialNetwork","settings":settings}));
+    session.ask(json!({"kind":"networkEditor","name":"North","settings":settings,"draft":draft,"saving":false}));
+    session.ask(
+        json!({"kind":"networkEditor","name":"North","settings":null,"draft":null,"saving":false}),
+    );
+    let draft = session.ask(json!({"kind":"initialSetup","preset":preset}));
+    session.ask(json!({"kind":"setup","draft":draft,"saving":false}));
+    session.ask(json!({"kind":"whole","draft":draft,"key":"invite_command"}));
+    let draft = json!({"review":review,"fields":{}});
+    session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+    session.ask(json!({"kind":"directStep","draft":draft,"stage":"login"}));
+}
+
+fn locked() -> Session {
+    let mut session = Session::new();
+    session
+        .chat
+        .input(json!({"op":"start","preferred":null,"site":"https://chat.example/blabbrr/"}));
+    let me = session.chat.http("/auth/me");
+    session.chat.http_result(me, 401, json!(null));
+    let check = session.chat.http("/auth/check-setup");
+    session.chat.response(check, json!({"setupRequired":false}));
+    session.keep("locked");
+    session.ask(json!({"kind":"gate","checking":false}));
+    session.ask(json!({"kind":"gate","checking":true}));
+    session.ask(json!({"kind":"gateProblem","lengths":{"username":0,"password":0},"same":true}));
+    session.ask(json!({"kind":"gateProblem","lengths":{"username":3,"password":12},"same":true}));
+    session
+}
+
+fn shape(at: &str, value: &Value, found: &mut BTreeMap<String, BTreeSet<&'static str>>) {
+    let kind = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    found.entry(at.to_owned()).or_default().insert(kind);
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                shape(&format!("{at}[]"), item, found);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, item) in fields {
+                let numbered = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
+                shape(
+                    &format!("{at}.{}", if numbered { "*" } else { key }),
+                    item,
+                    found,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn samples_cover_every_question_and_update() {
+    let mut open = open();
+    questions(&mut open);
+    open.chat.attach(
+        2,
+        vec![Attachment::Bytes {
+            name: "cat.png".into(),
+            bytes: vec![1, 2, 3],
+        }],
+        None,
+    );
+    open.keep("upload");
+    for _ in 0..2 {
+        let prompt = open.chat.upload.as_ref().unwrap().id;
+        open.chat.answer_upload(prompt, true);
+    }
+    let upload = open.chat.http("/uploads?");
+    open.chat.http_result(
+        upload,
+        201,
+        json!({"url":"uploads/k3wq9d2mzp7abc5x/cat.png","name":"cat.png","size":3}),
+    );
+    open.keep("attached");
+    open.chat.frame(
+        "upload-destinations",
+        json!({"services":["chibisafe","zipline","s3"],"destinations":[
+            {"version":{"id":"vault","configuration":"c1","credential":"k1"},"uploadBase":"https://files.example/","readBase":"https://files.example/",
+             "name":"Vault","service":"chibisafe","allowed":true,"credential":"saved"}]}),
+    );
+    open.keep("destinations");
+    for device in ["off", "blocked"] {
+        open.ask(json!({"kind":"settings","chosen":"uploads","split":false,"size":1,"device":device,"now":DAY}));
+    }
+    open.chat.attach(
+        2,
+        vec![Attachment::Bytes {
+            name: "notes.txt".into(),
+            bytes: vec![1, 2, 3],
+        }],
+        None,
+    );
+    open.keep("route");
+    let prompt = open.chat.upload.as_ref().unwrap().id;
+    open.chat.choose_route(prompt, 1);
+    open.keep("routed");
+    let prompt = open.chat.upload.as_ref().unwrap().id;
+    open.chat.answer_upload(prompt, false);
+    open.keep("unrouted");
+    open.chat.command(2, "/oper");
+    open.keep("operator");
+    open.chat.frame("message", json!({"id":"not a message"}));
+    open.keep("problem");
+    open.chat.open(4);
+    let page = open.chat.http("/buffers/4/messages?");
+    open.chat
+        .http_result(page, 500, json!({"error":"The history did not load"}));
+    open.keep("history-failed");
+    open.chat.frame("error", Value::Null);
+    open.chat.advance_clock(60_000);
+    open.chat.input(json!({"op":"tick"}));
+    open.keep("offline");
+    let locked = locked();
+    let mut updates = open.updates;
+    updates.extend(locked.updates);
+    let mut answers = open.answers;
+    answers.extend(locked.answers);
+
+    for (kind, samples) in &answers {
+        assert!(
+            samples.iter().any(|sample| !sample["answer"].is_null()),
+            "{kind} only answers null"
+        );
+    }
+    let asked: BTreeSet<&str> = answers.keys().map(String::as_str).collect();
+    let known: BTreeSet<&str> = QUESTIONS.iter().copied().collect();
+    assert_eq!(
+        asked, known,
+        "Give every question a sample in native/core/src/tests/samples.rs"
+    );
+
+    let mut found = BTreeMap::new();
+    for update in updates.values().flatten() {
+        shape("update", update, &mut found);
+    }
+    for (kind, samples) in &answers {
+        for sample in samples {
+            shape(&format!("answer.{kind}"), &sample["answer"], &mut found);
+        }
+    }
+    let lines: Vec<String> = found
+        .iter()
+        .map(|(path, kinds)| {
+            format!(
+                "{path} {}",
+                kinds.iter().copied().collect::<Vec<_>>().join("|")
+            )
+        })
+        .collect();
+
+    if let Some(directory) = std::env::var_os("BLABBRR__SAMPLES") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let samples = json!({"updates": updates, "answers": answers});
+        std::fs::write(
+            directory.join("samples.json"),
+            serde_json::to_vec_pretty(&samples).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(directory.join("shape.txt"), lines.join("\n") + "\n").unwrap();
+    }
+}

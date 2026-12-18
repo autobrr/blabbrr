@@ -178,7 +178,9 @@ fn composer_uploads() {
     let dir = approvals.clone();
     rt.state
         .chat
-        .upload_store(move |key, version, save| account::upload_approval(&dir, key, version, save))
+        .upload_store(move |key, version, save| {
+            blabbrr_core::upload_approval(&dir, &key, &version, save)
+        })
         .unwrap();
     let approve = |rt: &mut Runtime<Window>, expected: &Value| {
         wait_until(rt, |rt| rt.find("upload-dialog").is_some());
@@ -534,7 +536,9 @@ fn composer_uploads() {
     assert_eq!(rt.state.draft.text, "spruce draft");
     rt.state
         .chat
-        .upload_store(move |key, version, save| account::upload_approval(&clip, key, version, save))
+        .upload_store(move |key, version, save| {
+            blabbrr_core::upload_approval(&clip, &key, &version, save)
+        })
         .unwrap();
     let image = || blabbrr_core::Attachment::Bytes {
         name: "renamed.bin".into(),
@@ -853,7 +857,7 @@ fn upload_default() {
     rt.state
         .chat
         .upload_store(move |key, version, save| {
-            account::upload_approval(&approvals, key, version, save)
+            blabbrr_core::upload_approval(&approvals, &key, &version, save)
         })
         .unwrap();
     let make = |name: &str| {
@@ -979,7 +983,7 @@ fn s3_uploads() {
     rt.state
         .chat
         .upload_store(move |key, version, save| {
-            account::upload_approval(&approvals, key, version, save)
+            blabbrr_core::upload_approval(&approvals, &key, &version, save)
         })
         .unwrap();
     rt.update(|s, tx| s.show(Screen::Settings, tx));

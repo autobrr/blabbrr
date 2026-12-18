@@ -10,7 +10,7 @@ import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useS
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
-import { currentSpeed, edgeMargin, pageToward, scrollSpeed, stillSpeed, type Direction, type Speed } from "./edge"
+import { currentSpeed, edgeMargin, pageToward, quietGapMs, scrollSpeed, stillSpeed, type Direction, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
 import { copySelection } from "./selection"
@@ -84,6 +84,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
   const anchor = useRef<Anchor | null>(null)
   const speed = useRef<Speed>(stillSpeed)
   const measured = useRef(0)
+  const keyScroll = useRef<{ direction: Direction; at: number } | null>(null)
   const touch = useRef<{ x: number; y: number } | null>(null)
   const heldJustBefore = useRef(false)
   const shownDetached = useRef(timeline.edge.kind === "detached")
@@ -151,6 +152,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
     const drift = row.getBoundingClientRect().top - box.getBoundingClientRect().top - offset
     if (Math.abs(drift) >= 0.5) {
       box.scrollTop += drift
+      measured.current = box.scrollTop
     }
     speed.current = { ...speed.current, scrollTop: speed.current.scrollTop + box.scrollTop - movedFrom }
     anchor.current = { key: row.dataset.row ?? held.key, offset, scrollTop: box.scrollTop }
@@ -183,16 +185,28 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
 
   const onScroll = useCallback(() => {
     const box = scroller.current
+    if (!box) return
     const held = anchor.current
-    const delta = measured.current - (box?.scrollTop ?? 0)
-    if (box === null || held === null || Math.abs(held.scrollTop - box.scrollTop) >= 1) {
+    const delta = measured.current - box.scrollTop
+    const direction = delta >= 1 ? "older" : delta <= -1 ? "newer" : undefined
+    const now = performance.now()
+    const key = keyScroll.current
+    if (key && now - key.at >= quietGapMs) {
+      keyScroll.current = null
+    } else if (key && direction && direction !== key.direction) {
+      box.scrollTop = measured.current
+      return
+    } else if (key && direction) {
+      key.at = now
+    }
+    if (held === null || Math.abs(held.scrollTop - box.scrollTop) >= 1) {
       capture()
     }
-    if (box !== null) {
-      speed.current = scrollSpeed(speed.current, performance.now(), box.scrollTop)
-    }
-    report(delta >= 1 ? "older" : delta <= -1 ? "newer" : undefined)
+    speed.current = scrollSpeed(speed.current, now, box.scrollTop)
+    report(direction)
   }, [capture, report])
+
+  const endKeyScroll = () => { keyScroll.current = null }
 
   const nudge = (dy: number) => {
     const box = scroller.current
@@ -317,14 +331,23 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
         ref={scroller}
         className="scroller"
         onScroll={onScroll}
+        onScrollEnd={endKeyScroll}
+        onPointerDown={endKeyScroll}
+        onBlur={endKeyScroll}
         onWheel={event => {
+          endKeyScroll()
           if (!event.ctrlKey && !event.shiftKey && !event.metaKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) nudge(event.deltaY)
         }}
         onKeyDown={event => {
-          if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
-          if (event.key === " ") nudge(event.shiftKey ? -1 : 1)
-          if (["PageUp", "Home", "ArrowUp"].includes(event.key)) nudge(-1)
-          if (["PageDown", "End", "ArrowDown"].includes(event.key)) nudge(1)
+          endKeyScroll()
+          if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
+          const direct = event.target === event.currentTarget
+          const dy = direct && event.key === " " ? (event.shiftKey ? -1 : 1)
+            : ["PageUp", "Home", "ArrowUp"].includes(event.key) ? -1
+            : ["PageDown", "End", "ArrowDown"].includes(event.key) ? 1 : 0
+          if (!dy) return
+          keyScroll.current = { direction: dy < 0 ? "older" : "newer", at: performance.now() }
+          if (direct) nudge(dy)
         }}
         onTouchStart={event => {
           const point = event.touches[0]
