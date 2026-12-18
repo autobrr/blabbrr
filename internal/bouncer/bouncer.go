@@ -240,8 +240,9 @@ func (b *Bouncer) runs(name string) bool {
 	return false
 }
 
-// Watch subscribes to events. The watcher counts as an attached client on
-// every network until ctx ends.
+// Watch subscribes to events without counting as an attached client.
+// Client-facing streams should call Attach separately so background
+// watchers do not keep automatic away from activating.
 func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error) {
 	subscription := b.hub.Subscribe(subscriberQueue)
 	snapshot, err := b.Snapshot(ctx)
@@ -249,7 +250,6 @@ func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error
 		subscription.Close()
 		return Snapshot{}, nil, err
 	}
-	context.AfterFunc(ctx, b.Attach())
 	return snapshot, subscription, nil
 }
 

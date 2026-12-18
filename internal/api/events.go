@@ -85,6 +85,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer subscription.Close()
+	defer s.chat.Attach()()
 
 	initial := struct {
 		bouncer.Snapshot

@@ -299,12 +299,12 @@ func (s *Session) relayAnswer(message ircmsg.Message) bool {
 		if !mine && !last {
 			continue
 		}
-		if last {
-			s.finishRelayLocked(pending)
-		}
 		s.mu.Unlock()
 		if mine {
 			pending.reply(answerOf(message))
+		}
+		if last {
+			s.finishRelay(pending)
 		}
 		return mine || last
 	}
