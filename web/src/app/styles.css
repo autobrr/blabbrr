@@ -2574,6 +2574,10 @@
     color: oklch(from var(--foreground) clamp(0.45, l, 0.82) 0.11 var(--hue, 90));
   }
 
+  .hit-meta .network-mark {
+    align-self: center;
+  }
+
   .hit-place {
     min-inline-size: 0;
     overflow: hidden;

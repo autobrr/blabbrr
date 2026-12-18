@@ -1,0 +1,180 @@
+package bouncer
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/hub"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+// Networks returns the status of every network, in the person's order, once
+// the saved networks have started.
+func (b *Bouncer) Networks(ctx context.Context) ([]domain.NetworkStatus, error) {
+	if err := b.settled(ctx); err != nil {
+		return nil, err
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	ordered := b.orderedLocked()
+	statuses := make([]domain.NetworkStatus, 0, len(ordered))
+	for _, running := range ordered {
+		statuses = append(statuses, running.status)
+	}
+	return statuses, nil
+}
+
+// JoinedChannel is one channel the network has joined, as a downstream IRC
+// client sees it when it attaches.
+type JoinedChannel struct {
+	Name    string
+	Buffer  domain.Buffer
+	Members []domain.Member
+	// Listed is set once the server has sent the full member list.
+	Listed bool
+}
+
+// Downstream is one IRC client attached to one network. It starts with the
+// state the client needs to catch up and then follows Events. The client
+// counts as present on the network until Close.
+type Downstream struct {
+	Network domain.NetworkStatus
+	// ISupport holds the RPL_ISUPPORT tokens of the upstream connection, in
+	// the order the server sent them.
+	ISupport []string
+	// Away is the away message the person set themselves, or "".
+	Away     string
+	Channels []JoinedChannel
+	// Buffers holds every buffer of the network, open or closed.
+	Buffers []domain.Buffer
+	Events  *hub.Subscription
+	detach  func()
+}
+
+// Close stops the events and detaches the client.
+func (d *Downstream) Close() {
+	d.Events.Close()
+	d.detach()
+}
+
+// OpenDownstream attaches a downstream IRC client to one network. The events
+// start from the same point as the state, so the client misses nothing.
+func (b *Bouncer) OpenDownstream(ctx context.Context, id domain.NetworkID) (*Downstream, error) {
+	if err := b.settled(ctx); err != nil {
+		return nil, err
+	}
+	events := b.hub.Subscribe(subscriberQueue)
+	downstream, err := b.downstreamState(ctx, id)
+	if err != nil {
+		events.Close()
+		return nil, err
+	}
+	downstream.Events = events
+	downstream.detach = b.Attach(id)
+	return downstream, nil
+}
+
+func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Downstream, error) {
+	buffers, err := b.reader.Buffers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.RLock()
+	running, known := b.networks[id]
+	if !known {
+		b.mu.RUnlock()
+		return nil, fmt.Errorf("%w: no network %d", ErrInvalid, id)
+	}
+	downstream := &Downstream{Network: running.status, Away: running.awayState.manual}
+	session := running.session
+	b.mu.RUnlock()
+	byName := make(map[string]domain.Buffer)
+	for _, buffer := range buffers {
+		if buffer.Network != id {
+			continue
+		}
+		downstream.Buffers = append(downstream.Buffers, buffer)
+		byName[domain.Fold(buffer.Name)] = buffer
+	}
+	if session == nil {
+		return downstream, nil
+	}
+	downstream.ISupport = session.ISupport()
+	for _, name := range session.Channels() {
+		buffer, found := byName[domain.Fold(name)]
+		if !found {
+			continue
+		}
+		downstream.Channels = append(downstream.Channels, JoinedChannel{Name: name, Buffer: buffer, Members: session.Members(name), Listed: session.MembersListed(name)})
+	}
+	return downstream, nil
+}
+
+// maxReplyMsgIDLength bounds the msgid a downstream reply names.
+const maxReplyMsgIDLength = 256
+
+// Speech is one PRIVMSG or NOTICE a downstream IRC client sent.
+type Speech struct {
+	Target string
+	Text   string
+	Notice bool
+	Action bool
+	// ClientTag marks the stored lines, so the client that sent them can
+	// tell its own echo apart.
+	ClientTag string
+	// ReplyTo is the msgid of the message this one answers, from the
+	// client's +draft/reply tag, or "".
+	ReplyTo string
+}
+
+// Say sends what a downstream IRC client typed to the network as it is, with
+// no slash commands, and stores and publishes each line it becomes.
+func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) ([]domain.Message, error) {
+	switch {
+	case strings.TrimSpace(speech.Target) == "" || strings.ContainsAny(speech.Target, " ,\r\n\x00"):
+		return nil, fmt.Errorf("%w: a message needs one target", ErrInvalid)
+	case speech.Text == "" || len(speech.Text) > maxTextLength || strings.ContainsAny(speech.Text, "\r\n\x00"):
+		return nil, fmt.Errorf("%w: the text is empty or too long", ErrInvalid)
+	case len(speech.ClientTag) > maxClientTagLength:
+		return nil, fmt.Errorf("%w: the client tag is too long", ErrInvalid)
+	case len(speech.ReplyTo) > maxReplyMsgIDLength || strings.ContainsAny(speech.ReplyTo, " ;\r\n\x00"):
+		return nil, fmt.Errorf("%w: the reply target is not a message id", ErrInvalid)
+	}
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	kept := func(text string) string { return text }
+	if !domain.IsChannelName(speech.Target) {
+		kept = withoutSecrets
+	}
+	options := ircconn.SayOptions{Notice: speech.Notice, Action: speech.Action && !speech.Notice, ReplyMsgID: speech.ReplyTo}
+	return b.say(ctx, id, speech.Target, speech.Text, options, speech.ClientTag, 0, kept)
+}
+
+// Join joins a channel for a downstream IRC client and keeps it joined.
+func (b *Bouncer) Join(ctx context.Context, id domain.NetworkID, channel, key string) error {
+	if !domain.IsChannelName(channel) || strings.ContainsAny(channel, " ,\r\n\x00") || strings.ContainsAny(key, " \r\n\x00") {
+		return fmt.Errorf("%w: choose one channel", ErrInvalid)
+	}
+	_, err := b.joinChannel(ctx, id, channel, key, false)
+	return err
+}
+
+// Part leaves a channel for a downstream IRC client and stops rejoining it.
+func (b *Bouncer) Part(ctx context.Context, id domain.NetworkID, channel, reason string) error {
+	if !domain.IsChannelName(channel) || strings.ContainsAny(channel, " ,\r\n\x00") || strings.ContainsAny(reason, "\r\n\x00") {
+		return fmt.Errorf("%w: choose one channel", ErrInvalid)
+	}
+	return b.partChannel(ctx, id, channel, reason)
+}
+
+// Rename changes the nick on a network and keeps it for the next connection.
+// It returns a note when the network chose a different nick or did not
+// answer.
+func (b *Bouncer) Rename(ctx context.Context, id domain.NetworkID, nick string) (string, error) {
+	if nick == "" || len(nick) > maxNickLength || strings.ContainsAny(nick, " ,:!@*?#&\r\n\x00") {
+		return "", fmt.Errorf("%w: that is not a nick", ErrInvalid)
+	}
+	return b.rename(ctx, id, nick)
+}

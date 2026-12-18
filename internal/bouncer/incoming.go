@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -78,11 +79,17 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.membership(op.line)
 			}
 			draft, err := b.draft(incoming, running, *op.line, 0, flush)
-			if err != nil {
+			switch {
+			case err != nil:
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
-			} else if !b.logging.Skips(op.network, draft.Buffer, draft.Kind) {
+			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
+				// IRC clients still need the line to keep up with the
+				// channel. The stored lines before it go out first.
+				flush()
+				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
+			default:
 				pending = append(pending, draft)
 				if b.options.Autobrr {
 					outbound = append(outbound, running.live.prepare(op.line))
@@ -149,6 +156,25 @@ func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, out
 	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
 }
 
+// unlogged is the message a draft would have become, for an activity line
+// that history does not keep.
+func unlogged(draft history.Draft) domain.Message {
+	origin := draft.Origin
+	origin.Command = cmp.Or(origin.Command, draft.Kind.Command())
+	return domain.Message{
+		Buffer: draft.Buffer,
+		Time:   draft.Time,
+		Kind:   draft.Kind,
+		Nick:   draft.Nick,
+		Text:   draft.Text,
+		Style:  draft.Style,
+		Role:   draft.Role,
+		Self:   draft.Self,
+		MsgID:  draft.MsgID,
+		Origin: origin,
+	}
+}
+
 func (b *Bouncer) appendLines(ctx context.Context, drafts []history.Draft) ([]domain.Message, error) {
 	stored, err := b.store.Append(ctx, drafts...)
 	if err != nil {
@@ -206,7 +232,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
-		Origin:    domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo},
+		Origin:    domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo, Aside: line.Aside},
 	}, nil
 }
 

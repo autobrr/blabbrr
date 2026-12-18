@@ -181,7 +181,7 @@ func TestSessionLogsInRunsTheInviteAndJoinsAnInviteOnlyChannel(t *testing.T) {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#private"
 	}))
 	sink.waitFor(t, "member list", func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Equal(session.Members("#private"), []domain.Member{{Nick: "silt", Host: "silt.sim", Account: "silt"}, {Nick: "zeph", Host: "zeph.sim"}})
+		return slices.Equal(session.Members("#private"), []domain.Member{{Nick: "silt", User: "silt", Host: "silt.sim", Account: "silt"}, {Nick: "zeph", User: "zeph", Host: "zeph.sim"}})
 	})
 }
 
@@ -195,16 +195,17 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
 	members := func(want ...domain.Member) func([]ircconn.Line, []ircconn.Status) bool {
 		for index := range want {
-			want[index].Host = strings.ToLower(want[index].Nick) + ".sim"
+			want[index].User = strings.ToLower(want[index].Nick)
+			want[index].Host = want[index].User + ".sim"
 		}
 		return func([]ircconn.Line, []ircconn.Status) bool { return slices.Equal(session.Members("#chat"), want) }
 	}
 	sink.waitFor(t, "the roles from the names list", members(
-		domain.Member{Nick: "zeph", Role: domain.RoleOp}, domain.Member{Nick: "bitowl", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+		domain.Member{Nick: "zeph", Role: domain.RoleOp, Prefix: "@+"}, domain.Member{Nick: "bitowl", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "silt"}))
 	before := sink.rosterChanges("#chat")
 	server.Mode("ChanServ", "#chat", "-o", "zeph")
 	sink.waitFor(t, "zeph keeping voice after losing op", members(
-		domain.Member{Nick: "bitowl", Role: domain.RoleVoice}, domain.Member{Nick: "zeph", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+		domain.Member{Nick: "bitowl", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "zeph", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "silt"}))
 	sink.waitFor(t, "the role change shown in the channel", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindMode && line.Target == "#chat" && line.Nick == "ChanServ" && line.Text == "-o zeph" && !line.Self
 	}))
@@ -216,7 +217,7 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 		return line.Nick == "bitowl" && line.Text == "hello" && line.Role == domain.RoleVoice
 	}))
 	server.Part("bitowl", "#chat", "bye")
-	sink.waitFor(t, "bitowl gone", members(domain.Member{Nick: "zeph", Role: domain.RoleVoice}, domain.Member{Nick: "silt"}))
+	sink.waitFor(t, "bitowl gone", members(domain.Member{Nick: "zeph", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "silt"}))
 }
 
 func TestSessionFallsBackToNickServWhenTheAccountDiffersFromTheNick(t *testing.T) {

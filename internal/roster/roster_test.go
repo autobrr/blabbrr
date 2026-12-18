@@ -35,16 +35,21 @@ func member(nick string, role domain.Role) domain.Member {
 	return domain.Member{Nick: nick, Role: role}
 }
 
+// ranked is a member with the symbols of every rank they hold.
+func ranked(nick string, role domain.Role, prefix string) domain.Member {
+	return domain.Member{Nick: nick, Role: role, Prefix: prefix}
+}
+
 func TestMembersComeInRoleOrderWithEveryKindOfPrefix(t *testing.T) {
 	tracked := joined(t, "plain ~boss &adm @+both %half +voice nick!user@host silt Zed @op", "PREFIX=(qaohv)~&@%+", "CHANTYPES=#")
 	want := []domain.Member{
-		member("boss", domain.RoleOwner),
-		member("adm", domain.RoleAdmin),
-		member("both", domain.RoleOp),
-		member("op", domain.RoleOp),
-		member("half", domain.RoleHalfop),
-		member("voice", domain.RoleVoice),
-		{Nick: "nick", Host: "host"},
+		ranked("boss", domain.RoleOwner, "~"),
+		ranked("adm", domain.RoleAdmin, "&"),
+		ranked("both", domain.RoleOp, "@+"),
+		ranked("op", domain.RoleOp, "@"),
+		ranked("half", domain.RoleHalfop, "%"),
+		ranked("voice", domain.RoleVoice, "+"),
+		{Nick: "nick", User: "user", Host: "host"},
 		member("plain", ""),
 		member("silt", ""),
 		member("Zed", ""),
@@ -89,7 +94,7 @@ func TestComingAndGoingKeepsTheListTrue(t *testing.T) {
 		t.Fatalf("a quit should name the channels the nick left, got %v", got)
 	}
 	tracked.Apply(event("KICK", "Operator", "#chat", "guest", "out"))
-	want := []domain.Member{member("Operator", domain.RoleOp), member("silt", "")}
+	want := []domain.Member{ranked("Operator", domain.RoleOp, "@"), member("silt", "")}
 	if got := tracked.Members("#chat"); !slices.Equal(got, want) {
 		t.Fatalf("want %v, got %v", want, got)
 	}
@@ -114,7 +119,7 @@ func TestANamesListReplacesTheOldOneAndIgnoresChannelsYouAreNotIn(t *testing.T) 
 	tracked := joined(t, "@op plain silt")
 	tracked.Apply(event("353", "", me, "=", "#chat", "silt +newcomer"))
 	tracked.Apply(event("366", "", me, "#chat", "End"))
-	want := []domain.Member{member("newcomer", domain.RoleVoice), member("silt", "")}
+	want := []domain.Member{ranked("newcomer", domain.RoleVoice, "+"), member("silt", "")}
 	if got := tracked.Members("#chat"); !slices.Equal(got, want) {
 		t.Fatalf("a fresh names list should replace the old one, want %v, got %v", want, got)
 	}
@@ -130,10 +135,10 @@ func TestANamesListReplacesTheOldOneAndIgnoresChannelsYouAreNotIn(t *testing.T) 
 func TestAServerWithItsOwnPrefixesStillGetsRoles(t *testing.T) {
 	tracked := joined(t, "!founder *staff @op +voice", "PREFIX=(Yyov)!*@+")
 	want := []domain.Member{
-		member("founder", domain.RoleAdmin),
-		member("staff", domain.RoleAdmin),
-		member("op", domain.RoleOp),
-		member("voice", domain.RoleVoice),
+		ranked("founder", domain.RoleAdmin, "!"),
+		ranked("staff", domain.RoleAdmin, "*"),
+		ranked("op", domain.RoleOp, "@"),
+		ranked("voice", domain.RoleVoice, "+"),
 	}
 	if got := tracked.Members("#chat"); !slices.Equal(got, want) {
 		t.Fatalf("want %v, got %v", want, got)
@@ -225,5 +230,19 @@ func TestTheRosterLearnsWhichAccountEachPersonUses(t *testing.T) {
 	}
 	if got := tracked.Seat("#chat", me, "op").Them.Account; got != "opaccount" {
 		t.Fatalf("a seat says which account someone uses, got %q", got)
+	}
+}
+
+func TestTheRosterKeepsTheUserNameForDownstreamClients(t *testing.T) {
+	tracked := joined(t, "@op silt")
+	tracked.Apply(roster.Event{Command: "JOIN", Nick: "guest", User: "~g", Host: "guest.example", Me: me, Params: []string{"#chat"}})
+	tracked.Apply(roster.Event{Command: "JOIN", Me: me, Nick: me, Params: []string{"#second"}})
+	if got := tracked.Channels(); !slices.Equal(got, []string{"#chat", "#second"}) {
+		t.Fatalf("the joined channels are %v", got)
+	}
+	tracked.Apply(roster.Event{Command: "CHGHOST", Nick: "guest", Me: me, Params: []string{"guest", "cloak.example"}})
+	members := tracked.Members("#chat")
+	if !slices.Contains(members, domain.Member{Nick: "guest", User: "guest", Host: "cloak.example"}) {
+		t.Fatalf("a new user name and host did not stick: %+v", members)
 	}
 }

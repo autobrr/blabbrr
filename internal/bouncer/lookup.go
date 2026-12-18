@@ -26,6 +26,7 @@ func aside(line ircconn.Line) ircconn.Line {
 	if line.Style != nil {
 		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
 	}
+	line.Aside = line.Target
 	line.Target, line.Text = "", prefix+line.Text
 	return line
 }

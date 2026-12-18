@@ -1019,9 +1019,11 @@ async function measureJump(panel) {
     const boxes = {}
     for (const [key, selector] of Object.entries({
       "panel-frame": null, "jump-head": "[data-slot=command-input-wrapper]", drawer: "[cmdk-list]",
-      "jump-group": "[cmdk-group-heading]", "jump-item": "[cmdk-item]", "jump-icon": "[cmdk-item] svg",
+      "jump-group": "[cmdk-group-heading]", "jump-item": "[cmdk-item]", "jump-icon": "[cmdk-item] svg", "jump-mark": "[cmdk-item] .network-mark",
     })) {
-      const { x, y, width, height } = (selector === null ? node : node.querySelector(selector)).getBoundingClientRect()
+      const element = selector === null ? node : node.querySelector(selector)
+      if (element === null) continue
+      const { x, y, width, height } = element.getBoundingClientRect()
       boxes[key] = [x, y, width, height]
     }
     const names = (selector) => Array.from(node.querySelectorAll(selector), (el) => el.querySelector(".truncate").textContent)
@@ -1029,6 +1031,7 @@ async function measureJump(panel) {
     if (!node.querySelector("input").value) {
       delete boxes["jump-item"]
       delete boxes["jump-icon"]
+      delete boxes["jump-mark"]
     }
     return {
       boxes,
@@ -1161,6 +1164,8 @@ async function measureSearch() {
       const rect = node.querySelector("." + key)?.getBoundingClientRect()
       if (rect) boxes[key] = [rect.x, rect.y, rect.width, rect.height]
     }
+    const mark = node.querySelector(".hit")?.querySelector(".network-mark")?.getBoundingClientRect()
+    if (mark) boxes["hit-mark"] = [mark.x, mark.y, mark.width, mark.height]
     return {
       boxes,
       placeholder: node.querySelector("input").placeholder,
