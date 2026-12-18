@@ -20,6 +20,7 @@ type NetworkSecrets struct {
 	Commands map[string]string
 	// InviteSecrets holds the values that the invite templates of this network name.
 	InviteSecrets map[string]string
+	Connect       map[string]string
 	// Unreadable lists the saved values that the encryption keys could not open.
 	// They stay stored until the owner replaces or removes them.
 	Unreadable []SecretField
@@ -32,13 +33,16 @@ var ErrSecretUnreadable = errors.New("a saved value cannot be read with the encr
 type SecretField string
 
 const (
+	OperatorKey                       = "oper_password"
 	SecretServerPassword  SecretField = "serverPassword"
 	SecretAccountPassword SecretField = "accountPassword"
 	channelKeyFields                  = "channelKey/"
+	connectFields                     = "connect/"
 	commandFields                     = "command/"
 	inviteSecretFields                = "inviteSecret/"
 )
 
+func ConnectField(name string) SecretField       { return SecretField(connectFields + name) }
 func ChannelKeyField(channel string) SecretField { return SecretField(channelKeyFields + channel) }
 func CommandField(id string) SecretField         { return SecretField(commandFields + id) }
 func InviteSecretField(name string) SecretField  { return SecretField(inviteSecretFields + name) }
@@ -47,6 +51,8 @@ func InviteSecretField(name string) SecretField  { return SecretField(inviteSecr
 func (f SecretField) Describe() string {
 	text := string(f)
 	switch {
+	case strings.HasPrefix(text, connectFields):
+		return "an On connect credential"
 	case f == SecretServerPassword:
 		return "the server password"
 	case f == SecretAccountPassword:
@@ -80,10 +86,16 @@ func (s NetworkSecrets) Fields() map[SecretField]string {
 	for name, value := range s.InviteSecrets {
 		put(InviteSecretField(name), value)
 	}
+	for name, value := range s.Connect {
+		put(ConnectField(name), value)
+	}
 	return fields
 }
 
 func (s *NetworkSecrets) group(field SecretField) (*map[string]string, string) {
+	if name, ok := strings.CutPrefix(string(field), connectFields); ok {
+		return &s.Connect, name
+	}
 	if name, ok := strings.CutPrefix(string(field), channelKeyFields); ok {
 		return &s.ChannelKeys, name
 	}

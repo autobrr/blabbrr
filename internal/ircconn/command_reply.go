@@ -49,6 +49,9 @@ func (s *Session) serverReply(m ircmsg.Message) {
 	if batched, _ := m.GetTag("batch"); batched {
 		return
 	}
+	if (commandErrors[m.Command] != "" || m.Command == "FAIL") && s.connectAnswer(m) {
+		return
+	}
 	line := Line{Time: time.Now(), Nick: m.Source, Kind: domain.KindNotice, Quiet: true}
 	switch m.Command {
 	case "FAIL", "WARN", "NOTE":

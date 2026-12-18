@@ -171,7 +171,7 @@ await p.waitForTimeout(400)
 check((await sheet.locator(".settings-nav").count()) === 0, "picking a section shows it on its own")
 check(await p.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Back to Settings"), "the focus moves to the back button")
 const toggles = await sheet.locator("[data-slot='toggle-group-item']").evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().height)))
-check(toggles.length === 5 && toggles.every((height) => height >= 44), "each choice is at least 44 pixels tall on a touch screen", JSON.stringify(toggles))
+check(toggles.length === 13 && toggles.every((height) => height >= 44), "each choice is at least 44 pixels tall on a touch screen", JSON.stringify(toggles))
 const fits = await sheet.evaluate((element) => [...element.querySelectorAll(".settings-section *")].every((each) => each.getBoundingClientRect().right <= window.innerWidth + 0.5))
 check(fits, "the section fits the phone screen")
 if (shots !== null) {

@@ -51,6 +51,7 @@ import {
   type MessageId,
   type NetworkId,
   type NetworkMute,
+  type ConnectChange,
   type NetworkSettings,
   type NetworkStatus,
   type Page,
@@ -111,6 +112,7 @@ export type NetworkSetup = {
 }
 
 export type NetworkEdit = {
+  onConnect?: ConnectChange
   name: string
   address: string
   tls: boolean
@@ -399,7 +401,12 @@ export function createApi(options: ApiOptions = {}): Api {
     presets: (signal) => request("GET", "/api/presets", presetCatalog, { signal }),
     addNetwork: (setup) => request("POST", "/api/networks", networkStatus, { body: setup }),
     networkSettings: (network, signal) => request("GET", `/api/networks/${network}`, networkSettings, { signal }),
-    editNetwork: (network, edit) => request("PUT", `/api/networks/${network}`, networkStatus, { body: edit }),
+    editNetwork: async (network, edit) => {
+      const plan = edit.onConnect
+      const sensitive = !!plan && (!!plan.operatorPassword || Object.values(plan.secrets).some(Boolean) || plan.rows.some(({ text }) => text && /^\/msg /i.test(text) && !text.includes("${secret:")))
+      if (sensitive) checkTransport("saving On connect credentials")
+      return request("PUT", `/api/networks/${network}`, networkStatus, { body: edit, sensitive })
+    },
     checkOperatorTransport,
     signInOperator: async (network, connection, name, password) => {
       checkOperatorTransport()
@@ -434,7 +441,10 @@ export function createApi(options: ApiOptions = {}): Api {
     setChannelType: (buffer, type) => request("PUT", `/api/buffers/${buffer}/type`, storageReport, { body: { type } }),
     mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
-    changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
+    changePreferences: change => request("PATCH", "/api/preferences", preferences.extend({
+      emojiTone: change.emojiTone === undefined ? preferences.shape.emojiTone : preferences.shape.emojiTone.unwrap(),
+      emoticons: change.emoticons === undefined ? preferences.shape.emoticons : preferences.shape.emoticons.unwrap(),
+    }), { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")

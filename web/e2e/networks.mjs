@@ -277,6 +277,52 @@ check(
   JSON.stringify(removed.body?.inviteSecrets),
 )
 
+await reopen()
+await editor.getByRole("button", { name: "Remove invite command 1" }).click()
+const enable = editor.getByRole("checkbox", { name: "Run commands on connect" })
+check(!(await enable.isChecked()), "On connect starts off on a new network")
+await enable.click()
+const commands = ["/msg Gate login ${secret:key}", "/oper alex ${secret:oper_password}", "/mode +R"]
+for (const [i, command] of commands.entries()) {
+  await editor.getByRole("button", { name: "Add a command", exact: true }).click()
+  await editor.getByLabel(`On-connect command ${i + 1}`, { exact: true }).fill(command)
+}
+await editor.getByRole("button", { name: "Move command 1 down" }).click()
+const consent = editor.getByRole("checkbox", { name: "Save and reuse IRC operator password" })
+await consent.click()
+for (const label of ["IRC operator password", "Key"]) {
+  const field = editor.getByLabel(label, { exact: true })
+  await field.fill("disposable-value")
+  check(await field.evaluate((input) => input.hasAttribute("data-masked")), "On connect masks " + label)
+}
+const automated = (await saveInvites()).body.onConnect
+check(automated.enabled && automated.operator === "saved" && automated.secrets.key === "saved" && automated.rows[0].template === commands[1] && !JSON.stringify(automated).includes("disposable"), "the server keeps the new order and hides both secrets")
+await reopen()
+check(await enable.isChecked() && await consent.isChecked() && (await editor.getByLabel("IRC operator password", { exact: true }).inputValue()) === "", "the saved operator password stays hidden")
+const binding = editor.getByLabel("Account", { exact: true })
+const approval = editor.getByRole("checkbox", { name: "Keep commands and secrets on the new connection" })
+await binding.fill("alice/one")
+await editor.locator("button[type='submit']").click()
+await editError.filter({ hasText: "Confirm the server" }).waitFor()
+await approval.click()
+await binding.fill("alice/two")
+check(!(await approval.isChecked()), "changing the bouncer account requires fresh confirmation")
+await approval.click()
+await editor.getByLabel("Server password", { exact: true }).fill("alice/three:disposable")
+check(!(await approval.isChecked()), "changing the server password withdraws destination confirmation")
+await editor.getByRole("button", { name: "Close", exact: true }).click()
+await editor.waitFor({ state: "detached" })
+await reopen()
+await editor.getByRole("button", { name: "Remove saved IRC operator password" }).click()
+check(!(await consent.isChecked()) && await editor.getByLabel("IRC operator password", { exact: true }).isDisabled(), "removing the operator password also withdraws consent")
+await editor.getByRole("button", { name: "Keep saved IRC operator password" }).click()
+check(await consent.isChecked(), "undoing removal restores the saved choice")
+await enable.click()
+await consent.click()
+await editor.getByRole("button", { name: "Remove command 2", exact: true }).click()
+const disabled = (await saveInvites()).body.onConnect
+check(!disabled.enabled && disabled.operator === "none" && !disabled.secrets.key && disabled.rows.length === 2, "turning off automation and removing saved keys keeps the other rows")
+
 await spare.locator(".network-head").hover()
 await menuOf(spare).click()
 await page.getByRole("menuitem", { name: "Remove network" }).click()

@@ -4,7 +4,7 @@ use rune::{Anim, Curve, Easing, Transition};
 
 impl Window {
     pub(super) fn suggestions(&self) -> Option<MentionPanel> {
-        if !self.draft.focused || self.screen != Screen::None {
+        if !self.draft.focused || self.draft.preedit().is_some() || self.screen != Screen::None {
             return None;
         }
         self.chat
@@ -30,11 +30,16 @@ impl Window {
             return false;
         };
         match action {
-            MentionAction::Dismiss { start } => self.mentions.dismissed = Some(start),
+            MentionAction::Dismiss => {
+                self.mentions.dismissed = self
+                    .chat
+                    .mention_trigger(&self.draft.text, self.draft.focus)
+            }
             MentionAction::Point(point) => {
                 tx.scroll_into_view(format!("complete-{}", point.index));
                 self.mentions.point = Some(point);
             }
+            MentionAction::Emoji { base } => self.pick_suggestion(&base, tx),
             MentionAction::Pick { nick } => return self.complete(Some(&nick), tx),
         }
         true
@@ -43,7 +48,7 @@ impl Window {
 
 fn option(hit: MentionOption, key: String, i: usize, active: bool, command: bool, rem: f32) -> El {
     let nick = hit.nick;
-    let ink = if command {
+    let ink = if command || hit.glyph.is_some() {
         foreground()
     } else {
         nick_color(&nick)
@@ -82,7 +87,9 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, command: bool
             Color::TRANSPARENT
         })
         .cursor(Cursor::Pointer);
-    if !command {
+    if let Some(glyph) = hit.glyph {
+        item = item.child(label(glyph, 1.25 * rem, 400., foreground()));
+    } else if !command {
         let mut role = row().key(format!("mention-role-{i}")).w(0.8 * rem).center();
         if let Some(mark) = hit.mark {
             role = role.help(mark.title).child(
@@ -110,13 +117,20 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, command: bool
             })
         })
         .on_press(move |s: &mut Window, tx: &mut Tx| {
-            s.complete(Some(&nick), tx);
+            if let Some(base) = &hit.base {
+                s.pick_suggestion(base, tx);
+            } else {
+                s.complete(Some(&nick), tx);
+            }
         })
         .tab_index(-1);
     if let Some(activity) = hit.activity {
-        item = item
-            .child(spacer())
-            .child(label(activity, 0.75 * rem, 400., dim()).key(format!("mention-active-{i}")));
+        item = item.child(spacer()).child(
+            label(activity, 0.75 * rem, 400., dim())
+                .min_w(0.)
+                .truncate()
+                .key(format!("mention-active-{i}")),
+        );
     }
     item
 }
@@ -141,12 +155,17 @@ pub(super) fn popup(panel: MentionPanel, width: f32, height: f32, rem: f32) -> E
         .transition_motion(Curve::tween(0.12, Easing::EASE_OUT), Anim::INSTANT);
     let has_results = !panel.options.is_empty();
     if has_results {
+        let limit = if panel.key.starts_with("emoji:") {
+            8. * layout::MENTIONROW + 2. * layout::MENTIONGAP
+        } else {
+            layout::MENTIONHEIGHT
+        };
         let mut list = col()
             .key("suggestions-list")
             .w_full()
             .role("listbox")
             .label(panel.label)
-            .max_h((layout::MENTIONHEIGHT * rem).min(layout::MENTIONLIMIT * height))
+            .max_h((limit * rem).min(layout::MENTIONLIMIT * height))
             .padding(layout::MENTIONGAP * rem)
             .scroll(ScrollSpec::default());
         for (i, hit) in panel.options.into_iter().enumerate() {
