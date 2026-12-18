@@ -177,14 +177,22 @@ func TestCapabilitiesAreNegotiatedAndUnknownOnesRefused(t *testing.T) {
 	client.send("CAP LS 302")
 	ls := client.expectCommand("CAP")
 	offered := strings.Fields(last(ls))
-	for _, want := range []string{"sasl=PLAIN", "multi-prefix", "userhost-in-names", "server-time", "message-tags", "echo-message", "account-notify", "chghost", "away-notify", "cap-notify"} {
+	for _, want := range []string{"sasl=PLAIN", "multi-prefix", "userhost-in-names", "server-time", "message-tags", "echo-message", "account-tag", "cap-notify"} {
 		if !slices.Contains(offered, want) {
 			t.Errorf("CAP LS 302 left out %s: %v", want, offered)
 		}
 	}
-	// blabbrr does not know the real names extended-join carries.
-	if slices.Contains(offered, "extended-join") {
-		t.Errorf("CAP LS 302 offers extended-join: %v", offered)
+	// blabbrr does not know the real names extended-join carries, and it
+	// does not send ACCOUNT, AWAY or CHGHOST for other people, so it must
+	// not promise them.
+	for _, unsent := range []string{"extended-join", "account-notify", "away-notify", "chghost"} {
+		if slices.Contains(offered, unsent) {
+			t.Errorf("CAP LS 302 offers %s: %v", unsent, offered)
+		}
+		client.send("CAP REQ :" + unsent)
+		if nak := client.expectCommand("CAP"); nak.Params[1] != "NAK" {
+			t.Fatalf("%s got %s, want NAK", unsent, render([]ircmsg.Message{nak}))
+		}
 	}
 	client.send("CAP REQ :echo-message bogus")
 	if nak := client.expectCommand("CAP"); nak.Params[1] != "NAK" {
