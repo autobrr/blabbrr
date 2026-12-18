@@ -15,7 +15,7 @@ const visibleTopProperty = "--visible-top"
 export const visibleHeightProperty = "--visible-height"
 export const keyboardHeightProperty = "--keyboard-height"
 
-const typedIn = "input:read-write, textarea:read-write, [contenteditable]:not([contenteditable='false'])"
+const typedIn = "input:read-write, textarea:read-write, .secret-input [data-focused] iframe, [contenteditable]:not([contenteditable='false'])"
 
 function revealField(field: Element, keyboardOpen: boolean) {
   const container = field.closest(".sheet-body, .gate, [data-slot='alert-dialog-content']")
