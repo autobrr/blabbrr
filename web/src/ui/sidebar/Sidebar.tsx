@@ -16,12 +16,11 @@ import { memo, useId, type ReactNode } from "react"
 
 import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
 
-import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
+import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, NetworkMark, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
 import { useNetworkSwitch } from "../networks"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
 import { sectionFolds, useFolds, useMutedOpen } from "./folds"
-import { NetworkMark } from "./NetworkMark"
 
 type Props = {
   readonly onPick: (buffer: BufferId) => void

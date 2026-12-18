@@ -411,6 +411,7 @@ pub struct Choice {
     pub key: String,
     pub title: String,
     pub detail: Option<String>,
+    pub network: Option<u64>,
     pub shortcut: Option<String>,
     pub badge: Option<Badge>,
     #[serde(default)]

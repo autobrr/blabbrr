@@ -458,16 +458,8 @@ impl Window {
         if let Some(tooltip) = &section.tooltip {
             name = name.help(tooltip.clone());
         }
-        if self.chat.preferences["networkIcons"] != false {
-            name = name.child(self.icon(n).unwrap_or_else(|| {
-                let ink = nick_color(&n.name);
-                row()
-                    .size(rem, rem)
-                    .center()
-                    .radius(0.25 * rem)
-                    .fill(mix(sidebar_colors().bg, ink, 0.18))
-                    .child(label(&n.initial, 0.625 * rem, 650., ink))
-            }));
+        if let Some(mark) = self.network_mark(n.id, sidebar_colors().bg) {
+            name = name.child(mark);
         }
         name = name
             .child(

@@ -3,7 +3,7 @@ import { useState, type CSSProperties } from "react"
 import { initialOf } from "@/core/presentation"
 import type { NetworkStatus } from "@/protocol"
 
-import { nickHue } from "../kit"
+import { nickHue } from "./format"
 
 export function NetworkMark({ network }: { readonly network: NetworkStatus }) {
   const [broken, setBroken] = useState<string | null>(null)

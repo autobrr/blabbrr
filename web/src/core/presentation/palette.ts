@@ -19,6 +19,7 @@ export function paletteGroups(
     title,
     room: buffer.id,
     detail: network,
+    network: buffer.network,
     muted: buffer.muted,
     badge: roomBadge(buffer),
   }))
