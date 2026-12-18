@@ -109,3 +109,11 @@ it("sends every room again when a network is muted, because its rooms then offer
   expect(roomChanges(state, state)).not.toHaveProperty("channels")
   expect(roomChanges({ ...state, networks: state.networks.map((network) => ({ ...network, revision: 2 })) }, state)).not.toHaveProperty("channels")
 })
+
+it("sends every room again when two networks swap places and mutes in one step", () => {
+  const state = initial()
+  const [simnet, other] = [1, 2].map((id) => ({ id, name: `Network ${id}`, nick: "fox", revision: 1, phase: "ready" as const }))
+  const before = { ...state, networks: [{ ...simnet!, muted: false }, { ...other!, muted: true }], buffers: state.buffers.map((room) => room.id > 50 ? { ...room, network: 2 } : room) }
+  const after = { ...before, networks: [{ ...other!, muted: false }, { ...simnet!, muted: true }] }
+  expect(roomChanges(after, before)).toEqual(roomChanges(after))
+})

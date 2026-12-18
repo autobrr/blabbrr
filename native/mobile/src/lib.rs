@@ -107,6 +107,7 @@ enum Job {
 pub struct Client {
     jobs: mpsc::Sender<Job>,
     host: Arc<Gate>,
+    worker: thread::ThreadId,
 }
 
 impl Client {
@@ -115,7 +116,7 @@ impl Client {
         let sender = jobs.clone();
         let gate = Arc::new(Gate::new(host));
         let shared = gate.clone();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let mut worker = Worker {
                 host: shared,
                 jobs: sender,
@@ -140,7 +141,11 @@ impl Client {
                 }
             }
         });
-        Self { jobs, host: gate }
+        Self {
+            jobs,
+            host: gate,
+            worker: worker.thread().id(),
+        }
     }
 
     pub fn send(&self, command: Value) {
@@ -153,7 +158,9 @@ impl Client {
 
     pub(crate) fn ask_raw(&self, request: String) -> String {
         let (reply, answer) = mpsc::sync_channel(1);
-        if self.jobs.send(Job::Question(request, reply)).is_err() {
+        if thread::current().id() == self.worker
+            || self.jobs.send(Job::Question(request, reply)).is_err()
+        {
             return "null".into();
         }
         answer.recv().unwrap_or_else(|_| "null".into())
@@ -631,6 +638,56 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert_eq!(host.late.load(Ordering::SeqCst), 0);
         assert!(host.calls.load(Ordering::SeqCst) < 10);
+    }
+
+    #[test]
+    fn asking_from_inside_a_worker_callback_answers_null_instead_of_waiting_on_itself() {
+        use std::sync::{OnceLock, Weak};
+
+        fn same() -> Value {
+            json!({"kind":"sameServer","left":"https://a.test","right":"https://a.test/"})
+        }
+
+        #[derive(Clone)]
+        struct Asker {
+            client: Arc<OnceLock<Weak<Client>>>,
+            answers: mpsc::Sender<String>,
+        }
+        impl Host for Asker {
+            fn update(&self, _: &str) {}
+            fn event(&self, _: &str) {
+                let Some(client) = self.client.get().and_then(Weak::upgrade) else {
+                    return;
+                };
+                let answer = client.ask_raw(same().to_string());
+                drop(client);
+                let _ = self.answers.send(answer);
+            }
+            fn picture(&self, _: u64, _: Option<&[u8]>) {}
+            fn load_session(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save_session(&self, _: &str, _: Option<&str>) -> bool {
+                true
+            }
+        }
+
+        let (answers, answered) = mpsc::channel();
+        let host = Asker {
+            client: Arc::default(),
+            answers,
+        };
+        let client = Arc::new(Client::start(host.clone(), std::env::temp_dir()));
+        host.client.set(Arc::downgrade(&client)).unwrap();
+        client.send(json!({"op":"connect","server":"ftp://example.test"}));
+        let answer = answered
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| {
+                std::mem::forget(client.clone());
+                panic!("the worker waited on its own answer")
+            });
+        assert_eq!(answer, "null");
+        assert_eq!(client.ask(same()), json!(true));
     }
 
     fn provider_server() -> (String, Arc<Mutex<Vec<Value>>>) {

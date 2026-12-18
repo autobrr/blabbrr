@@ -62,7 +62,7 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       preferences.linkPreviews !== previous.preferences.linkPreviews ||
       state.savedPreferences.linkPreviews !== previous.savedPreferences.linkPreviews ||
       state.pendingPreviews !== previous.pendingPreviews ||
-      (networks !== previous.networks && networks.some((network, index) => network.muted !== previous.networks[index]?.muted))) return full()
+      (networks !== previous.networks && networks.some((network) => network.muted !== previous.networks.find((entry) => entry.id === network.id)?.muted))) return full()
 
   let regroup = newDay || state.link !== previous.link || networks !== previous.networks || active !== previous.active ||
     preferences.gatherMuted !== previous.preferences.gatherMuted
