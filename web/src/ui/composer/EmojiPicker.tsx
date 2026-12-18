@@ -44,6 +44,10 @@ export function EmojiPicker({ input, trigger, recent, tone, onPick }: Props) {
   const close = () => setOpen(false)
   const resume = (event: Event) => {
     event.preventDefault()
+    const field = input.current
+    const original = selection.current
+    selection.current = null
+    if (small && field && original?.text === field.value) field.setSelectionRange(original.start, original.end)
     const target = small && !picked.current ? trigger : input
     target.current?.focus({ preventScroll: true })
   }
@@ -66,20 +70,29 @@ export function EmojiPicker({ input, trigger, recent, tone, onPick }: Props) {
     setQuery("")
     setHint("")
   }
+  const capture = () => {
+    const field = input.current
+    selection.current = field && { text: field.value, start: field.selectionStart, end: field.selectionEnd }
+  }
+  const toggle = () => {
+    picked.current = false
+    input.current?.blur()
+    setQuery("")
+    setCategory(0)
+    setTones(false)
+    setHint("")
+    setOpen(!open)
+  }
+  const triggerTap = useEmojiTap(toggle)
   const button = (
     <button type="button" ref={trigger} className="icon-button emoji-button" aria-label="Choose emoji" title="Choose emoji"
       aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => {
-        picked.current = false
-        const field = input.current
-        selection.current = field && { text: field.value, start: field.selectionStart, end: field.selectionEnd }
-        field?.blur()
-        setQuery("")
-        setCategory(0)
-        setTones(false)
-        setHint("")
-        setOpen(!open)
-      }}>
+      {...triggerTap}
+      onTouchStart={event => {
+        capture()
+        triggerTap.onTouchStart(event)
+      }}
+      onClick={() => { capture(); toggle() }}>
       <Smile size={19} aria-hidden />
     </button>
   )

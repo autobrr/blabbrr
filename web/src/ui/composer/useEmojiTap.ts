@@ -1,6 +1,6 @@
 import { useRef, type TouchEvent } from "react"
 
-export function useEmojiTap() {
+export function useEmojiTap(activate?: () => void) {
   const start = useRef<{ clientX: number; clientY: number } | null>(null)
   return {
     onTouchStart(event: TouchEvent) {
@@ -14,9 +14,10 @@ export function useEmojiTap() {
     onTouchEnd(event: TouchEvent) {
       const first = start.current
       start.current = null
-      if (!first || !event.cancelable || event.touches.length || !(event.target instanceof HTMLElement)) return
+      if (!first || !event.cancelable || event.touches.length) return
       event.preventDefault()
-      event.target.click()
+      if (activate) activate()
+      else if (event.target instanceof HTMLElement) event.target.click()
     },
   }
 }

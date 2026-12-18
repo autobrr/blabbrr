@@ -13,6 +13,13 @@ const search = page => page.getByPlaceholder("Search emoji")
 const grid = page => page.locator(".emoji-grid button")
 const options = page => page.getByRole("listbox", { name: "Emoji" }).getByRole("option")
 
+async function startReply(page, field) {
+  await field.waitFor()
+  await page.locator('.row[data-kind="message"]:not([data-self])').first().waitFor()
+  await field.press("Alt+ArrowUp")
+  await page.locator(".reply-bar").waitFor()
+}
+
 async function searchCats(page) {
   const toolbar = page.locator(".emoji-header")
   const before = await toolbar.boundingBox()
@@ -33,11 +40,8 @@ async function firstSuggestion(key, text = ":smiley_cat") {
       await route.continue()
     })
     await page.locator(".room", { hasText: "#lounge" }).first().click()
-    const field = page.locator(".composer textarea")
-    if (key === "Escape") {
-      await field.press("Alt+ArrowUp")
-      await page.locator(".reply-bar").waitFor()
-    }
+    const field = page.getByRole("combobox", { name: "Message #lounge" })
+    if (key === "Escape") await startReply(page, field)
     const loading = page.waitForRequest(catalog)
     await field.pressSequentially(text)
     await loading
@@ -70,7 +74,7 @@ async function firstSuggestion(key, text = ":smiley_cat") {
   }
 }
 
-async function tapWithKeyboard(target, field) {
+async function tapWithKeyboard(target) {
   await target.evaluate(() => {
     document.addEventListener("touchend", event => {
       if (!event.defaultPrevented) {
@@ -80,7 +84,19 @@ async function tapWithKeyboard(target, field) {
     }, { once: true })
   })
   await target.tap()
-  assert.ok(await focus(field))
+}
+
+async function openWithSelection(page, field) {
+  await field.focus()
+  await field.evaluate(node => {
+    node.setSelectionRange(7, 10)
+    document.addEventListener("touchstart", () => {
+      node.blur()
+      node.setSelectionRange(node.selectionEnd, node.selectionEnd)
+    }, { once: true })
+  })
+  await tapWithKeyboard(trigger(page))
+  await search(page).waitFor()
 }
 
 async function phone() {
@@ -92,19 +108,16 @@ async function phone() {
     await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 24 } })
     const field = page.locator(".composer textarea")
     await field.tap()
-    await field.press("Alt+ArrowUp")
-    await page.locator(".reply-bar").waitFor()
+    await startReply(page, field)
     await field.fill("before old after")
-    await field.evaluate(node => node.setSelectionRange(7, 10))
     const scroll = () => page.locator(".timeline").evaluate(node => node.scrollTop)
     const before = await scroll()
     await context.setOffline(true)
     const assets = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
     assert.ok(!assets.some(url => catalog.test(url)), "Initial navigation loaded the catalog")
     const requested = page.waitForResponse(catalog)
-    await trigger(page).tap()
+    await openWithSelection(page, field)
     assert.ok((await requested).fromServiceWorker(), "The catalog must be available offline before first use")
-    await search(page).waitFor()
     assert.equal(await focus(search(page)), false)
     const sheet = page.locator('[data-panel="emoji"]')
     await sheet.evaluate(async node => { await Promise.all(node.getAnimations().map(anim => anim.finished)) })
@@ -114,16 +127,19 @@ async function phone() {
     assert.equal(await grid(page).first().textContent(), "🐵")
     assert.ok(bounds.x >= 0 && bounds.width <= 320)
     assert.ok(await grid(page).evaluateAll(nodes => nodes.every(node => node.offsetWidth >= 44 && node.offsetHeight >= 44)))
-    const tile = await grid(page).nth(15).boundingBox()
+    const area = await page.locator(".emoji-grid").boundingBox()
     const touch = (type, dy) => device.send("Input.dispatchTouchEvent", {
-      type, touchPoints: type === "touchEnd" ? [] : [{ x: tile.x + 10, y: tile.y + 10 - dy }],
+      type, touchPoints: type === "touchEnd" ? [] : [{ x: area.x + area.width / 2, y: area.y + area.height * 0.75 - dy }],
     })
+    await touch("touchStart", 0)
+    for (let step = 1; step <= 8; step++) {
+      await touch("touchMove", area.height * step / 16)
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+    }
+    await page.waitForFunction(() => document.querySelector(".emoji-grid").scrollTop > 0)
     await page.locator(".emoji-grid").evaluate(node => {
       node.addEventListener("scrollend", () => { node.dataset.scrolled = "true" }, { once: true })
     })
-    await touch("touchStart", 0)
-    await touch("touchMove", 30)
-    await touch("touchMove", 90)
     await touch("touchEnd")
     await page.locator(".emoji-grid[data-scrolled]").waitFor()
     assert.ok(await page.locator(".emoji-grid").evaluate(node => node.scrollTop > 0))
@@ -131,10 +147,11 @@ async function phone() {
     assert.equal(await scroll(), before)
     await page.getByRole("button", { name: "Close emoji picker" }).tap()
     await sheet.waitFor({ state: "detached" })
+    await page.waitForFunction(() => document.activeElement === document.querySelector(".emoji-button"))
     assert.deepEqual(await selection(field), [7, 10])
     assert.equal(await field.inputValue(), "before old after")
     assert.equal(await scroll(), before)
-    await trigger(page).tap()
+    await openWithSelection(page, field)
     await search(page).tap()
     assert.ok(await focus(search(page)))
     const keyboard = height => page.evaluate(async height => {
@@ -147,7 +164,8 @@ async function phone() {
     await searchCats(page)
     const box = await grid(page).first().boundingBox()
     assert.ok(box.y >= 30 && box.y + box.height <= 400 - 24)
-    await tapWithKeyboard(grid(page).first(), field)
+    await tapWithKeyboard(grid(page).first())
+    assert.ok(await focus(field))
     await sheet.waitFor({ state: "detached" })
     assert.equal(await field.inputValue(), "before 😺 after")
     await page.waitForFunction(() => document.activeElement === document.querySelector(".composer textarea"))
@@ -155,7 +173,7 @@ async function phone() {
     await field.pressSequentially("!")
     assert.equal(await field.inputValue(), "before 😺! after")
     await field.fill(":gri")
-    await tapWithKeyboard(options(page).filter({ hasText: "😬" }), field)
+    await tapWithKeyboard(options(page).filter({ hasText: "😬" }))
     assert.equal(await field.inputValue(), "😬")
     assert.ok(await focus(field))
     assert.ok(await page.locator(".reply-bar").isVisible())
