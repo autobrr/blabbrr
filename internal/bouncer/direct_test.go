@@ -571,12 +571,14 @@ func TestDirectMoveRespectsTheServersCaseMapping(t *testing.T) {
 }
 
 type hostChangeCase struct {
-	name          string
-	hostChanges   []string
-	serverJoins   bool
-	refuseForever bool
-	invites       []string
-	refusal       int
+	name           string
+	hostChanges    []string
+	early          string
+	serverJoins    bool
+	serverJoinsOne bool
+	refuseForever  bool
+	invites        []string
+	refusal        int
 }
 
 const servicesLogin = ":server 900 tester tester!u@cloaked.example.org tester :You are now logged in as tester\r\n:server 396 tester cloaked.example.org :is now your displayed host\r\n"
@@ -588,6 +590,7 @@ var hostChangeCases = []hostChangeCase{
 	{name: "join accepted after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST u2 host\r\n", ":tester!u2@host CHGHOST u2 cloaked.example.org\r\n"}, serverJoins: false},
 	{name: "join accepted after a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}, refusal: 477},
 	{name: "invite-only refusal before a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}, refusal: 473},
+	{name: "server joins one channel and the retry the other after a cloak and then the account host", early: ":server 396 tester generic.example.org :is now your displayed host\r\n", hostChanges: []string{":server 396 tester cloaked.example.org :is now your displayed host\r\n"}, serverJoinsOne: true, invites: []string{"Bot invite fixture-only"}, refusal: 473},
 }
 
 type hostChangeServer struct {
@@ -654,17 +657,28 @@ func (s *hostChangeServer) drop() {
 }
 
 func (s *hostChangeServer) joinLocked(c *hostChangeConn, channel string) {
+	if c.joined[channel] {
+		return
+	}
 	c.joined[channel] = true
 	fmt.Fprintf(c.conn, ":tester!u@cloaked.example.org JOIN %[1]s\r\n:server 353 tester = %[1]s :tester Announcer\r\n:server 366 tester %[1]s :End of /NAMES list.\r\n", channel)
+}
+
+func (s *hostChangeServer) serverJoinLocked(c *hostChangeConn) {
+	s.joinLocked(c, "#lobby")
+	channels := s.channels
+	if s.hostChange.serverJoinsOne {
+		channels = channels[len(channels)-1:]
+	}
+	for _, channel := range channels {
+		s.joinLocked(c, channel)
+	}
 }
 
 func (s *hostChangeServer) serverJoin(c *hostChangeConn) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s.joinLocked(c, "#lobby")
-	for _, channel := range s.channels {
-		s.joinLocked(c, channel)
-	}
+	s.serverJoinLocked(c)
 }
 
 func (s *hostChangeServer) serve(c *hostChangeConn) {
@@ -692,6 +706,9 @@ func (s *hostChangeServer) serve(c *hostChangeConn) {
 			case c.stage == len(changes) && !s.hostChange.serverJoins && !s.hostChange.refuseForever:
 				s.joinLocked(c, channel)
 			default:
+				if c.refusals == 0 {
+					fmt.Fprint(c.conn, s.hostChange.early)
+				}
 				s.refusals.Add(1)
 				c.refusals++
 				fmt.Fprintf(c.conn, ":server %d tester %s :Cannot join channel yet\r\n", cmp.Or(s.hostChange.refusal, []int{474, 477, 475}[c.refusals%3]), channel)
@@ -703,12 +720,9 @@ func (s *hostChangeServer) serve(c *hostChangeConn) {
 				}
 				fmt.Fprint(c.conn, changes[c.stage])
 				c.stage, c.refused = c.stage+1, 0
-				if c.stage == len(changes) && s.hostChange.serverJoins {
+				if c.stage == len(changes) && (s.hostChange.serverJoins || s.hostChange.serverJoinsOne) {
 					if s.joinDelay == 0 {
-						s.joinLocked(c, "#lobby")
-						for _, channel := range s.channels {
-							s.joinLocked(c, channel)
-						}
+						s.serverJoinLocked(c)
 					} else {
 						time.AfterFunc(s.joinDelay, func() { s.serverJoin(c) })
 					}
@@ -774,10 +788,10 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 			ctx, cancel := context.WithTimeout(t.Context(), 2*waitLimit)
 			defer cancel()
 			s, _, login := directFixtureWith(t, Options{Autobrr: true})
-			server := listenHostChange(t, test, 150*time.Millisecond, "#announce")
+			server := listenHostChange(t, test, 150*time.Millisecond, "#announce", "#chat")
 			d := reviewedDirect(reviewDirect(t, s, login))
 			d.Address, d.Account, d.AccountPassword = server.listener.Addr().String(), "", ""
-			d.Channels = []DirectChannel{{Name: "#announce"}}
+			d.Channels = []DirectChannel{{Name: "#announce"}, {Name: "#chat"}}
 			d.InviteCommands = test.invites
 			moved, err := s.bouncer.MoveSoju(ctx, d)
 			if err != nil {
@@ -791,11 +805,14 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			index := slices.IndexFunc(buffers, func(b domain.Buffer) bool { return b.Network == moved.ID && b.Name == "#announce" })
-			if index < 0 {
-				t.Fatal("the switched channel has no room")
+			var rooms []domain.BufferID
+			for _, name := range []string{"#announce", "#chat"} {
+				index := slices.IndexFunc(buffers, func(b domain.Buffer) bool { return b.Network == moved.ID && b.Name == name })
+				if index < 0 {
+					t.Fatalf("the switched channel %s has no room", name)
+				}
+				rooms = append(rooms, buffers[index].ID)
 			}
-			room := buffers[index].ID
 			for round := range 3 {
 				var feed *Feed
 				for feed == nil {
@@ -812,18 +829,20 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 						t.Fatalf("round %d: open feed: %v", round, err)
 					}
 				}
-				for {
-					members, err := s.bouncer.Members(ctx, room)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if slices.ContainsFunc(members, func(m domain.Member) bool { return m.Nick == "Announcer" }) {
-						break
-					}
-					select {
-					case <-ctx.Done():
-						t.Fatalf("round %d: members %+v", round, members)
-					case <-time.After(10 * time.Millisecond):
+				for _, room := range rooms {
+					for {
+						members, err := s.bouncer.Members(ctx, room)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if slices.ContainsFunc(members, func(m domain.Member) bool { return m.Nick == "Announcer" }) {
+							break
+						}
+						select {
+						case <-ctx.Done():
+							t.Fatalf("round %d: room %d members %+v", round, room, members)
+						case <-time.After(10 * time.Millisecond):
+						}
 					}
 				}
 				if err := feed.Join(ctx, "#announce"); err != nil {
@@ -843,14 +862,16 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				refusalLines := 0
-				for _, m := range stored {
-					if m.Buffer == room && m.Kind == domain.KindError {
-						refusalLines++
+				for _, room := range rooms {
+					refusalLines := 0
+					for _, m := range stored {
+						if m.Buffer == room && m.Kind == domain.KindError {
+							refusalLines++
+						}
 					}
-				}
-				if refusalLines != round {
-					t.Fatalf("round %d: %d refusal lines in the room, want one per reconnect", round, refusalLines)
+					if refusalLines != round {
+						t.Fatalf("round %d: %d refusal lines in room %d, want one per reconnect", round, refusalLines, room)
+					}
 				}
 				server.drop()
 				select {
