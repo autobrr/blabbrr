@@ -219,7 +219,7 @@ impl Window {
             body = body.child(explanation(hint, 0.7 * rem));
         }
         if let (Some(host), Some(address)) = (field.link_host(), field.link) {
-            let prefix = "Find it on ";
+            let prefix = format!("{} ", layout::NETWORK_FIND);
             let message = format!("{prefix}{host}.");
             let mut span = rune::Span::new(prefix.len(), prefix.len() + host.len());
             span.color = Some(blue());

@@ -2,7 +2,7 @@ import type { Message, NetworkStatus, Preferences, StatusMode } from "@/protocol
 
 import { optimizedLabel } from "./upload"
 import { startOfDay } from "./day"
-import { sections, textLabels, type TextSize } from "./layout"
+import { sections, textLabels, toolLabels, type TextSize } from "./layout"
 
 export type SettingsSection = (typeof sections)[number]["id"]
 
@@ -10,7 +10,7 @@ export function settingsPanel(chosen: SettingsSection | null, split: boolean) {
   const shown = chosen ?? (split ? "chat" : null)
   const view = split ? "split" : shown === null ? "index" : "section"
   const heading = sections.find((section) => section.id === shown)?.title ?? ""
-  return { shown, view, heading, title: view === "section" ? heading : "Settings" }
+  return { shown, view, heading, title: view === "section" ? heading : toolLabels.settings }
 }
 
 const statusLabels: Record<StatusMode, string> = {

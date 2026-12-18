@@ -1,0 +1,888 @@
+mod ffi;
+mod provider;
+
+use blabbrr_core::{
+    Attachment, BridgeQuestion, Chat, Event, GateProblem, Login, PendingReply, Picture, QuoteMode,
+    SessionStore, layout, upload_approval,
+};
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Condvar, Mutex, mpsc},
+    thread,
+};
+
+pub trait Host: Send + Sync + 'static {
+    fn update(&self, json: &str);
+    fn event(&self, json: &str);
+    fn picture(&self, id: u64, bytes: Option<&[u8]>);
+    fn load_session(&self, api: &str) -> Option<String>;
+    fn save_session(&self, api: &str, cookie: Option<&str>) -> bool;
+}
+
+struct Keychain(Arc<dyn Host>);
+
+impl SessionStore for Keychain {
+    fn load(&self, api: &str) -> Option<String> {
+        self.0.load_session(api)
+    }
+    fn save(&self, api: &str, cookie: Option<&str>) -> bool {
+        self.0.save_session(api, cookie)
+    }
+}
+
+struct Gate {
+    host: Box<dyn Host>,
+    calls: Mutex<Calls>,
+    idle: Condvar,
+}
+
+#[derive(Default)]
+struct Calls {
+    closed: bool,
+    running: usize,
+}
+
+impl Gate {
+    fn new(host: impl Host) -> Self {
+        Self {
+            host: Box::new(host),
+            calls: Mutex::default(),
+            idle: Condvar::new(),
+        }
+    }
+
+    fn call<T>(&self, call: impl FnOnce(&dyn Host) -> T) -> Option<T> {
+        {
+            let mut calls = self.calls.lock().unwrap();
+            if calls.closed {
+                return None;
+            }
+            calls.running += 1;
+        }
+        let result = call(&*self.host);
+        self.calls.lock().unwrap().running -= 1;
+        self.idle.notify_all();
+        Some(result)
+    }
+
+    fn close(&self) {
+        let mut calls = self.calls.lock().unwrap();
+        calls.closed = true;
+        while calls.running > 0 {
+            calls = self.idle.wait(calls).unwrap();
+        }
+    }
+}
+
+impl Host for Gate {
+    fn update(&self, json: &str) {
+        self.call(|host| host.update(json));
+    }
+    fn event(&self, json: &str) {
+        self.call(|host| host.event(json));
+    }
+    fn picture(&self, id: u64, bytes: Option<&[u8]>) {
+        self.call(|host| host.picture(id, bytes));
+    }
+    fn load_session(&self, api: &str) -> Option<String> {
+        self.call(|host| host.load_session(api)).flatten()
+    }
+    fn save_session(&self, api: &str, cookie: Option<&str>) -> bool {
+        self.call(|host| host.save_session(api, cookie))
+            .unwrap_or(false)
+    }
+}
+
+const POINTS_PER_REM: f32 = 16.0;
+
+enum Job {
+    Event(u64, Event),
+    Command(Value),
+    Question(String, mpsc::SyncSender<String>),
+    Provider(u64, Option<provider::Return>),
+    Stop,
+}
+
+pub struct Client {
+    jobs: mpsc::Sender<Job>,
+    host: Arc<Gate>,
+    worker: thread::ThreadId,
+}
+
+impl Client {
+    pub fn start(host: impl Host, data: PathBuf) -> Self {
+        let (jobs, inbox) = mpsc::channel();
+        let sender = jobs.clone();
+        let gate = Arc::new(Gate::new(host));
+        let shared = gate.clone();
+        let worker = thread::spawn(move || {
+            let mut worker = Worker {
+                host: shared,
+                jobs: sender,
+                chat: Chat::default(),
+                session: 0,
+                data,
+                provider: None,
+                attempts: 0,
+            };
+            for job in inbox {
+                match job {
+                    Job::Event(session, event) if session == worker.session => {
+                        worker.receive(event)
+                    }
+                    Job::Event(..) => {}
+                    Job::Command(command) => worker.command(command),
+                    Job::Provider(attempt, returned) => worker.provider_returned(attempt, returned),
+                    Job::Question(request, reply) => {
+                        let _ = reply.send(worker.answer(&request));
+                    }
+                    Job::Stop => return,
+                }
+            }
+        });
+        Self {
+            jobs,
+            host: gate,
+            worker: worker.thread().id(),
+        }
+    }
+
+    pub fn send(&self, command: Value) {
+        let _ = self.jobs.send(Job::Command(command));
+    }
+
+    pub fn ask(&self, request: Value) -> Value {
+        serde_json::from_str(&self.ask_raw(request.to_string())).unwrap_or_default()
+    }
+
+    pub(crate) fn ask_raw(&self, request: String) -> String {
+        let (reply, answer) = mpsc::sync_channel(1);
+        if thread::current().id() == self.worker
+            || self.jobs.send(Job::Question(request, reply)).is_err()
+        {
+            return "null".into();
+        }
+        answer.recv().unwrap_or_else(|_| "null".into())
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.jobs.send(Job::Stop);
+        self.host.close();
+    }
+}
+
+pub fn catalog() -> String {
+    format!(
+        r#"{{"themes":{},"textSizes":{}}}"#,
+        layout::THEMES,
+        json!(layout::SIZES)
+    )
+}
+
+struct Worker {
+    host: Arc<dyn Host>,
+    jobs: mpsc::Sender<Job>,
+    chat: Chat,
+    session: u64,
+    data: PathBuf,
+    provider: Option<Waiting>,
+    attempts: u64,
+}
+
+struct Waiting {
+    id: u64,
+    remember: bool,
+    attempt: provider::Attempt,
+}
+
+fn text<'a>(command: &'a Value, key: &str) -> &'a str {
+    command[key].as_str().unwrap_or_default()
+}
+
+impl Worker {
+    fn emit(&self, event: Value) {
+        self.host.event(&event.to_string());
+    }
+
+    fn store(&self, command: &Value) -> Option<Arc<dyn SessionStore>> {
+        (command["remember"] == true)
+            .then(|| Arc::new(Keychain(self.host.clone())) as Arc<dyn SessionStore>)
+    }
+
+    fn apply(&mut self, input: impl Into<blabbrr_core::Input>) {
+        let known = self.chat.message_link("").is_some();
+        if self.chat.apply(input).is_none() && known && !self.chat.problem.is_empty() {
+            let text = std::mem::take(&mut self.chat.problem);
+            self.emit(json!({"kind":"notice","text":text}));
+        }
+    }
+
+    fn receive(&mut self, event: Event) {
+        match event {
+            Event::Input(input) => self.apply(input),
+            Event::Response(id, Ok(value)) => {
+                self.emit(json!({"kind":"response","id":id,"value":value}))
+            }
+            Event::Response(id, Err(reason)) => {
+                self.emit(json!({"kind":"response","id":id,"error":reason}))
+            }
+            Event::LoginFailed(reason) => self.emit(json!({"kind":"loginFailed","reason":reason})),
+            Event::Notice(text) => self.emit(json!({"kind":"notice","text":text})),
+        }
+    }
+
+    fn connect(&mut self, command: &Value) {
+        let server = text(command, "server").trim();
+        let login = Login {
+            server: server.to_owned(),
+            store: self.store(command),
+            preferred: command["preferred"].as_u64(),
+        };
+        self.session += 1;
+        let (session, jobs) = (self.session, self.jobs.clone());
+        let connected = Chat::connect(login, move |event| {
+            let _ = jobs.send(Job::Event(session, event));
+        });
+        match connected {
+            Ok(mut chat) => {
+                let host = self.host.clone();
+                chat.mirror(move |update| host.update(update));
+                let approvals = self.data.join("upload-approvals");
+                if let Err(reason) = chat.upload_store(move |key, version, save| {
+                    upload_approval(&approvals, &key, &version, save)
+                }) {
+                    self.emit(json!({"kind":"notice","text":reason}));
+                }
+                self.chat = chat;
+                self.emit(json!({"kind":"connected","server":server}));
+            }
+            Err(reason) => {
+                self.chat = Chat::default();
+                self.emit(json!({"kind":"refused","reason":reason}))
+            }
+        }
+    }
+
+    fn command(&mut self, command: Value) {
+        let flag = |key: &str| command[key] == true;
+        match text(&command, "op") {
+            "connect" => {
+                self.provider = None;
+                self.connect(&command)
+            }
+            "disconnect" => {
+                self.provider = None;
+                self.session += 1;
+                self.chat = Chat::default();
+            }
+            "authenticate" => {
+                let store = self.store(&command);
+                let result = self.chat.authenticate(
+                    text(&command, "username"),
+                    text(&command, "password"),
+                    text(&command, "again"),
+                    store,
+                );
+                match result {
+                    Ok(()) => self.emit(json!({"kind":"submitted"})),
+                    Err(problem) => self.emit(json!({
+                        "kind":"gateProblem","field":problem.field.key(),"reason":problem.reason,
+                    })),
+                }
+            }
+            "redeem" => {
+                let store = self.store(&command);
+                let (code, verifier) = (text(&command, "code"), text(&command, "verifier"));
+                match self
+                    .chat
+                    .redeem_provider(code.into(), verifier.into(), store)
+                {
+                    Some(()) => self.emit(json!({"kind":"submitted"})),
+                    None => self.emit(json!({"kind":"loginFailed","reason":""})),
+                }
+            }
+            "provider" => self.start_provider(flag("remember")),
+            "cancelProvider" => self.provider = None,
+            "send" => {
+                let reply: Option<PendingReply> =
+                    serde_json::from_value(command["reply"].clone()).unwrap_or_default();
+                let quote: QuoteMode =
+                    serde_json::from_value(command["quote"].clone()).unwrap_or_default();
+                self.chat
+                    .send_reply(text(&command, "text"), reply.as_ref().map(|r| (r, quote)));
+            }
+            "read" => self.chat.read(flag("following"), flag("attending")),
+            "near" => {
+                self.chat.near(flag("older"), flag("newer"));
+            }
+            "page" => self.chat.page_history(flag("older")),
+            "retryHistory" => self.chat.retry_history(flag("older")),
+            "attach" => {
+                let Some(room) = command["room"].as_u64() else {
+                    return;
+                };
+                let files = command["files"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|file| file["path"].as_str())
+                    .map(|path| Attachment::Path(path.into()))
+                    .collect();
+                self.chat
+                    .queue_files(room, files, command["retry"].as_u64(), flag("picked"));
+            }
+            "picture" => {
+                let Some(id) = command["id"].as_u64() else {
+                    return;
+                };
+                let key = match (command["preview"].as_str(), command["network"].as_u64()) {
+                    (Some(token), _) => Picture::Preview(token.into()),
+                    (None, Some(network)) => Picture::Icon(network, text(&command, "hash").into()),
+                    (None, None) => return self.host.picture(id, None),
+                };
+                if self.chat.message_link("").is_none() {
+                    return self.host.picture(id, None);
+                }
+                let host = self.host.clone();
+                self.chat
+                    .picture(key, move |bytes| host.picture(id, bytes.as_deref()));
+            }
+            _ => self.apply(command),
+        }
+    }
+
+    fn provider_failed(&self) -> String {
+        self.chat
+            .gate_panel(false)
+            .and_then(|panel| panel.oidc)
+            .map_or_else(|| GateProblem::default().reason, |provider| provider.failed)
+    }
+
+    fn provider_ended(&mut self, attempt: u64) {
+        self.emit(json!({"kind":"providerEnded","attempt":attempt,"ok":false}));
+        let reason = self.provider_failed();
+        self.emit(json!({"kind":"loginFailed","reason":reason}));
+    }
+
+    fn start_provider(&mut self, remember: bool) {
+        self.provider = None;
+        self.attempts += 1;
+        let id = self.attempts;
+        let available = self
+            .chat
+            .gate_panel(false)
+            .and_then(|panel| panel.oidc)
+            .is_some_and(|provider| provider.unavailable.is_none());
+        let jobs = self.jobs.clone();
+        let started = available
+            .then(|| self.chat.message_link("api/auth/oidc/rune"))
+            .flatten()
+            .and_then(|link| {
+                provider::start(&link, provider::TIMEOUT, move |returned| {
+                    let _ = jobs.send(Job::Provider(id, returned));
+                })
+            });
+        let Some(attempt) = started else {
+            return self.provider_ended(id);
+        };
+        self.emit(json!({"kind":"providerURL","attempt":id,"url":attempt.url}));
+        self.provider = Some(Waiting {
+            id,
+            remember,
+            attempt,
+        });
+    }
+
+    fn provider_returned(&mut self, attempt: u64, returned: Option<provider::Return>) {
+        if self
+            .provider
+            .as_ref()
+            .is_none_or(|waiting| waiting.id != attempt)
+        {
+            return;
+        }
+        let Some(waiting) = self.provider.take() else {
+            return;
+        };
+        let Some(provider::Return::Code(code)) = returned else {
+            return self.provider_ended(attempt);
+        };
+        let store = waiting
+            .remember
+            .then(|| Arc::new(Keychain(self.host.clone())) as Arc<dyn SessionStore>);
+        match self
+            .chat
+            .redeem_provider(code, waiting.attempt.verifier, store)
+        {
+            Some(()) => {
+                self.emit(json!({"kind":"providerEnded","attempt":attempt,"ok":true}));
+                self.emit(json!({"kind":"submitted"}));
+            }
+            None => self.provider_ended(attempt),
+        }
+    }
+
+    fn answer(&self, raw: &str) -> String {
+        let request = BridgeQuestion::NAMES
+            .iter()
+            .any(|name| raw.contains(name))
+            .then(|| serde_json::from_str::<Value>(raw).ok())
+            .flatten();
+        let local = request
+            .as_ref()
+            .and_then(|request| Some((BridgeQuestion::named(text(request, "kind"))?, request)));
+        match local {
+            Some((BridgeQuestion::MessageLink, request)) => {
+                json!(self.chat.message_link(text(request, "query"))).to_string()
+            }
+            Some((BridgeQuestion::SameServer, request)) => json!(blabbrr_core::same_server(
+                text(request, "left"),
+                text(request, "right")
+            ))
+            .to_string(),
+            Some((BridgeQuestion::SidePanels, request)) => {
+                let flag = |key: &str| request[key] == true;
+                let width = request["width"].as_f64().unwrap_or_default() as f32;
+                let placed = layout::side_panels(
+                    width / POINTS_PER_REM,
+                    flag("channels"),
+                    flag("people"),
+                    flag("hasMembers"),
+                );
+                json!({
+                    "channels": format!("{:?}", placed.channels),
+                    "people": format!("{:?}", placed.people),
+                    "docking": placed.docking.map(|(channels, people)| json!({"channels":channels,"people":people})),
+                })
+                .to_string()
+            }
+            None => self.chat.answer(raw),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<(&'static str, Value)>>>);
+
+    impl Host for Recorder {
+        fn update(&self, json: &str) {
+            let update = serde_json::from_str(json).unwrap();
+            self.0.lock().unwrap().push(("update", update));
+        }
+        fn event(&self, json: &str) {
+            let event = serde_json::from_str(json).unwrap();
+            self.0.lock().unwrap().push(("event", event));
+        }
+        fn picture(&self, id: u64, bytes: Option<&[u8]>) {
+            let seen = json!({"id":id,"found":bytes.is_some()});
+            self.0.lock().unwrap().push(("picture", seen));
+        }
+        fn load_session(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn save_session(&self, _: &str, _: Option<&str>) -> bool {
+            true
+        }
+    }
+
+    impl Recorder {
+        fn wait(&self, kind: &str, matches: impl Fn(&Value) -> bool) -> Value {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let found = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(seen, value)| *seen == kind && matches(value))
+                    .map(|(_, value)| value.clone());
+                if let Some(value) = found {
+                    return value;
+                }
+                assert!(Instant::now() < until, "no {kind} arrived in time");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    fn closed_port() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    }
+
+    #[test]
+    fn reports_an_unreachable_server_and_answers_from_the_shared_client() {
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        assert_eq!(client.ask(json!({"kind":"unavailable"})), Value::Null);
+
+        let server = closed_port();
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        host.wait("event", |event| {
+            event["kind"] == "connected" && event["server"] == server.as_str()
+        });
+        host.wait("update", |update| update["view"]["auth"] == "unreachable");
+        let panel = client.ask(json!({"kind":"unavailable"}));
+        assert!(panel["message"].is_string() && panel["retry"].is_string());
+        assert_eq!(
+            client.ask(json!({"kind":"messageLink","query":"api/x"})),
+            json!(format!("{server}/api/x"))
+        );
+        assert_eq!(
+            client.ask_raw(r#"{"kind":"messageLink","query":"api/y"}"#.into()),
+            json!(format!("{server}/api/y")).to_string()
+        );
+        assert_eq!(
+            client.ask_raw(
+                json!({"kind":"sameServer","left":server,"right":format!("{server}/")}).to_string()
+            ),
+            "true"
+        );
+        let raw_panel: Value =
+            serde_json::from_str(&client.ask_raw(r#"{"kind":"unavailable"}"#.into())).unwrap();
+        assert_eq!(raw_panel, panel);
+
+        let placed = |width: u32, channels: bool| {
+            client.ask(json!({"kind":"sidePanels","width":width,"channels":channels,"people":true,"hasMembers":true}))["people"].clone()
+        };
+        assert_eq!(placed(1194, true), "Dock");
+        assert_eq!(placed(1087, true), "Sheet");
+        assert_eq!(placed(834, false), "Dock");
+        assert_eq!(placed(744, false), "Pane");
+        assert_eq!(
+            client.ask(json!({"kind":"sidePanels","width":1194,"channels":true,"people":false,"hasMembers":true})),
+            json!({"channels":"Dock","people":"Hidden","docking":{"channels":true,"people":false}})
+        );
+
+        client.send(json!({"op":"picture","id":7}));
+        host.wait("picture", |seen| seen == &json!({"id":7,"found":false}));
+    }
+
+    #[test]
+    fn refuses_an_address_that_is_not_a_server_and_drops_the_old_connection() {
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":"ftp://example.test"}));
+        let refused = host.wait("event", |event| event["kind"] == "refused");
+        assert!(refused["reason"].as_str().unwrap().contains("https://"));
+
+        client.send(json!({"op":"connect","server":closed_port()}));
+        host.wait("event", |event| event["kind"] == "connected");
+        client.send(json!({"op":"disconnect"}));
+        assert_eq!(
+            client.ask(json!({"kind":"messageLink","query":""})),
+            Value::Null
+        );
+
+        client.send(json!({"op":"connect","server":closed_port()}));
+        host.wait("event", |event| event["kind"] == "connected");
+        client.send(json!({"op":"connect","server":"ftp://example.test"}));
+        assert_eq!(
+            client.ask(json!({"kind":"messageLink","query":""})),
+            Value::Null
+        );
+        assert_eq!(events(&host, "refused").len(), 2);
+    }
+
+    #[test]
+    fn stopping_waits_for_a_running_callback_and_silences_the_rest() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        #[derive(Clone, Default)]
+        struct Slow {
+            calls: Arc<AtomicUsize>,
+            stopped: Arc<AtomicBool>,
+            late: Arc<AtomicUsize>,
+        }
+        impl Host for Slow {
+            fn update(&self, _: &str) {}
+            fn event(&self, _: &str) {}
+            fn picture(&self, _: u64, _: Option<&[u8]>) {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(20));
+                if self.stopped.load(Ordering::SeqCst) {
+                    self.late.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            fn load_session(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save_session(&self, _: &str, _: Option<&str>) -> bool {
+                true
+            }
+        }
+
+        let host = Slow::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        for id in 0..10 {
+            client.send(json!({"op":"picture","id":id}));
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while host.calls.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < until, "no picture arrived in time");
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(client);
+        host.stopped.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(host.late.load(Ordering::SeqCst), 0);
+        assert!(host.calls.load(Ordering::SeqCst) < 10);
+    }
+
+    #[test]
+    fn asking_from_inside_a_worker_callback_answers_null_instead_of_waiting_on_itself() {
+        use std::sync::{OnceLock, Weak};
+
+        fn same() -> Value {
+            json!({"kind":"sameServer","left":"https://a.test","right":"https://a.test/"})
+        }
+
+        #[derive(Clone)]
+        struct Asker {
+            client: Arc<OnceLock<Weak<Client>>>,
+            answers: mpsc::Sender<String>,
+        }
+        impl Host for Asker {
+            fn update(&self, _: &str) {}
+            fn event(&self, _: &str) {
+                let Some(client) = self.client.get().and_then(Weak::upgrade) else {
+                    return;
+                };
+                let answer = client.ask_raw(same().to_string());
+                drop(client);
+                let _ = self.answers.send(answer);
+            }
+            fn picture(&self, _: u64, _: Option<&[u8]>) {}
+            fn load_session(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save_session(&self, _: &str, _: Option<&str>) -> bool {
+                true
+            }
+        }
+
+        let (answers, answered) = mpsc::channel();
+        let host = Asker {
+            client: Arc::default(),
+            answers,
+        };
+        let client = Arc::new(Client::start(host.clone(), std::env::temp_dir()));
+        host.client.set(Arc::downgrade(&client)).unwrap();
+        client.send(json!({"op":"connect","server":"ftp://example.test"}));
+        let answer = answered
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| {
+                std::mem::forget(client.clone());
+                panic!("the worker waited on its own answer")
+            });
+        assert_eq!(answer, "null");
+        assert_eq!(client.ask(same()), json!(true));
+    }
+
+    fn provider_server() -> (String, Arc<Mutex<Vec<Value>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let redeemed = Arc::new(Mutex::new(Vec::new()));
+        let seen = redeemed.clone();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = Vec::new();
+                let mut buf = [0; 4096];
+                let (head, length) = loop {
+                    let count = stream.read(&mut buf).unwrap_or(0);
+                    if count == 0 {
+                        break (String::new(), 0);
+                    }
+                    request.extend_from_slice(&buf[..count]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        break (text[..end + 4].to_owned(), length);
+                    }
+                };
+                while request.len() < head.len() + length {
+                    let count = stream.read(&mut buf).unwrap_or(0);
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..count]);
+                }
+                let line = head.lines().next().unwrap_or_default().to_owned();
+                let (status, body) = if line.starts_with("GET /api/auth/check-setup") {
+                    (
+                        "200 OK",
+                        r#"{"setupRequired":false,"mode":"oidc","oidcAvailable":true}"#,
+                    )
+                } else if line.starts_with("POST /api/auth/oidc/rune/redeem ") {
+                    let body = serde_json::from_slice(&request[head.len()..]).unwrap_or_default();
+                    seen.lock().unwrap().push(body);
+                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                } else if line.starts_with("GET /api/auth/me ") {
+                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                } else {
+                    ("404 Not Found", r#"{"error":"not found"}"#)
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (server, redeemed)
+    }
+
+    fn locked_with_provider() -> (Recorder, Client, Arc<Mutex<Vec<Value>>>) {
+        let (server, redeemed) = provider_server();
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        host.wait("update", |update| update["view"]["auth"] == "locked");
+        let gate = client.ask(json!({"kind":"gate","checking":false}));
+        assert!(gate["oidc"]["action"].is_string() && gate["oidc"]["unavailable"].is_null());
+        (host, client, redeemed)
+    }
+
+    fn events(host: &Recorder, kind: &str) -> Vec<Value> {
+        host.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(seen, event)| *seen == "event" && event["kind"] == kind)
+            .map(|(_, event)| event.clone())
+            .collect()
+    }
+
+    #[test]
+    fn signs_in_through_the_provider_and_redeems_the_code_with_its_verifier() {
+        let (host, client, redeemed) = locked_with_provider();
+        client.send(json!({"op":"provider","remember":false}));
+        let opened = host.wait("event", |event| event["kind"] == "providerURL");
+        let url = opened["url"].as_str().unwrap();
+        assert!(url.contains("/api/auth/oidc/rune?port="));
+        let challenge = url::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "challenge")
+            .unwrap()
+            .1
+            .into_owned();
+        let (port, state) = provider::tests::port_and_state(url);
+
+        let answer = provider::tests::visit(
+            port,
+            &provider::tests::redirect(port, &format!("state={state}&code=from-the-provider")),
+        );
+        assert!(answer.starts_with("HTTP/1.1 200 OK"));
+        let ended = host.wait("event", |event| event["kind"] == "providerEnded");
+        assert_eq!(ended["attempt"], opened["attempt"]);
+        assert_eq!(ended["ok"], true);
+        host.wait("event", |event| event["kind"] == "submitted");
+
+        let failed = host.wait("event", |event| event["kind"] == "loginFailed");
+        let gate = client.ask(json!({"kind":"gate","checking":false}));
+        assert_eq!(failed["reason"], gate["oidc"]["failed"]);
+        let body = redeemed.lock().unwrap()[0].clone();
+        assert_eq!(body["code"], "from-the-provider");
+        assert_eq!(body["rememberMe"], false);
+        let verifier = body["verifier"].as_str().unwrap();
+        assert_eq!(provider::challenge(verifier), challenge);
+    }
+
+    #[test]
+    fn a_provider_error_fails_the_sign_in_without_reaching_the_server() {
+        let (host, client, redeemed) = locked_with_provider();
+        client.send(json!({"op":"provider","remember":true}));
+        let opened = host.wait("event", |event| event["kind"] == "providerURL");
+        let (port, state) = provider::tests::port_and_state(opened["url"].as_str().unwrap());
+        provider::tests::visit(
+            port,
+            &provider::tests::redirect(port, &format!("state={state}&error=failed")),
+        );
+        let ended = host.wait("event", |event| event["kind"] == "providerEnded");
+        assert_eq!(ended["ok"], false);
+        let failed = host.wait("event", |event| event["kind"] == "loginFailed");
+        assert_eq!(
+            failed["reason"],
+            "OpenID Connect sign-in failed. Try again."
+        );
+        assert!(events(&host, "submitted").is_empty());
+        assert!(redeemed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cancelling_closes_the_port_and_a_new_attempt_replaces_the_old_one() {
+        let (host, client, _) = locked_with_provider();
+        client.send(json!({"op":"provider","remember":false}));
+        let first = host.wait("event", |event| event["kind"] == "providerURL");
+        let (port, _) = provider::tests::port_and_state(first["url"].as_str().unwrap());
+        client.send(json!({"op":"cancelProvider"}));
+        let until = Instant::now() + Duration::from_secs(5);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(
+                Instant::now() < until,
+                "the port stayed open after cancelling"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        client.send(json!({"op":"provider","remember":false}));
+        let second = host.wait("event", |event| {
+            event["kind"] == "providerURL" && event["attempt"] != first["attempt"]
+        });
+        client.send(json!({"op":"provider","remember":false}));
+        host.wait("event", |event| {
+            event["kind"] == "providerURL"
+                && event["attempt"] != first["attempt"]
+                && event["attempt"] != second["attempt"]
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            events(&host, "providerEnded").is_empty(),
+            "replaced attempts end quietly"
+        );
+        assert!(events(&host, "loginFailed").is_empty());
+    }
+
+    #[test]
+    fn the_provider_is_not_offered_before_a_server_has_one() {
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":closed_port()}));
+        host.wait("update", |update| update["view"]["auth"] == "unreachable");
+        client.send(json!({"op":"provider","remember":false}));
+        let ended = host.wait("event", |event| event["kind"] == "providerEnded");
+        assert_eq!(ended["ok"], false);
+        assert!(host.wait("event", |event| event["kind"] == "loginFailed")["reason"].is_string());
+        assert!(events(&host, "providerURL").is_empty());
+    }
+
+    #[test]
+    fn the_catalog_lists_themes_and_text_sizes() {
+        let catalog: Value = serde_json::from_str(&catalog()).unwrap();
+        assert!(catalog["themes"].as_array().unwrap().len() > 10);
+        assert_eq!(
+            catalog["textSizes"].as_array().unwrap().len(),
+            layout::TEXT_LABELS.len()
+        );
+    }
+}

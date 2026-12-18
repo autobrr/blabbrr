@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react"
 
-import { groupLabels, networkControls } from "@/core/presentation"
+import { groupLabels, networkControls, networkLabels, toolLabels } from "@/core/presentation"
 import type { NetworkId, NetworkStatus } from "@/protocol"
 
 import { networkIcons, useSessionState } from "../kit"
@@ -18,7 +18,7 @@ export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
   return (
     <div className="network-settings">
       {networks.length === 0 ? (
-        <p className="settings-hint">No networks yet. Add one and blabbrr connects, signs in and joins its channels.</p>
+        <p className="settings-hint">{networkLabels.none}</p>
       ) : (
         <ul aria-label={groupLabels.networks}>
           {networks.map((network) => (
@@ -30,7 +30,7 @@ export function NetworkSettings({ onAdd, onEdit, onRemove }: Props) {
       )}
       <Button type="button" variant="outline" className="sm:justify-self-start" onClick={onAdd}>
         <Plus aria-hidden />
-        Add a network
+        {toolLabels.add}
       </Button>
     </div>
   )

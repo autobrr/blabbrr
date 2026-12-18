@@ -256,6 +256,18 @@ impl Chat {
     }
 }
 
+pub fn upload_approval(dir: &std::path::Path, key: &str, version: &str, save: bool) -> bool {
+    use ring::digest::{SHA256, digest};
+    let path = dir.join(hex::encode(digest(&SHA256, key.as_bytes())));
+    let value = digest(&SHA256, version.as_bytes());
+    if save {
+        return std::fs::create_dir_all(dir)
+            .and_then(|_| std::fs::write(path, value))
+            .is_ok();
+    }
+    std::fs::read(path).is_ok_and(|stored| stored == value.as_ref())
+}
+
 fn upload_client() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .no_proxy()

@@ -86,3 +86,34 @@ it("hides confirmed operator status while the live connection is unavailable", (
   expect(roomChanges(offline, confirmed).sidebar?.caption).toBe("Simnet")
   expect(roomChanges(state, offline).sidebar?.caption).toBe("Simnet")
 })
+
+function swiped(state: State, id: number) {
+  const patch = roomChanges(state)
+  const room = "channels" in patch ? patch.channels.find((entry) => entry.id === id) : undefined
+  return room && [room.swipes.leading, room.swipes.trailing].map((side) => side.map((swipe) => swipe.label))
+}
+
+it("offers the room menu's read, mute and pin commands as one-word swipes", () => {
+  const state = initial()
+  expect(swiped(state, 5)).toEqual([["Read"], ["Mute", "Pin"]])
+  expect(swiped(edit(state, 5, { unread: 0, muted: true, pinned: true }), 5)).toEqual([[], ["Unmute", "Unpin"]])
+  expect(swiped(edit(state, 5, { kind: "server" }), 5)).toEqual([["Read"], ["Mute"]])
+  expect(swiped(edit(state, 5, { closed: true, mentions: 2 }), 5)).toEqual([["Read"], ["Mute"]])
+})
+
+it("sends every room again when a network is muted, because its rooms then offer Unmute", () => {
+  const state = initial()
+  const muted = { ...state, networks: state.networks.map((network) => ({ ...network, muted: true })) }
+  const patch = roomChanges(muted, state)
+  expect("channels" in patch && patch.channels.map((room) => room.swipes.trailing[0]?.command)).toEqual(state.buffers.map(() => "unmute"))
+  expect(roomChanges(state, state)).not.toHaveProperty("channels")
+  expect(roomChanges({ ...state, networks: state.networks.map((network) => ({ ...network, revision: 2 })) }, state)).not.toHaveProperty("channels")
+})
+
+it("sends every room again when two networks swap places and mutes in one step", () => {
+  const state = initial()
+  const [simnet, other] = [1, 2].map((id) => ({ id, name: `Network ${id}`, nick: "fox", revision: 1, phase: "ready" as const }))
+  const before = { ...state, networks: [{ ...simnet!, muted: false }, { ...other!, muted: true }], buffers: state.buffers.map((room) => room.id > 50 ? { ...room, network: 2 } : room) }
+  const after = { ...before, networks: [{ ...other!, muted: false }, { ...simnet!, muted: true }] }
+  expect(roomChanges(after, before)).toEqual(roomChanges(after))
+})

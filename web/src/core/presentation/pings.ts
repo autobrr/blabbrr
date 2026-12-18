@@ -1,5 +1,6 @@
 import type { Buffer, MentionPreview, NetworkStatus } from "@/protocol"
 
+import { actionLabels } from "./layout"
 import { placeName } from "./topic"
 import { addTyped, cleaned, createSaver, maxLength, minLength, runes, sameWord } from "./words"
 
@@ -100,7 +101,7 @@ export function createPingEditor(port: Port) {
       void port.preview(words).then((result) => {
         if (request === preview) update({ summary: summary(result, trying), hits: result.hits, loading: false })
       }, (error: unknown) => {
-        if (request === preview) update({ summary: error instanceof Error ? error.message : "That did not work. Try again.", loading: false })
+        if (request === preview) update({ summary: error instanceof Error ? error.message : actionLabels.failed, loading: false })
       })
     }
     if (trying === null) run()

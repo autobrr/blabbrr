@@ -1,6 +1,7 @@
 import type { CleanupCommand, CleanupRequest, CleanupPreview, CleanupStatus, EventRule, LoggingChange, ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
 import { type CleanupDraft, cleanupEditor, cleanupProgress, eventChoices, removing, toggleEvent } from "./eventLogging"
+import { roomLabels } from "./layout"
 
 type Port = {
   previewCleanup: (request: CleanupRequest) => Promise<CleanupPreview>
@@ -68,7 +69,7 @@ function scopes(data: StorageReport): Scope[] {
   for (const room of data.rooms) {
     const network = parents.get(room.network)
     if (!network) continue
-    const name = room.kind === "server" ? "Server messages" : room.name
+    const name = room.kind === "server" ? roomLabels.server : room.name
     options.push({
       key: `room-${room.id}`, label: name + " · " + network.name, room,
       rule: room.rule, parent: network.rule ?? data.default, source: network.rule ? network.name : "Default",

@@ -30,7 +30,7 @@ export { behind, waiting, initialOf, mentionCount, roomBadge, roomMenu, roomMove
 export { placed, networkOrder } from "./groups"
 export { moved, stepped } from "./order"
 export { backToChat, drag, nearest, position, paneWheel, type Pane } from "./panes"
-export { panels, layout, sidePanels, groupLabels, messageLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
+export { panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
 export { controlsFor } from "./controls"
 export { copyTranscript, createCopyFeedback, type TranscriptLine } from "./transcript"
 export { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, searchTips, searchKeys, searchPanel, searchPlan, type SearchScope, type SearchStatus } from "./search"

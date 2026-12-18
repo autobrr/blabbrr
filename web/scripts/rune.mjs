@@ -49,6 +49,20 @@ await writeFile(resolve(process.argv[2], "../desktop.rs"), [
   "} } }",
 ].join("\n"))
 
+const { questions, bridgeQuestions } = await import("../src/native/questions.ts")
+const bridgeNames = Object.keys(bridgeQuestions)
+const variant = (name) => name[0].toUpperCase() + name.slice(1)
+await writeFile(resolve(process.argv[2], "../questions.rs"), [
+  "pub const QUESTIONS:&[&str]=&" + JSON.stringify(Object.keys(questions)) + ";",
+  "#[derive(Clone,Copy,Debug,PartialEq)] pub enum BridgeQuestion {" + bridgeNames.map(variant).join(",") + "}",
+  "impl BridgeQuestion {",
+  "pub const NAMES:&[&str]=&" + JSON.stringify(bridgeNames) + ";",
+  "pub fn named(kind:&str) -> Option<Self> { match kind {",
+  ...bridgeNames.map((name) => JSON.stringify(name) + " => Some(Self::" + variant(name) + "),"),
+  "_ => None } }",
+  "}",
+].join("\n"))
+
 const { paletteIcons } = await import("../src/ui/palette/icons.ts")
 const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { nickIcons, networkIcons, previewIcons, roomIcons, relayIcon, viewerIcons } = await import("../src/ui/kit/commandIcons.ts")
@@ -66,7 +80,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
 const { backToChat } = await import("../src/core/presentation/panes.ts")
-const { panels, layout, sidePanels, groupLabels, messageLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
+const { panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!timeline) throw new Error("Set the timeline container breakpoint in web/src/app/styles.css in rem")
@@ -157,6 +171,8 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const BACK_TO_CHAT:&str=" + JSON.stringify(backToChat) + ";",
   ...Object.entries(groupLabels).map(([key, text]) => "pub const GROUP_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(messageLabels).map(([key, text]) => "pub const MESSAGE_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  ...Object.entries({ TOOL: toolLabels, PEOPLE: peopleLabels, CHANNEL: channelLabels, NETWORK: networkLabels, ACTION: actionLabels }).flatMap(([group, labels]) =>
+    Object.entries(labels).map(([key, text]) => "pub const " + group + "_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";")),
   "pub const QUIET_TITLE:&str=" + JSON.stringify(quietTitle) + ";",
   "pub const TEMPORARY_MUTE:&str=" + JSON.stringify(temporaryMuteTitle) + ";",
   "pub const CLOSE_CHAT:&str=" + JSON.stringify(closePrivateChat) + ";",

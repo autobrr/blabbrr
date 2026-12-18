@@ -238,7 +238,7 @@ impl Window {
             .child(rune::icon(&chrome::FIND, 18.).color(dim()))
             .child(
                 self.form
-                    .filter("Search history", Self::search_key)
+                    .filter(layout::TOOL_SEARCH, Self::search_key)
                     .on_input_change(Window::changed)
                     .role("searchbox")
                     .placeholder(&panel.placeholder, dim())
