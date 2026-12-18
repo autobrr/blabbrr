@@ -71,11 +71,12 @@ type Snapshot struct {
 }
 
 type Options struct {
-	Autobrr  bool
-	Timing   ircconn.Timing
-	Icons    IconSource
-	Previews PreviewSource
-	Websites func(name, server string) string
+	Autobrr         bool
+	Timing          ircconn.Timing
+	RefusedJoinWait time.Duration
+	Icons           IconSource
+	Previews        PreviewSource
+	Websites        func(name, server string) string
 }
 
 type Bouncer struct {

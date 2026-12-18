@@ -3,7 +3,11 @@ package bouncer
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
@@ -15,6 +19,9 @@ type directTrial struct {
 	cancelSave atomic.Pointer[context.CancelCauseFunc]
 	nick       string
 	invites    bool
+	wait       time.Duration
+	expiry     *time.Timer
+	signedIn   bool
 	mapping    ircconn.Support
 	pending    map[string]string
 	ready      ircconn.Status
@@ -26,8 +33,8 @@ type directTrial struct {
 	released   chan struct{}
 }
 
-func newDirectTrial(config domain.NetworkConfig, cancelSave context.CancelCauseFunc) *directTrial {
-	trial := &directTrial{nick: config.Nick, invites: len(config.Invites) > 0, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
+func newDirectTrial(config domain.NetworkConfig, wait time.Duration, cancelSave context.CancelCauseFunc) *directTrial {
+	trial := &directTrial{nick: config.Nick, invites: len(config.Invites) > 0, wait: wait, pending: make(map[string]string), done: make(chan struct{}), released: make(chan struct{})}
 	trial.cancelSave.Store(&cancelSave)
 	for _, ch := range config.Channels {
 		trial.pending[domain.Fold(ch.Name)] = ch.Name
@@ -35,7 +42,9 @@ func newDirectTrial(config domain.NetworkConfig, cancelSave context.CancelCauseF
 	return trial
 }
 
-func (t *directTrial) accept(hold bool, inspect func() error, deliver func(networkSink)) {
+func held() (bool, error) { return true, nil }
+
+func (t *directTrial) accept(inspect func() (hold bool, err error), deliver func(networkSink)) {
 	t.mu.Lock()
 	live := t.live
 	if live != nil {
@@ -51,9 +60,8 @@ func (t *directTrial) accept(hold bool, inspect func() error, deliver func(netwo
 	if len(t.held) >= 4096 {
 		t.failed = fmt.Errorf("%w: too much incoming traffic while waiting for the selected channels. Try fewer channels", ErrInvalid)
 	} else {
-		if inspect != nil {
-			t.failed = inspect()
-		}
+		var hold bool
+		hold, t.failed = inspect()
 		if hold && t.failed == nil {
 			t.held = append(t.held, deliver)
 		}
@@ -71,7 +79,7 @@ func (t *directTrial) reject(err error, deliver func(networkSink)) {
 	if cancel := t.cancelSave.Load(); cancel != nil {
 		(*cancel)(err)
 	}
-	t.accept(false, func() error { return err }, deliver)
+	t.accept(func() (bool, error) { return false, err }, deliver)
 }
 
 func (t *directTrial) Status(s ircconn.Status) {
@@ -84,17 +92,17 @@ func (t *directTrial) Status(s ircconn.Status) {
 		t.reject(fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid), deliver)
 		return
 	}
-	t.accept(false, func() error {
-		if s.Phase == domain.PhaseJoining {
-			t.mapping = s.Support
+	t.accept(func() (bool, error) {
+		if s.Phase == domain.PhaseJoining || s.Phase == domain.PhaseReady {
+			t.mapping, t.signedIn = s.Support, true
 		}
 		if s.Phase == domain.PhaseReady {
 			if s.Support.Fold(s.Nick) != s.Support.Fold(t.nick) {
-				return fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
+				return false, fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
 			}
 			t.ready = s
 		}
-		return nil
+		return false, nil
 	}, deliver)
 }
 
@@ -108,35 +116,67 @@ func (t *directTrial) Line(line ircconn.Line) {
 		t.reject(fmt.Errorf("%w: the nick or channel membership changed during the switch", ErrInvalid), deliver)
 		return
 	}
-	awaitInvite := t.invites && line.InviteOnly
-	t.accept(!awaitInvite, func() error {
+	t.accept(func() (bool, error) {
 		key := domain.Fold(line.Target)
-		if name, ok := t.pending[key]; ok && t.mapping.Fold(name) == t.mapping.Fold(line.Target) {
-			if line.Kind == domain.KindError && !awaitInvite {
-				return fmt.Errorf("%w: could not join %s. Check the key and invites", ErrInvalid, line.Target)
-			}
-			if line.Self && line.Kind == domain.KindJoin {
-				delete(t.pending, key)
-			}
+		name, ok := t.pending[key]
+		if !ok || t.mapping.Fold(name) != t.mapping.Fold(line.Target) {
+			return true, nil
 		}
-		return nil
+		if line.Kind == domain.KindError {
+			if t.expiry == nil && (!t.invites || !line.InviteOnly) {
+				t.expiry = time.AfterFunc(t.wait, t.expire)
+			}
+			return false, nil
+		}
+		if line.Self && line.Kind == domain.KindJoin {
+			delete(t.pending, key)
+		}
+		return true, nil
 	}, deliver)
 }
 
+func (t *directTrial) expire() {
+	t.accept(func() (bool, error) {
+		if len(t.pending) == 0 {
+			return false, nil
+		}
+		return false, t.missingLocked()
+	}, func(networkSink) {})
+}
+
+func (t *directTrial) timedOutLocked() error {
+	if len(t.pending) > 0 && (t.signedIn || t.expiry != nil) {
+		return t.missingLocked()
+	}
+	return fmt.Errorf("%w: the direct login or a channel join did not finish in time. Check the server, keys and invites", ErrInvalid)
+}
+
+func (t *directTrial) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.expiry != nil {
+		t.expiry.Stop()
+	}
+}
+
+func (t *directTrial) missingLocked() error {
+	return fmt.Errorf("%w: could not join %s. Check the channel keys and invites", ErrInvalid, strings.Join(slices.Sorted(maps.Values(t.pending)), ", "))
+}
+
 func (t *directTrial) Members(channel string) {
-	t.accept(true, nil, func(live networkSink) { live.Members(channel) })
+	t.accept(held, func(live networkSink) { live.Members(channel) })
 }
 
 func (t *directTrial) Person(change domain.PersonChange) {
-	t.accept(true, nil, func(live networkSink) { live.Person(change) })
+	t.accept(held, func(live networkSink) { live.Person(change) })
 }
 
 func (t *directTrial) Topic(channel string, topic domain.Topic) {
-	t.accept(true, nil, func(live networkSink) { live.Topic(channel, topic) })
+	t.accept(held, func(live networkSink) { live.Topic(channel, topic) })
 }
 
 func (t *directTrial) support(s ircconn.Support) {
-	t.accept(true, nil, func(live networkSink) { live.enqueue(func(_ context.Context, r *network) { r.live.support(s) }) })
+	t.accept(held, func(live networkSink) { live.enqueue(func(_ context.Context, r *network) { r.live.support(s) }) })
 }
 
 func (t *directTrial) release() {
