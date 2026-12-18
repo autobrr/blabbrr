@@ -917,6 +917,120 @@ async function channelLinks(url) {
   }
 }
 
+const article = "https://trail.test/map"
+const firstPhoto = "https://pic.test/fox.png"
+const secondPhoto = "https://pic.test/mark.png"
+const journal = "https://notes.test/walk"
+const hidden = "https://quiet.test/news"
+const previewList = [article, firstPhoto, journal, secondPhoto]
+const sharedLinks = [article, firstPhoto, hidden, article, journal, secondPhoto, "https://later.test/extra"]
+
+function messagePreviewStream(channel) {
+  const preferences = { ...channel.preferences, neverPreview: ["quiet.test"] }
+  const stream = controlledStream([{ ...channel, preferences }])
+  let release
+  const photos = new Map([[firstPhoto, { token: "bunny", width: 128, height: 128 }], [secondPhoto, { token: "icon-192", width: 192, height: 192 }]])
+  return (path, res) => {
+    if (path === "/api/buffers/3/preview") {
+      const link = new URL(res.req.url, "http://fixture").searchParams.get("link")
+      if (link === "https://empty.test/page") {
+        res.writeHead(404)
+        res.end('{"error":"Nothing to show"}')
+        return true
+      }
+      assert([...previewList, hidden].includes(link), link)
+      const picture = photos.get(link)
+      const data = picture ? { kind: "image", picture } : {
+        kind: "page", title: link === article ? "A map of the woodland trail" : "Notes from the walk",
+        description: link === article ? "Take the path by the stream to reach the old mill." : "We found the first bluebells under the beech trees.",
+      }
+      const reply = () => res.end(JSON.stringify({ link, site: new URL(link).hostname, ...data }))
+      if (link === article) release = reply
+      else reply()
+    } else if (path === "/advance") {
+      release()
+      res.writeHead(204)
+      res.end()
+    } else if (path === "/api/previews/bunny" || path === "/api/previews/icon-192") {
+      res.setHeader("Content-Type", "image/png")
+      res.end(readFileSync(new URL("../public/" + path.split("/").at(-1) + ".png", import.meta.url)))
+    } else if (path === "/api/preferences") {
+      let body = ""
+      res.req.on("data", chunk => { body += chunk })
+      res.req.on("end", () => {
+        Object.assign(preferences, JSON.parse(body))
+        preferences.revision++
+        res.end(JSON.stringify(preferences))
+      })
+    } else return stream(path, res)
+    return true
+  }
+}
+
+async function messagePreviews(url) {
+  const height = 980
+  const { browser, page } = await openHistory(url, ".link-preview-card", "meridian", { viewport: { width: 1280, height } })
+  try {
+    const row = page.locator('[data-row="m84"]')
+    const cards = row.locator(".link-preview-card")
+    const check = async links => {
+      await page.waitForFunction(count => document.querySelectorAll('[data-row="m84"] .link-preview-card').length === count, links.length)
+      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.href)), links)
+    }
+    await check(previewList.slice(1))
+    const previous = page.locator('[data-row="m83"] .link-preview-card')
+    assert.deepEqual(await previous.evaluateAll(nodes => nodes.map(node => node.href)), [journal])
+    const log = page.locator(".scroller")
+    await log.evaluate(node => { node.scrollTop = -240 })
+    const anchor = page.locator('[data-row="m70"]')
+    const before = await anchor.evaluate(node => node.getBoundingClientRect().top)
+    await page.request.post(url + "/advance")
+    await check(previewList)
+    await page.waitForFunction(top => Math.abs(document.querySelector('[data-row="m70"]').getBoundingClientRect().top - top) < 1, before)
+    await log.evaluate(node => { node.scrollTop = 0 })
+    await row.locator("img").evaluateAll(images => Promise.all([document.fonts.ready, ...images.map(image => image.decode())]))
+    const views = []
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height })
+      await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
+      const boxes = await cards.evaluateAll(nodes => {
+        const { x, bottom } = nodes[0].closest(".body").querySelector(".text").getBoundingClientRect()
+        return nodes.map(node => {
+          const rect = node.getBoundingClientRect()
+          return [rect.x - x, rect.y - bottom, rect.width, rect.height]
+        })
+      })
+      views.push({ width, boxes })
+    }
+    await cards.first().focus()
+    const actions = []
+    for (const [i, link] of previewList.entries()) {
+      if (i) await page.keyboard.press("Tab")
+      assert(await cards.nth(i).evaluate(node => node === document.activeElement))
+      await page.keyboard.press("Tab")
+      const button = row.locator(".link-preview-menu").nth(i)
+      assert(await button.evaluate(node => node === document.activeElement))
+      await page.keyboard.press("Enter")
+      const menu = page.getByRole("menu")
+      await menu.waitFor()
+      const label = await menu.getByRole("menuitem").first().textContent()
+      assert(label.includes(new URL(link).hostname))
+      actions.push(label)
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "detached" })
+      await button.and(page.locator(":focus")).waitFor()
+    }
+    await row.locator(".link-preview-menu").nth(2).press("Enter")
+    await page.getByRole("menuitem", { name: actions[2] }).click()
+    await check([article, firstPhoto, secondPhoto])
+    await page.getByRole("button", { name: "Undo", exact: true }).click()
+    await check(previewList)
+    return { views, links: previewList, actions }
+  } finally {
+    await browser.close()
+  }
+}
+
 const previewLooks = ["picture", "wide", "thumb", "words"]
 const previewMessages = messages.slice(-4).map((line, i) => ({ ...line, text: "https://example.test/" + previewLooks[i] }))
 
@@ -4643,6 +4757,11 @@ try {
   const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
   await run("setup_link", setupLink, [channel])
   await run("channel_links", channelLinks, channelStream, channelMessages)
+  await run("message_previews", messagePreviews, () => messagePreviewStream(linked), [
+    ...messages.slice(0, -2),
+    { ...messages.at(-2), text: "https://empty.test/page " + journal },
+    { ...messages.at(-1), text: sharedLinks.join(" ") },
+  ])
   await run("preview_bounds", previewBounds, () => previewStream(linked), previewMessages)
   await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
   const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import type { LinkPreview } from "@/protocol"
+import { defaultPreferences, type LinkPreview } from "@/protocol"
 
-import { choiceFor, previewsShown, shapeOf, usualFor, withoutSite, withSite } from "./previews"
+import { choiceFor, hiddenSite, previewsShown, shapeOf, usualFor, withoutSite, withSite } from "./previews"
 
 const on = { linkPreviews: true }
 const off = { linkPreviews: false }
@@ -40,6 +40,13 @@ describe("choiceFor", () => {
 })
 
 describe("the hidden sites", () => {
+  it("hides only cards for the excluded site, even when two pictures share a host", () => {
+    const preferences = { ...defaultPreferences, neverPreview: ["quiet.test"] }
+    const sites = ["quiet.test", "pic.test", "quiet.test", "pic.test"]
+    const cards = sites.map((site, i) => ({ link: `https://${site}/${i}`, site, kind: "image" as const }))
+    expect(cards.filter(card => !hiddenSite(preferences, card))).toEqual([cards[1], cards[3]])
+  })
+
   it("adds a site once, in order, and takes it out again", () => {
     expect(withSite(["youtube.com"], "example.org")).toEqual(["example.org", "youtube.com"])
     const same = ["example.org"]

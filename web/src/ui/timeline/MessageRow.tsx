@@ -106,7 +106,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           )}
           {messagePieces(body)}
         </p>
-        {body.preview !== undefined && <LinkPreview buffer={message.buffer} link={body.preview} />}
+        {body.previews.map(link => <LinkPreview key={link} buffer={message.buffer} link={link} />)}
       </div>
       {actions}
     </article>

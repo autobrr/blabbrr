@@ -9,6 +9,18 @@ pub enum Undo {
     Room(u64, String),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct CardId {
+    message: u64,
+    link: usize,
+}
+
+impl std::fmt::Display for CardId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.message, self.link)
+    }
+}
+
 #[derive(Default)]
 pub struct Media {
     photos: HashMap<Picture, Option<Pixels>>,
@@ -87,7 +99,7 @@ impl Window {
     fn open_preview_menu(
         &mut self,
         room: u64,
-        id: u64,
+        id: CardId,
         site: &str,
         point: Option<rune::PointerPress>,
     ) {
@@ -148,13 +160,14 @@ impl Window {
             }
         }
         let mut visible = Vec::new();
+        let mut requests = Vec::new();
         if self.allowed_previews() {
             for index in self.paging.visible.clone() {
                 let Some(item) = self.chat.rows.get(index) else {
                     continue;
                 };
                 let m = &self.chat.lines[item.first];
-                if let Some(url) = item.preview.as_deref() {
+                for url in &item.previews {
                     let key = (m.buffer, url.to_owned());
                     if let Some(v) = self.media.cards.get(&key) {
                         if let Some(token) = v["picture"]["token"].as_str() {
@@ -165,12 +178,14 @@ impl Window {
                     {
                         self.ticket += 1;
                         self.media.requests.insert(self.ticket, key.clone());
-                        self.chat
-                            .request(self.ticket, Call::Preview(m.buffer, url.into()));
+                        requests.push((self.ticket, Call::Preview(m.buffer, url.clone())));
                     }
                     visible.push(key);
                 }
             }
+        }
+        for (ticket, request) in requests {
+            self.chat.request(ticket, request);
         }
         if self.media.cards.len() > 100 {
             self.media.cards.retain(|k, _| visible.contains(k))
@@ -202,10 +217,33 @@ impl Window {
         self.media.requests.clear();
         self.version += 1;
     }
-    pub fn card(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> Option<El> {
-        let url = item.preview.as_deref()?;
-        let room = m.buffer;
-        let id = m.id;
+    pub(super) fn cards(
+        &self,
+        m: &Message,
+        links: &[String],
+        size: f32,
+    ) -> impl Iterator<Item = El> {
+        links
+            .iter()
+            .enumerate()
+            .filter_map(move |(link, url)| {
+                let id = CardId {
+                    message: m.id,
+                    link,
+                };
+                self.card(id, m.buffer, url, size)
+            })
+            .enumerate()
+            .map(|(i, card)| {
+                if i == 0 {
+                    card.mt(0.15 * self.rem())
+                } else {
+                    card
+                }
+            })
+    }
+
+    fn card(&self, id: CardId, room: u64, url: &str, size: f32) -> Option<El> {
         let v = self.media.cards.get(&(room, url.to_owned()))?;
         let site = v["site"].as_str()?;
         if !self.show_card(site) {
@@ -361,37 +399,31 @@ impl Window {
             .open(open)
             .wire_trigger(button);
         Some(
-            row()
-                .w_full()
-                .pt((0.3 * rem - 3.).max(0.))
-                .pb(0.15 * rem)
-                .child(
-                    row()
-                        .hover_group_pointer()
-                        .on_secondary_press(move |s: &mut Window, point, _| {
-                            s.open_preview_menu(room, id, &site, Some(point))
-                        })
-                        .shrink()
-                        .child(
-                            card.key(format!("card-{id}"))
-                                .focus_ring(2., 2., ring())
-                                .on_key_preview(|_: &mut Window, ev, tx| {
-                                    link_space("timeline", ev, tx)
-                                })
-                                .on_hover_change(move |s: &mut Window, over, _| {
-                                    s.hover_link(source, over.then_some(0))
-                                })
-                                .cursor(Cursor::Pointer)
-                                .role("link")
-                                .label(link.clone())
-                                .pointer_buttons([rune::PointerButton::Middle])
-                                .focusable(true)
-                                .on_press(move |s: &mut Window, tx: &mut Tx| {
-                                    open_web_link(s, &link, tx)
-                                }),
-                        )
-                        .child(button),
-                ),
+            row().w_full().py(0.15 * rem).child(
+                row()
+                    .hover_group_pointer()
+                    .on_secondary_press(move |s: &mut Window, point, _| {
+                        s.open_preview_menu(room, id, &site, Some(point))
+                    })
+                    .shrink()
+                    .child(
+                        card.key(format!("card-{id}"))
+                            .focus_ring(2., 2., ring())
+                            .on_key_preview(|_: &mut Window, ev, tx| link_space("timeline", ev, tx))
+                            .on_hover_change(move |s: &mut Window, over, _| {
+                                s.hover_link(source, over.then_some(0))
+                            })
+                            .cursor(Cursor::Pointer)
+                            .role("link")
+                            .label(link.clone())
+                            .pointer_buttons([rune::PointerButton::Middle])
+                            .focusable(true)
+                            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                                open_web_link(s, &link, tx)
+                            }),
+                    )
+                    .child(button),
+            ),
         )
     }
     pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {

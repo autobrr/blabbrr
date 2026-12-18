@@ -41,15 +41,25 @@ describe("channel references in messages", () => {
     expect(body.pieces.map(piece => piece.text).join("")).toBe(text)
   })
 
-  it("leaves international sentence punctuation outside channel names and picks the first web preview", () => {
+  it("leaves international sentence punctuation outside channel names and previews only web links", () => {
     const text = "هل #help؟ #room؛ #日本語。 #group！ #🦉help\u{11047} #c++ https://example.org/a#one https://example.org/b"
     const body = messageBody(line(1, { text }), false, noNicks)
     expect(body.links).toEqual([
       ...["#help", "#room", "#日本語", "#group", "#🦉help", "#c++"].map(channel => ({ buffer: 1, channel })),
       "https://example.org/a#one", "https://example.org/b",
     ])
-    expect(body.preview).toBe("https://example.org/a#one")
+    expect(body.previews).toEqual(["https://example.org/a#one", "https://example.org/b"])
     expect(body.pieces.map(piece => piece.text).join("")).toBe(text)
+  })
+
+  it("previews the first five distinct web links in the visible quote and keeps every inline link", () => {
+    const urls = ["one", "two", "three", "four", "five", "six"].map(name => "https://example.test/" + name)
+    const body = "> #room " + [urls[0], urls[0] + ",", ...urls.slice(1)].join(" ")
+    const reply = { to: 1, nick: "ash", snippet: "https://earlier.test/", certainty: "quoted" as const, body }
+    const shown = messageBody(line(2, { text: reply.snippet + " " + body, reply }), true, noNicks)
+    expect(shown.quote).toBe(true)
+    expect(shown.previews).toEqual(urls.slice(0, 5))
+    expect(shown.links).toEqual([{ buffer: 1, channel: "#room" }, urls[0], ...urls])
   })
 
   it("keeps one link across styles and nicknames inside a quoted reply", () => {
