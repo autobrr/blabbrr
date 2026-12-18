@@ -16,6 +16,15 @@ pub struct Media {
     cards: HashMap<(u64, String), Value>,
     requests: HashMap<u64, (u64, String)>,
 }
+impl Media {
+    pub(super) fn card_data(&self, room: u64, url: &str) -> Option<&Value> {
+        self.cards.get(&(room, url.to_owned()))
+    }
+    pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
+        self.photos.get(key)?.as_ref()
+    }
+}
+
 pub(super) fn bunny(size: f32) -> El {
     static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
         decode(include_bytes!("../../../web/public/bunny.png").to_vec())
@@ -125,7 +134,7 @@ impl Window {
     fn allowed_previews(&self) -> bool {
         self.chat.channel().is_some_and(|c| c.previews_shown)
     }
-    fn show_card(&self, site: &str) -> bool {
+    pub(super) fn show_card(&self, site: &str) -> bool {
         self.allowed_previews()
             && !items(&self.chat.preferences["neverPreview"])
                 .iter()
@@ -133,6 +142,7 @@ impl Window {
     }
 
     pub fn load_media(&mut self) {
+        self.reconcile_viewer();
         if let Some(Overlay::Preview { room, site, .. }) = &self.overlay
             && (self.chat.active != Some(*room) || !self.show_card(site))
         {
@@ -316,6 +326,7 @@ impl Window {
             card = card.child(words);
         }
         let link = v["link"].as_str()?.to_owned();
+        let viewable = picture && v["viewer"].is_object();
         let key = format!("preview-{id}");
         let open = matches!(self.overlay, Some(Overlay::Preview { id: target, point: None, .. }) if target == id);
         let site = site.to_owned();
@@ -360,6 +371,26 @@ impl Window {
         let button = rune_kit_core::headless::Menu::new(key)
             .open(open)
             .wire_trigger(button);
+        let (url, opened) = (url.to_owned(), link.clone());
+        let press = move |card: El| {
+            let link = opened;
+            if viewable {
+                let middle = link.clone();
+                card.on_middle_press(move |s: &mut Window, tx: &mut Tx| {
+                    open_web_link(s, &middle, tx)
+                })
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    if tx.mods().is_empty() {
+                        s.open_viewer(room, id, &url, tx)
+                    } else {
+                        open_web_link(s, &link, tx)
+                    }
+                })
+            } else {
+                card.pointer_buttons([rune::PointerButton::Middle])
+                    .on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))
+            }
+        };
         Some(
             row()
                 .w_full()
@@ -372,7 +403,7 @@ impl Window {
                             s.open_preview_menu(room, id, &site, Some(point))
                         })
                         .shrink()
-                        .child(
+                        .child(press(
                             card.key(format!("card-{id}"))
                                 .focus_ring(2., 2., ring())
                                 .on_key_preview(|_: &mut Window, ev, tx| {
@@ -384,12 +415,8 @@ impl Window {
                                 .cursor(Cursor::Pointer)
                                 .role("link")
                                 .label(link.clone())
-                                .pointer_buttons([rune::PointerButton::Middle])
-                                .focusable(true)
-                                .on_press(move |s: &mut Window, tx: &mut Tx| {
-                                    open_web_link(s, &link, tx)
-                                }),
-                        )
+                                .focusable(true),
+                        ))
                         .child(button),
                 ),
         )

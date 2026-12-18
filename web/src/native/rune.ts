@@ -98,6 +98,7 @@ import {
   recentSpeakers,
   replyTarget,
   shapeOf,
+  imageViewer,
   scheduleFlashEnd,
   targetMemory,
   trackerPicker,
@@ -334,7 +335,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         const state = session.getState()
         const room = state.buffers.find((buffer) => buffer.id === id)
         if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
-        return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site) }
+        return { ...preview, shape: shapeOf(preview), menuLabel: previewMenuLabel(preview.site), viewer: imageViewer(preview) }
       },
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),

@@ -164,6 +164,9 @@ func TestALinkToAPictureShowsThePicture(t *testing.T) {
 	if err != nil || got.Kind != Image || got.Picture.Width != 40 || got.Picture.Height != 30 {
 		t.Fatalf("got %+v, %v; want the 40x30 picture", got, err)
 	}
+	if served := picture(t, 40, 30); got.Picture.Type != "image/png" || got.Picture.Bytes != len(served) {
+		t.Errorf("got a %s of %d bytes, want the image/png of %d bytes the site sent", got.Picture.Type, got.Picture.Bytes, len(served))
+	}
 	if _, err := previewer.Preview(t.Context(), "https://example.org/fake.png", allowAll); !errors.Is(err, ErrNothing) {
 		t.Errorf("an SVG sent as a PNG said %v, want nothing shown", err)
 	}

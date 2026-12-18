@@ -4087,7 +4087,7 @@ async function composerUploads(url) {
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), "spruce draft")
     await advance(url)
-    await field.press("End")
+    await field.evaluate(node => node.setSelectionRange(node.value.length, node.value.length))
     const refused = page.waitForResponse(response => response.url().includes("/api/uploads?") && response.status() === 409)
     await drop(field, ["panel-cases.json"])
     await refused
