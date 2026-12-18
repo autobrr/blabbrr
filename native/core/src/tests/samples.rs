@@ -211,6 +211,17 @@ fn open() -> Session {
             "may":["kick","ban","unban","quiet","unquiet","op","deop","voice","devoice","topic"]}),
     );
     session.keep("modes");
+    session.chat.frame(
+        "message",
+        said(
+            34,
+            2,
+            23,
+            "owl",
+            "#help https://trail.test/map https://pic.test/mark.png",
+        ),
+    );
+    session.keep("previews");
     session
 }
 
@@ -393,6 +404,20 @@ fn shape(at: &str, value: &Value, found: &mut BTreeMap<String, BTreeSet<&'static
         }
         _ => {}
     }
+}
+
+#[test]
+fn mobile_hosts_receive_the_first_preview_and_the_full_list() {
+    let session = open();
+    let transcript = session.updates["previews"][0]["transcript"]
+        .as_array()
+        .unwrap();
+    let row = &transcript.last().unwrap()["insert"]["rows"][0];
+    assert_eq!(row["preview"], "https://trail.test/map");
+    assert_eq!(
+        row["previews"],
+        json!(["https://trail.test/map", "https://pic.test/mark.png"])
+    );
 }
 
 #[test]

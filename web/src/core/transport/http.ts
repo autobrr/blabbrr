@@ -377,17 +377,30 @@ function pinRoute(path: string, change: { pins?: string[]; pinBase?: string[]; t
 }
 
 function previewLookup(exchange: Exchange): Api["linkPreview"] {
-  const waiting: Array<() => void> = []
+  const waiting = new Set<() => void>()
   let active = 0
   return async (buffer, link, signal) => {
     if (active < 3) active++
-    else await new Promise<void>(resolve => waiting.push(resolve))
+    else await new Promise<void>((resolve, reject) => {
+      signal?.throwIfAborted()
+      const admit = () => {
+        waiting.delete(admit)
+        signal?.removeEventListener("abort", cancel)
+        resolve()
+      }
+      const cancel = () => {
+        waiting.delete(admit)
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"))
+      }
+      waiting.add(admit)
+      signal?.addEventListener("abort", cancel, { once: true })
+    })
     try {
       signal?.throwIfAborted()
       const query = new URLSearchParams([["link", link]])
       return await send(exchange, "GET", `/api/buffers/${buffer}/preview?${query.toString()}`, linkPreview, { signal, timeoutMs: 20_000 })
     } finally {
-      const next = waiting.shift()
+      const next = waiting.values().next().value
       if (next) next()
       else active--
     }
