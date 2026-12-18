@@ -409,3 +409,20 @@ describe("timeline window under random interleaving", () => {
     check()
   })
 })
+
+it("keeps GIF presses on the loaded message and link until the message leaves history", () => {
+  const log = history(1200)
+  const pressed = run(opened(log, 1200),
+    { type: "gif", id: 1200, link: "a", press: "pause" },
+    { type: "gif", id: 1200, link: "b", press: "play" },
+    { type: "gif", id: 1199, link: "a", press: "play" },
+    { type: "revised", messages: [message(1200, { bookmarked: true })] },
+  )
+  expect(pressed.gifPresses.get(1200)).toEqual(new Map([["a", "pause"], ["b", "play"]]))
+  expect(pressed.gifPresses.get(1199)?.get("a")).toBe("play")
+  const earlier = settle(reduce(pressed, { type: "jump", id: 5 }), log, 1200)
+  expect(earlier.gifPresses.size).toBe(0)
+  const returned = settle(reduce(earlier, { type: "latest" }), log, 1200)
+  expect(returned.gifPresses.size).toBe(0)
+  expect(reduce(returned, { type: "gif", id: 5, link: "a", press: "play" })).toBe(returned)
+})

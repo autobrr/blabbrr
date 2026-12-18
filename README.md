@@ -19,11 +19,25 @@ make build
 ./blabbrr serve
 ```
 
-Open <http://127.0.0.1:7478> and sign in. Each server supports one account. On a password-only install, the first visitor can claim it if you skip `create-user`.
+Open <http://127.0.0.1:7478> and sign in. The first user is an admin. Each user has their own networks, history, settings, uploads and alerts, and no user can see another's. On a password-only install, the first visitor can claim the server if you skip `create-user`.
 
-To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). Every admitted identity shares this installation's single blabbrr account, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the account without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
+To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). On a server with one user, every admitted identity reaches that user, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the first user without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
+
+### Users
+
+Each user's data sits in its own folder, `data/users/<id>/`, with its own `blabbrr.db`, key file and uploads. Users, sign-ins, linked provider identities and IRC tokens live in `data/auth.db`.
+
+- `./blabbrr create-user` adds a user. Pass `--admin` to let them manage the server. The first user is always an admin. Usernames cannot contain `/`, because IRC clients sign in as `user/network`.
+- `./blabbrr list-users` lists the users with their role and sign-in method.
+- `./blabbrr reset-password --username NAME` sets a new password, signs out that user's devices and revokes their autobrr grants. `change-password` is the same command.
+- `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first. If the folder cannot be removed, blabbrr retries at its next start. No later user gets a deleted user's folder.
+- `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. blabbrr stores them now, and a later release adds the IRC listener that accepts them.
+
+Commands that work on one user's data, such as `storage`, `encryption`, `autobrr` and the importers, take `--user NAME` when the server has more than one user. The importers call it `--into-user`, because their own `--user` picks the user in the source.
+
+**Upgrading from a single-user server.** Back up `data/` first. The first start of this version moves `data/blabbrr.db`, its journals, `blabbrr.key` and `data/uploads` into the first user's folder, and copies your username, password, live sign-ins and provider sign-ins into `data/auth.db`. A key file set with `--encryption-key-file` stays where it is and every user's folder uses it. The user commands above move the folder the same way. Until then, the per-user commands work on the old layout in place. An older build finds no `data/blabbrr.db` after the move and starts empty, so roll back by restoring your backup.
 
 **Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands, On connect credentials and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
 
@@ -439,7 +453,7 @@ You can [upload directly to Chibisafe v7 or Zipline](docs/uploads.md#before-atta
 
 `blabbrr serve` and `blabbrr demo` start with built-in file hosting off on both new and upgraded servers. When hosting stays off, blabbrr refuses new uploads and returns `404` for existing upload links. blabbrr has no read-only mode for older links.
 
-Existing files in `data/uploads` stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
+Existing files in each user's `uploads` folder stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
 
 Update the web client and Rune on every device before re-enabling uploads. Older clients may send original files without cleaning or confirmation.
 
@@ -457,7 +471,7 @@ If you cancel an upload, sign out during a transfer or lose the server’s reply
 
 Nothing goes to IRC until you send the message. Others see an ordinary link in any client. Anyone with the link can open it without signing in. Links have an unguessable random part, but treat posted files as public. Images, video, audio and text open in the browser (HTML and SVG as plain text, never run). Everything else downloads.
 
-- blabbrr stores files in `data/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
+- blabbrr stores files in `data/users/<id>/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
 - Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
 
 To keep your chat address out of public links, [set up a dedicated file hostname](docs/uploads.md) with `--uploads-url` or `BLABBRR__UPLOADS_URL`. Switching hosts breaks old file links and restricts chat to the host and port in `--public-url`.

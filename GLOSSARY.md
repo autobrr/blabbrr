@@ -1,24 +1,48 @@
 # blabbrr
 
-Devices signed in to blabbrr share one account and its chat history.
+Each blabbrr user has their own chat on a shared server. Their devices share it, and no other user can see it.
 
 ## Language
 
-**blabbrr account**
+### Users and sign-in
 
-The single account on a blabbrr server. It owns the networks, conversations, history and settings shared by every device that signs in.
+**blabbrr user**
 
-_Avoid_ IRC account, provider identity
+A person's own place on a blabbrr server. It owns the networks, conversations, history, settings, uploads and alerts that no other user can see or change.
+
+_Avoid_ blabbrr account, IRC account, provider identity
+
+**Admin**
+
+A blabbrr user who may manage the server and its other users. The first user is always an admin.
+
+**Tenant**
+
+Everything one blabbrr user owns on the server, kept apart from every other user's.
+
+_Avoid_ workspace
+
+**Control plane**
+
+The server's record of its blabbrr users, their sign-in sessions, their linked sign-in identities and their IRC tokens. It holds no chat.
 
 **Sign-in identity**
 
-A person's identity at the configured provider. Several sign-in identities can have access to the same blabbrr account.
+A person's identity at the configured provider. It is linked to exactly one blabbrr user.
 
-_Avoid_ separate blabbrr user
+_Avoid_ blabbrr user
 
 **Sign-in session**
 
-Access granted to one device through a supported sign-in method. It can expire or be revoked independently of other sessions.
+Access granted to one device of one blabbrr user through a supported sign-in method. It can expire or be revoked independently of other sessions, and alerts to that device end with it.
+
+**IRC token**
+
+A password that one external IRC client uses to reach a blabbrr user's chat. It can be revoked on its own without changing the user's password.
+
+_Avoid_ app password
+
+### Files and uploads
 
 **Built-in file hosting**
 
@@ -26,7 +50,7 @@ File sharing where the blabbrr server stores files and serves them through publi
 
 **Account upload destination**
 
-An external service configured for the blabbrr account. Its settings and credentials are shared across the account’s devices.
+An external service configured by a blabbrr user. Its settings and credentials are shared across that user’s devices.
 
 **Dedicated file hostname**
 
@@ -55,6 +79,18 @@ A transfer from a device directly to another service that hosts the file and pro
 **Upload grant**
 
 Authorization for one prepared transfer to a specific destination version. An upload service may require a reusable token.
+
+### Chat
+
+**Link preview**
+
+A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.
+
+**GIF**
+
+A moving picture in a link preview, whether the file is an animated GIF, an animated WebP or an APNG. Settings and controls call all three GIFs.
+
+_Avoid_ animation, video
 
 **Emoji shortcode**
 

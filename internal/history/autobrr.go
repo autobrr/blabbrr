@@ -27,9 +27,9 @@ func (s *Store) GrantAutobrr(ctx context.Context, grant AutobrrGrant, verifier [
 	}
 	defer rollback(tx)
 	var blob string
-	err = tx.QueryRowContext(ctx, "SELECT config FROM networks WHERE id=? AND EXISTS (SELECT 1 FROM account)", grant.Network).Scan(&blob)
+	err = tx.QueryRowContext(ctx, "SELECT config FROM networks WHERE id=?", grant.Network).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errors.New("create a local account and a direct IRC network before issuing a grant")
+		return errors.New("create a direct IRC network before issuing a grant")
 	}
 	if err != nil {
 		return fmt.Errorf("look up the network for autobrr: %w", err)
@@ -86,4 +86,12 @@ func (s *Store) AutobrrActive(ctx context.Context, verifier [32]byte) (bool, err
 	var active bool
 	err := s.reader.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM autobrr_grants WHERE verifier=?)`, verifier[:]).Scan(&active)
 	return active, err
+}
+
+// RevokeAllAutobrr ends every autobrr grant, as a password change does.
+func (s *Store) RevokeAllAutobrr(ctx context.Context) error {
+	if _, err := s.writer.ExecContext(ctx, `DELETE FROM autobrr_grants`); err != nil {
+		return fmt.Errorf("revoke autobrr access: %w", err)
+	}
+	return nil
 }

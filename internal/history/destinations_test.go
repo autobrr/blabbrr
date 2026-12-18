@@ -1,15 +1,14 @@
 package history
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
@@ -18,31 +17,33 @@ const uploadMarker = disposable + "chibisafe"
 var chibi = UploadEndpoint{Service: "chibisafe", UploadBase: "https://send.test", ReadBase: "https://files.test/public/"}
 var prepared = PreparedUpload{Size: 100, MediaType: "image/png"}
 
-func uploadAccounts(t *testing.T, store *Store) *auth.Accounts {
+// uploadSessions stands in for the control plane: the sessions signed in to
+// the user whose store serves the destinations.
+type uploadSessions struct{ live *sync.Map }
+
+var signedIn sync.Map
+
+func uploadAccounts(t *testing.T, _ *Store) uploadSessions {
 	t.Helper()
-	policy, err := auth.NewOIDCPolicy("https://id.test", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	accounts := auth.New(store, auth.Options{OIDC: policy})
-	if err := accounts.ApplyPolicy(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return accounts
+	return uploadSessions{live: &signedIn}
 }
 
-func signInForUpload(t *testing.T, accounts *auth.Accounts, token string) string {
+func (s uploadSessions) AllowsSession(_ context.Context, id string) (bool, error) {
+	_, ok := s.live.Load(id)
+	return ok, nil
+}
+
+func (s uploadSessions) RevokeSession(_ context.Context, id string) error {
+	s.live.Delete(id)
+	return nil
+}
+
+func signInForUpload(t *testing.T, sessions uploadSessions, token string) string {
 	t.Helper()
-	ctx := t.Context()
-	id := domain.SignInIdentity{Issuer: "https://id.test", Subject: token}
-	_, pass, err := accounts.SignInOIDC(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := accounts.StartOIDCSession(ctx, token, pass, id, []byte("session"), time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	return auth.SessionID(token)
+	id := "session:" + token
+	sessions.live.Store(id, struct{}{})
+	t.Cleanup(func() { sessions.live.Delete(id) })
+	return id
 }
 
 func uploadFixture(t *testing.T) (*Store, *UploadDestinations, string, string) {

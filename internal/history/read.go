@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -21,7 +22,8 @@ const (
 const messageSelect = `SELECT m.id, m.buffer_id, m.ts, ` + messageKind + `, ` + messageNick + `, coalesce(m.text,''), m.flags,
 	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
 	coalesce(r.speaker, ` + originalNick + `, ''), coalesce(substr(` + originalText + `, r.cut + 1, 160), ''), coalesce(m.style,''), coalesce(m.role, ''),
-	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0)`
+	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0),
+	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, '')`
 
 const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to`
 const messageFrom = ` FROM message_log m` + replyJoin
@@ -355,11 +357,13 @@ func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, er
 		cut          int
 	)
 	err := rows.Scan(&message.ID, &message.Buffer, &message.Time, &kind, &message.Nick, &message.Text, &flags,
-		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing, &block)
+		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing, &block,
+		&message.MsgID, &message.Origin.User, &message.Origin.Account, &message.Origin.Command, &message.Origin.ReplyTo)
 	if err != nil {
 		return domain.Message{}, err
 	}
 	message.Kind = domain.MessageKind(kind)
+	message.Origin.Command = cmp.Or(message.Origin.Command, message.Kind.Command())
 	message.Role = domain.Role(role)
 	message.Self = flags&flagSelf != 0
 	message.Highlight = flags&flagHighlight != 0

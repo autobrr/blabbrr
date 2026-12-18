@@ -101,7 +101,7 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 		s.returnToChat(w, r, result.Options, err.Error())
 		return
 	}
-	_, pass, err := s.accounts.SignInOIDC(r.Context(), result.Identity)
+	holder, pass, err := s.accounts.SignInOIDC(r.Context(), result.Identity)
 	if err != nil {
 		s.returnToChat(w, r, result.Options, "account access denied")
 		return
@@ -115,15 +115,15 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 		returnRune(w, r, result.Rune, code)
 		return
 	}
-	s.saveOIDCSession(w, r, result.Identity, pass, result.Remember, func(w http.ResponseWriter, r *http.Request) {
+	s.saveOIDCSession(w, r, result.Identity, holder.UserID, pass, result.Remember, func(w http.ResponseWriter, r *http.Request) {
 		s.returnToChat(w, r, result.Options, "")
 	})
 }
 
-func (s *Server) saveOIDCSession(w http.ResponseWriter, r *http.Request, identity domain.SignInIdentity, pass auth.Pass, remember bool, done http.HandlerFunc) {
+func (s *Server) saveOIDCSession(w http.ResponseWriter, r *http.Request, identity domain.SignInIdentity, user string, pass auth.Pass, remember bool, done http.HandlerFunc) {
 	ctx := context.WithValue(r.Context(), identityKey{}, identity)
 	s.sessions.LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.holdPass(w, r, pass) {
+		if !s.signInAgain(w, r, user, pass) {
 			return
 		}
 		s.sessions.RememberMe(r.Context(), remember)

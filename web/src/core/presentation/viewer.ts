@@ -7,7 +7,7 @@ type Item = { readonly command: ViewerCommand; readonly label: string; readonly 
 const item = (command: ViewerCommand, label: string): Item => ({ command, label, destructive: false })
 
 const extensions: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }
-const known = new Set(["png", "jpg", "jpeg", "gif", "webp"])
+const known = new Set(["png", "apng", "jpg", "jpeg", "gif", "webp"])
 
 function decoded(part: string) {
   try {
@@ -55,6 +55,7 @@ export function imageViewer(preview: LinkPreview) {
   return {
     label: `${file} from ${preview.site}`,
     file,
+    animated: picture.animated,
     width: picture.width,
     height: picture.height,
     tools: [item("zoom", "Zoom in"), item("download", "Download"), item("browser", "Open in browser"), item("more", "More")],

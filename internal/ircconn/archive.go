@@ -48,6 +48,7 @@ func ArchiveLine(raw, nick string) (Line, bool) {
 	line := Line{Nick: msg.Nick(), Kind: kind, Text: text}
 	line.Self = line.Nick != "" && domain.Fold(line.Nick) == domain.Fold(nick)
 	line.readIDs(msg)
+	line.readOrigin(msg)
 	if kind == domain.KindMessage {
 		ok := line.speech()
 		return line, ok

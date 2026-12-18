@@ -1,7 +1,7 @@
 # Sign in with OpenID Connect
 
 > [!WARNING]
-> **Everyone who signs in shares the same blabbrr account.** This includes all IRC connections, private chats, message history, uploads and settings. Restrict access both at your provider and in blabbrr.
+> **On a server with one blabbrr user, everyone who signs in reaches that user.** This includes all IRC connections, private chats, message history, uploads and settings. Restrict access both at your provider and in blabbrr. Once a server has several users, each provider identity stays linked to the user it first signed in to, and an identity that is not linked yet is refused unless you turn on `--oidc-auto-provision`. With auto-provisioning, only the passwordless owner that startup creates on a new installation goes to the first identity. A passwordless owner moved over from a single-user server without a live provider sign-in stays out of reach until you set `--oidc-allowed-subject` or `--oidc-allowed-email` to its identity and sign in once.
 
 This guide sets up OpenID Connect (OIDC) for the blabbrr web client and the Rune desktop app with an existing Authentik or Authelia server. Register one application for both clients.
 
@@ -78,7 +78,7 @@ Set `BLABBRR__OIDC_ALLOWED_SUBJECT` (exact `issuer` and `sub` match, preferred) 
 
 | Flag | Environment variable | Default | Purpose |
 | --- | --- | --- | --- |
-| `--oidc-enabled` | `BLABBRR__OIDC_ENABLED` | `false` | Enable OIDC sign-in and create `blabbrr` without a password if no account exists |
+| `--oidc-enabled` | `BLABBRR__OIDC_ENABLED` | `false` | Enable OIDC sign-in and create the admin `blabbrr` without a password if no user exists |
 | `--oidc-issuer` | `BLABBRR__OIDC_ISSUER` | empty | Exact OIDC issuer URL matching the provider discovery document |
 | `--oidc-client-id` | `BLABBRR__OIDC_CLIENT_ID` | empty | Registered confidential client ID |
 | `--oidc-client-secret` | `BLABBRR__OIDC_CLIENT_SECRET` | empty | Plaintext client secret (prefer `--oidc-client-secret-file`) |
@@ -88,6 +88,7 @@ Set `BLABBRR__OIDC_ALLOWED_SUBJECT` (exact `issuer` and `sub` match, preferred) 
 | `--oidc-allowed-email` | `BLABBRR__OIDC_ALLOWED_EMAIL` | empty | Restrict sign-in to this verified email address (ASCII case-insensitive) |
 | `--oidc-disable-built-in-login` | `BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN` | `false` | Disable username and password sign-in even when a password exists (requires `--oidc-enabled`) |
 | `--oidc-auto-redirect` | `BLABBRR__OIDC_AUTO_REDIRECT` | `false` | Automatically redirect fresh signed-out browser loads when OIDC is available (requires `--oidc-enabled`) |
+| `--oidc-auto-provision` | `BLABBRR__OIDC_AUTO_PROVISION` | `false` | Give each admitted identity that is not linked to a user yet its own new user at its first sign-in (requires `--oidc-enabled`) |
 
 For a new standalone server, replace the issuer, client, URL and subject values below. Make the secret file readable only by the service user. On an upgrade, keep your existing paths and `BLABBRR__ENCRYPTION_KEY_FILE`.
 
@@ -119,7 +120,7 @@ Keep the image defaults for `BLABBRR__LISTEN` (`0.0.0.0:7478`) and `BLABBRR__DAT
 ### New installations and managed deployments
 
 1. Limit access to your IP address or VPN from first boot until verification succeeds. Set `BLABBRR__OIDC_ENABLED=true` and `BLABBRR__OIDC_ALLOWED_SUBJECT` (or `BLABBRR__OIDC_ALLOWED_EMAIL`).
-2. Skip `./blabbrr create-user` (it refuses to run while OIDC is enabled) and start blabbrr. On first boot, blabbrr creates the `blabbrr` account without a password even if the provider is unreachable.
+2. Skip `./blabbrr create-user` (it refuses to create the first user while OIDC is enabled) and start blabbrr. On first boot, blabbrr creates the admin `blabbrr` without a password even if the provider is unreachable.
 3. Verify `GET /chat/api/auth/check-setup` returns `mode` `"oidc"` and `setupRequired` `false`.
 4. Open the public HTTPS URL in both the browser and Rune. Choose **Sign in with OpenID Connect** and check **Settings → Account** in each client before allowing wider access.
 
@@ -155,11 +156,11 @@ Poll `GET /chat/api/auth/check-setup` in monitoring. It returns `mode` (`setup`,
 
 ### Recover a passwordless server or reset a forgotten password
 
-Disabling OIDC on a passwordless account starts blabbrr in `mode` `"none"`, and `./blabbrr create-user` refuses to run because the account exists.
+Disabling OIDC on a server whose only user has no password starts blabbrr in `mode` `"none"`. `./blabbrr create-user` would add a second user and leave `blabbrr` without a password, so set one with `change-password` instead.
 
-Running `change-password` ends all sessions and revokes all autobrr grants. Your IRC networks, encrypted credentials, history, uploads and settings stay intact.
+Running `change-password` ends all of that user's sessions and revokes their autobrr grants. Your IRC networks, encrypted credentials, history, uploads and settings stay intact.
 
-1. Stop blabbrr and run `change-password` against your existing data directory and encryption key. When no password exists, `change-password` skips the username prompt and sets a password of at least 8 characters on the `blabbrr` account.
+1. Stop blabbrr and run `change-password` against your existing data directory and encryption key. On a server with one user, `change-password` picks that user, skips the username prompt when they have no password and sets a password of at least 8 characters. With several users, pass `--username`.
    - **Standalone binary.** Run the command as the blabbrr service user. Omit `--encryption-key-file` when using the default `blabbrr.key` inside `BLABBRR__DATA_DIR`, and pass `--encryption-key-file` for a custom key path.
 
      ```sh
@@ -175,7 +176,7 @@ Running `change-password` ends all sessions and revokes all autobrr grants. Your
 
 ### Roll back to an older release
 
-An older build can refuse an upgraded database, ignore `BLABBRR__` variables, or lack OIDC restrictions and re-open password sign-in when a password hash exists. For a passwordless account, an older build can show a password form and fail with HTTP 500, so keep your provider enabled on a compatible build or set a password first.
+A build from before several users finds no `data/blabbrr.db` once blabbrr has moved it into `data/users/`, and starts empty. Restore the backup you took before upgrading instead. An older build can also refuse an upgraded database, ignore `BLABBRR__` variables, or lack OIDC restrictions and re-open password sign-in when a password hash exists. For a passwordless account, an older build can show a password form and fail with HTTP 500, so keep your provider enabled on a compatible build or set a password first.
 
 1. Limit access to your IP address or VPN and stop the newer blabbrr binary.
 2. Start the older binary against a copy of your pre-upgrade backup and its matching encryption key, using the older binary's environment variable prefix if required.

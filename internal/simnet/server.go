@@ -62,6 +62,9 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+	// LabelAll labels the answer to every command, as servers with
+	// labeled-response do. Without it only messages are labeled.
+	LabelAll bool
 
 	// MessageReplies replaces normal delivery when it returns a non-nil script.
 	MessageReplies func(target, label string) []string
@@ -133,6 +136,9 @@ type client struct {
 	account    string
 	lists      int
 	aways      int
+	// capture collects what the server says to this client while it answers
+	// a labeled command.
+	capture *[]string
 }
 
 func Listen(ctx context.Context, address string, options Options) (*Server, error) {
@@ -361,6 +367,7 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
+	stamp.account = s.accountOfLocked(nick)
 	if domain.IsChannelName(target) {
 		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
@@ -458,6 +465,14 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		return Heard{}, nil
 	}
 	params := message.Params
+	if label := s.labelOf(c, message); label != "" {
+		captured := []string{}
+		c.capture = &captured
+		defer func() {
+			c.capture = nil
+			s.labelLocked(c, label, captured)
+		}()
+	}
 	if hook := s.options.Registration; hook != nil {
 		switch message.Command {
 		case "USER", "PASS", "AUTHENTICATE", "JOIN", "PRIVMSG":
@@ -654,7 +669,7 @@ func (s *Server) Offer(names ...string) {
 func (s *Server) offeredLocked() []string {
 	offered := []string{
 		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",
-		"batch", "echo-message", "labeled-response", "cap-notify",
+		"batch", "echo-message", "labeled-response", "cap-notify", "account-tag", "away-notify", "invite-notify", "setname",
 	}
 	if len(s.options.Upstreams) > 0 {
 		offered = append(offered, upstreamsCap)
@@ -929,6 +944,7 @@ func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(H
 	)
 	for target := range strings.SplitSeq(message.Params[0], ",") {
 		stamp := s.stampLocked(message.ClientOnlyTags())
+		stamp.account = c.account
 		got, service, delivered := s.sayLocked(c, message.Command, target, message.Params[1], stamp)
 		answers = append(answers, got...)
 		switch {
@@ -1022,9 +1038,10 @@ func (s *Server) messageLocked(c *client, message ircmsg.Message) {
 }
 
 type stamp struct {
-	msgid  string
-	at     string
-	client map[string]string
+	msgid   string
+	at      string
+	account string
+	client  map[string]string
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
@@ -1046,6 +1063,9 @@ func (m stamp) message(c *client, source, command string, params ...string) ircm
 		for name, value := range m.client {
 			message.SetTag(name, value)
 		}
+	}
+	if c.caps["account-tag"] && m.account != "" {
+		message.SetTag("account", m.account)
 	}
 	return message
 }
@@ -1190,6 +1210,10 @@ func (s *Server) sendLocked(c *client, source, command string, params ...string)
 }
 
 func (s *Server) rawLocked(c *client, line string) {
+	if c.capture != nil {
+		*c.capture = append(*c.capture, line)
+		return
+	}
 	select {
 	case c.out <- line:
 	default:
@@ -1209,4 +1233,97 @@ func cmpNick(nick string) string {
 		return "*"
 	}
 	return nick
+}
+
+// labelOf returns the label of a command that the server answers as a whole.
+// Messages and operator sign-in label their own answers.
+func (s *Server) labelOf(c *client, message ircmsg.Message) string {
+	switch message.Command {
+	case "PRIVMSG", "NOTICE", "OPER", "CAP", "QUIT", "BATCH":
+		return ""
+	}
+	present, label := message.GetTag("label")
+	if !present || !s.options.LabelAll || !c.registered || !c.caps["labeled-response"] || !c.caps["batch"] {
+		return ""
+	}
+	return label
+}
+
+func (s *Server) labelLocked(c *client, label string, lines []string) {
+	answers := make([]ircmsg.Message, 0, len(lines))
+	for _, line := range lines {
+		if answer, err := ircmsg.ParseLine(line); err == nil {
+			answers = append(answers, answer)
+		}
+	}
+	s.answerNowLocked(c, label, answers)
+}
+
+// AwayNotify marks a person away, or back with "", and tells the clients that
+// share a channel with them and asked for away-notify.
+func (s *Server) AwayNotify(nick, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if message == "" {
+		delete(s.away, domain.Fold(nick))
+	} else {
+		s.away[domain.Fold(nick)] = message
+	}
+	s.awayNotifyLocked(nick, message)
+}
+
+func (s *Server) awayNotifyLocked(nick, message string) {
+	var params []string
+	if message != "" {
+		params = []string{message}
+	}
+	for c := range s.clients {
+		if !c.registered || !c.caps["away-notify"] || domain.Fold(c.nick) == domain.Fold(nick) || !s.shareChannelLocked(c.nick, nick) {
+			continue
+		}
+		s.sendLocked(c, nick, "AWAY", params...)
+	}
+}
+
+func (s *Server) shareChannelLocked(a, b string) bool {
+	for _, ch := range s.channels {
+		_, first := ch.members[domain.Fold(a)]
+		_, second := ch.members[domain.Fold(b)]
+		if first && second {
+			return true
+		}
+	}
+	return false
+}
+
+// AwayOf returns the away message the server has for a nick.
+func (s *Server) AwayOf(nick string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.away[domain.Fold(nick)]
+}
+
+// Invite invites nick to a channel on behalf of by, as a channel operator
+// would, and tells the members that asked for invite-notify.
+func (s *Server) Invite(by, nick, channelName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	ch.invited[domain.Fold(nick)] = true
+	if recipient := s.clientLocked(nick); recipient != nil {
+		s.sendLocked(recipient, by, "INVITE", recipient.nick, ch.name)
+	}
+	s.inviteNotifyLocked(ch, by, nick)
+}
+
+func (s *Server) inviteNotifyLocked(ch *channel, by, nick string) {
+	for c := range s.clients {
+		if _, member := ch.members[domain.Fold(c.nick)]; !member || !c.registered || !c.caps["invite-notify"] {
+			continue
+		}
+		if folded := domain.Fold(c.nick); folded == domain.Fold(by) || folded == domain.Fold(nick) {
+			continue
+		}
+		s.sendLocked(c, by, "INVITE", nick, ch.name)
+	}
 }

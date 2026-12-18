@@ -589,7 +589,13 @@ impl TranscriptLine {
     }
 }
 
-fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El {
+fn line(
+    s: &Window,
+    m: &Message,
+    item: &blabbrr_core::Row,
+    compact: bool,
+    device: media::Device,
+) -> El {
     let id = m.id;
     let layout = TranscriptLine::new(s, compact, item.lead);
     let size = layout.size;
@@ -634,7 +640,7 @@ fn line(s: &Window, m: &Message, item: &blabbrr_core::Row, compact: bool) -> El 
         }
     }
     let body = s
-        .message_text(m, item, size)
+        .message_text(m, item, size, device)
         .key(format!("body-{id}"))
         .min_w(0.);
     let time = timestamp(
@@ -667,7 +673,7 @@ fn chat_list(key: &'static str) -> El {
         .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
 }
 
-fn timeline(s: &Window, compact: bool) -> El {
+fn timeline(s: &Window, compact: bool, device: media::Device) -> El {
     let list = chat_list("timeline")
         .on_wheel(|s: &mut Window, wheel, _| {
             if !wheel.cancelled
@@ -691,7 +697,7 @@ fn timeline(s: &Window, compact: bool) -> El {
         .on_scroll_tail_gap_if(layout::FOLLOWSLACKPX.next_down(), |s: &mut Window, far| {
             far && s.set_away(true)
         })
-        .child(history::content(s, compact));
+        .child(history::content(s, compact, device));
     let Some(handle) = s.handle.clone().filter(|_| s.away) else {
         return list;
     };
@@ -790,12 +796,16 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             let expanded = suggestions
                 .as_ref()
                 .is_some_and(|panel| !panel.options.is_empty());
+            let device = media::Device {
+                reduced_motion: cx.system_reduced_motion(),
+                touch: cx.hover_none() || width < layout::SPLIT * s.rem(),
+            };
             let mut chat = col()
                 .key("transcript")
                 .grow(1.)
                 .min_h(0.)
                 .w_full()
-                .child(timeline(s, compact));
+                .child(timeline(s, compact, device));
             chat = s.timeline_jumps(chat);
             if let Some(panel) = suggestions {
                 chat = chat.child(mentions::popup(panel, transcript, height, s.rem()));

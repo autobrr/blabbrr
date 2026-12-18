@@ -63,7 +63,7 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 	defer rollback(tx)
 	result, err := tx.ExecContext(ctx,
 		`INSERT INTO push_devices (endpoint, p256dh, auth, added, sign_in_id)
-		 SELECT ?, ?, ?, ?, ?5 WHERE ?5 = '' OR EXISTS (SELECT 1 FROM sessions WHERE sign_in_id = ?5)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, added = excluded.added, sign_in_id = excluded.sign_in_id`,
 		device.Endpoint, device.P256dh, auth, added, device.SessionID)
 	if err != nil {
@@ -74,13 +74,28 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 	} else if !saved {
 		return ErrNotFound
 	}
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY sign_in_id != '' DESC, added DESC, endpoint LIMIT ?)`, keep)
-	if err != nil {
-		return fmt.Errorf("drop the oldest push devices: %w", err)
+	if err := trimPushDevices(ctx, tx, keep); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit a push device: %w", err)
+	}
+	return nil
+}
+
+// TrimPushDevices drops the oldest devices beyond keep.
+func (s *Store) TrimPushDevices(ctx context.Context, keep int) error {
+	return trimPushDevices(ctx, s.writer, keep)
+}
+
+func trimPushDevices(ctx context.Context, db executor, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	_, err := db.ExecContext(ctx,
+		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY sign_in_id != '' DESC, added DESC, endpoint LIMIT ?)`, keep)
+	if err != nil {
+		return fmt.Errorf("drop the oldest push devices: %w", err)
 	}
 	return nil
 }
@@ -95,4 +110,15 @@ func (s *Store) DropPushDevice(ctx context.Context, endpoint, sessionID string) 
 func (s *Store) RenewPushSession(ctx context.Context, previous, current string) error {
 	_, err := s.writer.ExecContext(ctx, `UPDATE push_devices SET sign_in_id = ? WHERE sign_in_id = ?`, current, previous)
 	return err
+}
+
+// DropSessionPushDevices forgets the devices bound to a session that ended.
+func (s *Store) DropSessionPushDevices(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	if _, err := s.writer.ExecContext(ctx, `DELETE FROM push_devices WHERE sign_in_id = ?`, sessionID); err != nil {
+		return fmt.Errorf("drop the push devices of a session: %w", err)
+	}
+	return nil
 }

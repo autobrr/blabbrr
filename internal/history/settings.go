@@ -67,3 +67,25 @@ func (s *Store) SavePreferencesDocument(ctx context.Context, document []byte) er
 	}
 	return nil
 }
+
+func (s *Store) AutoAway(ctx context.Context) (domain.AutoAway, error) {
+	var away domain.AutoAway
+	err := s.writer.QueryRowContext(ctx, `SELECT enabled, message, delay FROM auto_away WHERE id = 1`).Scan(&away.Enabled, &away.Message, &away.Delay)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.AutoAway{}, nil
+	}
+	if err != nil {
+		return domain.AutoAway{}, fmt.Errorf("load the auto away setting: %w", err)
+	}
+	return away, nil
+}
+
+func (s *Store) SaveAutoAway(ctx context.Context, away domain.AutoAway) error {
+	_, err := s.writer.ExecContext(ctx, `INSERT INTO auto_away (id, enabled, message, delay) VALUES (1, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled, message = excluded.message, delay = excluded.delay`,
+		away.Enabled, away.Message, away.Delay)
+	if err != nil {
+		return fmt.Errorf("save the auto away setting: %w", err)
+	}
+	return nil
+}

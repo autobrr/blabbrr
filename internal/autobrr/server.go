@@ -25,13 +25,18 @@ const (
 	maxFrame            = 512
 )
 
+// Upstream opens the live feed that an autobrr password grants.
+type Upstream interface {
+	OpenFeed(ctx context.Context, password string) (*bouncer.Feed, error)
+}
+
 type Config struct {
 	Listen string
 	Cert   string
 	Key    string
 }
 
-func (cfg Config) Serve(ctx context.Context, chat *bouncer.Bouncer, log zerolog.Logger) error {
+func (cfg Config) Serve(ctx context.Context, chat Upstream, log zerolog.Logger) error {
 	if cfg == (Config{}) {
 		return nil
 	}
@@ -52,7 +57,7 @@ func (cfg Config) Serve(ctx context.Context, chat *bouncer.Bouncer, log zerolog.
 	return serve(ctx, listener, chat, log)
 }
 
-func serve(ctx context.Context, listener net.Listener, chat *bouncer.Bouncer, log zerolog.Logger) error {
+func serve(ctx context.Context, listener net.Listener, chat Upstream, log zerolog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var clients sync.WaitGroup
 	defer clients.Wait()
@@ -86,7 +91,7 @@ func serve(ctx context.Context, listener net.Listener, chat *bouncer.Bouncer, lo
 	}
 }
 
-func serveClient(ctx context.Context, conn net.Conn, chat *bouncer.Bouncer, log zerolog.Logger) {
+func serveClient(ctx context.Context, conn net.Conn, chat Upstream, log zerolog.Logger) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer conn.Close()

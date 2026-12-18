@@ -80,6 +80,23 @@ describe("the app follows the part of the screen the keyboard leaves free", () =
     expect(style.get("--visible-height")).toBe("956px")
   })
 
+  it("releases the keyboard space when the inner field blurs but its frame stays active", () => {
+    const { viewport, style, host, focus } = phone(844, true)
+    const wrapper = document.createElement("div")
+    wrapper.className = "secret-input"
+    const field = wrapper.appendChild(document.createElement("blabbrr-secret"))
+    field.append(focus("iframe"))
+    field.setAttribute("data-focused", "")
+    followVisibleHeight(host)
+    viewport.height = 508
+    viewport.dispatchEvent(new Event("resize"))
+    expect(style.get("--keyboard-height")).toBe("336px")
+    field.removeAttribute("data-focused")
+    host.dispatchEvent(new Event("focusout"))
+    expect(style.get("--keyboard-height")).toBe("0px")
+    expect(style.get("--visible-height")).toBe("844px")
+  })
+
   it("fits a smaller window even when the visual viewport still reports the launch size", () => {
     const { viewport, style, host } = phone(1320)
     const stop = followVisibleHeight(host)

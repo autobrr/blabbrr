@@ -35,7 +35,7 @@ func TestDedicatedFileHostname(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := New(parts, Config{Base: base, Public: public})
+	handler := parts.serve(Config{Base: base, Public: public})
 	member := signedIn{next: handler, cookie: setUp(t, handler, chat)}
 	checkHosting(t, member, chat, "enabled", files, uploadLimit)
 	saved := put(t, member, chat+"api/uploads?name=note", "012345")
@@ -129,7 +129,7 @@ func TestDedicatedFileHostnameStaysReservedWhenDisabled(t *testing.T) {
 	rig := freshRig(t, Config{}, simnet.Options{}, zerolog.Nop())
 	parts := newParts(t, rig.store, rig.chat, fstest.MapFS{"index.html": {Data: []byte("chat")}})
 	parts.Uploads = &uploads.Store{}
-	handler := New(parts, Config{Public: public})
+	handler := parts.serve(Config{Public: public})
 	for _, host := range []string{"chat.test", "chat.test:80"} {
 		if got := send(t, handler, "GET", "http://"+host+"/", nil); got.Code != 200 || got.Body.String() != "chat" {
 			t.Fatalf("chat at %s: %d", host, got.Code)

@@ -34,7 +34,10 @@ export type Fetch = { readonly slot: Slot; readonly load: Load; readonly cursor:
 
 type Flags = { readonly older: boolean; readonly newer: boolean }
 
+export type GifPress = "play" | "pause"
+
 export type Timeline = {
+  readonly gifPresses: ReadonlyMap<MessageId, ReadonlyMap<string, GifPress>>
   readonly status: "loading" | "ready" | "failed"
   readonly load: Load
   readonly chunks: readonly Chunk[]
@@ -51,6 +54,7 @@ export type Timeline = {
 }
 
 export type TimelineEvent =
+  | { type: "gif"; id: MessageId; link: string; press: GifPress }
   | { type: "near"; edge: "older" | "newer"; near: boolean }
   | { type: "retry" }
   | { type: "requested"; slot: Slot }
@@ -79,6 +83,7 @@ export function createTimeline(floor: MessageId | null, divider: MessageId | nul
     status: "loading",
     load: { kind: "latest" },
     chunks: [],
+    gifPresses: new Map(),
     hasOlder: false,
     edge: { kind: "detached", floor, tail: [], behind: true },
     following: true,
@@ -152,6 +157,11 @@ export function due(timeline: Timeline, direction?: "older" | "newer"): Fetch[] 
 
 export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
   switch (event.type) {
+    case "gif": {
+      if (!contains(timeline, event.id)) return timeline
+      const links = new Map(timeline.gifPresses.get(event.id)).set(event.link, event.press)
+      return { ...timeline, gifPresses: new Map(timeline.gifPresses).set(event.id, links) }
+    }
     case "near":
       if (timeline.want[event.edge] === event.near) {
         return timeline
@@ -236,9 +246,8 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
         return settled
       }
       const shown: Timeline = {
-        ...accepted(),
+        ...replaceChunks(accepted(), chunked(page.messages)),
         status: "ready",
-        chunks: chunked(page.messages),
         hasOlder: page.hasOlder,
         edge: { ...detachedEdge(timeline), behind: page.hasNewer },
         following: timeline.load.kind === "latest",
@@ -332,10 +341,9 @@ function showLatest(timeline: Timeline): Timeline {
   }
   if (edge.floor !== null && edge.tail.length >= limits.instantTail) {
     return {
-      ...timeline,
+      ...replaceChunks(timeline, chunked(edge.tail)),
       status: "ready",
       load: { kind: "latest" },
-      chunks: chunked(edge.tail),
       hasOlder: true,
       edge: { kind: "attached" },
       following: true,
@@ -396,19 +404,26 @@ function full(timeline: Timeline): boolean {
   return timeline.chunks.length >= limits.chunks && (timeline.chunks.at(-1)?.messages.length ?? 0) >= limits.chunk
 }
 
+function replaceChunks(timeline: Timeline, chunks: readonly Chunk[]): Timeline {
+  const next = { ...timeline, chunks }
+  if (timeline.gifPresses.size === 0) return next
+  const gifPresses = new Map([...timeline.gifPresses].filter(([id]) => contains(next, id)))
+  return { ...next, gifPresses }
+}
+
 function trimOldest(timeline: Timeline): Timeline {
   const excess = timeline.chunks.length - limits.chunks
   if (excess <= 0) {
     return timeline
   }
-  return { ...timeline, chunks: timeline.chunks.slice(excess), hasOlder: true }
+  return { ...replaceChunks(timeline, timeline.chunks.slice(excess)), hasOlder: true }
 }
 
 function trimNewest(timeline: Timeline): Timeline {
   if (timeline.chunks.length <= limits.chunks) {
     return timeline
   }
-  return { ...timeline, edge: { ...detachedEdge(timeline), behind: true }, chunks: timeline.chunks.slice(0, limits.chunks) }
+  return { ...replaceChunks(timeline, timeline.chunks.slice(0, limits.chunks)), edge: { ...detachedEdge(timeline), behind: true } }
 }
 
 function chunked(messages: readonly Message[]): Chunk[] {

@@ -22,6 +22,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
@@ -30,6 +31,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/push"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
@@ -41,43 +43,54 @@ const (
 )
 
 type Parts struct {
-	Destinations *bouncer.UploadDestinations
-	OIDC         *oidc.Provider
-	Chat         *bouncer.Bouncer
-	History      *history.Reader
-	Accounts     *auth.Accounts
-	Logins       scs.CtxStore
-	Notifier     *push.Notifier
-	Uploads      *uploads.Store
-	Web          fs.FS
-	Log          zerolog.Logger
+	// Tenants runs each user's chat. Requests reach the tenant of the user
+	// that signed in.
+	Tenants  *tenant.Registry
+	OIDC     *oidc.Provider
+	Accounts *auth.Accounts
+	Logins   control.LoginStore
+	// ExternalUploads serves the account's upload destinations.
+	ExternalUploads bool
+	// UploadLimit is the largest file in bytes that built-in hosting takes,
+	// or zero when it is off.
+	UploadLimit int64
+	Web         fs.FS
+	Log         zerolog.Logger
 }
 
 type Config struct {
-	Storage       *capacity.Budget
 	Base          Base
 	Public        Public
 	SecureCookies bool
 	heartbeat     time.Duration
 }
 
+// Server is the HTTP API as one request sees it. Signed-in requests carry
+// the tenant of their user; the rest leave the tenant fields empty.
 type Server struct {
+	*site
 	destinations *bouncer.UploadDestinations
-	rune         *oidc.RuneGrants
-	oidc         *oidc.Provider
 	disk         *capacity.Budget
 	chat         *bouncer.Bouncer
 	history      *history.Reader
-	accounts     *auth.Accounts
-	web          fs.FS
-	log          zerolog.Logger
-	base         Base
-	heartbeat    time.Duration
-	sessions     *scs.SessionManager
 	notifier     *push.Notifier
-	pushMu       guard.Mutex
 	uploads      *uploads.Store
-	public       Public
+}
+
+type site struct {
+	tenants         *tenant.Registry
+	rune            *oidc.RuneGrants
+	oidc            *oidc.Provider
+	accounts        *auth.Accounts
+	externalUploads bool
+	uploadLimit     int64
+	web             fs.FS
+	log             zerolog.Logger
+	base            Base
+	heartbeat       time.Duration
+	sessions        *scs.SessionManager
+	pushMu          guard.Mutex
+	public          Public
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -89,26 +102,23 @@ func New(parts Parts, config Config) http.Handler {
 	sessions.Cookie.SameSite = http.SameSiteLaxMode
 	sessions.Cookie.Secure = config.SecureCookies || (parts.OIDC != nil && parts.OIDC.Secure())
 	sessions.Cookie.Persist = false
-	server := &Server{
-		destinations: parts.Destinations,
-		oidc:         parts.OIDC,
-		disk:         config.Storage,
-		chat:         parts.Chat,
-		history:      parts.History,
-		accounts:     parts.Accounts,
-		web:          parts.Web,
-		log:          parts.Log,
-		base:         config.Base,
-		heartbeat:    cmp.Or(config.heartbeat, heartbeatInterval),
-		sessions:     sessions,
-		notifier:     parts.Notifier,
-		uploads:      parts.Uploads,
-		public:       config.Public,
-	}
+	server := &Server{site: &site{
+		tenants:         parts.Tenants,
+		oidc:            parts.OIDC,
+		accounts:        parts.Accounts,
+		externalUploads: parts.ExternalUploads,
+		uploadLimit:     parts.UploadLimit,
+		web:             parts.Web,
+		log:             parts.Log,
+		base:            config.Base,
+		heartbeat:       cmp.Or(config.heartbeat, heartbeatInterval),
+		sessions:        sessions,
+		public:          config.Public,
+	}}
 
-	site := chi.NewRouter()
-	site.Use(middleware.Recoverer)
-	site.Route("/api", func(api chi.Router) {
+	router := chi.NewRouter()
+	router.Use(middleware.Recoverer)
+	router.Route("/api", func(api chi.Router) {
 		api.Use(http.NewCrossOriginProtection().Handler, requireRequestedWith)
 		if server.oidc != nil {
 			server.rune = server.oidc.NewRuneGrants()
@@ -126,76 +136,76 @@ func New(parts Parts, config Config) http.Handler {
 		})
 		api.Group(func(private chi.Router) {
 			private.Use(sessions.LoadAndSave, server.requireSession)
-			private.Get("/events", server.events)
-			private.Post("/uploads", server.upload)
-			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.previewRetention)
-			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.previewCleanup)
-			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.reviewSoju)
+			private.Get("/events", server.scoped((*Server).events))
+			private.Post("/uploads", server.scoped((*Server).upload))
+			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.scoped((*Server).previewRetention))
+			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.scoped((*Server).previewCleanup))
+			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.scoped((*Server).reviewSoju))
 			move := private.With(middleware.Timeout(70 * time.Second))
-			move.Post("/soju/move", server.moveSoju)
-			move.Post("/soju/move/pinned", server.moveSoju)
+			move.Post("/soju/move", server.scoped((*Server).moveSoju))
+			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
-				bounded.Get("/auth/me", server.me)
-				if server.destinations != nil {
-					bounded.Put("/upload-default", server.setUploadDefault)
-					bounded.Get("/upload-destinations", server.listDestinations)
-					bounded.Post("/upload-destinations", server.saveDestination)
-					bounded.Put("/upload-destinations/{destination}", server.saveDestination)
-					bounded.Delete("/upload-destinations/{destination}", server.removeDestination)
-					bounded.Post("/upload-destinations/{destination}/grant", server.grantUpload)
-					bounded.Post("/upload-destinations/{destination}/guest", server.saveGuest)
+				bounded.Get("/auth/me", server.scoped((*Server).me))
+				if server.externalUploads {
+					bounded.Put("/upload-default", server.scoped((*Server).setUploadDefault))
+					bounded.Get("/upload-destinations", server.scoped((*Server).listDestinations))
+					bounded.Post("/upload-destinations", server.scoped((*Server).saveDestination))
+					bounded.Put("/upload-destinations/{destination}", server.scoped((*Server).saveDestination))
+					bounded.Delete("/upload-destinations/{destination}", server.scoped((*Server).removeDestination))
+					bounded.Post("/upload-destinations/{destination}/grant", server.scoped((*Server).grantUpload))
+					bounded.Post("/upload-destinations/{destination}/guest", server.scoped((*Server).saveGuest))
 				}
-				bounded.Put("/auth/password", server.changePassword)
-				bounded.Get("/buffers/{buffer}/messages", server.page)
-				bounded.Post("/buffers/{buffer}/messages", server.send)
-				bounded.Put("/buffers/{buffer}/read", server.markRead)
-				bounded.Put("/buffers/{buffer}/muted", server.muteBuffer)
-				bounded.Put("/buffers/{buffer}/order", server.orderBuffers)
-				bounded.Put("/buffers/{buffer}/relays", server.setRelay)
-				bounded.Put("/buffers/{buffer}/previews", server.choosePreviews)
-				bounded.Get("/buffers/{buffer}/preview", server.linkPreview)
-				bounded.Get("/previews/{token}", server.previewPicture)
-				bounded.Get("/buffers/{buffer}/members", server.members)
-				bounded.Post("/buffers/{buffer}/moderate", server.moderate)
-				bounded.Get("/buffers/{buffer}/settings", server.channelSettings)
-				bounded.Get("/messages/{message}/reply-plan", server.replyPlan)
-				bounded.Put("/messages/{message}/bookmark", server.bookmark)
-				bounded.Get("/search", server.search)
-				bounded.Get("/mentions", server.mentions)
-				bounded.Get("/mention-words", server.mentionWords)
-				bounded.Put("/mention-words", server.setMentionWords)
-				bounded.Get("/mention-words/preview", server.previewMentions)
-				bounded.Get("/storage", server.storage)
-				bounded.Put("/storage/retention", server.confirmRetention)
-				bounded.Put("/storage/logging", server.saveLogging)
-				bounded.Get("/storage/cleanup", server.cleanupStatus)
-				bounded.Put("/storage/cleanup", server.confirmCleanup)
-				bounded.Put("/buffers/{buffer}/type", server.channelType)
-				bounded.Get("/preferences", server.preferences)
-				bounded.Patch("/preferences", server.changePreferences)
-				bounded.Get("/presets", server.presets)
-				bounded.Post("/networks", server.addNetwork)
-				bounded.Post("/networks/pinned", server.addNetwork)
-				bounded.Put("/networks/order", server.orderNetworks)
-				bounded.Get("/networks/{network}", server.networkSettings)
-				bounded.Put("/networks/{network}", server.editNetwork)
-				bounded.Put("/networks/{network}/pinned", server.editNetwork)
-				bounded.Put("/networks/{network}/connected", server.setConnected)
-				bounded.Post("/networks/{network}/operator", server.signInOperator)
-				bounded.Put("/networks/{network}/muted", server.muteNetwork)
-				bounded.Get("/networks/{network}/icon", server.networkIcon)
-				bounded.Delete("/networks/{network}", server.removeNetwork)
-				bounded.Post("/soju/networks", server.sojuNetworks)
-				bounded.Post("/soju/imports", server.importSoju)
-				bounded.Get("/push", server.pushKey)
-				bounded.Put("/push/devices", server.pushRegister)
-				bounded.Delete("/push/devices", server.pushForget)
+				bounded.Put("/auth/password", server.scoped((*Server).changePassword))
+				bounded.Get("/buffers/{buffer}/messages", server.scoped((*Server).page))
+				bounded.Post("/buffers/{buffer}/messages", server.scoped((*Server).send))
+				bounded.Put("/buffers/{buffer}/read", server.scoped((*Server).markRead))
+				bounded.Put("/buffers/{buffer}/muted", server.scoped((*Server).muteBuffer))
+				bounded.Put("/buffers/{buffer}/order", server.scoped((*Server).orderBuffers))
+				bounded.Put("/buffers/{buffer}/relays", server.scoped((*Server).setRelay))
+				bounded.Put("/buffers/{buffer}/previews", server.scoped((*Server).choosePreviews))
+				bounded.Get("/buffers/{buffer}/preview", server.scoped((*Server).linkPreview))
+				bounded.Get("/previews/{token}", server.scoped((*Server).previewPicture))
+				bounded.Get("/buffers/{buffer}/members", server.scoped((*Server).members))
+				bounded.Post("/buffers/{buffer}/moderate", server.scoped((*Server).moderate))
+				bounded.Get("/buffers/{buffer}/settings", server.scoped((*Server).channelSettings))
+				bounded.Get("/messages/{message}/reply-plan", server.scoped((*Server).replyPlan))
+				bounded.Put("/messages/{message}/bookmark", server.scoped((*Server).bookmark))
+				bounded.Get("/search", server.scoped((*Server).search))
+				bounded.Get("/mentions", server.scoped((*Server).mentions))
+				bounded.Get("/mention-words", server.scoped((*Server).mentionWords))
+				bounded.Put("/mention-words", server.scoped((*Server).setMentionWords))
+				bounded.Get("/mention-words/preview", server.scoped((*Server).previewMentions))
+				bounded.Get("/storage", server.scoped((*Server).storage))
+				bounded.Put("/storage/retention", server.scoped((*Server).confirmRetention))
+				bounded.Put("/storage/logging", server.scoped((*Server).saveLogging))
+				bounded.Get("/storage/cleanup", server.scoped((*Server).cleanupStatus))
+				bounded.Put("/storage/cleanup", server.scoped((*Server).confirmCleanup))
+				bounded.Put("/buffers/{buffer}/type", server.scoped((*Server).channelType))
+				bounded.Get("/preferences", server.scoped((*Server).preferences))
+				bounded.Patch("/preferences", server.scoped((*Server).changePreferences))
+				bounded.Get("/presets", server.scoped((*Server).presets))
+				bounded.Post("/networks", server.scoped((*Server).addNetwork))
+				bounded.Post("/networks/pinned", server.scoped((*Server).addNetwork))
+				bounded.Put("/networks/order", server.scoped((*Server).orderNetworks))
+				bounded.Get("/networks/{network}", server.scoped((*Server).networkSettings))
+				bounded.Put("/networks/{network}", server.scoped((*Server).editNetwork))
+				bounded.Put("/networks/{network}/pinned", server.scoped((*Server).editNetwork))
+				bounded.Put("/networks/{network}/connected", server.scoped((*Server).setConnected))
+				bounded.Post("/networks/{network}/operator", server.scoped((*Server).signInOperator))
+				bounded.Put("/networks/{network}/muted", server.scoped((*Server).muteNetwork))
+				bounded.Get("/networks/{network}/icon", server.scoped((*Server).networkIcon))
+				bounded.Delete("/networks/{network}", server.scoped((*Server).removeNetwork))
+				bounded.Post("/soju/networks", server.scoped((*Server).sojuNetworks))
+				bounded.Post("/soju/imports", server.scoped((*Server).importSoju))
+				bounded.Get("/push", server.scoped((*Server).pushKey))
+				bounded.Put("/push/devices", server.scoped((*Server).pushRegister))
+				bounded.Delete("/push/devices", server.scoped((*Server).pushForget))
 			})
 		})
 	})
-	site.NotFound(server.serveWeb)
-	return server.routes(site)
+	router.NotFound(server.serveWeb)
+	return server.routes(router)
 }
 
 func (s *Server) routes(site *chi.Mux) http.Handler {
@@ -206,7 +216,7 @@ func (s *Server) routes(site *chi.Mux) http.Handler {
 		downloads.Use(middleware.Recoverer)
 		downloads.MethodNotAllowed(http.NotFound)
 	}
-	if s.uploads == nil || s.uploads.Limit() > 0 {
+	if s.uploadLimit > 0 {
 		downloads.Get(files+"/{token}/{name}", s.uploaded)
 		downloads.Head(files+"/{token}/{name}", s.uploaded)
 	}
@@ -928,7 +938,7 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.notifier.Register(r.Context(), device); err != nil {
-		if errors.Is(err, history.ErrNotFound) {
+		if errors.Is(err, push.ErrSession) {
 			err = auth.ErrRefused
 		}
 		s.fail(w, err)

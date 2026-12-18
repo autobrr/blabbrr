@@ -21,7 +21,6 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
@@ -52,9 +51,6 @@ func start(t testing.TB) fixture {
 			t.Error(err)
 		}
 	})
-	if _, _, err := auth.New(store, auth.Options{}).Create(ctx, auth.Credentials{Username: "ivy", Password: "local-fixture"}); err != nil {
-		t.Fatal(err)
-	}
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{})
 	if err != nil {
 		t.Fatal(err)

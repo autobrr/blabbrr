@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/s0up4200/blabbrr/internal/capacity"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
@@ -171,13 +172,50 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// errUploadsUnavailable reports a link that no tenant holds while some
+// tenant's uploads folder could not open.
+var errUploadsUnavailable = errors.New("file sharing is unavailable")
+
+// openUpload finds a public file among the users' uploads. Tokens are random,
+// so a link names one file of one user. A tenant whose folder cannot be read
+// does not hide a file that another tenant holds.
+func (s *Server) openUpload(token, name string) (uploads.File, error) {
+	var file uploads.File
+	var found, unavailable bool
+	var failure error
+	s.tenants.Each(func(runtime *tenant.Runtime) bool {
+		if runtime.Uploads == nil {
+			unavailable = true
+			return true
+		}
+		opened, err := runtime.Uploads.Open(token, name)
+		switch {
+		case err == nil:
+			file, found = opened, true
+			return false
+		case !errors.Is(err, uploads.ErrNotFound) && !errors.Is(err, uploads.ErrOff):
+			failure = errors.Join(failure, err)
+		}
+		return true
+	})
+	switch {
+	case found:
+		return file, nil
+	case failure != nil:
+		return file, failure
+	case unavailable:
+		return file, errUploadsUnavailable
+	}
+	return file, uploads.ErrNotFound
+}
+
 func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {
-	if s.uploads == nil {
+	name, _ := url.PathUnescape(chi.URLParam(r, "name"))
+	file, err := s.openUpload(chi.URLParam(r, "token"), name)
+	if errors.Is(err, errUploadsUnavailable) {
 		respondError(w, http.StatusServiceUnavailable, "file sharing is unavailable")
 		return
 	}
-	name, _ := url.PathUnescape(chi.URLParam(r, "name"))
-	file, err := s.uploads.Open(chi.URLParam(r, "token"), name)
 	if err != nil {
 		if !errors.Is(err, uploads.ErrNotFound) {
 			s.log.Error().Err(err).Msg("reading an upload failed")

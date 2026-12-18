@@ -7,6 +7,14 @@ import { answered, asked, emptyBook, heard, replaced, shown } from "./preference
 const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ ...defaultPreferences, revision, statusMessages })
 
 describe("preferences", () => {
+  it("reports an older server ignoring GIF playback and restores the saved choice", () => {
+    const pending = asked(emptyBook, { gifPlayback: "hover-or-tap" })
+    expect(shown(pending.book).gifPlayback).toBe("hover-or-tap")
+    const result = answered(pending.book, { saved: defaultPreferences })
+    expect(shown(result.book).gifPlayback).toBe("automatic")
+    expect(result.book.problem).toContain("server")
+  })
+
   it("warns when an older server ignores emoji preferences", () => {
     for (const change of [{ emoticons: false }, { emojiTone: 3 }] as const) {
       const result = answered(asked(emptyBook, change).book, { saved: defaultPreferences })

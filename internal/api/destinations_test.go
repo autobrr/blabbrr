@@ -22,8 +22,8 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 		if !local {
 			parts.Uploads = &uploads.Store{}
 		}
-		parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, policy)
-		h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+		parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.check, policy)
+		h := signedIn{parts.serve(Config{}), r.handler.(signedIn).cookie}
 		return func(method, path, body string, want int) string {
 			t.Helper()
 			req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
@@ -91,7 +91,7 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 		if !strings.Contains(request(nil, local)("GET", collection, "", 200), `"default":"`+d.Version.ID+`"`) {
 			t.Fatal("lost default forgotten after deletion")
 		}
-		builtIn := `{"id":"built-in","configuration":"` + (&Server{}).uploadDestination().Configuration + `","credential":""}`
+		builtIn := `{"id":"built-in","configuration":"` + (&Server{site: &site{}}).uploadDestination().Configuration + `","credential":""}`
 		on("PUT", preference, `{"id":"built-in","configuration":"old"}`, 409)
 		request(nil, false)("PUT", preference, builtIn, 409)
 		request(nil, true)("PUT", preference, builtIn, 204)
@@ -104,8 +104,8 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 func TestZiplineGrantUsesApprovedOriginAndPreparedSize(t *testing.T) {
 	r := startRig(t, Config{})
 	parts := newParts(t, r.store, r.chat, nil)
-	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, history.UploadPolicy{"chibisafe": {}, "zipline": {MaxBytes: 12}})
-	h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.check, history.UploadPolicy{"chibisafe": {}, "zipline": {MaxBytes: 12}})
+	h := signedIn{parts.serve(Config{}), r.handler.(signedIn).cookie}
 	const collection = "/api/upload-destinations"
 	request := func(method, path, body string, want int) string {
 		t.Helper()
@@ -144,8 +144,8 @@ func TestZiplineGrantUsesApprovedOriginAndPreparedSize(t *testing.T) {
 func TestS3GrantBindsOnePreparedObject(t *testing.T) {
 	r := startRig(t, Config{})
 	parts := newParts(t, r.store, r.chat, nil)
-	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, history.SupportedUploads())
-	h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.check, history.SupportedUploads())
+	h := signedIn{parts.serve(Config{}), r.handler.(signedIn).cookie}
 	request := func(method, path, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, "/api/upload-destinations"+path, strings.NewReader(body))
