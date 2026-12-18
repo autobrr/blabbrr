@@ -74,13 +74,28 @@ func (s *Store) SavePushDevice(ctx context.Context, device domain.PushDevice, ad
 	} else if !saved {
 		return ErrNotFound
 	}
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY sign_in_id != '' DESC, added DESC, endpoint LIMIT ?)`, keep)
-	if err != nil {
-		return fmt.Errorf("drop the oldest push devices: %w", err)
+	if err := trimPushDevices(ctx, tx, keep); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit a push device: %w", err)
+	}
+	return nil
+}
+
+// TrimPushDevices drops the oldest devices beyond keep.
+func (s *Store) TrimPushDevices(ctx context.Context, keep int) error {
+	return trimPushDevices(ctx, s.writer, keep)
+}
+
+func trimPushDevices(ctx context.Context, db executor, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	_, err := db.ExecContext(ctx,
+		`DELETE FROM push_devices WHERE endpoint NOT IN (SELECT endpoint FROM push_devices ORDER BY sign_in_id != '' DESC, added DESC, endpoint LIMIT ?)`, keep)
+	if err != nil {
+		return fmt.Errorf("drop the oldest push devices: %w", err)
 	}
 	return nil
 }

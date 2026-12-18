@@ -207,6 +207,47 @@ func (s *SQLite) CreateUser(ctx context.Context, user User) error {
 	return insertUser(ctx, s.writer, user)
 }
 
+func (s *SQLite) AddUser(ctx context.Context, add NewUser) (User, error) {
+	user := add.User
+	if user.Created.IsZero() {
+		user.Created = s.now()
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer rollback(tx)
+	if add.First {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); err != nil {
+			return User{}, fmt.Errorf("check for users: %w", err)
+		}
+		if exists {
+			return User{}, ErrHasUsers
+		}
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE name = ?`, FirstUserMeta).Scan(&user.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return User{}, fmt.Errorf("read the first user's id: %w", err)
+		}
+	}
+	if err := insertUser(ctx, tx, user); err != nil {
+		return User{}, err
+	}
+	if add.Identity != nil {
+		identity := *add.Identity
+		identity.User = user.ID
+		if identity.Created.IsZero() {
+			identity.Created = s.now()
+		}
+		if err := insertIdentity(ctx, tx, identity); errors.Is(err, ErrExists) {
+			return User{}, ErrLinked
+		} else if err != nil {
+			return User{}, fmt.Errorf("link an identity: %w", err)
+		}
+	}
+	return user, tx.Commit()
+}
+
 func (s *SQLite) DeleteUser(ctx context.Context, id string) ([]EndedSession, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -227,13 +268,54 @@ func (s *SQLite) DeleteUser(ctx context.Context, id string) ([]EndedSession, err
 	return ended, tx.Commit()
 }
 
-func (s *SQLite) ReplacePassword(ctx context.Context, id, fromStamp, hash, stamp string) (bool, error) {
-	result, err := s.writer.ExecContext(ctx, `UPDATE users SET password_hash = ?, stamp = ? WHERE id = ? AND stamp = ?`, hash, stamp, id, fromStamp)
+func (s *SQLite) ReplacePassword(ctx context.Context, change PasswordChange) (bool, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, stamp = ? WHERE id = ? AND stamp = ?`, change.Hash, change.Stamp, change.User, change.From)
 	if err != nil {
 		return false, fmt.Errorf("replace the password: %w", err)
 	}
-	n, err := result.RowsAffected()
-	return n == 1, err
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	if change.KeepSession != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET stamp = ? WHERE sign_in_id = ? AND user_id = ?`, change.Stamp, change.KeepSession, change.User); err != nil {
+			return false, fmt.Errorf("keep the renewing session: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO autobrr_revocations (user_id, stamp) VALUES (?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET stamp = excluded.stamp`, change.User, change.Stamp); err != nil {
+		return false, fmt.Errorf("record the autobrr revocation: %w", err)
+	}
+	return true, tx.Commit()
+}
+
+func (s *SQLite) PendingRevocations(ctx context.Context) ([]Revocation, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT user_id, stamp FROM autobrr_revocations ORDER BY user_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list autobrr revocations: %w", err)
+	}
+	defer rows.Close()
+	var pending []Revocation
+	for rows.Next() {
+		var each Revocation
+		if err := rows.Scan(&each.User, &each.Stamp); err != nil {
+			return nil, err
+		}
+		pending = append(pending, each)
+	}
+	return pending, rows.Err()
+}
+
+func (s *SQLite) ClearRevocation(ctx context.Context, revocation Revocation) error {
+	_, err := s.writer.ExecContext(ctx, `DELETE FROM autobrr_revocations WHERE user_id = ? AND stamp = ?`, revocation.User, revocation.Stamp)
+	if err != nil {
+		return fmt.Errorf("clear an autobrr revocation: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLite) updateUser(ctx context.Context, query string, value any, id string) error {
@@ -535,24 +617,34 @@ func (s *SQLite) RevokeIRCToken(ctx context.Context, user, id string) error {
 	return nil
 }
 
-func (s *SQLite) UseIRCToken(ctx context.Context, hash string, at time.Time) (IRCToken, error) {
+func (s *SQLite) UseIRCToken(ctx context.Context, hash string, at time.Time, accept func(User) bool) (IRCToken, User, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return IRCToken{}, err
+		return IRCToken{}, User{}, err
 	}
 	defer rollback(tx)
 	token, err := scanToken(tx.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM irc_tokens WHERE token_hash = ?`, hash))
 	if errors.Is(err, sql.ErrNoRows) {
-		return IRCToken{}, ErrNotFound
+		return IRCToken{}, User{}, ErrNotFound
 	}
 	if err != nil {
-		return IRCToken{}, err
+		return IRCToken{}, User{}, err
+	}
+	user, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, token.User))
+	if errors.Is(err, sql.ErrNoRows) {
+		return IRCToken{}, User{}, ErrNotFound
+	}
+	if err != nil {
+		return IRCToken{}, User{}, fmt.Errorf("load a user: %w", err)
+	}
+	if !accept(user) {
+		return IRCToken{}, User{}, ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE irc_tokens SET last_used_at = ? WHERE id = ?`, millis(at), token.ID); err != nil {
-		return IRCToken{}, err
+		return IRCToken{}, User{}, err
 	}
 	token.LastUsed = at.UTC()
-	return token, tx.Commit()
+	return token, user, tx.Commit()
 }
 
 func (s *SQLite) Meta(ctx context.Context, name string) (string, error) {
@@ -573,8 +665,39 @@ func (s *SQLite) SetMeta(ctx context.Context, name, value string) error {
 	return upsertMeta(ctx, s.writer, name, value)
 }
 
-func (s *SQLite) Import(ctx context.Context, batch Import) error {
+func (s *SQLite) ClaimMeta(ctx context.Context, name, value string) (string, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer rollback(tx)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING`, name, value); err != nil {
+		return "", fmt.Errorf("claim %s: %w", name, err)
+	}
+	var stored string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE name = ?`, name).Scan(&stored); err != nil {
+		return "", fmt.Errorf("claim %s: %w", name, err)
+	}
+	return stored, tx.Commit()
+}
+
+func (s *SQLite) Import(ctx context.Context, batch Import) (err error) {
+	// The import is followed by file moves that it has to survive, so its
+	// commit syncs the journal instead of waiting for a checkpoint.
+	conn, err := s.writer.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, conn.Close()) }()
+	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
+		return fmt.Errorf("sync the import: %w", err)
+	}
+	defer func() {
+		if _, restore := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA synchronous = NORMAL`); restore != nil {
+			err = errors.Join(err, restore)
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

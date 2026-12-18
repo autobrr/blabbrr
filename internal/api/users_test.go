@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -54,7 +56,7 @@ func startTwoUsers(t *testing.T) twoUsers {
 	var registry *tenant.Registry
 	accounts := auth.New(controlStore, auth.Options{
 		SessionEnded:    func(ctx context.Context, ended control.EndedSession) { registry.SessionEnded(ctx, ended) },
-		PasswordChanged: func(ctx context.Context, user string) { registry.PasswordChanged(ctx, user) },
+		PasswordChanged: func(ctx context.Context, user string) error { return registry.PasswordChanged(ctx, user) },
 	})
 	config := tenant.Config{
 		Log:         zerolog.Nop(),
@@ -206,9 +208,20 @@ func TestEachUserSeesOnlyTheirOwnChatSearchAndUploads(t *testing.T) {
 		t.Fatalf("the public link answered %d %q, want ada's file", got.status, got.body)
 	}
 	for user, want := range map[string]int{users.adaID: 1, users.brynID: 0} {
-		found, err := filepath.Glob(filepath.Join(tenant.Dir(users.data, user), "uploads", "*", "notes.txt"))
-		if err != nil || len(found) != want {
-			t.Errorf("user %s holds uploads %v %v, want %d", user, found, err, want)
+		// The temporary folder may hold glob characters, so read it literally.
+		uploads := filepath.Join(tenant.Dir(users.data, user), "uploads")
+		tokens, err := os.ReadDir(uploads)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, token := range tokens {
+			if _, err := os.Lstat(filepath.Join(uploads, token.Name(), "notes.txt")); err == nil {
+				found = append(found, token.Name())
+			}
+		}
+		if len(found) != want {
+			t.Errorf("user %s holds uploads %v, want %d", user, found, want)
 		}
 	}
 }
@@ -267,4 +280,45 @@ func TestEndingOneUsersSignInOrPasswordLeavesTheOtherUserAlone(t *testing.T) {
 	}
 	users.ada.expect("ada after signing out", http.MethodGet, "api/auth/me", "", http.StatusUnauthorized)
 	users.bryn.expect("bryn after ada signed out", http.MethodGet, "api/auth/me", "", http.StatusOK)
+}
+
+func TestAnUnreadableUploadsFolderDoesNotHideAnotherUsersFile(t *testing.T) {
+	users := startTwoUsers(t)
+	// Tenants are searched in id order, so the file belongs to the later one.
+	owner, otherID := users.bryn, users.adaID
+	if users.adaID > users.brynID {
+		owner, otherID = users.ada, users.brynID
+	}
+	link := owner.expect("the later user uploads", http.MethodPost, "api/uploads?name=notes.txt", "my notes", http.StatusCreated)
+	var saved uploaded
+	if err := json.Unmarshal([]byte(link), &saved); err != nil {
+		t.Fatal(err)
+	}
+	token, _, _ := strings.Cut(strings.TrimPrefix(saved.URL, "uploads/"), "/")
+	broken := filepath.Join(tenant.Dir(users.data, otherID), "uploads", token)
+	if err := os.MkdirAll(filepath.Dir(broken), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stranger := newBrowser(t, users.server, "/")
+	if got := stranger.call(http.MethodGet, saved.URL, ""); got.status != http.StatusOK || got.body != "my notes" {
+		t.Fatalf("the link answered %d %q while the other user's folder failed, want the file", got.status, got.body)
+	}
+}
+
+func TestSigningInAgainDropsTheDevicesOfTheEndedSignIn(t *testing.T) {
+	ctx := t.Context()
+	users := startTwoUsers(t)
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }))
+	t.Cleanup(service.Close)
+	const keys = `"keys":{"p256dh":"BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM","auth":"AAAAAAAAAAAAAAAAAAAAAA"}`
+	users.ada.expect("ada registers for alerts", http.MethodPut, "api/push/devices", `{"endpoint":"`+service.URL+`/ada",`+keys+`}`, http.StatusNoContent)
+	users.ada.expect("ada signs in again", http.MethodPost, "api/auth/login", `{"username":"ada","password":"ada's password"}`, http.StatusOK)
+	devices, err := users.tenant(t, users.adaID).Store.PushDevices(ctx)
+	if err != nil || len(devices) != 0 {
+		t.Fatalf("after signing in again ada's tenant holds %+v %v, want the ended sign-in's device gone", devices, err)
+	}
+	users.ada.expect("ada after signing in again", http.MethodGet, "api/auth/me", "", http.StatusOK)
 }

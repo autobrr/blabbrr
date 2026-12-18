@@ -2,6 +2,7 @@ package control
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -46,10 +47,10 @@ func TestUsersHaveUniqueNamesAndKeepTheirFields(t *testing.T) {
 	if err := store.CreateUser(ctx, user("u2", "ash")); err != nil {
 		t.Fatal(err)
 	}
-	if replaced, err := store.ReplacePassword(ctx, "u2", "stale", "hash", "stamp"); err != nil || replaced {
+	if replaced, err := store.ReplacePassword(ctx, PasswordChange{User: "u2", From: "stale", Hash: "hash", Stamp: "stamp"}); err != nil || replaced {
 		t.Fatalf("a replacement from a stale stamp gave %v %v", replaced, err)
 	}
-	if replaced, err := store.ReplacePassword(ctx, "u2", "stamp-u2", "hash-new", "stamp-new"); err != nil || !replaced {
+	if replaced, err := store.ReplacePassword(ctx, PasswordChange{User: "u2", From: "stamp-u2", Hash: "hash-new", Stamp: "stamp-new"}); err != nil || !replaced {
 		t.Fatalf("a replacement from the current stamp gave %v %v", replaced, err)
 	}
 	if err := store.SetDisabled(ctx, "u2", true); err != nil {
@@ -174,9 +175,17 @@ func TestIdentitiesAndIRCTokensAreRemovedWithTheirUser(t *testing.T) {
 		t.Fatalf("reusing a token hash gave %v", err)
 	}
 	used := time.UnixMilli(1_800_000_000_000)
-	token, err := store.UseIRCToken(ctx, "hash-1", used)
-	if err != nil || token.User != "u1" || !token.LastUsed.Equal(used) {
-		t.Fatalf("using the token gave %+v %v", token, err)
+	refuse := func(User) bool { return false }
+	if _, _, err := store.UseIRCToken(ctx, "hash-1", used, refuse); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused use gave %v, want ErrNotFound", err)
+	}
+	if tokens, err := store.IRCTokens(ctx, "u1"); err != nil || len(tokens) != 1 || !tokens[0].LastUsed.IsZero() {
+		t.Fatalf("a refused use was recorded: %+v %v", tokens, err)
+	}
+	accept := func(owner User) bool { return owner.Username == "ivy" }
+	token, owner, err := store.UseIRCToken(ctx, "hash-1", used, accept)
+	if err != nil || token.User != "u1" || owner.ID != "u1" || !token.LastUsed.Equal(used) {
+		t.Fatalf("using the token gave %+v %+v %v", token, owner, err)
 	}
 	if err := store.RevokeIRCToken(ctx, "u2", "t1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ash revoking ivy's token gave %v", err)
@@ -187,7 +196,7 @@ func TestIdentitiesAndIRCTokensAreRemovedWithTheirUser(t *testing.T) {
 	if _, err := store.IdentityUser(ctx, "https://id.test", "ivy"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ivy's identity outlived her: %v", err)
 	}
-	if _, err := store.UseIRCToken(ctx, "hash-1", used); !errors.Is(err, ErrNotFound) {
+	if _, _, err := store.UseIRCToken(ctx, "hash-1", used, accept); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ivy's IRC token outlived her: %v", err)
 	}
 }
@@ -219,6 +228,11 @@ func TestAnImportIsWrittenWholeOrNotAtAll(t *testing.T) {
 	if err := store.Import(ctx, whole); err != nil {
 		t.Fatal(err)
 	}
+	// The import syncs its own commit and leaves later writes as they were.
+	var synchronous int
+	if err := store.writer.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&synchronous); err != nil || synchronous != 1 {
+		t.Fatalf("after the import writes sync with level %d %v, want NORMAL", synchronous, err)
+	}
 	if state, err := store.Meta(ctx, "state"); err != nil || state != "moving" {
 		t.Fatalf("the state is %q %v", state, err)
 	}
@@ -230,5 +244,105 @@ func TestAnImportIsWrittenWholeOrNotAtAll(t *testing.T) {
 	}
 	if identities, err := store.Identities(ctx, "u1"); err != nil || len(identities) != 1 {
 		t.Fatalf("ivy has identities %+v %v, want the repeated one once", identities, err)
+	}
+}
+
+func TestOnlyOneCallerCreatesTheFirstUser(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), FileName)
+	first, second := openStore(t, path), openStore(t, path)
+	claimed, err := first.ClaimMeta(ctx, FirstUserMeta, "kept")
+	if err != nil || claimed != "kept" {
+		t.Fatalf("the first claim gave %q %v", claimed, err)
+	}
+	if claimed, err := second.ClaimMeta(ctx, FirstUserMeta, "other"); err != nil || claimed != "kept" {
+		t.Fatalf("a second claim gave %q %v, want the stored id", claimed, err)
+	}
+	results := make(chan error, 2)
+	for i, store := range []*SQLite{first, second} {
+		go func() {
+			created, err := store.AddUser(ctx, NewUser{User: user(fmt.Sprint("u", i), fmt.Sprint("name", i)), First: true})
+			if err == nil && created.ID != "kept" {
+				err = fmt.Errorf("the first user took id %q", created.ID)
+			}
+			select {
+			case results <- err:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	var won, lost int
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			won++
+		case errors.Is(err, ErrHasUsers):
+			lost++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if won != 1 || lost != 1 {
+		t.Fatalf("%d callers created the first user and %d lost, want one each", won, lost)
+	}
+}
+
+func TestAUserAndTheirIdentityAreCreatedTogether(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	identity := Identity{Issuer: "https://id.test", Subject: "ivy"}
+	if _, err := store.AddUser(ctx, NewUser{User: user("u1", "ivy"), Identity: &identity}); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := store.IdentityUser(ctx, identity.Issuer, identity.Subject); err != nil || found != "u1" {
+		t.Fatalf("the identity belongs to %q %v", found, err)
+	}
+	if _, err := store.AddUser(ctx, NewUser{User: user("u2", "ash"), Identity: &identity}); !errors.Is(err, ErrLinked) {
+		t.Fatalf("linking a taken identity gave %v, want ErrLinked", err)
+	}
+	if _, err := store.UserByName(ctx, "ash"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a failed link left its user behind: %v", err)
+	}
+}
+
+func TestAPasswordChangeKeepsTheRenewingSessionAndRecordsItsRevocation(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	if err := store.CreateUser(ctx, user("u1", "ivy")); err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.Now().Add(time.Hour)
+	for _, token := range []string{"phone", "laptop"} {
+		if err := store.SaveSession(ctx, session(token, "u1", expiry)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := PasswordChange{User: "u1", From: "stamp-u1", Hash: "hash-new", Stamp: "stamp-new", KeepSession: "id-phone"}
+	if replaced, err := store.ReplacePassword(ctx, change); err != nil || !replaced {
+		t.Fatalf("the change gave %v %v", replaced, err)
+	}
+	for id, want := range map[string]string{"id-phone": "stamp-new", "id-laptop": "stamp-u1"} {
+		if got, err := store.Session(ctx, id); err != nil || got.Stamp != want {
+			t.Errorf("session %s has stamp %q %v, want %q", id, got.Stamp, err, want)
+		}
+	}
+	pending, err := store.PendingRevocations(ctx)
+	if err != nil || !slices.Equal(pending, []Revocation{{User: "u1", Stamp: "stamp-new"}}) {
+		t.Fatalf("pending revocations %+v %v", pending, err)
+	}
+	if _, err := store.ReplacePassword(ctx, PasswordChange{User: "u1", From: "stamp-new", Hash: "hash-later", Stamp: "stamp-later"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ClearRevocation(ctx, Revocation{User: "u1", Stamp: "stamp-new"}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.PendingRevocations(ctx); err != nil || !slices.Equal(pending, []Revocation{{User: "u1", Stamp: "stamp-later"}}) {
+		t.Fatalf("finishing an earlier revocation left %+v %v, want the later one", pending, err)
+	}
+	if err := store.ClearRevocation(ctx, Revocation{User: "u1", Stamp: "stamp-later"}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.PendingRevocations(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending revocations after clearing: %+v %v", pending, err)
 	}
 }

@@ -98,6 +98,9 @@ func TestALinkPreviewAndItsPictureComeThroughTheChatTheyWerePostedIn(t *testing.
 	if shown.Code != http.StatusOK || !strings.Contains(shown.Body.String(), `"title":"A page"`) || !strings.Contains(shown.Body.String(), `"picture":{"token":"tok","width":2,"height":1,"type":"image/png","bytes":15,"animated":false}`) {
 		t.Fatalf("the preview answered %d %s", shown.Code, shown.Body.String())
 	}
+	if cache := shown.Header().Get("Cache-Control"); cache != "no-store" {
+		t.Errorf("a preview is cached with %q, want no-store so another account on the browser asks again", cache)
+	}
 	if empty := preview("https://example.com/empty"); empty.Code != http.StatusNotFound || !strings.Contains(empty.Body.String(), "the page has no title") {
 		t.Errorf("a page with nothing to show answered %d %s", empty.Code, empty.Body.String())
 	}

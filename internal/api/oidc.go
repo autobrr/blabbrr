@@ -123,7 +123,7 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveOIDCSession(w http.ResponseWriter, r *http.Request, identity domain.SignInIdentity, user string, pass auth.Pass, remember bool, done http.HandlerFunc) {
 	ctx := context.WithValue(r.Context(), identityKey{}, identity)
 	s.sessions.LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.holdPass(w, r, user, pass) {
+		if !s.signInAgain(w, r, user, pass) {
 			return
 		}
 		s.sessions.RememberMe(r.Context(), remember)

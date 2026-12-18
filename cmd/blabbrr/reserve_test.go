@@ -35,7 +35,14 @@ func TestLoungeImportChecksFreeSpaceBeforeOpeningHistory(t *testing.T) {
 	if !errors.Is(err, capacity.ErrSpace) {
 		t.Errorf("import used the storage reserve: %v", err)
 	}
-	if found, err := filepath.Glob(filepath.Join(data, "users", "*", "blabbrr.db")); err != nil || len(found) != 0 {
-		t.Errorf("import created %v before checking free space: %v", found, err)
+	users, err := os.ReadDir(filepath.Join(data, "users"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, user := range users {
+		path := filepath.Join(data, "users", user.Name(), "blabbrr.db")
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("import created %s before checking free space: %v", path, err)
+		}
 	}
 }

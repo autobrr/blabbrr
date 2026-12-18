@@ -77,6 +77,11 @@ func MigrateLegacy(ctx context.Context, dataDir string, options history.Options,
 		if err != nil {
 			return Migration{}, err
 		}
+		// The import is synced, and syncing the data folder keeps the
+		// control database next to it, before any file leaves.
+		if err := syncDir(dataDir); err != nil {
+			return Migration{}, err
+		}
 		return migration, moveFiles(ctx, dataDir, migration.User, options, store)
 	case movingState:
 		user, err := meta(ctx, store, LegacyTenantMeta)
@@ -205,11 +210,12 @@ func moveFiles(ctx context.Context, dataDir, user string, options history.Option
 			return fmt.Errorf("move %s into the user folder: %w", filepath.Base(move[0]), err)
 		}
 	}
-	if err := syncDir(dir); err != nil {
-		return err
-	}
-	if err := syncDir(dataDir); err != nil {
-		return err
+	// The user folder, its entry in data/users and the users entry in the
+	// data folder are all on disk before the migration counts as done.
+	for _, each := range []string{dir, filepath.Dir(dir), dataDir} {
+		if err := syncDir(each); err != nil {
+			return err
+		}
 	}
 	return store.SetMeta(ctx, LegacyStateMeta, doneState)
 }

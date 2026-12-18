@@ -37,14 +37,10 @@ func openControl(ctx context.Context, config settings) (*control.SQLite, tenant.
 }
 
 // pendingTenant is the tenant that the first user will own. Imports and the
-// server use it before anyone signs up.
+// server use it before anyone signs up. Of several processes that ask at
+// once, all get the id that the first one stored.
 func pendingTenant(ctx context.Context, store control.ControlStore) (string, error) {
-	id, err := store.Meta(ctx, auth.FirstUserMeta)
-	if errors.Is(err, control.ErrNotFound) {
-		id = control.NewID()
-		err = store.SetMeta(ctx, auth.FirstUserMeta, id)
-	}
-	return id, err
+	return store.ClaimMeta(ctx, auth.FirstUserMeta, control.NewID())
 }
 
 // tenantOf picks the user a command works on: the named one, the only one,
@@ -123,6 +119,10 @@ func scoped(load func() settings) (func() settings, func(*cobra.Command, []strin
 	}
 	prepare := func(command *cobra.Command, _ []string) error {
 		config := load()
+		if empty := command.Flags().Lookup("empty"); empty != nil && empty.Value.String() == "true" {
+			// An import into an empty database reads no user's data.
+			return nil
+		}
 		if into := command.Flags().Lookup(intoUser); into != nil && into.Changed {
 			config.User = into.Value.String()
 		}

@@ -161,7 +161,7 @@ func TestATenantThatStopsWithAnErrorStopsTheServer(t *testing.T) {
 func TestEndedSessionsAndPasswordChangesReachOnlyTheirUsersTenant(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	config := Config{Log: zerolog.Nop(), Session: func(context.Context, string, string) (bool, error) { return true, nil }}
+	config := Config{Log: zerolog.Nop(), Bouncer: bouncer.Options{Autobrr: true}, Session: func(context.Context, string, string) (bool, error) { return true, nil }}
 	registry := NewRegistry(ctx, data, config.Open, zerolog.Nop())
 	t.Cleanup(func() {
 		if err := registry.Shutdown(context.WithoutCancel(ctx)); err != nil {
@@ -210,11 +210,22 @@ func TestEndedSessionsAndPasswordChangesReachOnlyTheirUsersTenant(t *testing.T) 
 		t.Fatalf("bryn's devices after ada's phone signed out: %v, want both", got)
 	}
 
-	registry.PasswordChanged(ctx, "bryn")
+	feeds := Feeds{Registry: registry, Blocked: func(_ context.Context, user string) (bool, error) { return user == "ada", nil }}
+	for user, want := range map[string]error{"ada": bouncer.ErrAutobrrLogin, "bryn": bouncer.ErrOffline} {
+		if _, err := feeds.OpenFeed(ctx, grants[user]); !errors.Is(err, want) {
+			t.Errorf("%s's grant opened with %v, want %v", user, err, want)
+		}
+	}
+	if err := registry.PasswordChanged(ctx, "bryn"); err != nil {
+		t.Fatal(err)
+	}
 	for user, want := range map[string]bool{"ada": true, "bryn": false} {
 		if active, err := stores[user].AutobrrActive(ctx, sha256.Sum256([]byte(grants[user]))); err != nil || active != want {
 			t.Errorf("%s's autobrr grant after bryn's password changed: active=%v %v, want %v", user, active, err, want)
 		}
+	}
+	if err := registry.PasswordChanged(ctx, "cade"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("a password change for a user without a running chat gave %v, want it left pending", err)
 	}
 	if _, err := os.Stat(filepath.Join(Dir(data, "ada"), DatabaseName)); err != nil {
 		t.Fatal(err)

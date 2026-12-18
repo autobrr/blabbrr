@@ -45,6 +45,14 @@ CREATE TABLE irc_tokens (
 
 CREATE INDEX irc_tokens_user ON irc_tokens (user_id);
 
+-- A user whose password changed while the autobrr grants in their tenant
+-- were not yet revoked. stamp is the password stamp that the revocation
+-- answers, so finishing an earlier one cannot clear a later one.
+CREATE TABLE autobrr_revocations (
+    user_id TEXT PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    stamp   TEXT NOT NULL
+);
+
 CREATE TABLE meta (
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -53,6 +53,15 @@ func TestQuasselCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(preview), &r); err != nil || r.Total.Added != 1 || r.Total.Skipped != 1 || strings.Contains(preview, "private") {
 		t.Fatal(preview, err)
 	}
+	data := t.TempDir()
+	for _, name := range []string{"ivy", "ash"} {
+		if _, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", name, "--password", "fixture-only"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if again, err := call("--from", file, "--skip-events", "join", "--data-dir", data); err != nil || again != preview {
+		t.Fatalf("an empty import on a server with two users gave %q %v, want it to need no user", again, err)
+	}
 	copied, err := call("--from", file, "--skip-events", "join", "--output", dst)
 	if runtime.GOOS == "windows" {
 		checkWindowsPreviewOnly(t, dst, err)

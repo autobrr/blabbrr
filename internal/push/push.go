@@ -45,7 +45,10 @@ var (
 type Store interface {
 	KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (domain.PushKeys, error)
 	PushDevices(ctx context.Context) ([]domain.PushDevice, error)
+	// SavePushDevice saves device and, with keep above zero, drops the
+	// oldest devices beyond keep.
 	SavePushDevice(ctx context.Context, device domain.PushDevice, added domain.UnixMilli, keep int) error
+	TrimPushDevices(ctx context.Context, keep int) error
 	DropPushDevice(ctx context.Context, endpoint, sessionID string) error
 	DropSessionPushDevices(ctx context.Context, sessionID string) error
 	RenewPushSession(ctx context.Context, previous, current string) error
@@ -185,7 +188,15 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 			}
 		}
 	}
-	return n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), deviceLimit)
+	if err := n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), 0); err != nil {
+		return err
+	}
+	// The session can end between the first check and the save, after its
+	// cleanup ran. Check again before the save may push out another device.
+	if eligible, err := n.options.CheckSession(ctx, device.SessionID); err != nil || !eligible {
+		return errors.Join(cmp.Or(err, ErrSession), n.Forget(ctx, device.Endpoint, device.SessionID))
+	}
+	return n.store.TrimPushDevices(ctx, deviceLimit)
 }
 
 func (n *Notifier) Forget(ctx context.Context, endpoint, sessionID string) error {

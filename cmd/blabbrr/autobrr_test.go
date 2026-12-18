@@ -94,11 +94,18 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 		if err := accounts.StartOIDCSession(ctx, token, holder.UserID, pass, id, []byte("device"), accounts.SessionDeadline()); err != nil {
 			t.Fatal(err)
 		}
+		device := domain.PushDevice{SessionID: auth.SessionID(token), Endpoint: "https://push.test/" + token, P256dh: "key", Auth: "secret"}
+		if err := store.SavePushDevice(ctx, device, 1, 16); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--new-password", "new local password"); err != nil {
 		t.Fatal(err)
 	}
 	valid(grant, false)
+	if devices, err := store.PushDevices(ctx); err != nil || len(devices) != 0 {
+		t.Fatalf("the CLI reset left the ended sign-ins' devices %+v %v", devices, err)
+	}
 	for _, token := range []string{"phone", "laptop"} {
 		if _, err := accounts.Resume(ctx, token, pass); !errors.Is(err, auth.ErrRefused) {
 			t.Fatalf("%s after CLI reset: %v", token, err)

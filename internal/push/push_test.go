@@ -63,6 +63,15 @@ func (m *memory) SavePushDevice(_ context.Context, device domain.PushDevice, _ d
 	return nil
 }
 
+func (m *memory) TrimPushDevices(_ context.Context, keep int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if keep > 0 && len(m.devices) > keep {
+		m.devices = slices.Clone(m.devices[len(m.devices)-keep:])
+	}
+	return nil
+}
+
 func (m *memory) RenewPushSession(_ context.Context, previous, current string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -710,5 +719,40 @@ func TestAnEndedSessionLosesItsDevicesAndCannotRegisterAgain(t *testing.T) {
 	device.SessionID = "laptop"
 	if err := notifier.Register(ctx, device); !errors.Is(err, push.ErrSession) {
 		t.Fatalf("registering from an ended session gave %v, want ErrSession", err)
+	}
+}
+
+func TestARegistrationFromASessionThatEndsMeanwhileIsNotKept(t *testing.T) {
+	ctx := t.Context()
+	store := &memory{dropped: make(chan string, 8), listed: make(chan struct{}, 8)}
+	var mu guard.Mutex
+	checks := 0
+	// The session signs out right after the first check, before the save.
+	check := func(_ context.Context, id string) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		checks++
+		return id == "laptop" || checks == 1, nil
+	}
+	notifier, err := push.New(ctx, store, rooms{}, zerolog.Nop(), push.Options{CheckSession: check})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := newPhone(t)
+	device := owner.device("https://push.test/phone")
+	device.SessionID = "phone"
+	if err := notifier.Register(ctx, device); !errors.Is(err, push.ErrSession) {
+		t.Fatalf("a registration whose session ended meanwhile gave %v, want ErrSession", err)
+	}
+	if devices, _ := store.PushDevices(ctx); len(devices) != 0 {
+		t.Fatalf("the ended session kept %+v", devices)
+	}
+	laptop := owner.device("https://push.test/laptop")
+	laptop.SessionID = "laptop"
+	if err := notifier.Register(ctx, laptop); err != nil {
+		t.Fatal(err)
+	}
+	if devices, _ := store.PushDevices(ctx); len(devices) != 1 || devices[0].SessionID != "laptop" {
+		t.Fatalf("the live session's devices are %+v, want the laptop", devices)
 	}
 }

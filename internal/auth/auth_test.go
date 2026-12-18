@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,7 +53,9 @@ func openControl(t *testing.T) *control.SQLite {
 func openAccounts(t *testing.T) (*Accounts, *control.SQLite, *time.Time) {
 	t.Helper()
 	store := openControl(t)
-	clock := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	// The control store checks login expiry against the real clock, so the
+	// fixed clock starts there and moves only when a test advances it.
+	clock := time.Now().UTC().Truncate(time.Second)
 	return New(store, Options{Now: func() time.Time { return clock }}), store, &clock
 }
 
@@ -64,10 +67,11 @@ func watched(t *testing.T, store control.ControlStore, options Options) (*Accoun
 		defer seen.mu.Unlock()
 		seen.sessions = append(seen.sessions, session)
 	}
-	options.PasswordChanged = func(_ context.Context, user string) {
+	options.PasswordChanged = func(_ context.Context, user string) error {
 		seen.mu.Lock()
 		defer seen.mu.Unlock()
 		seen.changed = append(seen.changed, user)
+		return nil
 	}
 	return New(store, options), seen
 }
@@ -304,6 +308,14 @@ func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
 	}
 	if got := seen.ids(); !slices.Equal(got, []string{holder.UserID + "/" + other.SessionID}) {
 		t.Fatalf("the change ended %v, want only the other device, leaving this one to renew", got)
+	}
+	// A notification or event check on this device while it renews must not
+	// end it, or its devices would go before they move to the new token.
+	if _, err := accounts.CheckSession(ctx, session.SessionID); err != nil {
+		t.Fatalf("checking the renewing session gave %v", err)
+	}
+	if got := seen.ids(); len(got) != 1 {
+		t.Fatalf("the check ended %v", got)
 	}
 	if !slices.Equal(seen.changed, []string{holder.UserID}) {
 		t.Fatalf("the change reported %v, want the user", seen.changed)
@@ -578,6 +590,131 @@ func TestProviderIdentitiesLinkToTheirOwnUsers(t *testing.T) {
 			t.Fatalf("wrong issuer: %v", err)
 		}
 	})
+
+	t.Run("a pinned policy signs in to no member while no admin is left", func(t *testing.T) {
+		store := openControl(t)
+		accounts := New(store, Options{OIDC: policy(t, "Ada", "")})
+		ctx := t.Context()
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"ivy", "cade"} {
+			if _, err := accounts.AddUser(ctx, Credentials{Username: name, Password: name + "'s password"}, control.Member); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := accounts.DeleteUser(ctx, "blabbrr"); err != nil {
+			t.Fatal(err)
+		}
+		if holder, _, err := accounts.SignInOIDC(ctx, ada); !errors.Is(err, ErrRefused) {
+			t.Fatalf("ada without an admin signed in as %+v %v, want ErrRefused", holder, err)
+		}
+		if linked, err := store.IdentityUser(ctx, ada.Issuer, ada.Subject); !errors.Is(err, control.ErrNotFound) {
+			t.Fatalf("the refused sign-in linked ada to %q %v", linked, err)
+		}
+		if err := accounts.SetRole(ctx, "cade", control.Admin); err != nil {
+			t.Fatal(err)
+		}
+		if holder, _, err := accounts.SignInOIDC(ctx, ada); err != nil || holder.Username != "cade" {
+			t.Fatalf("ada after an admin was restored signed in as %+v %v, want cade", holder, err)
+		}
+	})
+}
+
+// racingStore lets another process act right after a password changes.
+type racingStore struct {
+	*control.SQLite
+	changed func(control.PasswordChange)
+}
+
+func (s racingStore) ReplacePassword(ctx context.Context, change control.PasswordChange) (bool, error) {
+	replaced, err := s.SQLite.ReplacePassword(ctx, change)
+	if replaced && err == nil {
+		s.changed(change)
+	}
+	return replaced, err
+}
+
+func TestAResetKeepsASignInMadeWithTheNewPassword(t *testing.T) {
+	ctx := t.Context()
+	store := openControl(t)
+	server := New(store, Options{})
+	holder, pass, err := server.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := startPassword(t, server, holder, pass)
+	const next = "a password from the command line"
+	var fresh string
+	var freshPass Pass
+	cli := New(racingStore{SQLite: store, changed: func(control.PasswordChange) {
+		_, signedIn, err := server.SignIn(ctx, Credentials{Username: owner.Username, Password: next})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		fresh, freshPass = startPassword(t, server, holder, signedIn), signedIn
+	}}, Options{})
+	if _, err := cli.ResetPassword(ctx, owner.Username, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Resume(ctx, fresh, freshPass); err != nil {
+		t.Fatalf("the reset ended the sign-in made with the new password: %v", err)
+	}
+	if _, err := server.Resume(ctx, stale, pass); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the sign-in from before the reset gave %v, want ErrRefused", err)
+	}
+}
+
+func TestARevocationThatFailsStaysPendingUntilItSucceeds(t *testing.T) {
+	ctx := t.Context()
+	store := openControl(t)
+	broken := errors.New("the tenant database is full")
+	var failing atomic.Bool
+	failing.Store(true)
+	var revoked atomic.Int32
+	accounts := New(store, Options{PasswordChanged: func(context.Context, string) error {
+		if failing.Load() {
+			return broken
+		}
+		revoked.Add(1)
+		return nil
+	}})
+	holder, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := resumePassword(t, accounts, holder, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.ChangePassword(ctx, session, pass, owner.Password, "a new password"); err != nil {
+		t.Fatalf("a failed revocation failed the password change: %v", err)
+	}
+	if blocked, err := accounts.FeedsBlocked(ctx, holder.UserID); !blocked || !errors.Is(err, broken) {
+		t.Fatalf("autobrr after a failed revocation: blocked=%v %v, want blocked", blocked, err)
+	}
+	if _, err := accounts.ResetPassword(ctx, owner.Username, "a third password"); !errors.Is(err, broken) {
+		t.Fatalf("a reset whose revocation failed gave %v, want the failure reported", err)
+	}
+	failing.Store(false)
+	if blocked, err := accounts.FeedsBlocked(ctx, holder.UserID); blocked || err != nil {
+		t.Fatalf("autobrr after the revocation went through: blocked=%v %v", blocked, err)
+	}
+	if pending, err := store.PendingRevocations(ctx); err != nil || len(pending) != 0 || revoked.Load() != 1 {
+		t.Fatalf("after the retry %+v %v are pending and %d revocations ran, want none and one", pending, err, revoked.Load())
+	}
+	failing.Store(true)
+	if _, err := accounts.ResetPassword(ctx, owner.Username, "a fourth password"); !errors.Is(err, broken) {
+		t.Fatal(err)
+	}
+	failing.Store(false)
+	if err := accounts.FinishRevocations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err := accounts.FeedsBlocked(ctx, holder.UserID); blocked || err != nil || revoked.Load() != 2 {
+		t.Fatalf("startup left autobrr blocked=%v %v after %d revocations", blocked, err, revoked.Load())
+	}
 }
 
 func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
@@ -717,9 +854,18 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	if err != nil || laptop.User != silt.UserID || !strings.HasPrefix(laptopSecret, ircTokenPrefix) {
 		t.Fatalf("issuing gave %+v %q %v", laptop, laptopSecret, err)
 	}
-	_, phoneSecret, err := accounts.IssueIRCToken(ctx, "silt", "phone")
+	phone, phoneSecret, err := accounts.IssueIRCToken(ctx, "silt", "phone")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := accounts.SignInIRC(ctx, "ivy", phoneSecret); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the phone token under another name gave %v, want ErrRefused", err)
+	}
+	forgive(accounts)
+	if listed, err := accounts.IRCTokens(ctx, "silt"); err != nil || !slices.ContainsFunc(listed, func(token control.IRCToken) bool {
+		return token.ID == phone.ID && token.LastUsed.IsZero()
+	}) {
+		t.Fatalf("a refused sign-in marked the phone token used: %+v %v", listed, err)
 	}
 	tokens, err := store.IRCTokens(ctx, silt.UserID)
 	if err != nil || len(tokens) != 2 {
@@ -734,10 +880,14 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}) {
 		t.Fatalf("the laptop token was not marked used: %+v %v", listed, err)
 	}
+	changed := laptopSecret[:len(laptopSecret)-1] + "x"
+	if changed == laptopSecret {
+		changed = laptopSecret[:len(laptopSecret)-1] + "y"
+	}
 	for name, attempt := range map[string][2]string{
 		"another user":   {"ivy", laptopSecret},
 		"a password":     {"silt", owner.Password},
-		"a changed char": {"silt", laptopSecret[:len(laptopSecret)-1] + "x"},
+		"a changed char": {"silt", changed},
 	} {
 		forgive(accounts)
 		if _, err := accounts.SignInIRC(ctx, attempt[0], attempt[1]); !errors.Is(err, ErrRefused) {

@@ -259,16 +259,37 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// OpenFeed opens the autobrr feed that password grants in whichever tenant
-// issued it.
-func (r *Registry) OpenFeed(ctx context.Context, password string) (*bouncer.Feed, error) {
+// Feeds opens autobrr feeds for the autobrr listener from whichever tenant
+// issued the password. Blocked reports a user whose grants may predate their
+// current password; their feeds stay closed until it reports false.
+type Feeds struct {
+	Registry *Registry
+	Blocked  func(ctx context.Context, user string) (bool, error)
+}
+
+func (f Feeds) OpenFeed(ctx context.Context, password string) (*bouncer.Feed, error) {
 	err := bouncer.ErrAutobrrLogin
 	var feed *bouncer.Feed
-	r.Each(func(runtime *Runtime) bool {
+	var owner string
+	f.Registry.Each(func(runtime *Runtime) bool {
 		feed, err = runtime.Chat.OpenFeed(ctx, password)
+		owner = runtime.User
 		return errors.Is(err, bouncer.ErrAutobrrLogin)
 	})
-	return feed, err
+	if errors.Is(err, bouncer.ErrAutobrrLogin) {
+		return nil, err
+	}
+	blocked, blockErr := f.Blocked(ctx, owner)
+	if !blocked && blockErr == nil {
+		return feed, err
+	}
+	if feed != nil {
+		feed.Close()
+	}
+	if blockErr != nil {
+		f.Registry.log.Warn().Err(blockErr).Str("user", owner).Msg("refused autobrr until the grants from before a password change are revoked")
+	}
+	return nil, bouncer.ErrAutobrrLogin
 }
 
 // SessionEnded drops the push devices that the user's tenant bound to a
@@ -283,13 +304,21 @@ func (r *Registry) SessionEnded(ctx context.Context, ended control.EndedSession)
 	}
 }
 
-// PasswordChanged revokes the autobrr access of a user whose password changed.
-func (r *Registry) PasswordChanged(ctx context.Context, user string) {
+// PasswordChanged revokes the autobrr access of a user whose password
+// changed. When that fails it closes the user's open feeds, so none outlives
+// the old password while the revocation waits for a retry.
+func (r *Registry) PasswordChanged(ctx context.Context, user string) error {
 	runtime, ok := r.Get(user)
 	if !ok {
-		return
+		return fmt.Errorf("%w: the chat of %s is not running", ErrUnknown, user)
 	}
-	if err := runtime.Store.RevokeAllAutobrr(ctx); err != nil {
-		r.log.Warn().Err(err).Str("user", user).Msg("could not revoke autobrr access after a password change")
+	err := runtime.Store.RevokeAllAutobrr(ctx)
+	if err == nil {
+		return nil
 	}
+	r.log.Warn().Err(err).Str("user", user).Msg("could not revoke autobrr access after a password change, it stays refused until a retry works")
+	if ended := runtime.Chat.EndFeeds(ctx); ended != nil {
+		r.log.Warn().Err(ended).Str("user", user).Msg("could not close the autobrr feeds after a password change")
+	}
+	return err
 }

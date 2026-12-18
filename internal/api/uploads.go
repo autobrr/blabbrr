@@ -177,27 +177,36 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 var errUploadsUnavailable = errors.New("file sharing is unavailable")
 
 // openUpload finds a public file among the users' uploads. Tokens are random,
-// so a link names one file of one user.
+// so a link names one file of one user. A tenant whose folder cannot be read
+// does not hide a file that another tenant holds.
 func (s *Server) openUpload(token, name string) (uploads.File, error) {
-	file, err := uploads.File{}, uploads.ErrNotFound
-	var unavailable bool
+	var file uploads.File
+	var found, unavailable bool
+	var failure error
 	s.tenants.Each(func(runtime *tenant.Runtime) bool {
 		if runtime.Uploads == nil {
 			unavailable = true
 			return true
 		}
-		file, err = runtime.Uploads.Open(token, name)
-		return errors.Is(err, uploads.ErrNotFound) || errors.Is(err, uploads.ErrOff)
+		opened, err := runtime.Uploads.Open(token, name)
+		switch {
+		case err == nil:
+			file, found = opened, true
+			return false
+		case !errors.Is(err, uploads.ErrNotFound) && !errors.Is(err, uploads.ErrOff):
+			failure = errors.Join(failure, err)
+		}
+		return true
 	})
 	switch {
-	case err == nil:
+	case found:
 		return file, nil
-	case unavailable && (errors.Is(err, uploads.ErrNotFound) || errors.Is(err, uploads.ErrOff)):
+	case failure != nil:
+		return file, failure
+	case unavailable:
 		return file, errUploadsUnavailable
-	case errors.Is(err, uploads.ErrOff):
-		return file, uploads.ErrNotFound
 	}
-	return file, err
+	return file, uploads.ErrNotFound
 }
 
 func (s *Server) uploaded(w http.ResponseWriter, r *http.Request) {

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -191,9 +193,6 @@ func resetPasswordCommand(load func() settings) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := revokeAutobrr(ctx, config, holder.UserID); err != nil {
-					return err
-				}
 				command.Printf("Changed the password of %q. Every device of theirs has to sign in again.\n", holder.Username)
 				return nil
 			})
@@ -206,15 +205,11 @@ func resetPasswordCommand(load func() settings) *cobra.Command {
 
 // revokeAutobrr ends a user's autobrr grants after their password changes.
 func revokeAutobrr(ctx context.Context, config settings, user string) error {
-	path := tenant.Database(config.DataDir, user)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	store, err := history.OpenWith(ctx, path, history.Options{KeyFile: config.KeyFile})
+	err := withTenantStore(ctx, config, user, func(store *history.Store) error { return store.RevokeAllAutobrr(ctx) })
 	if err != nil {
 		return fmt.Errorf("revoke the user's autobrr access: %w", err)
 	}
-	return errors.Join(store.RevokeAllAutobrr(ctx), store.Close(context.WithoutCancel(ctx)))
+	return nil
 }
 
 func ircTokenCommand(load func() settings) *cobra.Command {
@@ -324,7 +319,52 @@ func withAccounts(ctx context.Context, config settings, use func(context.Context
 	if err != nil {
 		return errors.Join(err, store.Close())
 	}
-	return errors.Join(use(ctx, auth.New(store, options), store), store.Close())
+	cleanup := tenantCleanup{config: config, ended: map[string][]string{}}
+	options.SessionEnded = cleanup.sessionEnded
+	options.PasswordChanged = func(ctx context.Context, user string) error { return revokeAutobrr(ctx, config, user) }
+	err = use(ctx, auth.New(store, options), store)
+	return errors.Join(err, cleanup.finish(ctx), store.Close())
+}
+
+// tenantCleanup does in the users' tenants what a running server does when a
+// command ends sign-ins: it drops the notification devices bound to them.
+type tenantCleanup struct {
+	config settings
+	ended  map[string][]string
+}
+
+func (c tenantCleanup) sessionEnded(_ context.Context, ended control.EndedSession) {
+	c.ended[ended.User] = append(c.ended[ended.User], ended.ID)
+}
+
+func (c tenantCleanup) finish(ctx context.Context) error {
+	var errs []error
+	for _, user := range slices.Sorted(maps.Keys(c.ended)) {
+		if err := withTenantStore(ctx, c.config, user, func(store *history.Store) error {
+			for _, session := range c.ended[user] {
+				if err := store.DropSessionPushDevices(ctx, session); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("drop the notification devices of the ended sign-ins: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// withTenantStore opens the history database of user, if it exists.
+func withTenantStore(ctx context.Context, config settings, user string, use func(*history.Store) error) error {
+	path := tenant.Database(config.DataDir, user)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	store, err := history.OpenWith(ctx, path, history.Options{KeyFile: config.KeyFile})
+	if err != nil {
+		return err
+	}
+	return errors.Join(use(store), store.Close(context.WithoutCancel(ctx)))
 }
 
 type prompt struct {

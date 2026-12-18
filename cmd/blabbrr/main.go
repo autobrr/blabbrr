@@ -260,7 +260,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 
 	var registry *tenant.Registry
 	options.SessionEnded = func(ctx context.Context, ended control.EndedSession) { registry.SessionEnded(ctx, ended) }
-	options.PasswordChanged = func(ctx context.Context, user string) { registry.PasswordChanged(ctx, user) }
+	options.PasswordChanged = func(ctx context.Context, user string) error { return registry.PasswordChanged(ctx, user) }
 	accounts := auth.New(controlStore, options)
 	opener := tenant.Config{
 		Log:         log,
@@ -310,6 +310,9 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err := registry.Load(ctx, ids); err != nil {
 		return err
 	}
+	if err := accounts.FinishRevocations(ctx); err != nil {
+		log.Warn().Err(err).Msg("autobrr stays refused for users whose old grants could not be revoked yet")
+	}
 	address := public.ChatAddress("http://" + config.Listen + base.Path())
 	mode, err := accounts.SignInMode(ctx)
 	if err != nil {
@@ -336,7 +339,9 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	}
 	group.Go(func() error { return registry.Wait(groupCtx) })
 	group.Go(func() error { return expireSessions(groupCtx, accounts, log) })
-	group.Go(func() error { return extra.autobrr.Serve(groupCtx, registry, log) })
+	group.Go(func() error {
+		return extra.autobrr.Serve(groupCtx, tenant.Feeds{Registry: registry, Blocked: accounts.FeedsBlocked}, log)
+	})
 	group.Go(func() error {
 		if extra.alongside != nil {
 			extra.alongside(groupCtx)

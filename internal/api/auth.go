@@ -156,11 +156,24 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder aut
 		s.fail(w, err)
 		return
 	}
-	if !s.holdPass(w, r, holder.UserID, pass) {
+	if !s.signInAgain(w, r, holder.UserID, pass) {
 		return
 	}
 	s.sessions.RememberMe(r.Context(), remember)
 	respond(w, status, view.holder(holder, domain.Password))
+}
+
+// signInAgain ends the sign-in that this browser held before, so its tenant
+// drops the notification devices bound to it, and holds pass under a new
+// token. A password change renews with holdPass instead, which keeps them.
+func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass) bool {
+	if token := s.sessions.Token(r.Context()); token != "" {
+		if err := s.accounts.RevokeSession(r.Context(), auth.SessionID(token)); err != nil {
+			s.fail(w, err)
+			return false
+		}
+	}
+	return s.holdPass(w, r, user, pass)
 }
 
 func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass) bool {

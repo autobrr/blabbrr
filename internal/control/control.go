@@ -19,7 +19,16 @@ var (
 	ErrNotFound = errors.New("control: not found")
 	// ErrExists reports a username, identity or token that is already taken.
 	ErrExists = errors.New("control: already exists")
+	// ErrHasUsers reports that the first user exists already.
+	ErrHasUsers = errors.New("control: a user exists already")
+	// ErrLinked reports a provider identity that is linked to a user already.
+	ErrLinked = errors.New("control: the identity is linked already")
 )
+
+// FirstUserMeta names the tenant id that the first user takes. The
+// single-user migration and imports before the first sign-up set it, so the
+// user created later owns the history that was already there.
+const FirstUserMeta = "first_user_id"
 
 // LoginStore keeps the data behind each signed-in browser's cookie. The HTTP
 // session manager reads and writes it by token.
@@ -111,6 +120,31 @@ type Identity struct {
 	Created time.Time
 }
 
+// NewUser is a user to create in one transaction.
+type NewUser struct {
+	User User
+	// First creates the first user only, failing with ErrHasUsers when any
+	// user exists. The user takes the id stored under FirstUserMeta, if any.
+	First bool
+	// Identity, when set, is linked to the user in the same transaction.
+	// Its User field is filled in.
+	Identity *Identity
+}
+
+// PasswordChange replaces a user's password if it still has stamp From.
+type PasswordChange struct {
+	User, From, Hash, Stamp string
+	// KeepSession, when set, moves that session of the user to the new
+	// stamp in the same transaction, so it stays valid while it renews.
+	KeepSession string
+}
+
+// Revocation is a password change whose autobrr grants still have to be
+// revoked in the user's tenant.
+type Revocation struct {
+	User, Stamp string
+}
+
 // Import is a batch written in one transaction, such as the account and
 // sessions that the single-user layout kept in its history database.
 type Import struct {
@@ -127,8 +161,16 @@ type ControlStore interface {
 	User(ctx context.Context, id string) (User, error)
 	UserByName(ctx context.Context, username string) (User, error)
 	CreateUser(ctx context.Context, user User) error
+	// AddUser creates a user, as the first user or with a linked identity, in
+	// one transaction and returns it as saved.
+	AddUser(ctx context.Context, user NewUser) (User, error)
 	DeleteUser(ctx context.Context, id string) ([]EndedSession, error)
-	ReplacePassword(ctx context.Context, id, fromStamp, hash, stamp string) (bool, error)
+	// ReplacePassword applies change and records a pending Revocation in the
+	// same transaction. It reports false when the stamp moved on.
+	ReplacePassword(ctx context.Context, change PasswordChange) (bool, error)
+	PendingRevocations(ctx context.Context) ([]Revocation, error)
+	// ClearRevocation forgets revocation unless a later change replaced it.
+	ClearRevocation(ctx context.Context, revocation Revocation) error
 	SetRole(ctx context.Context, id string, role Role) error
 	SetDisabled(ctx context.Context, id string, disabled bool) error
 
@@ -147,10 +189,16 @@ type ControlStore interface {
 	SaveIRCToken(ctx context.Context, token IRCToken, hash string) error
 	IRCTokens(ctx context.Context, user string) ([]IRCToken, error)
 	RevokeIRCToken(ctx context.Context, user, id string) error
-	UseIRCToken(ctx context.Context, hash string, at time.Time) (IRCToken, error)
+	// UseIRCToken finds the token with hash and its user, and records its use
+	// only if accept takes that user. It reports ErrNotFound otherwise.
+	UseIRCToken(ctx context.Context, hash string, at time.Time, accept func(User) bool) (IRCToken, User, error)
 
 	Meta(ctx context.Context, name string) (string, error)
 	SetMeta(ctx context.Context, name, value string) error
+	// ClaimMeta stores value under name unless a value is there already, and
+	// returns the stored value.
+	ClaimMeta(ctx context.Context, name, value string) (string, error)
+	// Import writes batch in one transaction that is on disk when it returns.
 	Import(ctx context.Context, batch Import) error
 
 	Close() error
