@@ -1294,6 +1294,7 @@ pub struct Sidebar {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkSection {
+    pub trust: Option<String>,
     pub id: u64,
     pub server: Option<u64>,
     pub server_badge: Option<Badge>,
@@ -1365,6 +1366,12 @@ pub struct NetworkCommandRow {
 #[derive(serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkDraft {
+    pub pins: Vec<String>,
+    pub pin_base: Vec<String>,
+    pub pin_text: String,
+    pub original_address: String,
+    pub untrusted: String,
+    pub trust_certificate: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_revision: Option<String>,
     pub connect_enabled: bool,
@@ -1433,6 +1440,12 @@ pub struct CommandRow {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum NetworkField {
+    Pin {
+        key: String,
+        title: String,
+        label: String,
+        remove: String,
+    },
     Text {
         key: String,
         label: String,

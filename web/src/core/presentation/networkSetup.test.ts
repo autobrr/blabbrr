@@ -50,7 +50,7 @@ it("names another network only when the person types a name", () => {
   const draft = initial(custom)
   draft.fields.address = "irc.example.test:6697"
   draft.fields["field-nick"] = "fox"
-  expect(panel(draft, false, String).main.map(({ key }) => key)).toEqual(["address", "tls", "setup-name", "field-nick", "setup-channels"])
+  expect(panel(draft, false, String).main.map(({ key }) => key)).toEqual(["address", "tls", "pinText", "setup-name", "field-nick", "setup-channels"])
   expect(panel(draft, false, String).invalid).toBeUndefined()
   expect(request(draft)).not.toHaveProperty("name")
   draft.fields["setup-name"] = "  Friends  "
@@ -60,4 +60,21 @@ it("names another network only when the person types a name", () => {
   expect(request(listed)).not.toHaveProperty("name")
   const view = panel(listed, false, String)
   expect([...view.main, ...view.more].map(({ key }) => key)).not.toContain("setup-name")
+})
+
+it("validates every TLS fingerprint and sends the canonical set", () => {
+  const draft = initial(tracker)
+  draft.fields["field-nick"] = "fox"
+  draft.fields["token-IRCKEY"] = "sample"
+  draft.fields.pinText = "AB:CD"
+  expect(panel(draft, false, String).invalid?.field).toBe("pinText")
+  draft.fields.pinText = ["AB:".repeat(31) + "AB", "cd".repeat(32), "aB".repeat(32)].join(" ")
+  expect(panel(draft, false, String).invalid).toBeUndefined()
+  expect(request(draft).pins).toEqual(["ab".repeat(32), "cd".repeat(32)])
+  draft.tls = false
+  expect(panel(draft, false, String).invalid?.field).toBe("tls")
+  expect(panel(draft, false, String).more.some(f => f.key === "pinText")).toBe(true)
+  draft.fields.pinText = ""
+  expect(panel(draft, false, String).invalid).toBeUndefined()
+  expect(request(draft)).not.toHaveProperty("pins")
 })

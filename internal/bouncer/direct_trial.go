@@ -76,6 +76,10 @@ func (t *directTrial) reject(err error, deliver func(networkSink)) {
 
 func (t *directTrial) Status(s ircconn.Status) {
 	deliver := func(live networkSink) { live.Status(s) }
+	if s.Untrusted != "" {
+		t.reject(s.Untrusted, deliver)
+		return
+	}
 	if s.Phase == domain.PhaseWaiting || s.Phase == domain.PhaseStopped {
 		t.reject(fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid), deliver)
 		return

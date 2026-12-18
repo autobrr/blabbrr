@@ -38,6 +38,12 @@ impl Form {
                 .collect()
         };
         NetworkDraft {
+            pins: self.pins.clone(),
+            pin_base: self.pin_base.clone(),
+            pin_text: self.get("pinText").into(),
+            untrusted: string(&self.data["untrusted"]).into(),
+            original_address: string(&self.data["address"]).into(),
+            trust_certificate: self.on("trustCertificate"),
             name: self.get("name").into(),
             address: self.get("address").into(),
             nick: self.get("nick").into(),
@@ -75,6 +81,8 @@ impl Window {
         self.form.set("nick", draft.nick);
         self.form.set("website", draft.website);
         self.form.set("tls", if draft.tls { "yes" } else { "" });
+        self.form.pins = draft.pins;
+        self.form.pin_base = draft.pin_base;
         self.form.invite_base = draft.invite_base;
         self.form.invite_revision = draft.invite_revision;
         if draft.connect_enabled {
@@ -214,7 +222,9 @@ impl Window {
             .shrink()
             .scroll(ScrollSpec::default())
             .child(fields);
-        if (small && self.screen != Screen::Operator) || matches!(self.screen, Screen::Network(_)) {
+        if (small && self.screen != Screen::Operator && !self.certificate_prompt())
+            || matches!(self.screen, Screen::Network(_))
+        {
             body = body.grow(1.);
         }
         drawer.child(body).child(footer)
@@ -330,6 +340,7 @@ impl Window {
                     attached,
                 } => {
                     let clear = form.clears.get(&key).cloned();
+                    let trust = key == "trustCertificate";
                     let check = self.form_check(&key, &label, self.form.on(&key)).on_press(
                         move |s: &mut Window| {
                             s.form.flip(&key);
@@ -338,13 +349,16 @@ impl Window {
                             }
                         },
                     );
-                    let row = if let Some(hint) = hint {
-                        stack()
+                    let row = match hint {
+                        Some(hint) if trust => stack()
+                            .gap(0.5 * rem)
+                            .child(certificate_notice(&hint, rem, 0.875 * rem, dim()))
+                            .child(check),
+                        Some(hint) => stack()
                             .gap(0.25 * rem)
                             .child(check)
-                            .child(help_text(&hint, rem).pl(1.6 * rem))
-                    } else {
-                        check
+                            .child(help_text(&hint, rem).pl(1.6 * rem)),
+                        None => check,
                     };
                     body = body.child(if attached {
                         row.mt(-0.75 * rem)
@@ -354,6 +368,31 @@ impl Window {
                     } else {
                         row
                     });
+                    continue;
+                }
+                NetworkField::Pin {
+                    key,
+                    title,
+                    label,
+                    remove,
+                } => {
+                    body = body.child(
+                        col()
+                            .w_full()
+                            .child(body_text(&title, 0.875 * rem, 500., foreground()))
+                            .child(
+                                group()
+                                    .gap(0.5 * rem)
+                                    .child(fingerprint(&label, 0.8125 * rem))
+                                    .child(
+                                        chrome::button(&key, &remove, &chrome::CLOSE)
+                                            .size(2.25 * rem, 2.25 * rem)
+                                            .on_press(move |s: &mut Window| {
+                                                s.form.pins.retain(|p| p != &label)
+                                            }),
+                                    ),
+                            ),
+                    );
                     continue;
                 }
                 NetworkField::Rows {

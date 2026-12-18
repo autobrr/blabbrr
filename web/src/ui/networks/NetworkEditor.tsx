@@ -5,7 +5,7 @@ import { useId, useState } from "react"
 import { layout, networkEditor } from "@/core/presentation"
 import type { NetworkId, NetworkSettings } from "@/protocol"
 
-import { Panel, SecretInput, SheetForm, TextInput, useLookups, useMediaQuery, useSession } from "../kit"
+import { CertificateNotice, Fingerprint, Panel, SecretInput, SheetForm, TextInput, useLookups, useMediaQuery, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 
 type Props = { readonly open: boolean; readonly network: NetworkId | null; readonly name: string; readonly onClose: () => void }
@@ -118,11 +118,23 @@ function EditForm({ settings, onDone }: { settings: NetworkSettings; onDone: () 
           case "check":
             return (
               <div key={key} className={"attached" in field && field.attached ? "network-check invite-key" : "network-check"}>
+                {field.key === "trustCertificate" && <div className="setup-hint mb-2 wrap-anywhere"><CertificateNotice text={field.hint} /></div>}
                 <Label className="form-check">
                   <Checkbox checked={draft[field.key]} onCheckedChange={(checked) => update({ [field.key]: checked === true })} />
                   <span>{label}</span>
                 </Label>
-                {"hint" in field && <small>{field.hint}</small>}
+                {"hint" in field && field.key !== "trustCertificate" && <small>{field.hint}</small>}
+              </div>
+            )
+          case "pin":
+            return (
+              <div key={key} className="min-w-0 text-sm">
+                {field.title}
+                <div className="flex items-center gap-2">
+                  <Fingerprint value={label} />
+                  <Button type="button" variant="ghost" size="icon" aria-label={field.remove}
+                    onClick={() => update({ pins: draft.pins.filter(pin => pin !== label) })}><X aria-hidden /></Button>
+                </div>
               </div>
             )
           case "invites":

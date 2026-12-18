@@ -12,6 +12,24 @@ fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
         } else {
             "direct-next"
         };
+        if let Some(expected) = layout["certificate"].as_str() {
+            let part = |key| {
+                elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .and_then(|e| e.text.as_deref())
+                    .unwrap()
+            };
+            assert_eq!(
+                format!(
+                    "{}\n{}\n{}",
+                    part("certificate-message"),
+                    part("certificate-label"),
+                    part("certificate-pin").replace('\n', "")
+                ),
+                expected
+            );
+        }
         let button = named_control(&elements, key, "button", &layout["action"]);
         assert_eq!(button.disabled, layout["disabled"]);
         assert_eq!(
@@ -111,6 +129,102 @@ fn save(rt: &mut Runtime<Window>, name: &str) -> u64 {
         .id
 }
 
+fn certificates(rt: &mut Runtime<Window>, web: &Value) {
+    let pin = web["pin"].as_str().unwrap();
+    let wrong = web["wrong"].as_str().unwrap();
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "custom");
+    replace_input(rt, "address", web["server"].as_str().unwrap());
+    replace_input(rt, "field-nick", "willow");
+    replace_input(rt, "setup-name", "Willow");
+    replace_input(rt, "pinText", &wrong.to_uppercase());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("setup-label-pinText")
+                && e.text.as_deref() == web["fingerprints"].as_str())
+    );
+    click(rt, "create");
+    settled(rt);
+    wait_for(rt, |s| {
+        s.chat
+            .networks
+            .iter()
+            .any(|n| n.name == "Willow" && n.phase == "waiting")
+    });
+    let id = rt
+        .state
+        .chat
+        .networks
+        .iter()
+        .find(|n| n.name == "Willow")
+        .unwrap()
+        .id;
+    let review = format!("trust-{id}");
+    named_control(&rt.elements(), &review, "button", &web["trust"]);
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_ref()
+            .is_some_and(|text| text.replace('\n', "") == pin)
+    }));
+    edit_click(rt, &review);
+    settled(rt);
+    assert!(!rt.state.form.on("trustCertificate"));
+    assert_eq!(rt.state.form.pins, [wrong]);
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_ref()
+            .is_some_and(|text| text.replace('\n', "") == pin)
+    }));
+    named_control(
+        &rt.elements(),
+        "trustCertificate",
+        "checkbox",
+        &web["trust"],
+    );
+    edit_click(rt, "trustCertificate");
+    named_control(&rt.elements(), "save-network", "button", &web["action"]);
+    let save = |rt: &mut Runtime<Window>, phase: &str| {
+        click(rt, "save-network");
+        settled(rt);
+        wait_for(rt, |s| {
+            s.chat
+                .networks
+                .iter()
+                .any(|n| n.id == id && n.phase == phase)
+        });
+    };
+    save(rt, "ready");
+    rt.update(|s, tx| s.show(Screen::Network(id), tx));
+    settled(rt);
+    assert_eq!(rt.state.form.pins, [wrong, pin]);
+    named_control(
+        &rt.elements(),
+        &format!("pin-{pin}"),
+        "button",
+        &web["remove"],
+    );
+    edit_click(rt, &format!("pin-{pin}"));
+    edit_click(rt, &format!("pin-{wrong}"));
+    save(rt, "waiting");
+    edit_click(rt, &review);
+    settled(rt);
+    assert!(rt.state.form.pins.is_empty());
+    let colon = pin
+        .as_bytes()
+        .chunks(2)
+        .map(|p| std::str::from_utf8(p).unwrap())
+        .collect::<Vec<_>>()
+        .join(":");
+    replace_input(rt, "pinText", &colon);
+    save(rt, "ready");
+    rt.update(|s, tx| s.show(Screen::Network(id), tx));
+    settled(rt);
+    assert_eq!(rt.state.form.pins, [pin]);
+    click(rt, "close");
+}
+
 #[test]
 #[ignore = "web/e2e/direct.mjs moves new and existing networks to simulated IRC"]
 fn switch_from_soju() {
@@ -131,7 +245,24 @@ fn switch_from_soju() {
     click(rt, "direct-next");
     edit_click(rt, "direct-join-#dock");
     confirm(rt);
-    save(rt, "Harbor");
+    click(rt, "direct-next");
+    settled(rt);
+    assert_eq!(
+        rt.state.form.get("direct-certificate"),
+        web["certificate"]["pin"]
+    );
+    stages(rt, &web["refusal"]);
+    click(rt, "direct-next");
+    stages(rt, &web["trust"]);
+    let harbor = save(rt, "Harbor");
+    rt.update(|s, tx| s.show(Screen::Network(harbor), tx));
+    settled(rt);
+    assert_eq!(
+        json!(rt.state.form.pins),
+        json!([web["certificate"]["pin"]])
+    );
+    click(rt, "close");
+    certificates(rt, &web["certificate"]);
     discover_soju(rt);
     assert!(rt.find("move-soju-2").is_none());
     click(rt, "import");

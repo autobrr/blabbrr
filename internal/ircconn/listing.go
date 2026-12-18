@@ -16,6 +16,8 @@ import (
 
 	"github.com/ergochat/irc-go/ircevent"
 	"github.com/ergochat/irc-go/ircmsg"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 const (
@@ -32,6 +34,7 @@ var (
 )
 
 type BouncerLogin struct {
+	Pins           []string
 	ChannelNetwork string
 	Address        string
 	TLS            bool
@@ -56,14 +59,12 @@ type BouncerNetwork struct {
 func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerNetwork, error) {
 	ctx, cancel := context.WithTimeoutCause(parent, listingWait, ErrNoAnswer)
 	defer cancel()
-	dialer := &net.Dialer{}
+
 	conn := &ircevent.Connection{
 		Server:       login.Address,
 		Nick:         nickFrom(login.Username),
 		User:         login.Username,
 		RealName:     "blabbrr",
-		UseTLS:       login.TLS,
-		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
 		RequestCaps:  []string{networksCap, "batch", "message-tags"},
 		UseSASL:      true,
 		SASLLogin:    login.Username,
@@ -73,7 +74,7 @@ func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerN
 		Version:      "blabbrr",
 		Log:          log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, address)
+			return dial(ctx, listingWait, network, address, login.TLS, login.Pins)
 		},
 	}
 	var refused atomic.Bool
@@ -141,6 +142,9 @@ func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerN
 }
 
 func connectError(err error, refused bool) error {
+	if _, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
+		return err
+	}
 	if refused {
 		return ErrLoginRefused
 	}

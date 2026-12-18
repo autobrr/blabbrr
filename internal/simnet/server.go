@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -40,6 +41,7 @@ type ChannelOptions struct {
 }
 
 type Options struct {
+	TLS          *tls.Config
 	CaseMapping  string
 	Received     func(string)
 	Registration func(string, []string)
@@ -137,6 +139,9 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("simnet listen: %w", err)
+	}
+	if options.TLS != nil {
+		listener = tls.NewListener(listener, options.TLS)
 	}
 	server := &Server{
 		listener: listener,

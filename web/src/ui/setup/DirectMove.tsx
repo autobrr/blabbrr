@@ -1,6 +1,6 @@
 import { directMove } from "@/core/presentation"
 
-import { SheetForm } from "../kit"
+import { CertificateNotice, SheetForm } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 import { SetupField } from "./SetupField"
 
@@ -36,7 +36,7 @@ export function DirectMove({ draft, working, error, onChange, onSubmit }: Props)
     >
       {panel.controls.map((field) => {
         switch (field.kind) {
-          case "hint": return <p className="setup-hint direct-hint" key={field.key}>{field.text}</p>
+          case "hint": return <p className="setup-hint direct-hint text-pretty" key={field.key}>{field.key === "certificate" ? <CertificateNotice text={field.text} /> : field.text}</p>
           case "choice":
             return (
               <Label key={field.key} className="form-check">

@@ -64,6 +64,12 @@ You can move one network at a time in the web client or Rune. A switch keeps the
 
 blabbrr leaves your soju installation and other networks alone. A failed attempt can still send the invite commands you supplied to the IRC server.
 
+### Trust a specific IRC certificate
+
+Before choosing **Trust this certificate** on a failed connection or during **Move to direct IRC**, verify the SHA-256 fingerprint of the server's leaf certificate separately with the server admin. You can also enter space-separated fingerprints next to the TLS checkbox in **Add a network** or manage them in **Edit network**, using uppercase or lowercase hex with optional colons.
+
+With fingerprints saved for a network, blabbrr accepts only the listed certificates and rejects all others, ignoring issuer, expiration and hostname. Remove the last fingerprint to restore normal TLS verification.
+
 ### Send live announcements to autobrr
 
 blabbrr can share its direct IRC connection with one autobrr client per network. The listener is off by default. autobrr can read new channel messages but cannot send commands upstream or fetch history. A full queue, a failed history write or a delay of more than two seconds closes the feed. A reconnect starts with live announcements. Anything missed stays out of autobrr.

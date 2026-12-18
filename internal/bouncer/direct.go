@@ -15,6 +15,7 @@ import (
 )
 
 type DirectRequest struct {
+	Pins            []string         `json:"pins"`
 	Token           string           `json:"token"`
 	Target          domain.NetworkID `json:"target"`
 	Address         string           `json:"address"`
@@ -44,6 +45,11 @@ func (d DirectRequest) config() (domain.NetworkConfig, error) {
 		return zero, fmt.Errorf("%w: back up blabbrr and pause this upstream in soju before switching", ErrInvalid)
 	}
 	c := domain.NetworkConfig{Address: strings.TrimSpace(d.Address), TLS: d.TLS, Nick: strings.TrimSpace(d.Nick), Username: strings.TrimSpace(d.Username), Realname: strings.TrimSpace(d.Realname), Account: strings.TrimSpace(d.Account)}
+	pins, err := domain.CertificatePins(d.Pins, d.TLS)
+	if err != nil {
+		return zero, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	c.Pins = pins
 	host, port, err := net.SplitHostPort(c.Address)
 	number, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || host == "" || number == 0 || strings.ContainsAny(host, " \n\r\t\x00/@") {

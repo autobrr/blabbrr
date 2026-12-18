@@ -908,6 +908,15 @@
     color: var(--quiet-ink);
   }
 
+  .certificate-fingerprint {
+    color: var(--foreground);
+    font-size: 0.8125rem;
+  }
+
+  .network-detail .certificate-fingerprint {
+    font-size: min(0.65rem, var(--side-note));
+  }
+
   .phase-dot {
     flex: none;
     inline-size: 0.55rem;
@@ -3979,6 +3988,7 @@
 }
 
 [data-slot="drawer-content"][data-panel="setup"]:not(:has(> .sheet-form)),
+[data-slot="drawer-content"][data-panel="setup"]:has(.direct-hint .certificate-notice),
 [data-slot="drawer-content"][data-panel="operator"] {
   inset-block: auto calc(100% - var(--visible-height, 100dvh) - var(--visible-top, 0px));
   block-size: auto;

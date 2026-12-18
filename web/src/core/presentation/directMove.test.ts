@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 
 import type { SojuReview } from "@/protocol"
 
-import { initial, panel, request, step } from "./directMove"
+import { initial, panel, refused, request, step } from "./directMove"
 import { sojuPicker } from "./soju"
 
 const room = { name: "#help", state: "joined", join: true, hidden: false, detached: false } as const
@@ -101,4 +101,22 @@ it("keeps the last invite editable when an earlier row is cleared", () => {
   expect(invites.at(-1)).toMatchObject({ label: "Invite command 32", key: "direct-invite-31" })
   draft.fields["direct-invite-31"] = ""
   expect(panel(draft, false).disabled).toBe(false)
+})
+
+it("requires a fresh confirmation for each refused certificate and forgets trust on Back", () => {
+  const draft = step(initial(review), "confirm")
+  const pin = "de".repeat(32)
+  Object.assign(draft.fields, { "direct-backup": "yes", "direct-paused": "yes" })
+  const failed = refused(draft, pin)
+  expect(JSON.stringify(panel(failed, false).controls)).toContain(pin)
+  expect(() => request(failed)).toThrow()
+  const trust = step(failed, panel(failed, false).next)
+  expect(JSON.stringify(panel(trust, false).controls)).toContain(pin)
+  expect(panel(trust, false).action).toBe("Trust and retry")
+  expect(request(trust).pins).toEqual([pin])
+  const rotated = refused(trust, "aa".repeat(32))
+  expect(() => request(rotated)).toThrow()
+  expect(request(step(rotated, "trust")).pins).toEqual([pin, "aa".repeat(32)])
+  const back = step(trust, "confirm")
+  expect(request(back).pins).toBeUndefined()
 })

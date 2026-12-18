@@ -959,7 +959,7 @@ func TestANetworkCanBeEditedDisconnectedAndRemoved(t *testing.T) {
 	path := "/api/networks/" + strconv.FormatInt(added.ID, 10)
 
 	code, body = call(http.MethodGet, path, "")
-	if code != http.StatusOK || !strings.Contains(body, `"hasAccountPassword":true`) || strings.Contains(body, "hunter2") {
+	if code != http.StatusOK || !strings.Contains(body, `"pins":[]`) || !strings.Contains(body, `"hasAccountPassword":true`) || strings.Contains(body, "hunter2") {
 		t.Fatalf("the settings answered %d %s, want them without the password itself", code, body)
 	}
 	invites := `{"address":"` + started.irc.Addr() + `","nick":"reader","invites":[{"text":"Gate enter #chat reader ${secret:irc_key}"},{"text":"Gate unlock disposable-whole"}],"inviteSecrets":{"irc_key":"disposable-key"}}`
