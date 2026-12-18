@@ -500,6 +500,8 @@ func (s *Server) disconnectLocked(c *client) {
 	if c.registered {
 		delete(s.away, domain.Fold(c.nick))
 		s.quitLocked(c.nick, "Connection closed")
+		// The next connection to take the nick starts with its own host.
+		delete(s.hosts, domain.Fold(c.nick))
 	}
 	close(c.out)
 	_ = c.conn.Close()
@@ -799,6 +801,12 @@ func (s *Server) nickLocked(c *client, nick string) {
 		if other.registered {
 			s.sendLocked(other, previous, "NICK", nick)
 		}
+	}
+	// The NICK line came from the old prefix. A changed host then follows
+	// the new nick.
+	if changed, found := s.hosts[domain.Fold(previous)]; found {
+		delete(s.hosts, domain.Fold(previous))
+		s.hosts[domain.Fold(nick)] = changed
 	}
 	for _, ch := range seated {
 		s.grantAccessLocked(ch, nick)

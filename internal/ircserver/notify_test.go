@@ -243,7 +243,7 @@ func personClient(t *testing.T, enabled ...string) *attached {
 		tagPrefix: "irc-test-",
 		network:   domain.NetworkStatus{ID: 3},
 		watch:     &networkWatch{c: c},
-		self:      identity{user: "reader@reader.sim"},
+		selfUser:  "reader@reader.sim",
 		buffers:   make(map[domain.BufferID]domain.Buffer),
 		joined:    map[string]string{"#lounge": "#lounge"},
 		pending:   make(map[domain.BufferID]time.Time),
@@ -295,7 +295,7 @@ func TestPersonChangesNeedASharedChannelOnTheClientsOwnNetwork(t *testing.T) {
 	}
 }
 
-func TestThePersonsOwnChangesUpdateTheClientsOwnLines(t *testing.T) {
+func TestThePersonsOwnHostChangeUpdatesTheClientsOwnLines(t *testing.T) {
 	lounge := domain.Buffer{ID: 1, Network: 3, Kind: domain.BufferChannel, Name: "#lounge"}
 	own := func(change domain.PersonChange) domain.Event {
 		change.Nick, change.User, change.Self = "reader", "reader@reader.sim", true
@@ -319,7 +319,9 @@ func TestThePersonsOwnChangesUpdateTheClientsOwnLines(t *testing.T) {
 		if speech.Source != "reader!r@home.example" || last(speech) != "mine" {
 			t.Fatalf("a client with %v got its own line as %s", enabled, render([]ircmsg.Message{speech}))
 		}
-		if join.Source != "reader!r@home.example" || !slices.Equal(join.Params, []string{"#second", "readeracct", "reader"}) {
+		// The JOIN came without an account, and a sign-in reported
+		// elsewhere does not give it one.
+		if join.Source != "reader!r@home.example" || !slices.Equal(join.Params, []string{"#second", "*", "reader"}) {
 			t.Fatalf("a client with %v got its own JOIN as %s", enabled, render([]ircmsg.Message{join}))
 		}
 	}
@@ -384,34 +386,37 @@ func TestEndToEndPersonChangesStayWithTheUserWhoSharesTheChannel(t *testing.T) {
 	}
 }
 
-// A stored JOIN of the person's own keeps the account it came with, also
-// when they signed in to one later.
-func TestHistoryKeepsThePersonsOwnJoinAsItCame(t *testing.T) {
-	a := personClient(t, "extended-join", "account-tag")
-	a.changeSelf(func(known *identity) { known.account, known.realname = "readeracct", "Reader Now" })
+// The person's own JOIN goes out with the account and real name it came
+// with, from history and live alike, whatever the network said of them since.
+func TestThePersonsOwnJoinGoesOutAsItCame(t *testing.T) {
 	lounge := domain.Buffer{ID: 1, Network: 3, Kind: domain.BufferChannel, Name: "#lounge"}
 	for _, test := range []struct {
 		name   string
 		origin domain.Origin
 		want   []string
 	}{
-		{"a JOIN from before the sign-in", domain.Origin{User: "reader@reader.sim"}, []string{"#lounge", "*", "reader"}},
-		{"a JOIN under another account", domain.Origin{User: "reader@reader.sim", Account: "oldacct"}, []string{"#lounge", "oldacct", "reader"}},
+		{"a plain JOIN", domain.Origin{User: "reader@reader.sim"}, []string{"#lounge", "*", "reader"}},
+		{"a signed-in JOIN", domain.Origin{User: "reader@reader.sim", Account: "oldacct", Realname: "Reader Then"}, []string{"#lounge", "oldacct", "Reader Then"}},
+		{"a signed-out JOIN", domain.Origin{User: "reader@reader.sim", Realname: "Reader Then"}, []string{"#lounge", "*", "Reader Then"}},
+		{"a JOIN with an empty real name", domain.Origin{User: "reader@reader.sim", Account: "oldacct"}, []string{"#lounge", "oldacct", "reader"}},
 	} {
-		line, ok := a.render(domain.Message{ID: 9, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "reader", Self: true, Origin: test.origin}, lounge)
-		if !ok || !slices.Equal(line.Params, test.want) || line.HasTag("account") != (test.origin.Account != "") {
-			t.Errorf("%s replays as %s, want JOIN %q", test.name, render([]ircmsg.Message{line}), test.want)
+		a := personClient(t, "extended-join", "account-tag", "account-notify")
+		a.buffers[lounge.ID] = lounge
+		delete(a.joined, "#lounge")
+		// The person signs in to another account after the JOIN was sent.
+		a.event(domain.PersonChanged{Network: 3, Change: domain.PersonChange{Kind: domain.PersonAccount, Nick: "reader", Account: "neweracct", Self: true}})
+		queued(t, a.c)
+		join := domain.Message{ID: 9, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "reader", Self: true, Origin: test.origin}
+		stored, ok := a.render(join, lounge)
+		a.message(join, lounge)
+		live := queued(t, a.c)
+		if !ok || len(live) != 1 {
+			t.Fatalf("%s went out as %s", test.name, render(live))
 		}
-	}
-
-	// A new plain JOIN gets what the network said of the person elsewhere,
-	// and an extended one is taken at its word.
-	second := domain.Buffer{ID: 2, Network: 3, Kind: domain.BufferChannel, Name: "#second"}
-	third := domain.Buffer{ID: 3, Network: 3, Kind: domain.BufferChannel, Name: "#third"}
-	a.message(domain.Message{Buffer: second.ID, Kind: domain.KindJoin, Nick: "reader", Self: true}, second)
-	a.message(domain.Message{Buffer: third.ID, Kind: domain.KindJoin, Nick: "reader", Self: true, Origin: domain.Origin{Realname: "Reader Then"}}, third)
-	lines := queued(t, a.c)
-	if len(lines) != 2 || !slices.Equal(lines[0].Params, []string{"#second", "readeracct", "Reader Now"}) || !slices.Equal(lines[1].Params, []string{"#third", "*", "Reader Then"}) {
-		t.Fatalf("the new JOINs went out as %s", render(lines))
+		for from, line := range map[string]ircmsg.Message{"history": stored, "the network": live[0]} {
+			if !slices.Equal(line.Params, test.want) || line.HasTag("account") != (test.origin.Account != "") {
+				t.Errorf("%s from %s went out as %s, want JOIN %q", test.name, from, render([]ircmsg.Message{line}), test.want)
+			}
+		}
 	}
 }

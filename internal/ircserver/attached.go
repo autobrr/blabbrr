@@ -63,10 +63,11 @@ type attached struct {
 	// markers holds the read marker state of each folded target.
 	markerMu guard.Mutex
 	markers  map[string]*marker
-	// self is how the network knows the person. The events change it while
-	// the client's commands read it.
-	selfMu guard.Mutex
-	self   identity
+	// selfUser is the user@host part of the client's own prefix, or "" when
+	// the network has not said. A host change of the person's own sets it
+	// while the client's commands read it.
+	selfMu   guard.Mutex
+	selfUser string
 
 	// The rest belongs to the goroutine that follows events.
 	buffers map[domain.BufferID]domain.Buffer
@@ -90,17 +91,6 @@ type attached struct {
 	// one in each shared channel, and the client needs it once.
 	shared     [sharedMemory]string
 	nextShared int
-}
-
-// identity is how the network knows the person the client signs in as.
-type identity struct {
-	// user is the user@host part of the client's own prefix, or "" when
-	// the network has not said.
-	user string
-	// account is the account the person is signed in to, or "".
-	account string
-	// realname is the real name the network has for the person, or "".
-	realname string
 }
 
 // marker is what the client knows of the read marker of one target.
@@ -223,22 +213,24 @@ func (a *attached) replay() {
 		a.buffers[buffer.ID] = buffer
 	}
 	me := a.c.currentNick()
-	var self identity
+	// The member lists say how the network knows the person right now. Only
+	// these JOINs use the account and real name, so neither outlives the
+	// connection they came from.
+	var account, realname string
 	for _, joined := range a.down.Channels {
 		for _, member := range joined.Members {
 			if domain.Fold(member.Nick) != domain.Fold(me) {
 				continue
 			}
 			if member.Host != "" {
-				self.user = cmp.Or(member.User, "~"+me) + "@" + member.Host
+				a.setSelfUser(cmp.Or(member.User, "~"+me) + "@" + member.Host)
 			}
-			self.account, self.realname = cmp.Or(member.Account, self.account), cmp.Or(member.Realname, self.realname)
+			account, realname = cmp.Or(member.Account, account), cmp.Or(member.Realname, realname)
 		}
 	}
-	a.changeSelf(func(known *identity) { *known = self })
 	for _, joined := range a.down.Channels {
 		a.joined[domain.Fold(joined.Name)] = joined.Name
-		a.c.send(a.joinLine(nil, a.selfSource(me), joined.Name, self.account, cmp.Or(self.realname, me)))
+		a.c.send(a.joinLine(nil, a.selfSource(me), joined.Name, account, cmp.Or(realname, me)))
 		if !joined.Listed {
 			// The network is still sending the member list.
 			a.pending[joined.Buffer.ID] = time.Now()
@@ -325,19 +317,15 @@ func withStamp(line ircmsg.Message, at domain.UnixMilli) ircmsg.Message {
 }
 
 func (a *attached) selfSource(nick string) string {
-	return domain.Origin{User: a.knownSelf().user}.Prefix(nick)
-}
-
-func (a *attached) knownSelf() identity {
 	a.selfMu.Lock()
 	defer a.selfMu.Unlock()
-	return a.self
+	return domain.Origin{User: a.selfUser}.Prefix(nick)
 }
 
-func (a *attached) changeSelf(change func(*identity)) {
+func (a *attached) setSelfUser(user string) {
 	a.selfMu.Lock()
 	defer a.selfMu.Unlock()
-	change(&a.self)
+	a.selfUser = user
 }
 
 // joinLine is a JOIN the way the client asked for it. With extended-join the
@@ -596,22 +584,16 @@ func (a *attached) membersChanged(id domain.BufferID) {
 
 // personChanged passes on an account, away or host change of someone in one
 // of the client's channels, when the client asked for such lines. The
-// person's own changes also update how the client's own lines go out.
+// person's own host change also updates the prefix of the client's own lines.
 func (a *attached) personChanged(change domain.PersonChange) {
 	source := domain.Origin{User: change.User}.Prefix(change.Nick)
 	if change.Self {
 		if change.User == "" {
 			source = a.selfSource(change.Nick)
 		}
-		a.changeSelf(func(known *identity) {
-			switch change.Kind {
-			case domain.PersonAccount:
-				known.account = change.Account
-			case domain.PersonHost:
-				known.user = change.Ident + "@" + change.Host
-			case domain.PersonAway:
-			}
-		})
+		if change.Kind == domain.PersonHost {
+			a.setSelfUser(change.Ident + "@" + change.Host)
+		}
 	}
 	shared := change.Self || slices.ContainsFunc(change.Channels, func(name string) bool { return a.joined[domain.Fold(name)] != "" })
 	if !shared {
@@ -742,13 +724,6 @@ func (a *attached) flushNames(id domain.BufferID) {
 // message sends one new stored line the way the network sent it, and keeps
 // track of the channels the client is in.
 func (a *attached) message(m domain.Message, buffer domain.Buffer) {
-	if m.Kind == domain.KindJoin && m.Self && m.Origin.Realname == "" {
-		// The person's own JOIN came without extended-join, so it says
-		// nothing of them. What the network said elsewhere fills in. Only
-		// a new JOIN gets it. History keeps a JOIN as it came.
-		self := a.knownSelf()
-		m.Origin.Account, m.Origin.Realname = cmp.Or(m.Origin.Account, self.account), self.realname
-	}
 	line, ok := a.render(m, buffer)
 	if !ok {
 		return
@@ -831,9 +806,10 @@ func (a *attached) render(m domain.Message, buffer domain.Buffer) (ircmsg.Messag
 		}
 		return ircmsg.MakeMessage(tags, serverName, "NOTICE", target, text), true
 	case domain.KindJoin:
-		// A stored JOIN, and one from a network without extended-join, has
-		// no real name. The nick stands in, as it does for a client that
-		// registers without one.
+		// A JOIN goes out with the account and real name it came with,
+		// the person's own too. A stored JOIN, and one from a network
+		// without extended-join, has no real name. The nick stands in, as
+		// it does for a client that registers without one.
 		return a.joinLine(tags, source, channel, m.Origin.Account, cmp.Or(m.Origin.Realname, nick)), true
 	case domain.KindPart:
 		return line("PART", channel, m.Text)

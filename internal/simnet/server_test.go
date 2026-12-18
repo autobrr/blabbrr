@@ -47,7 +47,7 @@ func TestAccountAwayAndHostNoticesReachClientsThatShareAChannelAndAskedForThem(t
 		t.Fatal(err)
 	}
 	t.Cleanup(server.Close)
-	connect := func(nick string, caps string) *bufio.Scanner {
+	connect := func(nick string, caps string) (net.Conn, *bufio.Scanner) {
 		t.Helper()
 		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Addr())
 		if err != nil {
@@ -64,7 +64,7 @@ func TestAccountAwayAndHostNoticesReachClientsThatShareAChannelAndAskedForThem(t
 		if _, err := conn.Write([]byte(hello)); err != nil {
 			t.Fatal(err)
 		}
-		return bufio.NewScanner(conn)
+		return conn, bufio.NewScanner(conn)
 	}
 	// until reads up to the line that ends with suffix and returns the
 	// lines before it that come from a person.
@@ -85,9 +85,9 @@ func TestAccountAwayAndHostNoticesReachClientsThatShareAChannelAndAskedForThem(t
 	}
 	// The first client is in the channel before the second joins, so it
 	// sees that JOIN.
-	asked := connect("silt", "extended-join account-notify away-notify chghost")
+	_, asked := connect("silt", "extended-join account-notify away-notify chghost")
 	until(asked, " 366 silt #lounge :End of /NAMES list")
-	plain := connect("mute", "")
+	muted, plain := connect("mute", "")
 	until(asked, ":mute!mute@mute.sim JOIN #lounge * :mute in person")
 
 	server.SetRealname("zeph", "Zeph of Simnet")
@@ -114,5 +114,24 @@ func TestAccountAwayAndHostNoticesReachClientsThatShareAChannelAndAskedForThem(t
 	}
 	if got, want := until(plain, ":zeph!z@cloak.example PRIVMSG #lounge done"), []string{":mute!mute@mute.sim JOIN #lounge", ":zeph!zeph@zeph.sim JOIN #lounge"}; !slices.Equal(got, want) {
 		t.Fatalf("the client that asked for nothing got %q, want %q", got, want)
+	}
+
+	// A changed host follows a nick change and ends with the connection.
+	server.ChangeHost("mute", "m", "veil.example")
+	if _, err := muted.Write([]byte("NICK hush\r\nPRIVMSG #lounge :renamed\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := until(asked, ":hush!m@veil.example PRIVMSG #lounge renamed"), []string{":mute!mute@mute.sim CHGHOST m veil.example", ":mute!m@veil.example NICK hush"}; !slices.Equal(got, want) {
+		t.Fatalf("before the renamed line came %q, want %q", got, want)
+	}
+	if err := muted.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The QUIT still comes from the changed host. The nick is free once it
+	// is out, and the next connection to take it starts with its own host.
+	until(asked, ":hush!m@veil.example QUIT :Connection closed")
+	connect("hush", "")
+	if got := until(asked, ":hush!hush@hush.sim JOIN #lounge * :hush in person"); got != nil {
+		t.Fatalf("before the next connection's JOIN came %q", got)
 	}
 }
