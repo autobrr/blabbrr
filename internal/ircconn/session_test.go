@@ -1,8 +1,11 @@
 package ircconn_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -811,4 +814,69 @@ func TestSessionClearsATopicThatWasRemovedWhileAway(t *testing.T) {
 	server.SetTopic("ops", "#chat", "")
 	sink.waitFor(t, "the rejoin", func(lines []ircconn.Line, _ []ircconn.Status) bool { return selfJoins(lines, "#chat") == 2 })
 	waitTopic(t, sink, "#chat", "the topic cleared on the rejoin", func(topic domain.Topic) bool { return topic.Text == "" })
+}
+
+func TestSessionHidesOnlyTheRefusalOfItsOwnRetry(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		joins := 0
+		lines := bufio.NewScanner(conn)
+		for lines.Scan() {
+			line := lines.Text()
+			switch {
+			case strings.HasPrefix(line, "CAP LS"):
+				fmt.Fprint(conn, ":server CAP * LS :\r\n")
+			case strings.HasPrefix(line, "CAP REQ "):
+				fmt.Fprintf(conn, ":server CAP * NAK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
+			case line == "CAP END":
+				fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+			case strings.HasPrefix(line, "PING "):
+				fmt.Fprintf(conn, ":server PONG server %s\r\n", strings.TrimPrefix(line, "PING "))
+			case strings.HasPrefix(line, "JOIN #announce"):
+				joins++
+				fmt.Fprint(conn, ":server 477 tester #announce :Cannot join channel yet\r\n")
+				if joins%2 == 1 {
+					fmt.Fprintf(conn, ":server 396 tester host%d.example.org :is now your displayed host\r\n", joins)
+				}
+				fmt.Fprintf(conn, ":Peer!p@example.org PRIVMSG tester :after join %d\r\n", joins)
+			}
+		}
+	}()
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: listener.Addr().String(), Nick: "tester", Timing: fastTiming, Channels: []ircconn.Channel{{Name: "#announce"}}}, sink)
+	t.Cleanup(session.Stop)
+	refusals := func(lines []ircconn.Line) int {
+		count := 0
+		for _, line := range lines {
+			if line.Kind == domain.KindError && line.Target == "#announce" {
+				count++
+			}
+		}
+		return count
+	}
+	after := func(joins, want int) {
+		t.Helper()
+		marker := fmt.Sprintf("after join %d", joins)
+		sink.waitFor(t, marker, hasLine(func(line ircconn.Line) bool { return line.Text == marker }))
+		sink.mu.Lock()
+		got := refusals(sink.lines)
+		sink.mu.Unlock()
+		if got != want {
+			t.Fatalf("%s: %d refusal lines, want %d", marker, got, want)
+		}
+	}
+	after(1, 1)
+	after(2, 1)
+	session.Join(ircconn.Channel{Name: "#announce"})
+	after(3, 2)
+	after(4, 2)
 }

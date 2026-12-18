@@ -570,16 +570,17 @@ func TestDirectMoveRespectsTheServersCaseMapping(t *testing.T) {
 }
 
 type hostChangeCase struct {
-	name        string
-	hostChanges []string
-	serverJoins bool
+	name          string
+	hostChanges   []string
+	serverJoins   bool
+	refuseForever bool
 }
 
 var hostChangeCases = []hostChangeCase{
-	{"server joins after a displayed host", []string{":server 396 tester cloaked.example.org :is now your displayed host\r\n"}, true},
-	{"join accepted after a host change", []string{":tester!u@host CHGHOST u cloaked.example.org\r\n"}, false},
-	{"server joins after the ident and then the host change", []string{":tester!u@host CHGHOST ident host\r\n", ":tester!ident@host CHGHOST ident cloaked.example.org\r\n"}, true},
-	{"join accepted after the ident and then the host change", []string{":tester!u@host CHGHOST u2 host\r\n", ":tester!u2@host CHGHOST u2 cloaked.example.org\r\n"}, false},
+	{name: "server joins after a displayed host", hostChanges: []string{":server 396 tester cloaked.example.org :is now your displayed host\r\n"}, serverJoins: true},
+	{name: "join accepted after a host change", hostChanges: []string{":tester!u@host CHGHOST u cloaked.example.org\r\n"}, serverJoins: false},
+	{name: "server joins after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST ident host\r\n", ":tester!ident@host CHGHOST ident cloaked.example.org\r\n"}, serverJoins: true},
+	{name: "join accepted after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST u2 host\r\n", ":tester!u2@host CHGHOST u2 cloaked.example.org\r\n"}, serverJoins: false},
 }
 
 type hostChangeServer struct {
@@ -681,7 +682,7 @@ func (s *hostChangeServer) serve(c *hostChangeConn) {
 			switch {
 			case c.joined[channel]:
 				fmt.Fprintf(c.conn, ":server 443 tester tester %s :is already on channel\r\n", channel)
-			case c.stage == len(changes) && !s.hostChange.serverJoins:
+			case c.stage == len(changes) && !s.hostChange.serverJoins && !s.hostChange.refuseForever:
 				s.joinLocked(c, channel)
 			default:
 				s.refusals.Add(1)
@@ -734,6 +735,28 @@ func TestDirectMoveWaitsForJoinsAfterAHostChange(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDirectMoveFailsAfterTheWaitWhenEveryRetryIsRefused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	s, _, login := directFixture(t)
+	refusing := hostChangeCases[3]
+	refusing.refuseForever = true
+	server := listenHostChange(t, refusing, 0, "#announce", "#chat")
+	d := reviewedDirect(reviewDirect(t, s, login))
+	d.Address, d.Account, d.AccountPassword = server.listener.Addr().String(), "", ""
+	d.Channels = []DirectChannel{{Name: "#announce"}, {Name: "#chat"}}
+	started := time.Now()
+	if _, err := s.bouncer.MoveSoju(ctx, d); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "could not join #announce, #chat") {
+		t.Fatalf("want both channels named, got %v", err)
+	}
+	if waited := time.Since(started); waited < refusedJoinWait {
+		t.Fatalf("failed after %v, before the wait of %v", waited, refusedJoinWait)
+	}
+	if joins := server.joins.Load(); joins != 6 {
+		t.Fatalf("sent %d joins, want one refused and one retried after each host change per channel", joins)
 	}
 }
 
@@ -806,6 +829,19 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 					}
 				case <-ctx.Done():
 					t.Fatalf("round %d: no announcement", round)
+				}
+				stored, _, err := s.reader.Since(ctx, 0, 1000)
+				if err != nil {
+					t.Fatal(err)
+				}
+				refusalLines := 0
+				for _, m := range stored {
+					if m.Buffer == room && m.Kind == domain.KindError {
+						refusalLines++
+					}
+				}
+				if refusalLines != round {
+					t.Fatalf("round %d: %d refusal lines in the room, want one per reconnect", round, refusalLines)
 				}
 				server.drop()
 				select {

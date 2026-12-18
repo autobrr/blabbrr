@@ -184,6 +184,7 @@ type Session struct {
 	transport     net.Conn
 	channels      []Channel
 	refused       []string
+	retrying      []string
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
@@ -578,7 +579,7 @@ func (s *Session) onDisconnected() {
 		s.stopConnect = nil
 	}
 	s.connectReplies = nil
-	s.refused = nil
+	s.refused, s.retrying = nil, nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -720,6 +721,7 @@ func (s *Session) Remember(channel Channel, generation uint64) bool {
 }
 
 func (s *Session) Join(channel Channel) {
+	s.stopRetrying(channel.Name)
 	if s.Remember(channel, 0) {
 		_ = s.join(channel)
 	}
@@ -883,8 +885,10 @@ func (s *Session) onJoin(message ircmsg.Message) {
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	if line.Self {
+		folded := domain.Fold(line.Target)
 		s.mu.Lock()
-		s.refused = slices.DeleteFunc(s.refused, func(name string) bool { return name == domain.Fold(line.Target) })
+		s.refused = slices.DeleteFunc(s.refused, func(name string) bool { return name == folded })
+		s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
 		s.mu.Unlock()
 		if s.config.Live {
 			support := s.support()
@@ -1029,14 +1033,20 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	retried := false
 	if _, configured := s.configured(line.Target); configured && message.Command != ircevent.ERR_CANNOTSENDTOCHAN && !s.roster.Seat(line.Target, "", "").Joined {
+		folded := domain.Fold(line.Target)
 		s.mu.Lock()
-		if folded := domain.Fold(line.Target); !slices.Contains(s.refused, folded) {
+		if !slices.Contains(s.refused, folded) {
 			s.refused = append(s.refused, folded)
 		}
+		retried = slices.Contains(s.retrying, folded)
+		s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
 		s.mu.Unlock()
 	}
-	s.sink.Line(line)
+	if !retried {
+		s.sink.Line(line)
+	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
 	}
@@ -1052,9 +1062,21 @@ func (s *Session) onHostChanged(message ircmsg.Message) {
 	s.mu.Unlock()
 	for _, name := range refused {
 		if channel, ok := s.configured(name); ok && !s.roster.Seat(name, "", "").Joined {
+			s.mu.Lock()
+			if !slices.Contains(s.retrying, name) {
+				s.retrying = append(s.retrying, name)
+			}
+			s.mu.Unlock()
 			_ = s.join(channel)
 		}
 	}
+}
+
+func (s *Session) stopRetrying(name string) {
+	folded := domain.Fold(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
 }
 
 func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {
