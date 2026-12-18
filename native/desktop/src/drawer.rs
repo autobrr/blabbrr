@@ -127,6 +127,8 @@ pub struct Form {
     pub trackers: blabbrr_core::Trackers,
     pub setup: Option<SetupDraft>,
     pub invite_keys: Vec<usize>,
+    pub command_keys: Vec<usize>,
+    pub command_options: Option<usize>,
     pub invite_base: Vec<String>,
     pub invite_revision: String,
     pub picker: appearance::Picker,

@@ -63,3 +63,11 @@ A colon-delimited name for a Unicode emoji, such as `:grimacing:` for 😬.
 **Emoticon**
 
 A text expression such as `:D` that blabbrr can convert to an emoji. Turning off emoticon conversion leaves shortcode completion available.
+
+**On connect**
+
+An ordered list of commands that blabbrr runs on each new IRC connection for one network after account sign-in. It can include a separate IRC operator sign-in.
+
+**Invite command**
+
+A private message to a bot, written as the bot’s nick followed by the message.

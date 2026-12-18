@@ -180,3 +180,81 @@ describe("editing a network", () => {
     expect(panel(settings, draft, true).action).toBe("Saving")
   })
 })
+
+describe("On connect", () => {
+  const network: NetworkSettings = { ...current, onConnect: { enabled: false, saveOperator: false, operator: "none", secrets: {}, revision: "v1", rows: [] } }
+  it("keeps literal operator passwords and unsupported commands out of a save", () => {
+    const draft = initial(network)
+    draft.connectEnabled = true
+    for (const value of ["/quote OPER", "/oper alex disposable-key", "/sajoin #chat", "/mode #room +i", "/msg Gate ${secret:oper_password}", "/msg Gate \nQUIT", "/msg Gate ${secret:missing}", "/msg Gate " + "🙂".repeat(126)]) {
+      draft.commands = [{ key: 5, value }]
+      const view = panel(network, draft, false)
+      expect(view.invalid?.reason).toContain("step 1")
+      expect(JSON.stringify(view)).not.toContain("disposable-key")
+    }
+  })
+
+  it("requires separate consent and preserves the message and order without exposing values in the panel", () => {
+    const draft = initial(network)
+    draft.connectEnabled = true
+    draft.commands = ["/mode +R", "/msg Gate login  ${secret:key}  ", "/oper alex ${secret:oper_password}", "/sajoin #chat", "/sajoin guest #two"].map((value, key) => ({ key, value }))
+    draft.connectSecrets = { key: "disposable-bot", oper_password: "disposable-password" }
+    expect(panel(network, draft, false).invalid?.field).toBe("saveOperator")
+    expect(change(draft).onConnect?.operatorPassword).toBeUndefined()
+    draft.saveOperator = true
+    const view = panel(network, draft, false)
+    expect(view).toMatchObject({ invalid: null, action: "Save and reconnect" })
+    expect(JSON.stringify(view)).not.toContain("disposable-")
+    expect(change(draft).onConnect).toEqual({ revision: "v1", enabled: true, saveOperator: true, operatorPassword: "disposable-password", secrets: { key: "disposable-bot" }, rows: draft.commands.map(({ value }) => ({ text: value })) })
+    draft.connectSecrets.key = "x".repeat(505)
+    expect(panel(network, draft, false).invalid?.reason).toContain("step 2")
+  })
+})
+
+it("asks again for the exact new destination and leaves saved values out of the request", () => {
+  const network: NetworkSettings = { ...current, onConnect: { enabled: true, saveOperator: true, operator: "saved", revision: "v2", secrets: {},
+    rows: [{ id: "bot", state: "saved" }, { id: "auth", template: "/oper alex ${secret:oper_password}", state: "none" }],
+  } }
+  const draft = initial(network)
+  expect(panel(network, draft, false)).toMatchObject({ action: "Save", invalid: null })
+  draft.address = "different.invalid:6697"
+  expect(panel(network, draft, false).invalid?.field).toBe("confirmDestination")
+  draft.confirmDestination = true
+  const view = panel(network, draft, false)
+  expect(view.invalid).toBeNull()
+  expect(view.clears).toMatchObject({ address: "confirmDestination", tls: "confirmDestination", saveOperator: "connect-oper_password" })
+  const plan = change(draft).onConnect
+  expect(plan?.destination).toEqual({ address: draft.address, tls: true, account: draft.account, nick: draft.nick })
+  expect(plan?.operatorPassword).toBeUndefined()
+  expect(plan?.rows[0]).toEqual({ id: "bot" })
+})
+
+it("places password consent under its field and removes the password when consent is withdrawn", () => {
+  const network: NetworkSettings = { ...current, onConnect: { enabled: true, saveOperator: true, operator: "saved", revision: "v3", secrets: {},
+    rows: [{ id: "auth", template: "/oper alex ${secret:oper_password}", state: "none" }],
+  } }
+  const draft = initial(network)
+  const { fields } = panel(network, draft, false)
+  const index = fields.findIndex((f) => f.key === "connect-oper_password")
+  expect(fields[index]).toMatchObject({ toggle: "Remove saved IRC operator password", consent: "saveOperator" })
+  expect(fields[index + 1]?.key).toBe("saveOperator")
+  draft.saveOperator = false
+  expect(panel(network, draft, false).fields[index]).toMatchObject({ disabled: true, toggle: "Keep saved IRC operator password" })
+  expect(panel(network, draft, false).invalid?.field).toBe("saveOperator")
+  draft.connectEnabled = false
+  expect(change(draft).onConnect).toMatchObject({ saveOperator: false })
+})
+
+it("requires fresh consent before saved commands follow a changed bouncer login", () => {
+  const network: NetworkSettings = { ...current, account: "alice/one", onConnect: { enabled: true, saveOperator: true, operator: "saved", revision: "v4", secrets: {},
+    rows: [{ id: "auth", template: "/oper alex ${secret:oper_password}", state: "none" }],
+  } }
+  for (const edit of [{ account: "alice/two" }, { serverPassword: "alice/two:disposable" }, { accountPassword: null }, { nick: "alice/two" }]) {
+    const draft = { ...initial(network), ...edit }
+    expect(panel(network, draft, false).invalid?.field).toBe("confirmDestination")
+    draft.confirmDestination = true
+    expect(panel(network, draft, false).invalid).toBeNull()
+    expect(change(draft).onConnect?.destination).toMatchObject({ account: draft.account, nick: draft.nick })
+    expect(panel(network, draft, false).clears).toMatchObject({ account: "confirmDestination", serverPassword: "confirmDestination", nick: "confirmDestination", accountPassword: "confirmDestination" })
+  }
+})

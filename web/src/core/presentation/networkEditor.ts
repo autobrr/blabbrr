@@ -1,6 +1,9 @@
 import type { NetworkSettings } from "@/protocol"
 
 import { secretLabel, secretReference, secretReferences, validSecretName } from "./invite"
+import { type ConnectDraft, connectChange, connectChanged, connectFields, connectResets, initialConnect, invalidConnect } from "./onConnect"
+
+export { connectValue } from "./onConnect"
 
 export const title = (name: string) => `Edit ${name}`
 export const loading = "Loading the settings"
@@ -8,12 +11,12 @@ export const retry = "Try again"
 
 type State = "none" | "saved" | "unreadable"
 
-export type Invite = { key: number; value: string; id?: string }
+export type CommandRow = { key: number; value: string; id?: string }
 
-export type Draft = Pick<NetworkSettings, "name" | "address" | "tls" | "nick" | "account" | "website"> & {
+export type Draft = ConnectDraft & Pick<NetworkSettings, "name" | "address" | "tls" | "nick" | "account" | "website"> & {
   accountPassword: string | null
   serverPassword: string | null
-  invites: Invite[]
+  invites: CommandRow[]
   inviteBase: string[]
   inviteRevision: string
   secrets: Record<string, string | null>
@@ -26,6 +29,7 @@ type PasswordKey = "accountPassword" | "serverPassword"
 export function initial(settings: NetworkSettings): Draft {
   const { name, address, tls, nick, account, website, inviteCommands, invites } = settings
   return {
+    ...initialConnect(settings.onConnect),
     name, address, tls, nick, account, website, accountPassword: "", serverPassword: "", secrets: {}, legacy: invites === undefined,
     inviteBase: invites?.map(({ id }) => id) ?? [],
     inviteRevision: settings.inviteRevision ?? "",
@@ -37,7 +41,7 @@ function password(value: string | null) {
   return value === "" ? undefined : value ?? ""
 }
 
-function saved(settings: NetworkSettings, row: Invite) {
+function saved(settings: NetworkSettings, row: CommandRow) {
   return row.id === undefined ? undefined : settings.invites?.find(({ id }) => id === row.id)
 }
 
@@ -53,6 +57,7 @@ function names(draft: Draft): string[] {
 type InviteEdit = { id?: string; text?: string }
 
 export type Change = {
+  onConnect?: ReturnType<typeof connectChange>
   name: string
   address: string
   tls: boolean
@@ -87,6 +92,7 @@ export function change(draft: Draft): Change {
   }
   return {
     ...edit,
+    onConnect: connectChange(draft),
     inviteBase: draft.inviteBase,
     inviteRevision: draft.inviteRevision,
     invites: draft.invites.flatMap(({ id, value }): InviteEdit[] => {
@@ -133,7 +139,7 @@ function invitesChanged(settings: NetworkSettings, draft: Draft) {
 export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) {
   const edit = change(draft)
   const reconnects = edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
-    edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft)
+    edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft) || connectChanged(settings.onConnect, edit.onConnect)
   const website = settings.guessedWebsite
   const used = draft.legacy ? [] : names(draft)
   const known = new Map(settings.inviteSecrets.map(({ name, state }) => [name, state]))
@@ -180,11 +186,14 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
         ? "Its icon shows beside the network’s name. blabbrr could not tell the site from the server, so add it here."
         : `Its icon shows beside the network’s name. Leave it empty to use ${website}.`,
     },
+    ...connectFields(settings, draft),
   ] as const
   return {
-    hint: "blabbrr reconnects only when you change how it signs in. Channels stay as they are.",
+    hint: "Changing sign-in or active commands reconnects the network. Channels stay as they are.",
     action: saving ? "Saving" : reconnects && settings.connected ? "Save and reconnect" : "Save",
-    invalid: invalid(draft, used, known),
+    clears: connectResets(draft),
+    pasteError: "Enter one command per row.",
+    invalid: invalid(draft, used, known) ?? invalidConnect(settings, draft),
     fields,
   }
 }

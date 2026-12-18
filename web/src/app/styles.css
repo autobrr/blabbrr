@@ -2847,6 +2847,14 @@
     position: relative;
   }
 
+  .network-check small {
+    padding-inline-start: 1.6rem;
+    display: block;
+    margin-block-start: 0.25rem;
+    color: var(--quiet-ink);
+    font-size: 0.7rem;
+  }
+
   .invite-list {
     min-inline-size: 0;
     margin: 0;
@@ -2864,6 +2872,11 @@
   .invite-key {
     border-inline-start: 1px solid var(--border);
     padding-inline-start: calc(0.75rem - 1px);
+  }
+
+  .network-check.invite-key {
+    margin-block-start: -0.75rem;
+    padding-block-start: 0.5rem;
   }
 
   .invite-row .secret-input,
