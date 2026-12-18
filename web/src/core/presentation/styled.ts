@@ -63,13 +63,24 @@ function linksIn(text: string, buffer?: BufferId) {
   return found
 }
 
+const maxPreviews = 5
+
+function previewLinks(links: Shown["links"]) {
+  const urls: string[] = []
+  for (const link of links) {
+    if (typeof link !== "string" || urls.includes(link)) continue
+    urls.push(link)
+    if (urls.length === maxPreviews) break
+  }
+  return urls
+}
+
 export function messageBody(message: Message, showReply: boolean, nicks: NickFinder) {
   const said = shownOf(message, showReply)
   const cut = quoteCut(said)
   const body = shownText(message.text, message.style, said.slice(cut), nicks, message.buffer)
-  const preview = body.links.find(target => typeof target === "string")
   const inlineAuthor = message.kind === "action" ? { name: message.nick, self: message.self } : undefined
-  return { quote: cut > 0, inlineAuthor, ...body, preview }
+  return { quote: cut > 0, inlineAuthor, ...body, previews: previewLinks(body.links) }
 }
 
 function coloured(look: Look | null): boolean {

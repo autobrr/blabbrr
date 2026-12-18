@@ -4,7 +4,7 @@ import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
 import type { Message, MessageId } from "@/protocol"
 
 import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
-import { LinkPreview } from "../previews"
+import { LinkPreviews } from "../previews"
 import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
 
@@ -106,7 +106,7 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
           )}
           {messagePieces(body)}
         </p>
-        {body.preview !== undefined && <LinkPreview buffer={message.buffer} link={body.preview} />}
+        {body.previews.length > 0 && <LinkPreviews buffer={message.buffer} links={body.previews} />}
       </div>
       {actions}
     </article>

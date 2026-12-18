@@ -26,6 +26,19 @@ function apply(patch: Patch, previous: Insert = { lines: [], rows: [] }): Insert
   return { lines, rows }
 }
 
+it("sends the first preview to older mobile hosts alongside the ordered list", () => {
+  const first = "https://trail.test/map"
+  const next = "https://pic.test/mark.png"
+  const messages = ["plain", first, `#help ${first} ${first} ${next}`].map((text, i): Message => ({
+    id: i + 1, buffer: 1, ts: 0, nick: "zeph", kind: "message", text, self: false, highlight: false,
+  }))
+  const timeline = { ...createTimeline(null, null), chunks: [{ key: "links", messages }] }
+  const { rows } = apply(createTranscript()(timeline, "each", [], "fox"))
+  expect(rows[0]?.preview).toBeUndefined()
+  expect(rows[1]).toMatchObject({ preview: first, previews: [first] })
+  expect(rows[2]).toMatchObject({ preview: first, previews: [first, next] })
+})
+
 it("matches a fresh transcript across paging, activity, unread and nickname changes", () => {
   const project = createTranscript()
   const ts = Date.now()

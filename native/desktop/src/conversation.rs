@@ -106,12 +106,9 @@ impl Window {
             )
             .w_full()
             .key(format!("text-{}", m.id));
-        content = content.child(text);
-        if let Some(card) = self.card(m, item, size) {
-            content = content.child(card.mt(3.))
-        }
-
         content
+            .child(text)
+            .children(self.cards(m, &item.previews, size))
     }
     pub fn clear_reply(&mut self) {
         if self.reply.take().is_some() {
@@ -403,7 +400,7 @@ pub(super) enum LinkSource {
     Message(u64),
     Topic,
     Setup,
-    Card(u64),
+    Card(media::CardId),
 }
 
 pub(super) struct Anchor {

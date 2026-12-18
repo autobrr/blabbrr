@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const MENU: &str = "viewer-more";
 
 pub struct Viewer {
-    pub(super) id: u64,
+    pub(super) id: media::CardId,
     pub(super) room: u64,
     pub(super) site: String,
     pub(super) link: String,
@@ -76,7 +76,7 @@ fn current(openings: &AtomicU64, opening: u64) -> bool {
 }
 
 impl Window {
-    pub(super) fn open_viewer(&mut self, room: u64, id: u64, url: &str, tx: &mut Tx) {
+    pub(super) fn open_viewer(&mut self, room: u64, id: media::CardId, url: &str, tx: &mut Tx) {
         let Some(card) = self.media.card_data(room, url) else {
             return;
         };
@@ -425,6 +425,10 @@ impl Window {
 mod tests {
     use super::*;
 
+    const CARD: media::CardId = media::CardId {
+        message: 9,
+        link: 1,
+    };
     const LINK: &str = "https://example.org/harbor.png";
 
     fn item(command: &str, label: &str) -> Value {
@@ -461,7 +465,7 @@ mod tests {
                 ..Default::default()
             });
             s.save_card((3, LINK.to_owned()), card());
-            s.open_viewer(3, 9, LINK, tx);
+            s.open_viewer(3, CARD, LINK, tx);
         });
         rt
     }
@@ -470,7 +474,7 @@ mod tests {
     fn a_picture_card_opens_the_viewer_with_its_menu() {
         let mut rt = opened();
         let viewer = rt.state.viewer.as_ref().expect("the viewer opens");
-        assert_eq!((viewer.id, viewer.link.as_str()), (9, LINK));
+        assert_eq!((viewer.id, viewer.link.as_str()), (CARD, LINK));
         assert_eq!(viewer.info.tools[3].command, ViewerCommand::More);
         rt.update(|s, tx| s.viewer_command(ViewerCommand::More, tx));
         assert!(matches!(
@@ -497,7 +501,7 @@ mod tests {
         assert!(current(&openings, first));
         rt.update(|s, tx| {
             s.close_viewer();
-            s.open_viewer(3, 9, LINK, tx);
+            s.open_viewer(3, CARD, LINK, tx);
         });
         let second = rt.state.viewer.as_ref().unwrap().opening;
         assert!(!current(&openings, first) && current(&openings, second));

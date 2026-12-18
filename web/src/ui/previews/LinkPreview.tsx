@@ -13,19 +13,19 @@ const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
 const forgottenMs = 30 * 60_000
 
-type Props = { readonly buffer: BufferId; readonly link: string }
+type Props = { readonly buffer: BufferId; readonly links: readonly string[] }
 
-export function LinkPreview({ buffer, link }: Props) {
+export function LinkPreviews({ buffer, links }: Props) {
   const shown = useSessionState((state) =>
     canLoadPreviews(
       state,
       state.buffers.find((entry) => entry.id === buffer),
     ),
   )
-  return shown ? <Fetched buffer={buffer} link={link} /> : null
+  return shown ? <Nearby buffer={buffer} links={links} /> : null
 }
 
-function useNear(): [React.RefObject<HTMLDivElement | null>, boolean] {
+function Nearby({ buffer, links }: Props) {
   const spot = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
@@ -44,25 +44,22 @@ function useNear(): [React.RefObject<HTMLDivElement | null>, boolean] {
     watch.observe(target)
     return () => watch.disconnect()
   }, [near])
-  return [spot, near]
+  if (!near) return <div ref={spot} className="link-preview-spot" aria-hidden />
+  return links.map(link => <Fetched key={link} buffer={buffer} link={link} />)
 }
 
-function Fetched({ buffer, link }: Props) {
+function Fetched({ buffer, link }: { readonly buffer: BufferId; readonly link: string }) {
   const lookups = useLookups()
-  const [spot, near] = useNear()
   const read = useQuery({
     queryKey: ["link-preview", link],
     queryFn: ({ signal }) => lookups.linkPreview(buffer, link, signal),
-    enabled: near,
     staleTime: keptMs,
     gcTime: forgottenMs,
     retry: false,
   })
   const preview = read.data
   const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
-  if (preview === undefined || hidden) {
-    return <div ref={spot} className="link-preview-spot" aria-hidden />
-  }
+  if (preview === undefined || hidden) return null
   return <Card buffer={buffer} preview={preview} />
 }
 

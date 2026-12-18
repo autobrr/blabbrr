@@ -376,6 +376,37 @@ function pinRoute(path: string, change: { pins?: string[]; pinBase?: string[]; t
   return change.pins?.length || change.pinBase?.length || change.trust ? path + "/pinned" : path
 }
 
+function previewLookup(exchange: Exchange): Api["linkPreview"] {
+  const waiting = new Set<() => void>()
+  let active = 0
+  return async (buffer, link, signal) => {
+    if (active < 3) active++
+    else await new Promise<void>((resolve, reject) => {
+      signal?.throwIfAborted()
+      const admit = () => {
+        waiting.delete(admit)
+        signal?.removeEventListener("abort", cancel)
+        resolve()
+      }
+      const cancel = () => {
+        waiting.delete(admit)
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"))
+      }
+      waiting.add(admit)
+      signal?.addEventListener("abort", cancel, { once: true })
+    })
+    try {
+      signal?.throwIfAborted()
+      const query = new URLSearchParams([["link", link]])
+      return await send(exchange, "GET", `/api/buffers/${buffer}/preview?${query.toString()}`, linkPreview, { signal, timeoutMs: 20_000 })
+    } finally {
+      const next = waiting.values().next().value
+      if (next) next()
+      else active--
+    }
+  }
+}
+
 export function createApi(options: ApiOptions = {}): Api {
   const exchange = options.exchange ?? browserExchange(options)
   const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
@@ -436,7 +467,7 @@ export function createApi(options: ApiOptions = {}): Api {
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted } }),
     choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, bufferSchema, { body: { previews: choice ?? "" } }),
-    linkPreview: (buffer, link, signal) => request("GET", `/api/buffers/${buffer}/preview?${new URLSearchParams([["link", link]]).toString()}`, linkPreview, { signal, timeoutMs: 20_000 }),
+    linkPreview: previewLookup(exchange),
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),

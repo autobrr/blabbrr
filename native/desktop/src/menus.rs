@@ -30,7 +30,7 @@ pub enum Overlay {
     },
     Preview {
         room: u64,
-        id: u64,
+        id: media::CardId,
         site: String,
         point: Option<rune::PointerPress>,
     },

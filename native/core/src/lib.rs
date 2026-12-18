@@ -478,7 +478,7 @@ pub struct Row {
     pub activity: Option<Activity>,
     pub pieces: Vec<Piece>,
     pub links: Vec<TextLink>,
-    pub preview: Option<String>,
+    pub previews: Vec<String>,
     pub quote: bool,
 }
 

@@ -4877,9 +4877,9 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
 }
 
 fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
-    let trigger = format!("preview-{id}-trigger");
-    let card = format!("card-{id}");
-    let popup = format!("preview-{id}-menu");
+    let trigger = format!("preview-{id}-0-trigger");
+    let card = format!("card-{id}-0");
+    let popup = format!("preview-{id}-0-menu");
     let find = |rt: &Runtime<Window>, key: &str| {
         rt.elements()
             .into_iter()
@@ -4985,7 +4985,7 @@ fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
 }
 
 fn inspect_viewer(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
-    let card = format!("card-{id}");
+    let card = format!("card-{id}-0");
     let find = |rt: &Runtime<Window>, key: &str| {
         rt.elements()
             .into_iter()
@@ -5109,9 +5109,9 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
             .find(|m| m.text == link)
             .unwrap()
             .id;
-        let key = format!("card-{id}");
-        let image = format!("card-image-{id}");
-        let title = format!("card-title-{id}");
+        let key = format!("card-{id}-0");
+        let image = format!("card-image-{id}-0");
+        let title = format!("card-title-{id}-0");
         wait_until(rt, |rt| {
             rt.find(&key).is_some() && (web["image"].is_null() || rt.find(&image).is_some())
         });
@@ -5166,7 +5166,7 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
             assert_eq!(notices.len(), 2);
             for (index, expected) in notices.iter().enumerate() {
                 if index == 0 {
-                    click(rt, &format!("preview-{id}-trigger"));
+                    click(rt, &format!("preview-{id}-0-trigger"));
                     click(rt, "preview-action-Site");
                 } else {
                     let (x, y) = rt.find(&key).unwrap();
@@ -9656,7 +9656,7 @@ fn swatch_styles() {
 fn channel_links() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
-    wait_until(&mut rt, |rt| rt.find("card-82").is_some());
+    wait_until(&mut rt, |rt| rt.find("card-82-0").is_some());
     rt.settle_all();
     rt.frame(0.016);
     let labels: Vec<_> = rt
@@ -9728,13 +9728,139 @@ fn channel_links() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs compares several previews in one message"]
+fn message_previews() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 980.));
+    let cards = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.role == "link"
+                    && e.key.as_deref().is_some_and(|k| k.starts_with("card-84-"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let links = |rt: &Runtime<Window>| {
+        cards(rt)
+            .into_iter()
+            .map(|e| e.label.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<String> = serde_json::from_value(web["links"].clone()).unwrap();
+    assert_eq!(expected.len(), 4);
+    wait_until(&mut rt, |rt| {
+        rt.find("card-image-84-1").is_some()
+            && rt.find("card-image-84-4").is_some()
+            && rt.find("card-84-3").is_some()
+    });
+    assert_eq!(links(&rt), &expected[1..]);
+    assert!(rt.find("card-83-0").is_none());
+    assert!(rt.find("card-83-1").is_some());
+    rt.wheel_event(rune::WheelEvent::new(0., 240.).at(820., 500.));
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.state.away);
+    let before = line_offset(&rt, 70);
+    advance_fixture();
+    wait_until(&mut rt, |rt| rt.find("card-84-0").is_some());
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!((line_offset(&rt, 70) - before).abs() <= 1.);
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("timeline"));
+    rt.frame(0.016);
+    for view in measured_cases(&web["views"], &[1280, 320], |v| {
+        v["width"].as_u64().unwrap()
+    }) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 980.), 1.);
+        settled(&mut rt);
+        assert_eq!(links(&rt), expected);
+        let [left, top, _, height] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("text-84"))
+            .unwrap()
+            .rect;
+        assert_eq!(items(&view["boxes"]).len(), expected.len());
+        for (card, rect) in cards(&rt).iter().zip(items(&view["boxes"])) {
+            let [x, y, w, h] = card.rect;
+            let actual = [x - left, y - top - height, w, h];
+            let browser: [f32; 4] = serde_json::from_value(rect.clone()).unwrap();
+            assert!(
+                actual
+                    .iter()
+                    .zip(browser)
+                    .all(|(a, b)| (a - b).abs() <= 1.1),
+                "{width}px {:?}: Rune {actual:?}, Chromium {browser:?}",
+                card.label
+            );
+        }
+    }
+    rt.update(|_, tx| tx.focus("card-84-0", true));
+    rt.frame(0.016);
+    for (i, index) in [0, 1, 3, 4].into_iter().enumerate() {
+        let key = format!("card-84-{index}");
+        if i > 0 {
+            rt.key(Key::Tab.into());
+            rt.frame(0.016);
+        }
+        assert_focused(&rt, &key);
+        rt.key(Key::Tab.into());
+        rt.frame(0.016);
+        let trigger = format!("preview-84-{index}-trigger");
+        assert_focused(&rt, &trigger);
+        rt.key(Key::Enter.into());
+        settled(&mut rt);
+        assert!(rt.find(&format!("preview-84-{index}-menu")).is_some());
+        let action = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("preview-action-Site"))
+            .unwrap();
+        assert_eq!(action.label.as_deref(), web["actions"][i].as_str());
+        rt.key(Key::Escape.into());
+        settled(&mut rt);
+        assert_focused(&rt, &trigger);
+    }
+    for (i, index) in [1, 4].into_iter().enumerate() {
+        let key = format!("card-84-{index}");
+        rt.update(|_, tx| tx.focus(&key, true));
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        let viewer = rt.state.viewer.as_ref().unwrap();
+        assert_eq!(viewer.info.label, web["viewers"][i]);
+        assert_eq!(viewer.link, expected[1 + 2 * i]);
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.state.viewer.is_none());
+        assert_focused(&rt, &key);
+    }
+    click(&mut rt, "preview-84-3-trigger");
+    click(&mut rt, "preview-action-Site");
+    wait_until(&mut rt, |rt| rt.find("card-84-3").is_none());
+    assert_eq!(
+        links(&rt),
+        [&expected[0], &expected[1], &expected[3]].map(String::as_str)
+    );
+    click(&mut rt, "undo-preview");
+    wait_until(&mut rt, |rt| rt.find("card-84-3").is_some());
+    assert_eq!(links(&rt), expected);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs compares link preview bounds"]
 fn preview_bounds() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 1400.));
     wait_until(&mut rt, |rt| {
-        (81..=83).all(|id| rt.find(&format!("card-image-{id}")).is_some())
-            && rt.find("card-84").is_some()
+        (81..=83).all(|id| rt.find(&format!("card-image-{id}-0")).is_some())
+            && rt.find("card-84-0").is_some()
     });
     let cases = [1280, 320]
         .into_iter()
@@ -9757,7 +9883,7 @@ fn preview_bounds() {
         let cards = items(&view["cards"]);
         assert_eq!(cards.len(), 4);
         for (id, expected) in (81..=84).zip(cards) {
-            let card = find(&format!("card-{id}"));
+            let card = find(&format!("card-{id}-0"));
             let [left, top, available, ..] = find(&format!("body-{id}")).rect;
             assert!(card.rect[0] + card.rect[2] <= left + available + 1.);
             let compare = |rect: [f32; 4], web: &Value| {
@@ -9774,7 +9900,7 @@ fn preview_bounds() {
             };
             compare(card.rect, &expected["box"]);
             if !expected["image"].is_null() {
-                compare(find(&format!("card-image-{id}")).rect, &expected["image"]);
+                compare(find(&format!("card-image-{id}-0")).rect, &expected["image"]);
             }
             let fields: Vec<_> = elements
                 .iter()
@@ -9821,7 +9947,7 @@ fn activate_links() {
     let expected: Vec<String> = serde_json::from_value(web["opened"].clone()).unwrap();
     assert_eq!(expected.len(), 6);
     let mut rt = focused_window((1280., 800.));
-    wait_until(&mut rt, |rt| rt.find("card-84").is_some());
+    wait_until(&mut rt, |rt| rt.find("card-84-0").is_some());
     rt.settle_all();
     rt.frame(0.016);
     let inline = |rt: &Runtime<Window>| {
@@ -9878,17 +10004,17 @@ fn activate_links() {
     let [x, y, w, h] = inline(&rt).rect;
     hover(&mut rt, (x + w / 2., y + h / 2.));
     underline(&rt, "text-84", web["hover"].as_f64().unwrap() as f32);
-    underline(&rt, "card-title-84", 0.);
-    let card = rt.find("card-84").unwrap();
+    underline(&rt, "card-title-84-0", 0.);
+    let card = rt.find("card-84-0").unwrap();
     hover(&mut rt, card);
     underline(&rt, "text-84", web["resting"].as_f64().unwrap() as f32);
     underline(
         &rt,
-        "card-title-84",
+        "card-title-84-0",
         web["titleHover"].as_f64().unwrap() as f32,
     );
     compare_ink(
-        node(&rt, "card-84").effective_fill.unwrap(),
+        node(&rt, "card-84-0").effective_fill.unwrap(),
         &web["surface"]["fill"],
         "preview hover",
     );
@@ -9912,24 +10038,24 @@ fn activate_links() {
         rt.button_up(x, y, rune::PointerButton::Middle);
         rt.frame(0.016);
     };
-    middle(&mut rt, "preview-84-trigger");
+    middle(&mut rt, "preview-84-0-trigger");
     assert!(
         rt.take_url_requests().is_empty(),
         "options opened the preview"
     );
-    middle(&mut rt, "card-84");
+    middle(&mut rt, "card-84-0");
     assert_eq!(
         rt.take_url_requests(),
         expected[0..1],
         "middle click on card"
     );
-    click(&mut rt, "card-84");
+    click(&mut rt, "card-84-0");
     assert_eq!(
         rt.take_url_requests(),
         expected[1..2],
         "primary click on card"
     );
-    rt.update(|_, tx| tx.focus("card-84", true));
+    rt.update(|_, tx| tx.focus("card-84-0", true));
     rt.frame(0.016);
     rt.key(Key::Enter.into());
     rt.frame(0.016);
@@ -10000,7 +10126,7 @@ fn activate_links() {
             rt.key(Key::Tab.into());
             rt.frame(0.016);
         } else {
-            assert_eq!(element.key.as_deref(), Some("card-84"));
+            assert_eq!(element.key.as_deref(), Some("card-84-0"));
         }
     }
     assert_eq!(rt.scroll_at_bottom("timeline"), Some(true));
@@ -10022,10 +10148,10 @@ fn activate_links() {
     assert!(rt.take_url_requests().is_empty());
     rt.update(|_, tx| tx.scroll_to_bottom_instant("timeline"));
     rt.frame(0.016);
-    let [x, y, _, h] = node(&rt, "preview-84-trigger").rect;
+    let [x, y, _, h] = node(&rt, "preview-84-0-trigger").rect;
     let (x, y) = (x - 4., y + h / 2.);
     hover(&mut rt, (x, y));
-    underline(&rt, "card-title-84", 0.);
+    underline(&rt, "card-title-84-0", 0.);
     rt.button_down(x, y, rune::PointerButton::Middle);
     rt.button_up(x, y, rune::PointerButton::Middle);
     rt.frame(0.016);
@@ -10037,7 +10163,7 @@ fn activate_links() {
     rt.pointer_up(x, y);
     rt.frame(0.016);
     assert!(
-        rt.find("preview-84-menu").is_some(),
+        rt.find("preview-84-0-menu").is_some(),
         "options edge missed menu"
     );
     rt.key(Key::Escape.into());
@@ -10046,7 +10172,7 @@ fn activate_links() {
     rt.secondary_up(x, y);
     rt.frame(0.016);
     assert!(
-        rt.find("preview-84-menu").is_some(),
+        rt.find("preview-84-0-menu").is_some(),
         "secondary click on options"
     );
     rt.key(Key::Escape.into());

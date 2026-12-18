@@ -6,6 +6,7 @@ import { dayLabel } from "./calendar"
 
 type NativeRow = Partial<ReturnType<typeof messageBody>> & {
   first: number
+  preview?: string
   dayLabel?: string
   unread?: string
   lead?: boolean
@@ -137,6 +138,7 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
       rows.push({ ...item, activity: row.activity })
     } else {
       const { find, unchanged } = trackNicks(index, self)
+      const body = messageBody(m, row.showReply, find)
       next.set(offset, { layout: row, day, unread, unchanged })
       rows.push({
         ...item,
@@ -144,7 +146,8 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
         mark: row.lead ? roleMark(m.role) : null,
         actions: messageActions(m, row.showReply),
         relay: relayAction(m),
-        ...messageBody(m, row.showReply, find),
+        ...body,
+        preview: body.previews[0],
       })
     }
     day = undefined
