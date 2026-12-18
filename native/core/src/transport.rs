@@ -10,7 +10,11 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Seek},
-    sync::{Arc, Mutex, Weak, mpsc},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -146,32 +150,41 @@ pub(super) enum SessionChange {
     Clear,
 }
 
-struct SessionWriter(Mutex<Option<Arc<dyn SessionStore>>>);
+struct SessionWriter {
+    store: Arc<dyn SessionStore>,
+    writing: Mutex<()>,
+    closed: AtomicBool,
+}
 
 impl SessionWriter {
     fn new(store: Arc<dyn SessionStore>) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Some(store))))
+        Arc::new(Self {
+            store,
+            writing: Mutex::new(()),
+            closed: AtomicBool::new(false),
+        })
     }
 
     fn clear(self: Arc<Self>, api: String) -> mpsc::Receiver<bool> {
+        self.closed.store(true, Ordering::Release);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let store = self.0.lock().unwrap().take();
-            let _ = tx.send(store.is_none_or(|store| store.save(&api, None)));
+            let _writer = self.writing.lock().unwrap();
+            let _ = tx.send(self.store.save(&api, None));
         });
         rx
     }
 
     fn save(&self, api: &str, jar: &Jar) -> bool {
-        let writer = self.0.lock().unwrap();
-        let Some(store) = writer.as_ref() else {
+        let _writer = self.writing.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
             return true;
-        };
+        }
         let url = Url::parse(&format!("{api}/events")).expect("validated URL");
         jar.cookies(&url)
             .as_ref()
             .and_then(|header| header.to_str().ok())
-            .is_some_and(|cookie| store.save(api, Some(cookie)))
+            .is_some_and(|cookie| self.store.save(api, Some(cookie)))
     }
 }
 
@@ -494,13 +507,13 @@ impl Connection {
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
+                let removal = match &pending {
+                    Some((SessionChange::Clear, store, api, _)) => {
+                        Some((Instant::now(), store.clone().clear(api.clone())))
+                    }
+                    _ => None,
+                };
                 thread::spawn(move || {
-                    let removal = match &pending {
-                        Some((SessionChange::Clear, store, api, _)) => {
-                            Some((Instant::now(), store.clone().clear(api.clone())))
-                        }
-                        _ => None,
-                    };
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
                             let mut body = String::new();

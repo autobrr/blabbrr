@@ -4422,6 +4422,10 @@ async function signOutOffline() {
         res.setHeader("Set-Cookie", "session=fixture; Path=/; HttpOnly")
         res.end('{"username":"fox"}')
       } else if (path === "/api/auth/password") {
+        if (rotated) {
+          res.writeHead(401).end("{}")
+          return true
+        }
         void logoutStarted.promise.then(() => {
           res.setHeader("Set-Cookie", "session=rotated; Path=/; HttpOnly")
           res.end('{"username":"fox"}')

@@ -238,11 +238,13 @@ fn sign_out_offline() {
         click(&mut rt, "section-Account");
         if outcome == "offline" {
             advance_fixture();
-        } else if outcome == "timeout" {
+        } else if matches!(outcome, "timeout" | "both stalled") {
             replace_input(&mut rt, "password-input-0", "local fixture");
             replace_input(&mut rt, "password-input-1", "new password");
             replace_input(&mut rt, "password-input-2", "new password");
-            edit_click(&mut rt, "save-password");
+            if outcome == "timeout" {
+                edit_click(&mut rt, "save-password");
+            }
         }
         let blocked = outcome == "keyring";
         store.block_removal.store(blocked, Ordering::Relaxed);
@@ -254,6 +256,9 @@ fn sign_out_offline() {
         }
         let started = Instant::now();
         edit_click(&mut rt, "logout");
+        if outcome == "both stalled" {
+            edit_click(&mut rt, "save-password");
+        }
         wait_for(&mut rt, |s| {
             assert!(
                 !stalled || started.elapsed() < Duration::from_secs(3),

@@ -1090,6 +1090,25 @@ fn a_revoked_device_locks_on_password_change_before_the_stream_ends() {
 }
 
 #[test]
+fn sign_out_stops_new_requests_until_the_logout_result() {
+    let mut chat = connected();
+    chat.effects.clear();
+    chat.request(1, Call::Logout);
+    let logout = chat.http("/auth/logout");
+    chat.request(2, Call::Password("before".into(), "after".into()));
+    assert!(chat.effects.is_empty(), "{:?}", chat.effects);
+    chat.http_result(logout, 204, Value::Null);
+    assert!(matches!(
+        &chat.effects[..],
+        [Effect::Result {
+            id: 1,
+            error: None,
+            ..
+        }]
+    ));
+}
+
+#[test]
 fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
     use transport::SessionChange;
     for (call, change) in [

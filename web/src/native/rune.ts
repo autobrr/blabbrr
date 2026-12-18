@@ -141,6 +141,7 @@ let pings: PingEditor
 let storage: ReturnType<typeof createStorageEditor>
 let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
+let signingOut = false
 let site = ""
 let last: {
   state: SessionState
@@ -281,7 +282,9 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...api,
       ...session,
       signOut: async (): Promise<undefined> => {
+        signingOut = true
         session.stop()
+        outstanding.clear()
         try {
           await api.signOut()
         } catch (error) {
@@ -371,6 +374,7 @@ export function response(id: number, status: number, body: string) {
 }
 
 export function input(raw: string) {
+  if (signingOut) return
   const event = JSON.parse(raw) as Input
   switch (event.op) {
     case "start": {
@@ -619,7 +623,7 @@ export function drain() {
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
     effects: effects.splice(0), notifications: notifications.splice(0), opened,
-    delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
+    delay: !signingOut && Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
     transcript: transcript(timeline, preferences.statusMessages, members, me, room),
     ...roomChanges(state, previous, day !== last?.day),
