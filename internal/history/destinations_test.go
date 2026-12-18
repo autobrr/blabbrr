@@ -61,7 +61,7 @@ func TestUploadDestinationSharedAcrossSignIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := service.List(ctx, ash)
-	if err != nil || len(list) != 1 || list[0] != saved || saved.Credential != domain.SecretSaved || saved.Endpoint != chibi || saved.Name != "Photos" || !saved.Allowed {
+	if err != nil || len(list.Destinations) != 1 || list.Destinations[0] != saved || saved.Credential != domain.SecretSaved || saved.Endpoint != chibi || saved.Name != "Photos" || !saved.Allowed {
 		t.Fatalf("shared destination: %+v, %v", list, err)
 	}
 	data, err := json.Marshal(list)
@@ -106,7 +106,7 @@ func TestUploadDestinationKeysAndRestore(t *testing.T) {
 		accounts := uploadAccounts(t, restored)
 		restricted := restored.UploadDestinations(accounts.AllowsSession, nil)
 		list, err := restricted.List(ctx, ivy)
-		if err != nil || len(list) != 1 || list[0].Allowed || list[0].Credential != domain.SecretSaved {
+		if err != nil || len(list.Destinations) != 1 || list.Destinations[0].Allowed || list.Destinations[0].Credential != domain.SecretSaved {
 			t.Fatalf("restricted restore: %+v %v", list, err)
 		}
 		refuseUpload(t, restricted, ivy, saved.Version, prepared)
@@ -288,12 +288,12 @@ func TestUploadDestinationConcurrentInvalidation(t *testing.T) {
 	}
 	refuseUpload(t, service, ivy, saved.Version, prepared)
 	list, err := service.List(ctx, ash)
-	if err != nil || len(list) != 2 || list[1] != other {
+	if err != nil || len(list.Destinations) != 2 || list.Destinations[1] != other {
 		t.Fatalf("unrelated edits: %+v %v", list, err)
 	}
-	if list[0].Endpoint != chibi {
-		refuseUpload(t, service, ivy, list[0].Version, prepared)
-	} else if g, err := service.Grant(ctx, ivy, list[0].Version, prepared); err != nil || g.APIKey != uploadMarker+"-replacement" {
+	if list.Destinations[0].Endpoint != chibi {
+		refuseUpload(t, service, ivy, list.Destinations[0].Version, prepared)
+	} else if g, err := service.Grant(ctx, ivy, list.Destinations[0].Version, prepared); err != nil || g.APIKey != uploadMarker+"-replacement" {
 		t.Fatal("lost the replacement")
 	}
 }
@@ -356,12 +356,11 @@ func TestUploadDestinationDefaultKeepsBothVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dest := range []UploadDestination{first, second} {
-		saved, _, err := service.Edit(ctx, ivy, dest.Version, UploadEdit{MakeDefault: true})
-		if err != nil || !saved.Default || saved.Version != dest.Version {
-			t.Fatalf("default changed version: %+v %v", saved, err)
+		if err := service.SetDefault(ctx, ivy, dest.Version); err != nil {
+			t.Fatal(err)
 		}
 		list, err := service.List(ctx, ash)
-		if err != nil || len(list) != 2 || list[0].Default != (dest == first) || list[1].Default != (dest == second) {
+		if err != nil || list.Default != dest.Version.ID || len(list.Destinations) != 2 || list.Destinations[0] != first || list.Destinations[1] != second {
 			t.Fatalf("shared default: %+v %v", list, err)
 		}
 		grant, err := service.Grant(ctx, ash, first.Version, prepared)
@@ -382,7 +381,7 @@ func TestDamagedUploadEndpointRemainsRemovable(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := service.List(ctx, ivy)
-	if err != nil || len(list) != 1 || list[0].Allowed {
+	if err != nil || len(list.Destinations) != 1 || list.Destinations[0].Allowed {
 		t.Fatalf("unavailable destination missing from snapshot: %v", err)
 	}
 	refuseUpload(t, service, ivy, saved.Version, prepared)

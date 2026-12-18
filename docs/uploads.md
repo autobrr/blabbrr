@@ -156,7 +156,11 @@ Add named destinations in **Settings → Uploads**.
 
 Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator can access them. Signed-in devices can receive Chibisafe keys and Zipline tokens. Changing either URL clears the saved credential and requires new approval.
 
-Choose a destination when several are available and approve it on each device before upload. File links are public before Send, and blabbrr never posts links or retries failed uploads automatically. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
+In **Settings → Uploads**, choose **Set as default** for pasted and dropped files on all your devices. This leaves queued files and device approvals unchanged. To choose a destination for one batch, open the paperclip menu and select **Choose files**.
+
+Until you set a default, blabbrr asks where to upload when several destinations are ready. It can use the only ready destination after you approve it. If your saved default is removed, disabled or unavailable, blabbrr asks every time, even with only one alternative. A one-time choice leaves the saved default unchanged.
+
+Approve each destination on each device before the first upload. File links are public before Send, and blabbrr never posts links or retries failed uploads automatically. If a connection drops, the file may already be public. A browser can repeat the request, so check the destination before trying again. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
 
 Chibisafe and Zipline web uploads require readable successful CORS responses from the service or its proxy, with `POST` and `OPTIONS` allowing your chat origin plus `X-API-Key` for Chibisafe or `Authorization` for Zipline (sent as the raw token on multipart `POST /api/upload`). Clients reject redirects.
 

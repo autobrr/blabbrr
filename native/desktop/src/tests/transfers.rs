@@ -73,6 +73,20 @@ fn synced_images() {
     assert_eq!(rt.state.chat.preferences, saved);
 }
 
+fn paste_copied_files(rt: &mut Runtime<Window>, text: Option<&str>) {
+    let paths = ["web/e2e/picker-keys.json", "web/e2e/panel-cases.json"]
+        .map(|path| std::fs::canonicalize(path).unwrap());
+    let labels = paths
+        .each_ref()
+        .map(|path| path.to_str().unwrap())
+        .join("\r\n");
+    let content = rune::ClipboardContent::new(text.unwrap_or(&labels)).with_files(paths);
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    assert!(rt.complete_paste(requests[0].id, Some(content)));
+    rt.frame(0.016);
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs drops text and files and switches rooms during a paste"]
 fn composer_transfers() {
@@ -112,6 +126,11 @@ fn composer_transfers() {
     wait_until(&mut rt, |rt| rt.find("text-84").is_some());
     assert_eq!(rt.state.draft.text, "maple draft");
     edit_click(&mut rt, "composer");
+    paste_copied_files(&mut rt, None);
+    wait_for(&mut rt, |s| {
+        s.chat.session_notice.as_deref() == web["refused"].as_str()
+    });
+    assert_eq!(rt.state.draft.text, "maple draft");
     rt.update(|_, tx| tx.request_paste());
     let requests = rt.take_paste_requests();
     let image = std::fs::read("web/public/icon-192.png").unwrap();
@@ -295,6 +314,23 @@ fn composer_uploads() {
     std::fs::write(&clip, b"replaced video").unwrap();
     click(&mut rt, "upload-confirm");
     wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
+
+    replace_input(&mut rt, "composer", "");
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    let image = std::fs::read("web/public/icon-192.png").unwrap();
+    let content = rune::ClipboardContent::new("image.png")
+        .with_image(rune::ClipboardImage::from_png(image).unwrap());
+    assert!(rt.complete_paste(requests[0].id, Some(content)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "image.png");
+
+    replace_input(&mut rt, "composer", "");
+    paste_copied_files(&mut rt, Some("just some text"));
+    assert_eq!(rt.state.draft.text, "just some text");
+    replace_input(&mut rt, "composer", "Files ");
+    paste_copied_files(&mut rt, None);
+    wait_for(&mut rt, |s| s.draft.text == web["copied"]);
 
     replace_input(&mut rt, "composer", "check");
     rt.drop_files(
@@ -803,6 +839,131 @@ fn zipline_uploads() {
 }
 
 #[test]
+#[ignore = "web/e2e/upload-default.mjs saves the default and supplies two HTTPS destinations"]
+fn upload_default() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let [photos, team]: [String; 2] =
+        serde_json::from_slice(&std::fs::read(dir.join("hosts.json")).unwrap()).unwrap();
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state
+        .chat
+        .trust_upload_fixture(&std::fs::read(dir.join("ca.pem")).unwrap());
+    let approvals = dir.join("approvals");
+    rt.state
+        .chat
+        .upload_store(move |key, version, save| {
+            account::upload_approval(&approvals, key, version, save)
+        })
+        .unwrap();
+    let make = |name: &str| {
+        let path = dir.join(format!("{name}.txt"));
+        std::fs::write(&path, name).unwrap();
+        path
+    };
+    rt.drop_files(vec![make("native")], Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().details[1].value,
+        photos
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.starts_with(&photos));
+    click(&mut rt, "attach");
+    click(&mut rt, "upload-confirm");
+    rt.resolve_file_dialog_files(Some(vec![make("picked")]))
+        .unwrap();
+    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+    compare_destination_fields(&mut rt, dir.join("routes.json"), 2);
+    rt.update(|_, tx| tx.focus("upload-route-2", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().details[1].value,
+        team
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.contains(&team));
+    assert_focused(&rt, "composer");
+    rt.update(|_, tx| tx.request_paste());
+    let request = rt.take_paste_requests()[0].id;
+    assert!(rt.complete_paste(
+        request,
+        Some(rune::ClipboardContent::default().with_files([make("pasted")]))
+    ));
+    wait_for(&mut rt, |s| s.draft.text.matches(&photos).count() == 2);
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-default-0").is_some());
+    assert!(rt.find("destination-default-1").is_none());
+    edit_click(&mut rt, "destination-default-2");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-1").is_some() && rt.state.form.busy.is_none()
+    });
+    compare_destination_fields(&mut rt, dir.join("defaults.json"), 5);
+    edit_click(&mut rt, "destination-default-0");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-0").is_none() && rt.state.form.busy.is_none()
+    });
+    click(&mut rt, "close");
+    settled(&mut rt);
+    rt.drop_files(vec![make("local")], Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().title,
+        "Upload to this server?"
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.contains("/uploads/"));
+    let links: Vec<_> = rt.state.draft.text.split_whitespace().collect();
+    assert_eq!(links.len(), 4);
+    assert!(
+        links[0].starts_with(&photos)
+            && links[1].starts_with(&team)
+            && links[2].starts_with(&photos)
+    );
+    std::fs::write(dir.join("local-link"), links[3]).unwrap();
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    edit_click(&mut rt, "destination-default-1");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-0").is_some() && rt.state.form.busy.is_none()
+    });
+    for index in [2, 1] {
+        let remove = format!("destination-remove-{index}");
+        edit_click(&mut rt, &remove);
+        edit_click(&mut rt, "destination-save");
+        wait_until(&mut rt, |rt| {
+            rt.find("destination-add").is_some()
+                && rt.find(&remove).is_none()
+                && rt.state.form.busy.is_none()
+        });
+    }
+    click(&mut rt, "close");
+    settled(&mut rt);
+    for name in ["lost", "again"] {
+        rt.drop_files(vec![make(name)], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-route-0").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.routes.len(), 1);
+        assert!(prompt.warning.contains("unavailable"));
+        assert_eq!(
+            rt.state.draft.text.matches("/uploads/").count(),
+            if name == "lost" { 1 } else { 2 }
+        );
+        if name == "lost" {
+            click(&mut rt, "upload-route-0");
+            wait_for(&mut rt, |s| s.draft.text.matches("/uploads/").count() == 2);
+        } else {
+            click(&mut rt, "upload-cancel");
+        }
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/s3.mjs provides a bucket and a second destination"]
 fn s3_uploads() {
     let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
@@ -825,6 +986,7 @@ fn s3_uploads() {
     rt.frame(0.016);
     click(&mut rt, "section-Uploads");
     wait_until(&mut rt, |rt| rt.find("destination-edit-0").is_some());
+    assert!(rt.find("destination-default-0").is_none());
     edit_click(&mut rt, "destination-edit-0");
     for id in ["accessKeyId", "apiKey", "sessionToken"] {
         assert_eq!(rt.state.form.get(&format!("destination-{id}")), "");
@@ -857,11 +1019,28 @@ fn s3_uploads() {
     let path = dir.join("rune.txt");
     std::fs::write(&path, "rune").unwrap();
     for index in [0, 2] {
-        rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
-        wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
-        click(&mut rt, &format!("upload-route-{index}"));
+        if index == 0 {
+            rt.drop_files(vec![path.clone()], Some(rt.find("composer").unwrap()));
+        } else {
+            click(&mut rt, "attach");
+            click(&mut rt, "upload-confirm");
+            rt.resolve_file_dialog_files(Some(vec![path.clone()]))
+                .unwrap();
+            wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+            let routes = &rt.state.chat.upload.as_ref().unwrap().routes;
+            assert_eq!(routes[0].selected.as_deref(), Some("Default"));
+            assert_eq!(
+                routes[2].address.as_ref().unwrap(),
+                &format!("{base}travel/")
+            );
+            click(&mut rt, "upload-route-2");
+        }
         wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
         let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(
+            prompt.details[0].value,
+            if index == 0 { "Photos" } else { "Local" }
+        );
         assert_eq!(prompt.details[1].value, format!("{base}travel/"));
         assert_eq!(prompt.details[2].value, public);
         if index == 0 {
@@ -877,8 +1056,12 @@ fn s3_uploads() {
         vec![dir.join("location.png")],
         Some(rt.find("composer").unwrap()),
     );
-    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
-    click(&mut rt, "upload-route-2");
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().details[0].value,
+        "Photos"
+    );
+    click(&mut rt, "upload-confirm");
     wait_for(&mut rt, |s| s.draft.text.trim().ends_with(".webp"));
     std::fs::write(
         dir.join("rune-photo"),
@@ -894,8 +1077,6 @@ fn s3_uploads() {
         })
         .collect();
     rt.drop_files(files, Some(rt.find("composer").unwrap()));
-    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
-    click(&mut rt, "upload-route-2");
     wait_until(&mut rt, |rt| {
         rt.find("upload-retry").is_some() && rt.state.draft.text.split_whitespace().count() >= 3
     });

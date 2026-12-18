@@ -175,7 +175,7 @@ func TestUploadDestinationLostKeyRecovery(t *testing.T) {
 	policy := history.UploadPolicy{"chibisafe": {}}
 	service := bouncer.NewUploadDestinations(store, accounts, policy)
 	list, sub, err := service.Connect(ctx, desktop)
-	if err != nil || len(list) != 0 {
+	if err != nil || len(list.Destinations) != 0 {
 		t.Fatalf("first connect: %v", err)
 	}
 	defer sub.Close()
@@ -237,7 +237,7 @@ func TestUploadDestinationLostKeyRecovery(t *testing.T) {
 		t.Fatalf("rename lost unreadable key: %v", err)
 	}
 	list, reconnected, err := service.Connect(ctx, desktop)
-	if err != nil || len(list) != 1 || list[0] != renamed {
+	if err != nil || len(list.Destinations) != 1 || list.Destinations[0] != renamed {
 		t.Fatalf("reconnect: %v", err)
 	}
 	defer reconnected.Close()

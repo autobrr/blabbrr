@@ -1,4 +1,4 @@
-import { Check, Plus } from "lucide-react"
+import { Check, Pin, Plus } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import { destinationChange, destinationPanel, type DestinationDraft } from "@/core/presentation"
@@ -11,7 +11,10 @@ import { Button, Checkbox, Label, ToggleGroup, ToggleGroupItem } from "../primit
 type Action = { edit: DestinationDraft } | { remove: Destination }
 
 export function Destinations() {
-  const panel = destinationPanel(useSessionState(state => state.destinations))
+  const session = useSession()
+  const [work, run] = useWork()
+  const busy = work.kind === "checking"
+  const panel = destinationPanel(useSessionState(state => state.destinations), useSessionState(state => state.localHosting))
   const [action, setAction] = useState<Action | null>(null)
   if (!panel) return null
   const initial = panel.forms[0]?.initial
@@ -22,23 +25,31 @@ export function Destinations() {
       <h3>{editing && title ? title : panel.title}</h3>
       {action ? <Editor action={action} panel={panel} close={() => setAction(null)} /> : <>
         <p className="settings-hint">{panel.hint}</p>
-        {panel.rows.map(({ draft, status, editable }) => {
-          const saved = draft.saved
-          if (!saved) return null
+        {panel.rows.map(({ name, draft, status, editable, target, selected }) => {
+          const saved = draft?.saved
           return (
-            <article className="network-card network-card-name gap-0 pt-1.5" key={saved.version.id} aria-label={saved.name}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="min-w-0 wrap-anywhere">{saved.name}</h3>
-                <div className="network-card-actions shrink-0">
-                  {editable && <Button variant="ghost" size="sm" type="button" onClick={() => setAction({ edit: draft })}><networkIcons.edit aria-hidden />{panel.edit}</Button>}
-                  <Button variant="ghost" size="sm" className="text-destructive" type="button" onClick={() => setAction({ remove: saved })}><networkIcons.remove aria-hidden />{panel.remove}</Button>
+            <article className="network-card network-card-name" key={saved?.version.id ?? "local"} aria-label={name} tabIndex={-1}>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="min-w-0 wrap-anywhere">{name}</h3>
+                  {selected && <span className="flex items-center gap-1 text-sm font-medium text-primary"><Check size={16} aria-hidden />{panel.selected}</span>}
                 </div>
+                <p className="pl-4">{status}</p>
+                {saved && <p className="min-w-0 pl-4 wrap-anywhere">{saved.uploadBase}</p>}
               </div>
-              <p className="min-w-0 wrap-anywhere">{status}</p>
+              {(saved || (target && !selected)) && <div className="network-card-actions">
+                {target && !selected && <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={event => {
+                  event.currentTarget.closest("article")?.focus({ preventScroll: true })
+                  run(() => session.submitForm(session.setUploadDefault(target)))
+                }}><Pin aria-hidden />{panel.setDefault}</Button>}
+                {editable && draft && <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={() => setAction({ edit: draft })}><networkIcons.edit aria-hidden />{panel.edit}</Button>}
+                {saved && <Button variant="ghost" size="sm" className="text-destructive" type="button" disabled={busy} onClick={() => setAction({ remove: saved })}><networkIcons.remove aria-hidden />{panel.remove}</Button>}
+              </div>}
             </article>
           )
         })}
-        {panel.add && initial && <Button type="button" variant="outline" className="justify-self-start" onClick={() => setAction({ edit: initial })}><Plus aria-hidden />{panel.add}</Button>}
+        {work.kind === "refused" && <p className="form-error" role="alert" data-shown="">{work.reason}</p>}
+        {panel.add && initial && <Button type="button" variant="outline" className="justify-self-start" disabled={busy} onClick={() => setAction({ edit: initial })}><Plus aria-hidden />{panel.add}</Button>}
       </>}
     </section>
   )

@@ -2,8 +2,8 @@ import type { Attachment, BufferId, ImageMode, OptimizedImage, UploadProgress, U
 
 import { alternatives, imageJob, originalMedia, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
-import { receivingAddress } from "../uploads"
-import { available, routes, type Route } from "./routes"
+import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, type Route } from "../uploads"
+import { available, routes } from "./routes"
 import type { Session, SessionOptions, SessionState } from "./session"
 
 type Batch = { choices: Route[]; route?: Route }
@@ -65,7 +65,7 @@ export function createUploads(
       }
     }
     if (hosting.status !== "enabled") return false
-    const key = "blabbrr.upload." + JSON.stringify([device.site, state().username, "built-in"])
+    const key = "blabbrr.upload." + JSON.stringify([device.site, state().username, builtIn])
     try {
       return device.approval(key, JSON.stringify([hosting.readBase, hosting.configuration]), save)
     } catch {
@@ -237,9 +237,16 @@ export function createUploads(
     if (state().localHosting.status === "checking") return
     const route = item.batch.route
     if (!route) {
-      if (item.phase.kind === "waiting") {
-        const names = item.batch.choices.map(({ external }) => external ? external.name + " · " + receivingAddress(external) : "Built-in hosting")
-        item.phase = { kind: "route", prompt: { id: ++attempt, kind: "route", names } }
+      if (item.phase.kind === "waiting" || item.phase.kind === "route") {
+        const choices = item.batch.choices.map(route => ({
+          name: route.external?.name ?? "Built-in hosting",
+          address: route.external && receivingAddress(route.external),
+          detail: routeDetails(route),
+          selected: routeId(route) === state().destinations.default ? "Default" : undefined,
+        }))
+        const missing = !!state().destinations.default && !choices.some(choice => choice.selected)
+        const id = item.phase.kind === "route" ? item.phase.prompt.id : ++attempt
+        item.phase = { kind: "route", prompt: { id, kind: "route", choices, missing } }
         publish(room, queue)
       }
       return
@@ -321,8 +328,8 @@ export function createUploads(
   }
 
   const attach: Session["attach"] = async (room, files, attached, retry, picked) => {
-    const { auth, localHosting, buffers, destinations } = state()
-    const choices = routes(state())
+    const { auth, localHosting, buffers, destinations, synced } = state()
+    const choices = synced ? routes(state()) : []
     if (!files.length || auth !== "open" || !buffers.some(b => b.id === room && !b.closed && b.kind !== "server") || !choices.length) {
       for (const file of files) file.release?.()
       if (files.length && auth === "open" && !choices.length) {
@@ -345,8 +352,11 @@ export function createUploads(
     rooms.set(room, queue)
     const idle = queue.items.length === 0
     const previous = retry === undefined ? undefined : queue.failures[0]?.route
-    const auto = choices.length === 1 && (!previous || available(previous, state()))
-    const batch: Batch = { choices, route: auto ? choices[0] : undefined }
+    const preferred = choices.find(choice => routeId(choice) === destinations.default)
+    const missing = !!destinations.default && !preferred
+    const single = choices.length === 1 && !missing && (!previous || available(previous, state()))
+    const route = single ? choices[0] : picked || previous ? undefined : preferred
+    const batch: Batch = { choices, route }
     const done = files.map(file => new Promise<void>(resolve => {
       queue.items.push({ batch, file, mode, optimized, retry, attached, finish: resolve, phase: { kind: "waiting" } })
     }))
@@ -435,12 +445,6 @@ export function createUploads(
   }
 
   return { attach, cancel, answer, clear, reconcile, mayBePublic }
-}
-
-const megabyte = 1 << 20
-
-function sizeLabel(bytes: number): string {
-  return bytes >= megabyte ? `${Math.floor(bytes / megabyte)} MB` : `${bytes} bytes`
 }
 
 function uploadProblem(name: string, error: ApiError): string {

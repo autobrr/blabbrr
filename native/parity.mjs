@@ -12,6 +12,7 @@ async function simulator() {
   await checkNative("blabbrr-desktop", "tests::conversations::everyday_chat", {}, "conversations")
   await checkNative("blabbrr-desktop", "tests::direct::switch_from_soju", {}, "direct")
   await checkNative("blabbrr-desktop", "tests::transfers::external_uploads", { BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }, "destinations")
+  await checkNative("blabbrr-desktop", "tests::transfers::upload_default", { BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }, "upload-default")
   await checkNative("blabbrr-desktop", "tests::transfers::zipline_uploads", { BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }, "zipline")
   await checkNative("blabbrr-desktop", "tests::transfers::s3_uploads", { BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }, "s3")
   await checkNative("blabbrr-desktop", "tests::storage::history_settings", { BLABBRR__STORAGE_BUDGET: "1" }, "storage")

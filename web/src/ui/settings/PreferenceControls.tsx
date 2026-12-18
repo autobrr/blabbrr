@@ -46,8 +46,8 @@ export function PreferenceControls({ section, children }: { readonly section: Co
   const problem = useSessionState((state) => state.preferencesProblem)
   return (
     <>
-      {controls.filter((control) => control.section === section).map((control) => <Preference key={control.key} control={control} />)}
       {children}
+      {controls.filter((control) => control.section === section).map((control) => <Preference key={control.key} control={control} />)}
       <p className="form-error" role="alert" data-shown={problem === null ? undefined : ""}>{problem}</p>
     </>
   )

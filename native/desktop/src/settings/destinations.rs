@@ -80,7 +80,7 @@ impl Window {
         let mut section = titled(
             "destination-list",
             "destination-heading",
-            true,
+            false,
             match &self.form.destination {
                 Editor::Edit { saved, .. } if saved.is_null() => &p.new_title,
                 Editor::Edit { service, .. } => p
@@ -104,7 +104,62 @@ impl Window {
                 section = section.child(note(&p.hint));
                 for (i, item) in p.rows.iter().enumerate() {
                     let saved = &item.draft["saved"];
-                    let mut buttons = row().gap(0.25 * rem);
+                    let mut heading = row().w_full().center_y().gap(0.5 * rem).child(
+                        body_text(&item.name, rem, 700., foreground())
+                            .min_w(0.)
+                            .shrink()
+                            .wrap_anywhere(),
+                    );
+                    if item.selected {
+                        heading = heading.child(
+                            row()
+                                .center_y()
+                                .gap(0.25 * rem)
+                                .child(rune::icon(&chrome::CHECK, rem).color(primary()))
+                                .child(body_text(&p.selected, 0.875 * rem, 500., primary())),
+                        );
+                    }
+                    let target = item.target.as_ref().filter(|_| !item.selected);
+                    let mut info = stack().gap(0.).child(heading);
+                    for line in
+                        std::iter::once(item.status.as_str()).chain(saved["uploadBase"].as_str())
+                    {
+                        info = info.child(
+                            row().w_full().pl(rem).child(
+                                body_text(line, 0.8125 * rem, 400., dim())
+                                    .w_full()
+                                    .wrap_anywhere(),
+                            ),
+                        );
+                    }
+                    let mut card = stack()
+                        .key(format!("destination-row-{i}"))
+                        .label(item.name.clone())
+                        .padding(0.75 * rem + 1.)
+                        .gap(0.375 * rem)
+                        .border(1., edge())
+                        .radius(radius_md(rem))
+                        .child(info);
+                    let mut buttons = row().flex_wrap().gap(0.25 * rem).mx(-0.5 * rem);
+                    if let Some(version) = target {
+                        let version = version.clone();
+                        buttons = buttons.child(
+                            network_button(
+                                &format!("destination-default-{i}"),
+                                &p.set_default,
+                                &chrome::ROOM_PIN,
+                                foreground(),
+                                rem,
+                            )
+                            .disabled(busy)
+                            .on_press(
+                                move |s: &mut Window, tx: &mut Tx| {
+                                    tx.focus(format!("destination-row-{i}"), false);
+                                    s.fetch(Call::SetUploadDefault(version.clone()), |_, _, _| {});
+                                },
+                            ),
+                        );
+                    }
                     if item.editable {
                         let edit = item.draft.clone();
                         buttons = buttons.child(
@@ -115,6 +170,7 @@ impl Window {
                                 foreground(),
                                 rem,
                             )
+                            .disabled(busy)
                             .on_press(
                                 move |s: &mut Window, tx: &mut Tx| {
                                     s.edit_destination(edit.clone(), tx)
@@ -122,48 +178,32 @@ impl Window {
                             ),
                         );
                     }
-                    let remove = saved.clone();
-                    buttons = buttons.child(
-                        network_button(
-                            &format!("destination-remove-{i}"),
-                            &p.remove,
-                            chrome::network_icon(NetworkCommand::Remove),
-                            danger(),
-                            rem,
-                        )
-                        .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            s.form.destination = Editor::Remove(remove.clone());
-                            tx.focus("destination-cancel", false);
-                        }),
-                    );
-                    section = section.child(
-                        stack()
-                            .key(format!("destination-row-{i}"))
-                            .px(0.25 * rem + 1.)
-                            .pt(0.375 * rem + 1.)
-                            .pb(0.75 * rem + 1.)
-                            .gap(0.)
-                            .border(1., edge())
-                            .radius(radius_md(rem))
-                            .child(
-                                group()
-                                    .pl(0.5 * rem)
-                                    .child(
-                                        body_text(string(&saved["name"]), rem, 700., foreground())
-                                            .min_w(0.)
-                                            .grow(1.)
-                                            .wrap_anywhere(),
-                                    )
-                                    .child(buttons),
+                    if !saved.is_null() {
+                        let remove = saved.clone();
+                        buttons = buttons.child(
+                            network_button(
+                                &format!("destination-remove-{i}"),
+                                &p.remove,
+                                chrome::network_icon(NetworkCommand::Remove),
+                                danger(),
+                                rem,
                             )
-                            .child(
-                                row().w_full().px(0.5 * rem).child(
-                                    body_text(&item.status, 0.8125 * rem, 400., dim())
-                                        .w_full()
-                                        .wrap_anywhere(),
-                                ),
+                            .disabled(busy)
+                            .on_press(
+                                move |s: &mut Window, tx: &mut Tx| {
+                                    s.form.destination = Editor::Remove(remove.clone());
+                                    tx.focus("destination-cancel", false);
+                                },
                             ),
-                    );
+                        );
+                    }
+                    if target.is_some() || !saved.is_null() {
+                        card = card.child(buttons);
+                    }
+                    section = section.child(card);
+                }
+                if !self.form.error.is_empty() {
+                    section = section.child(feedback("destination-error", &self.form.error, rem));
                 }
                 if let (Some(add), Some(first)) = (&p.add, p.forms.first()) {
                     let draft = first.initial.clone();
@@ -180,6 +220,7 @@ impl Window {
                             .gap(0.5 * rem)
                             .px(0.75 * rem + 1.)
                             .border(1., edge())
+                            .disabled(busy)
                             .on_press(
                                 move |s: &mut Window, tx: &mut Tx| {
                                     s.edit_destination(draft.clone(), tx)

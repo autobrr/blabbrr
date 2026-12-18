@@ -23,16 +23,16 @@ func NewUploadDestinations(store *history.Store, accounts *auth.Accounts, policy
 
 func (d *UploadDestinations) Services() []string { return slices.Clone(d.services) }
 
-func (d *UploadDestinations) List(ctx context.Context, session string) ([]history.UploadDestination, error) {
+func (d *UploadDestinations) List(ctx context.Context, session string) (history.UploadCollection, error) {
 	return d.saved.List(ctx, session)
 }
 
-func (d *UploadDestinations) Connect(ctx context.Context, session string) ([]history.UploadDestination, *hub.Subscription, error) {
+func (d *UploadDestinations) Connect(ctx context.Context, session string) (history.UploadCollection, *hub.Subscription, error) {
 	sub := d.changes.Subscribe(subscriberQueue)
 	list, err := d.saved.List(ctx, session)
 	if err != nil {
 		sub.Close()
-		return nil, nil, err
+		return history.UploadCollection{}, nil, err
 	}
 	return list, sub, nil
 }
@@ -63,4 +63,12 @@ func (d *UploadDestinations) Remove(ctx context.Context, session string, v histo
 
 func (d *UploadDestinations) Grant(ctx context.Context, session string, v history.UploadVersion, file history.PreparedUpload) (history.UploadGrant, error) {
 	return d.saved.Grant(ctx, session, v, file)
+}
+
+func (d *UploadDestinations) SetDefault(ctx context.Context, session string, v history.UploadVersion) error {
+	if err := d.saved.SetDefault(ctx, session, v); err != nil {
+		return err
+	}
+	d.changes.Publish(domain.UploadDestinationsChanged{})
+	return nil
 }
