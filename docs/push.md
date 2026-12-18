@@ -39,6 +39,8 @@ Apple or Google receives the device token, app identifier, delivery settings, gr
 | Phone registration IP address and request count | To limit registrations. These stay in memory for at most about two minutes. |
 | Daily totals of accepted alerts, refusals at the limit and failed sends, plus the number of active keys per server version and country | To measure use and plan capacity. The relay counts a key on its first successful send of the UTC day. These totals have no key, phone or address attached and are kept indefinitely. |
 
+If the relay can’t save a delivery result, it pauses new sends. Until storage recovers or the process stops, it holds the unfinished counter updates in memory. These include the address ID and revision, account public key, result, time, version and country. They contain no alert content or device token.
+
 The relay looks up the sending server’s country in a local database in memory. It uses “unknown” if it has no match. It doesn’t write IP addresses to disk, send them to a lookup service, store alerts or keep a log of individual sends. It keeps the most recent success and failure times for each provider in memory until restart.
 
 Turn off notifications or sign out to remove the registration. The app discards its keys even if it can’t reach the relay. If removal doesn’t reach the relay, the unused registration expires as described above. The proposed backup policy keeps encrypted daily copies for up to seven days. A deleted registration can remain in those copies until they expire.

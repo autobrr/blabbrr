@@ -82,4 +82,6 @@ Use `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TT
 | `429` | Too many sends. The body has `reason` and `until`. `Retry-After` is in seconds. Skip the alert. |
 | `502`, `503` or no response | Provider or relay unavailable. Wait five seconds, recheck the session, device and conversation, then retry at most once. |
 
+If a provider accepts an alert and SQLite rolls back the counter update, the relay still answers `201`. It holds only the unfinished accounting data for in-flight requests in memory. It returns `503` on new work until it can commit those updates. A health check, another request, periodic maintenance and graceful shutdown all retry the write. Stopping before storage recovers can lose those counter updates.
+
 `GET /health` reports `apple` and `google`. Each has `failed`, `lastSuccessSecondsAgo` and `lastFailureSecondsAgo`. A null age means there has been no such result since startup. A failed provider makes the endpoint return `503` until another request to that provider succeeds. A provider’s response confirming a dead device counts as a working connection. Health checks send no test notifications.

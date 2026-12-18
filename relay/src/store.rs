@@ -5,7 +5,7 @@ use crate::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     io::ErrorKind,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -66,6 +66,7 @@ impl Database {
                 let mut store = Store {
                     db,
                     pending: HashMap::new(),
+                    unwritten: VecDeque::new(),
                     next_prune: now + 3600,
                 };
                 while let Some(job) = rx.blocking_recv() {
@@ -100,6 +101,7 @@ impl From<rusqlite::Error> for Error {
 pub struct Store {
     db: Connection,
     pending: HashMap<String, u64>,
+    unwritten: VecDeque<Receipt>,
     next_prune: u64,
 }
 
@@ -144,13 +146,18 @@ fn platform_for(name: &str) -> Result<Platform> {
 }
 
 fn counts(db: &Connection, key: &str) -> Result<Counts> {
-    Ok(db
-        .prepare_cached("SELECT day, accepted, second, buckets FROM accounts WHERE public_key = ?")?
-        .query_row([key], Counts::read)?)
+    db.prepare_cached("SELECT day, accepted, second, buckets FROM accounts WHERE public_key = ?")?
+        .query_row([key], Counts::read)
+        .optional()?
+        .ok_or(Error::Missing)
 }
 
 impl Store {
     pub fn maintain(&mut self, now: u64) -> Result<()> {
+        while let Some(receipt) = self.unwritten.front() {
+            receipt.write(&mut self.db)?;
+            self.unwritten.pop_front();
+        }
         if now >= self.next_prune {
             prune(&mut self.db, now)?;
             self.next_prune = now + 3600;
@@ -273,6 +280,7 @@ impl Store {
     }
 
     pub fn reserve(&mut self, verified: auth::Verified, now: u64) -> Result<Permit> {
+        self.maintain(now)?;
         let target = verified.device();
         let mut current = self
             .db
@@ -307,8 +315,8 @@ impl Store {
         permit: Permit,
         result: Outcome,
         now: u64,
-        version: &str,
-        country: &str,
+        version: String,
+        country: String,
     ) -> Result<Outcome> {
         let target = permit.0;
         if let Some(count) = self.pending.get_mut(&target.key) {
@@ -317,12 +325,55 @@ impl Store {
                 self.pending.remove(&target.key);
             }
         }
-        let tx = self.db.transaction()?;
+        let receipt = Receipt {
+            key: target.key,
+            id: target.id,
+            revision: target.revision,
+            outcome: result,
+            at: now,
+            version,
+            country,
+        };
+        if self.unwritten.is_empty()
+            && let Ok(answer) = receipt.write(&mut self.db)
+        {
+            return Ok(answer);
+        }
+        self.unwritten.push_back(receipt);
+        if result == Outcome::Accepted {
+            Ok(result)
+        } else {
+            Err(Error::Unavailable)
+        }
+    }
+}
+
+struct Receipt {
+    key: String,
+    id: String,
+    revision: i64,
+    outcome: Outcome,
+    at: u64,
+    version: String,
+    country: String,
+}
+
+impl Receipt {
+    fn write(&self, db: &mut Connection) -> Result<Outcome> {
+        let tx = db.transaction()?;
+        let now = self.at;
+        let result = self.outcome;
         let mut day = now / DAY;
         let success = result == Outcome::Accepted;
         let mut answer = result;
         if success {
-            let mut current = counts(&tx, &target.key)?;
+            let mut current = match counts(&tx, &self.key) {
+                Err(Error::Missing) => {
+                    account(&tx, &self.key)?;
+                    counts(&tx, &self.key)?
+                }
+                current => current?,
+            };
             let at = now.max(current.second);
             day = at / DAY;
             if current.accept(at) {
@@ -330,7 +381,7 @@ impl Store {
                     "INSERT INTO active VALUES (?,?,?,1)
                     ON CONFLICT(day, version, country) DO UPDATE SET accounts = accounts + 1",
                 )?
-                .execute(params![day, version, country])?;
+                .execute(params![day, self.version, self.country])?;
             }
             tx.prepare_cached(
                 "UPDATE accounts SET day = ?, accepted = ?, second = ?, buckets = ?
@@ -341,17 +392,17 @@ impl Store {
                 current.accepted,
                 current.second,
                 current.buckets,
-                target.key
+                self.key
             ])?;
             tx.prepare_cached(
                 "UPDATE devices SET last_used = ? WHERE id = ? AND revision = ?
                 AND last_used IS NOT ?",
             )?
-            .execute(params![day, target.id, target.revision, day])?;
+            .execute(params![day, self.id, self.revision, day])?;
         } else if result == Outcome::Gone
             && tx
                 .prepare_cached("DELETE FROM devices WHERE id = ? AND revision = ?")?
-                .execute(params![target.id, target.revision])?
+                .execute(params![self.id, self.revision])?
                 == 0
         {
             answer = Outcome::Failed;

@@ -815,6 +815,33 @@ async fn a_late_completion_across_midnight_cannot_reset_the_new_days_totals() {
     );
 }
 
+#[tokio::test]
+async fn a_rolled_back_receipt_does_not_repeat_a_delivery_or_lose_the_charge() {
+    let mut r = Rig::new();
+    let s = sample();
+    let a = r.phone(apple(&s)).await;
+    let fault = rusqlite::Connection::open(r.db()).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER refuse_writes BEFORE INSERT ON totals BEGIN
+        SELECT RAISE(ROLLBACK, 'storage unavailable'); END;",
+        )
+        .unwrap();
+    assert_eq!(r.push(&a, &s).await.status, 201);
+    assert_eq!(stats(&r.db()).unwrap()["active"], json!([]));
+    assert_eq!(r.health().await.status, 503);
+    assert_eq!(r.push(&a, &s).await.status, 503);
+    assert_eq!(r.provider.0.lock().unwrap().bodies.len(), 1);
+    fault.execute_batch("DROP TRIGGER refuse_writes").unwrap();
+    assert_eq!(r.health().await.status, 200);
+    r.restart();
+    assert_eq!(r.push(&a, &s).await.status, 201);
+    assert_eq!(r.provider.0.lock().unwrap().bodies.len(), 2);
+    let totals = stats(&r.db()).unwrap();
+    assert_eq!(totals["daily"][0]["accepted"], 2);
+    assert_eq!(totals["active"][0]["accounts"], 1);
+}
+
 #[test]
 fn refuses_damaged_databases_without_overwriting_them() {
     let root = tempfile::tempdir().unwrap();

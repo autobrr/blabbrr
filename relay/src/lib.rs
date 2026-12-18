@@ -325,7 +325,12 @@ impl<S: Sender> Relay<S> {
             })
             .await?;
         let _drained = self.0.active.acquire_many(CAPACITY as u32).await;
-        Ok(())
+        let now = (self.0.clock)();
+        self.0
+            .db
+            .run(move |db| db.maintain(now))
+            .await
+            .map_err(|_| std::io::Error::other("relay storage unavailable during shutdown"))
     }
 }
 
@@ -503,7 +508,7 @@ async fn push<S: Sender>(
             .record(result, at);
         let result = service
             .db
-            .run(move |db| db.finish(permit, result, at, &version, &country))
+            .run(move |db| db.finish(permit, result, at, version, country))
             .await?;
         match result {
             Outcome::Accepted => Ok(StatusCode::CREATED),
