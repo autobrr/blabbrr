@@ -2,6 +2,12 @@
 // HexChat reach a blabbrr user's chat over TLS. Each client signs in with
 // the user's password or an IRC token, attaches to one network and then
 // sees and sends what the web and desktop clients see and send.
+//
+// Modern clients such as Goguma, senpai and Halloy can also read stored
+// history with draft/chathistory, share read markers with the web client
+// through draft/read-marker, match answers with labeled-response and list
+// the networks and bind to one with soju.im/bouncer-networks. Clients
+// without draft/chathistory get a short backlog of each channel instead.
 package ircserver
 
 import (
@@ -66,6 +72,9 @@ type limits struct {
 	// when nothing on this server signals a change, such as a revocation
 	// made from the command line.
 	recheck time.Duration
+	// backlog is how many recent lines of each joined channel a client
+	// that cannot ask for history gets when it attaches.
+	backlog int
 }
 
 var defaultLimits = limits{
@@ -81,6 +90,7 @@ var defaultLimits = limits{
 	commands:     rate.Every(50 * time.Millisecond),
 	commandBurst: 64,
 	recheck:      time.Minute,
+	backlog:      50,
 }
 
 // Serve accepts IRC clients over TLS until ctx ends. It returns at once when

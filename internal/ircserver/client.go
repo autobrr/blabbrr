@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergochat/irc-go/ircmsg"
 	"github.com/rs/zerolog"
+	"golang.org/x/time/rate"
 
 	"github.com/s0up4200/blabbrr/internal/guard"
 )
@@ -31,8 +32,10 @@ type caps map[string]bool
 // supportedCaps are the capabilities blabbrr offers a client, in the order
 // CAP LS lists them.
 var supportedCaps = []string{
-	"account-notify", "account-tag", "away-notify", "cap-notify", "chghost", "echo-message",
-	"message-tags", "multi-prefix", "sasl", "server-time", "userhost-in-names",
+	"account-notify", "account-tag", "away-notify", "batch", "cap-notify", "chghost", "draft/chathistory",
+	"draft/event-playback", "draft/read-marker", "echo-message", "labeled-response",
+	"message-tags", "multi-prefix", "sasl", "server-time", "soju.im/bouncer-networks",
+	"soju.im/bouncer-networks-notify", "userhost-in-names",
 }
 
 // capValues are the values CAP LS 302 gives with a capability.
@@ -56,6 +59,10 @@ type client struct {
 	lastRead atomic.Int64
 	// quitting is set once the closing ERROR line is queued.
 	quitting atomic.Bool
+	// ending orders the closing ERROR line before the end of the queue.
+	ending guard.Mutex
+	// batches counts the batches sent, for their references.
+	batches atomic.Uint64
 
 	mu   guard.Mutex
 	caps caps
@@ -85,11 +92,13 @@ func newClient(ctx context.Context, conn net.Conn, limits limits, log zerolog.Lo
 // close drops the connection once the queued lines are out or the write
 // timeout passes.
 func (c *client) close() {
+	c.ending.Lock()
 	select {
 	case c.queue <- nil:
 	default:
 		c.cancel()
 	}
+	c.ending.Unlock()
 	select {
 	case <-c.done:
 	case <-time.After(c.limits.write):
@@ -159,8 +168,26 @@ func (c *client) send(message ircmsg.Message) {
 	c.sendNow(message)
 }
 
+// sendLabeled queues the line that carries a label, keeping the label even
+// when the command it answers turned labeled-response off.
+func (c *client) sendLabeled(message ircmsg.Message) {
+	if c.quitting.Load() {
+		return
+	}
+	present, label := message.GetTag("label")
+	c.filterTags(&message)
+	if present {
+		message.SetTag("label", label)
+	}
+	c.queueLine(message)
+}
+
 func (c *client) sendNow(message ircmsg.Message) {
 	c.filterTags(&message)
+	c.queueLine(message)
+}
+
+func (c *client) queueLine(message ircmsg.Message) {
 	line, err := message.LineBytesStrict(false, 0)
 	if err != nil {
 		c.log.Debug().Err(err).Str("command", message.Command).Msg("could not write a line for an IRC client")
@@ -188,16 +215,25 @@ func (c *client) filterTags(message *ircmsg.Message) {
 }
 
 // keepTag reports whether a client with the known capabilities takes a tag.
-// The time and account tags each need their own capability, and every other
-// tag needs message-tags.
+// The time and account tags each need their own capability, batch and label
+// need theirs, and every other tag needs message-tags.
 func keepTag(name string, known caps) bool {
 	switch name {
+	case "batch":
+		return known["batch"]
+	case "label":
+		return known["labeled-response"]
 	case "time":
 		return known["server-time"]
 	case "account":
 		return known["account-tag"]
 	}
 	return known["message-tags"]
+}
+
+// batchRef returns a reference for a new batch, unique on the connection.
+func (c *client) batchRef() string {
+	return strconv.FormatUint(c.batches.Add(1), 36)
 }
 
 // reply sends a numeric or other server reply addressed to the client.
@@ -212,6 +248,8 @@ func (c *client) notice(text string) {
 
 // quit sends ERROR and lets close drop the connection after it.
 func (c *client) quit(reason string) {
+	c.ending.Lock()
+	defer c.ending.Unlock()
 	if c.quitting.Swap(true) {
 		return
 	}
@@ -242,9 +280,9 @@ func (c *client) setNick(nick string) {
 
 // handleCap answers one CAP command. It reports whether negotiation is under
 // way afterwards, which holds registration back until CAP END.
-func (c *client) handleCap(params []string, negotiating bool) bool {
+func (c *client) handleCap(out *response, params []string, negotiating bool) bool {
 	if len(params) == 0 {
-		c.reply("461", "CAP", "Not enough parameters")
+		out.reply("461", "CAP", "Not enough parameters")
 		return negotiating
 	}
 	switch strings.ToUpper(params[0]) {
@@ -253,7 +291,7 @@ func (c *client) handleCap(params []string, negotiating bool) bool {
 		if len(params) > 1 {
 			version, _ = strconv.Atoi(params[1])
 		}
-		c.listCaps(version >= 302)
+		out.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LS", listCaps(version >= 302)))
 		return true
 	case "LIST":
 		enabled := c.capSet()
@@ -263,23 +301,27 @@ func (c *client) handleCap(params []string, negotiating bool) bool {
 				names = append(names, name)
 			}
 		}
-		c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LIST", strings.Join(names, " ")))
+		out.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LIST", strings.Join(names, " ")))
 		return negotiating
 	case "REQ":
 		requested := ""
 		if len(params) > 1 {
 			requested = params[1]
 		}
-		c.request(requested)
+		verdict := "NAK"
+		if c.request(requested) {
+			verdict = "ACK"
+		}
+		out.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), verdict, requested))
 		return true
 	case "END":
 		return false
 	}
-	c.reply("410", params[0], "Invalid CAP command")
+	out.reply("410", params[0], "Invalid CAP command")
 	return negotiating
 }
 
-func (c *client) listCaps(withValues bool) {
+func listCaps(withValues bool) string {
 	var entries []string
 	for _, name := range supportedCaps {
 		if value := capValues[name]; value != "" && withValues {
@@ -287,10 +329,12 @@ func (c *client) listCaps(withValues bool) {
 		}
 		entries = append(entries, name)
 	}
-	c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LS", strings.Join(entries, " ")))
+	return strings.Join(entries, " ")
 }
 
-func (c *client) request(requested string) {
+// request applies a CAP REQ and reports whether it was accepted. A request
+// is taken whole or not at all.
+func (c *client) request(requested string) bool {
 	fields := strings.Fields(requested)
 	changes := make(map[string]bool, len(fields))
 	for _, field := range fields {
@@ -301,8 +345,7 @@ func (c *client) request(requested string) {
 		changes[name] = !removing
 	}
 	if len(fields) == 0 || len(changes) != len(fields) {
-		c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "NAK", requested))
-		return
+		return false
 	}
 	c.mu.Lock()
 	next := make(caps, len(c.caps)+len(changes))
@@ -318,5 +361,52 @@ func (c *client) request(requested string) {
 	}
 	c.caps = next
 	c.mu.Unlock()
-	c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "ACK", requested))
+	return true
+}
+
+// keepAlive pings a quiet client and drops it when it stays quiet.
+func (c *client) keepAlive() {
+	idle := c.limits.idle
+	tick := time.NewTicker(idle / 2)
+	defer tick.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-tick.C:
+			quiet := c.idleFor()
+			switch {
+			case quiet >= 2*idle:
+				c.quit("Closing link: ping timeout")
+				c.close()
+				return
+			case quiet >= idle:
+				c.send(ircmsg.MakeMessage(nil, "", "PING", serverName))
+			}
+		}
+	}
+}
+
+// serve hands what a signed-in client sends to handle, paced by commands,
+// until the client leaves or handle reports that it left.
+func (c *client) serve(commands *rate.Limiter, handle func(ircmsg.Message) bool) {
+	for {
+		message, err := c.read()
+		switch {
+		case errors.Is(err, ircmsg.ErrorBodyTooLong):
+			c.reply("417", "Input line was too long")
+			continue
+		case errors.Is(err, errLineTooLong):
+			c.quit("Closing link: line too long")
+			return
+		case err != nil:
+			return
+		}
+		if err := commands.Wait(c.ctx); err != nil {
+			return
+		}
+		if !handle(message) {
+			return
+		}
+	}
 }

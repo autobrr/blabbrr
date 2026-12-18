@@ -19,6 +19,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
@@ -34,23 +35,34 @@ const (
 	// that one the network reports in several shared channels goes out once
 	// even when others arrive in between.
 	sharedMemory = 16
+	// echoWait bounds how long a labeled message waits for its own echo.
+	echoWait = 2 * time.Second
+	// rawWait bounds how long a labeled command waits for the network's
+	// answer.
+	rawWait = 10 * time.Second
 )
 
 var defaultISupport = []string{"CASEMAPPING=rfc1459", "CHANTYPES=#&", "PREFIX=(ov)@+", "CHANMODES=beI,k,l,imnpst"}
 
 // attached is a signed-in client following one network.
 type attached struct {
-	c        *client
-	chat     *bouncer.Bouncer
-	accounts *auth.Accounts
-	grant    auth.IRCGrant
-	network  domain.NetworkStatus
-	down     *bouncer.Downstream
+	c       *client
+	chat    *bouncer.Bouncer
+	network domain.NetworkStatus
+	down    *bouncer.Downstream
 	// tagPrefix starts the client tag of every line this client sends, so
 	// its own echoes can be told apart.
 	tagPrefix string
 	sent      atomic.Uint64
 	commands  *rate.Limiter
+	backlog   int
+
+	// echoes holds labeled messages waiting for their echo, by client tag.
+	echoMu guard.Mutex
+	echoes map[string]*pendingEcho
+	// markers holds the read marker state of each folded target.
+	markerMu guard.Mutex
+	markers  map[string]*marker
 
 	// The rest belongs to the goroutine that follows events.
 	buffers map[domain.BufferID]domain.Buffer
@@ -63,7 +75,14 @@ type attached struct {
 	// partial holds the channels whose member list went out before the
 	// network finished sending it. The full list follows when it arrives.
 	partial map[domain.BufferID]bool
-	// selfUser is the user@host part of the client's own prefix.
+	// replayed is the newest line of each buffer the backlog sent. The
+	// events then skip conversation lines up to it, which the backlog sent
+	// or left out as too old. Joins and other events are never in the
+	// backlog, so they still go out.
+	replayed map[domain.BufferID]domain.MessageID
+	watch    *networkWatch
+	// selfUser is the user@host part of the client's own prefix. It is set
+	// before the client's commands are served and never changes.
 	selfUser string
 	phase    domain.NetworkPhase
 	// shared holds the QUIT and NICK lines sent last. The network reports
@@ -72,7 +91,29 @@ type attached struct {
 	nextShared int
 }
 
+// marker is what the client knows of the read marker of one target.
+type marker struct {
+	sent  domain.UnixMilli
+	known bool
+	// busy counts the client's own MARKREAD commands under way, which the
+	// client sends one at a time. Changes that arrive meanwhile wait in
+	// held, so the answer comes first.
+	busy int
+	held *domain.UnixMilli
+}
+
+// pendingEcho is a labeled message whose echoes go into its answer.
+type pendingEcho struct {
+	out    *response
+	seen   atomic.Int64
+	signal chan struct{}
+}
+
 func (s *server) attach(c *client, reg registration) {
+	if !reg.bound {
+		s.control(c, reg)
+		return
+	}
 	down, err := reg.chat.OpenDownstream(c.ctx, reg.network.ID)
 	if err != nil {
 		s.parts.Log.Warn().Err(err).Msg("an IRC client could not attach to its network")
@@ -83,28 +124,32 @@ func (s *server) attach(c *client, reg registration) {
 	a := &attached{
 		c:         c,
 		chat:      reg.chat,
-		accounts:  s.parts.Accounts,
-		grant:     reg.grant,
 		network:   down.Network,
 		down:      down,
 		tagPrefix: "irc-" + strings.ToLower(rand.Text()) + "-",
 		commands:  rate.NewLimiter(s.limits.commands, s.limits.commandBurst),
+		backlog:   s.limits.backlog,
+		echoes:    make(map[string]*pendingEcho),
+		markers:   make(map[string]*marker),
 		buffers:   make(map[domain.BufferID]domain.Buffer),
 		joined:    make(map[string]string),
 		pending:   make(map[domain.BufferID]time.Time),
 		partial:   make(map[domain.BufferID]bool),
+		replayed:  make(map[domain.BufferID]domain.MessageID),
+		watch:     newNetworkWatch(c, reg.chat),
 		phase:     down.Network.Phase,
 	}
 	c.log.Info().Str("user", reg.grant.Username).Str("network", down.Network.Name).Msg("IRC client attached")
 	a.welcome(reg)
 	a.replay()
+	a.playBacklog()
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer c.close()
-	running.Go(a.keepAlive)
-	running.Go(a.stayAuthorized)
+	running.Go(c.keepAlive)
+	running.Go(func() { stayAuthorized(c, s.parts.Accounts, reg.grant) })
 	running.Go(a.follow)
-	a.serve()
+	c.serve(a.commands, a.command)
 	c.log.Info().Msg("IRC client detached")
 }
 
@@ -120,16 +165,44 @@ func (a *attached) welcome(reg registration) {
 	if len(tokens) == 0 {
 		tokens = defaultISupport
 	}
-	for start := 0; start < len(tokens); start += isupportPerLine {
-		chunk := tokens[start:min(start+isupportPerLine, len(tokens))]
-		c.reply("005", append(append([]string{}, chunk...), "are supported by this server")...)
+	netID := ""
+	if c.has("soju.im/bouncer-networks") {
+		netID = strconv.FormatInt(int64(a.network.ID), 10)
 	}
+	sendISupport(c, ownISupport(tokens, netID))
 	c.reply("375", "- "+serverName+" message of the day -")
 	c.reply("372", "- You are attached to "+a.network.Name+" through blabbrr.")
 	if !a.network.Phase.CanSend() {
 		c.reply("372", "- "+a.network.Name+" is "+string(a.network.Phase)+" right now. blabbrr keeps trying.")
 	}
 	c.reply("376", "End of /MOTD command")
+	a.watch.start(c.ctx)
+}
+
+// ownISupport replaces the history and network tokens of the upstream
+// server with blabbrr's, since blabbrr answers those requests itself.
+func ownISupport(upstream []string, netID string) []string {
+	tokens := make([]string, 0, len(upstream)+3)
+	for _, token := range upstream {
+		name, _, _ := strings.Cut(strings.TrimPrefix(token, "-"), "=")
+		switch strings.ToUpper(name) {
+		case "CHATHISTORY", "MSGREFTYPES", "BOUNCER_NETID":
+			continue
+		}
+		tokens = append(tokens, token)
+	}
+	tokens = append(tokens, "CHATHISTORY="+strconv.Itoa(bouncer.HistoryLimit), "MSGREFTYPES=timestamp,msgid")
+	if netID != "" {
+		tokens = append(tokens, "BOUNCER_NETID="+netID)
+	}
+	return tokens
+}
+
+func sendISupport(c *client, tokens []string) {
+	for start := 0; start < len(tokens); start += isupportPerLine {
+		chunk := tokens[start:min(start+isupportPerLine, len(tokens))]
+		c.reply("005", append(append([]string{}, chunk...), "are supported by this server")...)
+	}
 }
 
 // replay brings the client up to date with the channels the network is in.
@@ -147,18 +220,90 @@ func (a *attached) replay() {
 	}
 	for _, joined := range a.down.Channels {
 		a.joined[domain.Fold(joined.Name)] = joined.Name
-		a.sendJoin(nil, a.selfSource(me), joined.Name)
+		a.c.send(a.joinLine(nil, a.selfSource(me), joined.Name))
 		if !joined.Listed {
 			// The network is still sending the member list.
 			a.pending[joined.Buffer.ID] = time.Now()
 			continue
 		}
 		a.sendTopic(joined.Name, joined.Buffer.Topic)
-		a.sendNames(joined.Name, joined.Members)
+		a.sendNames(joined.Buffer, joined.Name, joined.Members)
 	}
 	if a.down.Away != "" {
 		a.c.reply("306", "You have been marked as being away")
 	}
+}
+
+// playBacklog sends a client that cannot ask for history the latest lines
+// of each joined channel, and the unread lines of private conversations
+// from the oldest, up to bouncer.HistoryLimit of each. A notice says when a
+// conversation has more.
+func (a *attached) playBacklog() {
+	if a.backlog <= 0 || a.c.has("draft/chathistory") {
+		return
+	}
+	for _, joined := range a.down.Channels {
+		a.playback(joined.Buffer, bouncer.HistoryQuery{Kind: bouncer.HistoryLatest, Limit: a.backlog})
+	}
+	for _, buffer := range a.down.Buffers {
+		if buffer.Kind != domain.BufferQuery || buffer.Closed || buffer.Unread == 0 {
+			continue
+		}
+		// The read marker is blabbrr's own cursor, so it counts even when
+		// its line has expired.
+		last := a.playback(buffer, bouncer.HistoryQuery{Kind: bouncer.HistoryAfter, Since: buffer.ReadUpTo, Limit: bouncer.HistoryLimit})
+		if last == 0 {
+			continue
+		}
+		more, err := a.chat.History(a.c.ctx, a.network.ID, bouncer.HistoryQuery{Kind: bouncer.HistoryAfter, Target: buffer.Name, Since: last, Limit: 1})
+		if err == nil && len(more.Messages) > 0 {
+			a.c.notice("More unread messages with " + buffer.Name + " are waiting in blabbrr")
+		}
+	}
+}
+
+// playback sends the lines a query finds as a backlog of one buffer and
+// returns the newest, or 0 when there was none.
+func (a *attached) playback(buffer domain.Buffer, query bouncer.HistoryQuery) domain.MessageID {
+	query.Target = buffer.Name
+	page, err := a.chat.History(a.c.ctx, a.network.ID, query)
+	messages := page.Messages
+	if err != nil || len(messages) == 0 {
+		return 0
+	}
+	stamped := !a.c.has("server-time")
+	lines := make([]ircmsg.Message, 0, len(messages))
+	for _, m := range messages {
+		if line, ok := a.render(m, buffer); ok {
+			if stamped {
+				line = withStamp(line, m.Time)
+			}
+			lines = append(lines, line)
+		}
+	}
+	// Lines come in the order they were sent, so the newest stored may come
+	// before the end.
+	last := slices.MaxFunc(messages, func(x, y domain.Message) int { return cmp.Compare(x.ID, y.ID) }).ID
+	a.replayed[buffer.ID] = last
+	a.c.direct().batch("chathistory", []string{buffer.Name}, lines)
+	return last
+}
+
+// withStamp starts the text of a replayed line with the time it was sent,
+// for a client that cannot read the time tag.
+func withStamp(line ircmsg.Message, at domain.UnixMilli) ircmsg.Message {
+	if (line.Command != "PRIVMSG" && line.Command != "NOTICE") || len(line.Params) < 2 {
+		return line
+	}
+	stamp := "[" + time.UnixMilli(int64(at)).UTC().Format("2006-01-02 15:04") + " UTC] "
+	params := append([]string{}, line.Params...)
+	text := params[len(params)-1]
+	if body, ok := strings.CutPrefix(text, "\x01ACTION "); ok {
+		params[len(params)-1] = "\x01ACTION " + stamp + body
+	} else {
+		params[len(params)-1] = stamp + text
+	}
+	return ircmsg.MakeMessage(line.AllTags(), line.Source, line.Command, params...)
 }
 
 func (a *attached) selfSource(nick string) string {
@@ -168,8 +313,8 @@ func (a *attached) selfSource(nick string) string {
 	return nick + "!" + a.selfUser
 }
 
-func (a *attached) sendJoin(tags map[string]string, source, channel string) {
-	a.c.send(ircmsg.MakeMessage(tags, source, "JOIN", channel))
+func (a *attached) joinLine(tags map[string]string, source, channel string) ircmsg.Message {
+	return ircmsg.MakeMessage(tags, source, "JOIN", channel)
 }
 
 func (a *attached) sendTopic(channel string, topic domain.Topic) {
@@ -182,7 +327,9 @@ func (a *attached) sendTopic(channel string, topic domain.Topic) {
 	}
 }
 
-func (a *attached) sendNames(channel string, members []domain.Member) {
+// sendNames sends the member list of a channel and, for a client with
+// draft/read-marker, its read marker before the end of the list.
+func (a *attached) sendNames(buffer domain.Buffer, channel string, members []domain.Member) {
 	multi, userhost := a.c.has("multi-prefix"), a.c.has("userhost-in-names")
 	var line []string
 	width := 0
@@ -208,57 +355,119 @@ func (a *attached) sendNames(channel string, members []domain.Member) {
 		width += len(name) + 1
 	}
 	flush()
+	if a.c.has("draft/read-marker") {
+		if at, err := a.chat.MessageTime(a.c.ctx, buffer.ReadUpTo); err == nil {
+			a.pushMarker(channel, at)
+		}
+	}
 	a.c.reply("366", channel, "End of /NAMES list")
 }
 
-func (a *attached) keepAlive() {
-	idle := a.c.limits.idle
-	tick := time.NewTicker(idle / 2)
-	defer tick.Stop()
-	for {
-		select {
-		case <-a.c.ctx.Done():
-			return
-		case <-tick.C:
-			quiet := a.c.idleFor()
-			switch {
-			case quiet >= 2*idle:
-				a.c.quit("Closing link: ping timeout")
-				a.c.close()
-				return
-			case quiet >= idle:
-				a.c.send(ircmsg.MakeMessage(nil, "", "PING", serverName))
-			}
-		}
+// pushMarker tells the client where it read up to in a conversation,
+// unless it already knows. Markers go out under markerMu, so they reach the
+// client in the order they were decided.
+func (a *attached) pushMarker(target string, at domain.UnixMilli) {
+	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
+	state := a.markerOf(target)
+	switch {
+	case state.busy > 0:
+		state.held = &at
+		return
+	case state.known && state.sent == at:
+		return
 	}
+	state.sent, state.known = at, true
+	a.c.send(markerLine(target, at))
 }
 
-// stayAuthorized checks the credential the client signed in with whenever
+// forgetMarker drops what the client knows of a channel's read marker once
+// it leaves, so the next join brings the marker again.
+func (a *attached) forgetMarker(target string) {
+	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
+	a.markerOf(target).known = false
+}
+
+// markerOf returns the marker state of a target. The caller holds markerMu.
+func (a *attached) markerOf(target string) *marker {
+	state := a.markers[domain.Fold(target)]
+	if state == nil {
+		state = &marker{}
+		a.markers[domain.Fold(target)] = state
+	}
+	return state
+}
+
+// holdMarkers keeps read marker changes of a target back while the client's
+// own MARKREAD is under way.
+func (a *attached) holdMarkers(target string) {
+	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
+	a.markerOf(target).busy++
+}
+
+// answerMarker ends the client's MARKREAD with the marker at, or with what
+// failed sends when there is none, followed by any later marker that
+// arrived meanwhile. The answer goes out before markerMu is released, even
+// when labeled, so no other marker overtakes it.
+func (a *attached) answerMarker(target string, at *domain.UnixMilli, out *response, failed func()) {
+	a.markerMu.Lock()
+	defer a.markerMu.Unlock()
+	state := a.markerOf(target)
+	state.busy--
+	held := state.held
+	state.held = nil
+	if at != nil {
+		out.send(markerLine(target, *at))
+		state.sent, state.known = *at, true
+	} else {
+		failed()
+	}
+	out.flush()
+	if held == nil || (state.known && (state.sent == *held || (at != nil && *held < *at))) {
+		return
+	}
+	state.sent, state.known = *held, true
+	a.c.send(markerLine(target, *held))
+}
+
+// markerLine tells the client where it read up to in a conversation, or *
+// when nothing there was read.
+func markerLine(target string, at domain.UnixMilli) ircmsg.Message {
+	if at == 0 {
+		return ircmsg.MakeMessage(nil, serverName, "MARKREAD", target, "*")
+	}
+	return ircmsg.MakeMessage(nil, serverName, "MARKREAD", target, "timestamp="+formatTime(at))
+}
+
+// stayAuthorized checks the credential a client signed in with whenever
 // access may have changed, and at least every recheck interval, and drops
-// the client once it stops working.
-func (a *attached) stayAuthorized() {
-	tick := time.NewTicker(a.c.limits.recheck)
+// the client once it stops working. Attached and unbound clients alike run
+// it.
+func stayAuthorized(c *client, accounts *auth.Accounts, grant auth.IRCGrant) {
+	tick := time.NewTicker(c.limits.recheck)
 	defer tick.Stop()
-	changed := a.accounts.IRCAccessChanged()
+	changed := accounts.IRCAccessChanged()
 	for {
 		select {
-		case <-a.c.ctx.Done():
+		case <-c.ctx.Done():
 			return
 		case <-changed:
 		case <-tick.C:
 		}
 		// Take the next signal before checking, so a change during the check
 		// is not missed.
-		changed = a.accounts.IRCAccessChanged()
-		err := a.accounts.CheckIRC(a.c.ctx, a.grant)
+		changed = accounts.IRCAccessChanged()
+		err := accounts.CheckIRC(c.ctx, grant)
 		switch {
 		case errors.Is(err, auth.ErrRefused):
-			a.c.log.Info().Msg("an IRC client's sign-in stopped working")
-			a.c.quit("Closing link: your IRC token or password no longer works, sign in again")
-			a.c.close()
+			c.log.Info().Msg("an IRC client's sign-in stopped working")
+			c.quit("Closing link: your IRC token or password no longer works, sign in again")
+			c.close()
 			return
-		case err != nil && a.c.ctx.Err() == nil:
-			a.c.log.Warn().Err(err).Msg("could not check an IRC client's sign-in")
+		case err != nil && c.ctx.Err() == nil:
+			c.log.Warn().Err(err).Msg("could not check an IRC client's sign-in")
 		}
 	}
 }
@@ -293,11 +502,14 @@ func (a *attached) follow() {
 // event sends what one event means to the client. It reports whether the
 // client stays attached.
 func (a *attached) event(event domain.Event) bool {
+	a.watch.event(event)
 	switch changed := event.(type) {
 	case domain.BufferChanged:
 		if changed.Buffer.Network == a.network.ID {
 			a.buffers[changed.Buffer.ID] = changed.Buffer
 		}
+	case domain.ReadChanged:
+		a.readChanged(changed.State)
 	case domain.NetworkChanged:
 		if changed.Status.ID == a.network.ID {
 			a.networkChanged(changed.Status)
@@ -310,10 +522,10 @@ func (a *attached) event(event domain.Event) bool {
 	case domain.MembersChanged:
 		a.membersChanged(changed.Buffer)
 	case domain.MessageAppended:
-		if buffer, known := a.buffers[changed.Message.Buffer]; known {
-			a.message(changed.Message, buffer)
-		}
+		a.appended(changed.Message)
 	case domain.ActivityUnlogged:
+		// The line was never stored, so neither the backlog nor an echo
+		// holds it.
 		if buffer, known := a.buffers[changed.Message.Buffer]; known {
 			a.message(changed.Message, buffer)
 		}
@@ -343,7 +555,57 @@ func (a *attached) membersChanged(id domain.BufferID) {
 	if waiting {
 		a.sendTopic(buffer.Name, buffer.Topic)
 	}
-	a.sendNames(buffer.Name, members)
+	a.sendNames(buffer, buffer.Name, members)
+}
+
+func (a *attached) appended(m domain.Message) {
+	if m.ID <= a.replayed[m.Buffer] && m.Kind.Conversational() {
+		return
+	}
+	buffer, known := a.buffers[m.Buffer]
+	if echo := a.labeledEcho(m); echo != nil {
+		if line, ok := a.render(m, buffer); ok && known {
+			echo.out.send(line)
+		}
+		echo.seen.Add(1)
+		select {
+		case echo.signal <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if known {
+		a.message(m, buffer)
+	}
+}
+
+// labeledEcho returns the labeled message a line echoes, or nil.
+func (a *attached) labeledEcho(m domain.Message) *pendingEcho {
+	if !m.Self || !strings.HasPrefix(m.ClientTag, a.tagPrefix) {
+		return nil
+	}
+	tag, _, _ := strings.Cut(m.ClientTag, "#")
+	a.echoMu.Lock()
+	defer a.echoMu.Unlock()
+	return a.echoes[tag]
+}
+
+func (a *attached) readChanged(state domain.ReadState) {
+	buffer, known := a.buffers[state.Buffer]
+	if !known {
+		return
+	}
+	buffer.ReadUpTo = state.ReadUpTo
+	a.buffers[state.Buffer] = buffer
+	if !a.c.has("draft/read-marker") || buffer.Kind == domain.BufferServer {
+		return
+	}
+	if buffer.Kind == domain.BufferChannel && a.joined[domain.Fold(buffer.Name)] == "" {
+		return
+	}
+	if at, err := a.chat.MessageTime(a.c.ctx, state.ReadUpTo); err == nil {
+		a.pushMarker(buffer.Name, at)
+	}
 }
 
 func (a *attached) networkChanged(status domain.NetworkStatus) {
@@ -374,6 +636,7 @@ func (a *attached) leaveAll() {
 	source := a.selfSource(a.c.currentNick())
 	for _, name := range slices.Sorted(maps.Values(a.joined)) {
 		a.c.send(ircmsg.MakeMessage(nil, source, "PART", name, "Disconnected from "+a.network.Name))
+		a.forgetMarker(name)
 	}
 	clear(a.joined)
 	clear(a.pending)
@@ -396,11 +659,60 @@ func (a *attached) flushNames(id domain.BufferID) {
 		a.partial[id] = true
 	}
 	a.sendTopic(buffer.Name, buffer.Topic)
-	a.sendNames(buffer.Name, members)
+	a.sendNames(buffer, buffer.Name, members)
 }
 
-// message sends one stored line the way the network sent it.
+// message sends one new stored line the way the network sent it, and keeps
+// track of the channels the client is in.
 func (a *attached) message(m domain.Message, buffer domain.Buffer) {
+	line, ok := a.render(m, buffer)
+	if !ok {
+		return
+	}
+	me := a.c.currentNick()
+	channel := domain.Fold(buffer.Name)
+	switch m.Kind {
+	case domain.KindMessage, domain.KindAction, domain.KindNotice:
+		if m.Self && strings.HasPrefix(m.ClientTag, a.tagPrefix) && !a.c.has("echo-message") {
+			return
+		}
+	case domain.KindJoin:
+		if m.Self {
+			if a.joined[channel] != "" {
+				return
+			}
+			a.joined[channel] = buffer.Name
+			a.pending[buffer.ID] = time.Now()
+		}
+	case domain.KindPart:
+		if m.Self {
+			if a.joined[channel] == "" {
+				return
+			}
+			a.forget(buffer.Name, buffer.ID)
+		}
+	case domain.KindKick:
+		victim, _, _ := strings.Cut(m.Text, " ")
+		if domain.Fold(victim) == domain.Fold(me) {
+			a.forget(buffer.Name, buffer.ID)
+		}
+	case domain.KindQuit:
+		if !a.once(m) {
+			return
+		}
+	case domain.KindNick:
+		// The client hears of its own nick change from the network status.
+		if m.Self || domain.Fold(m.Nick) == domain.Fold(me) || !a.once(m) {
+			return
+		}
+	case domain.KindTopic, domain.KindMode, domain.KindError:
+	}
+	a.c.send(line)
+}
+
+// render turns one stored line into the line the network sent, or reports
+// false when it has none. It changes nothing, so history uses it too.
+func (a *attached) render(m domain.Message, buffer domain.Buffer) (ircmsg.Message, bool) {
 	me := a.c.currentNick()
 	if to := m.Origin.Aside; to != "" {
 		prefix := to + ": "
@@ -422,63 +734,44 @@ func (a *attached) message(m domain.Message, buffer domain.Buffer) {
 	source = cmp.Or(source, serverName)
 	tags := lineTags(m)
 	channel := buffer.Name
-	send := func(command string, params ...string) {
-		a.c.send(ircmsg.MakeMessage(tags, source, command, params...))
+	line := func(command string, params ...string) (ircmsg.Message, bool) {
+		return ircmsg.MakeMessage(tags, source, command, params...), true
 	}
 	switch m.Kind {
 	case domain.KindMessage, domain.KindAction, domain.KindNotice:
-		a.conversation(m, buffer, tags, source, text)
+		return a.speech(m, buffer, tags, source, text), true
 	case domain.KindError:
 		target := me
 		if buffer.Kind == domain.BufferChannel {
 			target = channel
 		}
-		a.c.send(ircmsg.MakeMessage(tags, serverName, "NOTICE", target, text))
+		return ircmsg.MakeMessage(tags, serverName, "NOTICE", target, text), true
 	case domain.KindJoin:
-		if m.Self {
-			if a.joined[domain.Fold(channel)] != "" {
-				return
-			}
-			a.joined[domain.Fold(channel)] = channel
-			a.pending[buffer.ID] = time.Now()
-			a.sendJoin(tags, source, channel)
-			return
-		}
-		a.sendJoin(tags, source, channel)
+		return a.joinLine(tags, source, channel), true
 	case domain.KindPart:
-		if m.Self {
-			if a.joined[domain.Fold(channel)] == "" {
-				return
-			}
-			a.forget(channel, buffer.ID)
-		}
-		send("PART", channel, m.Text)
+		return line("PART", channel, m.Text)
 	case domain.KindKick:
 		victim, reason, _ := strings.Cut(m.Text, " ")
-		if domain.Fold(victim) == domain.Fold(me) {
-			a.forget(channel, buffer.ID)
-		}
-		send("KICK", channel, victim, reason)
+		return line("KICK", channel, victim, reason)
 	case domain.KindQuit:
-		if a.once(m) {
-			send("QUIT", m.Text)
-		}
+		return line("QUIT", m.Text)
 	case domain.KindNick:
-		// The client hears of its own nick change from the network status.
-		if !m.Self && domain.Fold(m.Nick) != domain.Fold(me) && a.once(m) {
-			send("NICK", m.Text)
-		}
+		return line("NICK", m.Text)
 	case domain.KindTopic:
-		send("TOPIC", channel, text)
+		return line("TOPIC", channel, text)
 	case domain.KindMode:
-		send("MODE", append([]string{channel}, strings.Fields(m.Text)...)...)
+		return line("MODE", append([]string{channel}, strings.Fields(m.Text)...)...)
 	}
+	return ircmsg.Message{}, false
 }
 
+// forget drops a channel the client left, and what it knows of the
+// channel's read marker, so the next join brings the marker again.
 func (a *attached) forget(channel string, id domain.BufferID) {
 	delete(a.joined, domain.Fold(channel))
 	delete(a.pending, id)
 	delete(a.partial, id)
+	a.forgetMarker(channel)
 }
 
 // once reports whether a QUIT or NICK line is new, rather than the same line
@@ -493,12 +786,8 @@ func (a *attached) once(m domain.Message) bool {
 	return true
 }
 
-func (a *attached) conversation(m domain.Message, buffer domain.Buffer, tags map[string]string, source, text string) {
-	if m.Self && strings.HasPrefix(m.ClientTag, a.tagPrefix) && !a.c.has("echo-message") {
-		return
-	}
-	me := a.c.currentNick()
-	target := me
+func (a *attached) speech(m domain.Message, buffer domain.Buffer, tags map[string]string, source, text string) ircmsg.Message {
+	target := a.c.currentNick()
 	switch {
 	case m.Origin.Aside != "":
 		target = m.Origin.Aside
@@ -515,14 +804,30 @@ func (a *attached) conversation(m domain.Message, buffer domain.Buffer, tags map
 		command = "NOTICE"
 	case domain.KindMessage, domain.KindJoin, domain.KindPart, domain.KindQuit, domain.KindKick, domain.KindNick, domain.KindTopic, domain.KindMode, domain.KindError:
 	}
-	a.c.send(ircmsg.MakeMessage(tags, source, command, target, text))
+	return ircmsg.MakeMessage(tags, source, command, target, text)
+}
+
+// msgidPrefix starts the msgid blabbrr gives a stored line that arrived
+// without one.
+const msgidPrefix = "blabbrr-"
+
+// msgID returns the msgid of a stored line.
+func msgID(m domain.Message) string {
+	if m.MsgID != "" || m.ID == 0 {
+		return m.MsgID
+	}
+	return msgidPrefix + strconv.FormatInt(int64(m.ID), 10)
+}
+
+func formatTime(at domain.UnixMilli) string {
+	return time.UnixMilli(int64(at)).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 // lineTags gives a stored line the tags it arrived with.
 func lineTags(m domain.Message) map[string]string {
-	tags := map[string]string{"time": time.UnixMilli(int64(m.Time)).UTC().Format("2006-01-02T15:04:05.000Z")}
-	if m.MsgID != "" {
-		tags["msgid"] = m.MsgID
+	tags := map[string]string{"time": formatTime(m.Time)}
+	if id := msgID(m); id != "" {
+		tags["msgid"] = id
 	}
 	if m.Origin.Account != "" {
 		tags["account"] = m.Origin.Account
@@ -533,66 +838,51 @@ func lineTags(m domain.Message) map[string]string {
 	return tags
 }
 
-// serve handles what the client sends until it leaves.
-func (a *attached) serve() {
-	for {
-		message, err := a.c.read()
-		switch {
-		case errors.Is(err, ircmsg.ErrorBodyTooLong):
-			a.c.reply("417", "Input line was too long")
-			continue
-		case errors.Is(err, errLineTooLong):
-			a.c.quit("Closing link: line too long")
-			return
-		case err != nil:
-			return
-		}
-		if err := a.commands.Wait(a.c.ctx); err != nil {
-			return
-		}
-		if !a.command(message) {
-			return
-		}
-	}
-}
-
 // command handles one line. It reports whether the client stays attached.
 func (a *attached) command(message ircmsg.Message) bool {
 	c, params := a.c, message.Params
+	out := c.respond(message)
+	defer out.flush()
 	switch message.Command {
 	case "PING":
-		c.send(ircmsg.MakeMessage(nil, serverName, "PONG", serverName, firstOr(params, "")))
+		out.send(ircmsg.MakeMessage(nil, serverName, "PONG", serverName, firstOr(params, "")))
 	case "PONG":
 	case "QUIT":
 		// Only this client leaves. The network stays connected.
 		c.quit("Closing link")
 		return false
 	case "CAP":
-		c.handleCap(params, false)
+		c.handleCap(out, params, false)
 	case "PASS", "USER", "AUTHENTICATE":
-		c.reply("462", "You may not reregister")
+		out.reply("462", "You may not reregister")
 	case "PRIVMSG", "NOTICE":
-		a.speak(message)
+		a.speak(message, out)
 	case "JOIN":
-		a.join(params)
+		a.join(params, out)
 	case "PART":
-		a.part(params)
+		a.part(params, out)
 	case "NICK":
-		a.rename(params)
+		a.rename(params, out)
+	case "CHATHISTORY":
+		a.history(params, out)
+	case "MARKREAD":
+		a.markRead(params, out)
+	case "BOUNCER":
+		manageNetworks(c.ctx, a.chat, a.watch, params, out)
 	default:
-		a.raw(message)
+		a.raw(message, out)
 	}
 	return true
 }
 
-func (a *attached) speak(message ircmsg.Message) {
-	c, params := a.c, message.Params
+func (a *attached) speak(message ircmsg.Message, out *response) {
+	params := message.Params
 	switch {
 	case len(params) == 0 || params[0] == "":
-		c.reply("411", "No recipient given ("+message.Command+")")
+		out.reply("411", "No recipient given ("+message.Command+")")
 		return
 	case len(params) < 2 || params[1] == "":
-		c.reply("412", "No text to send")
+		out.reply("412", "No text to send")
 		return
 	}
 	text := params[1]
@@ -600,14 +890,24 @@ func (a *attached) speak(message ircmsg.Message) {
 	if body, ok := strings.CutPrefix(text, "\x01ACTION "); ok && !speech.Notice {
 		speech.Action, speech.Text = true, strings.TrimSuffix(body, "\x01")
 	}
+	// A labeled message gets its echo as the answer.
+	echo := out.labeled() && a.c.has("echo-message")
 	for target := range strings.SplitSeq(params[0], ",") {
 		if target == "" {
 			continue
 		}
 		speech.Target = target
 		speech.ClientTag = a.tagPrefix + strconv.FormatUint(a.sent.Add(1), 10)
-		if _, err := a.chat.Say(a.c.ctx, a.network.ID, speech); err != nil && !speech.Notice {
-			c.reply("404", target, "Cannot send to "+target+": "+reason(err))
+		var pending *pendingEcho
+		if echo {
+			pending = a.expectEcho(speech.ClientTag, out)
+		}
+		stored, err := a.chat.Say(a.c.ctx, a.network.ID, speech)
+		if pending != nil {
+			a.awaitEcho(speech.ClientTag, pending, len(stored))
+		}
+		if err != nil && !speech.Notice {
+			out.reply("404", target, "Cannot send to "+target+": "+reason(err))
 		}
 	}
 }
@@ -622,13 +922,42 @@ func replyTag(message ircmsg.Message) string {
 	return reply
 }
 
-func (a *attached) join(params []string) {
+func (a *attached) expectEcho(tag string, out *response) *pendingEcho {
+	pending := &pendingEcho{out: out, signal: make(chan struct{}, 1)}
+	a.echoMu.Lock()
+	defer a.echoMu.Unlock()
+	a.echoes[tag] = pending
+	return pending
+}
+
+// awaitEcho waits until the events brought the echo of every stored line,
+// so the echoes go out in the answer.
+func (a *attached) awaitEcho(tag string, pending *pendingEcho, lines int) {
+	defer func() {
+		a.echoMu.Lock()
+		delete(a.echoes, tag)
+		a.echoMu.Unlock()
+	}()
+	timeout := time.NewTimer(echoWait)
+	defer timeout.Stop()
+	for pending.seen.Load() < int64(lines) {
+		select {
+		case <-pending.signal:
+		case <-timeout.C:
+			return
+		case <-a.c.ctx.Done():
+			return
+		}
+	}
+}
+
+func (a *attached) join(params []string, out *response) {
 	if len(params) == 0 || params[0] == "" {
-		a.c.reply("461", "JOIN", "Not enough parameters")
+		out.reply("461", "JOIN", "Not enough parameters")
 		return
 	}
 	if params[0] == "0" {
-		a.c.notice("JOIN 0 would leave every channel. Part them one by one instead")
+		out.notice("JOIN 0 would leave every channel. Part them one by one instead")
 		return
 	}
 	var keys []string
@@ -641,14 +970,14 @@ func (a *attached) join(params []string) {
 			key = keys[index]
 		}
 		if err := a.chat.Join(a.c.ctx, a.network.ID, channel, key); err != nil {
-			a.c.reply("403", channel, "Cannot join "+channel+": "+reason(err))
+			out.reply("403", channel, "Cannot join "+channel+": "+reason(err))
 		}
 	}
 }
 
-func (a *attached) part(params []string) {
+func (a *attached) part(params []string, out *response) {
 	if len(params) == 0 || params[0] == "" {
-		a.c.reply("461", "PART", "Not enough parameters")
+		out.reply("461", "PART", "Not enough parameters")
 		return
 	}
 	why := ""
@@ -657,46 +986,59 @@ func (a *attached) part(params []string) {
 	}
 	for channel := range strings.SplitSeq(params[0], ",") {
 		if err := a.chat.Part(a.c.ctx, a.network.ID, channel, why); err != nil {
-			a.c.reply("403", channel, "Cannot leave "+channel+": "+reason(err))
+			out.reply("403", channel, "Cannot leave "+channel+": "+reason(err))
 		}
 	}
 }
 
-func (a *attached) rename(params []string) {
+func (a *attached) rename(params []string, out *response) {
 	if len(params) == 0 || params[0] == "" {
-		a.c.reply("431", "No nickname given")
+		out.reply("431", "No nickname given")
 		return
 	}
 	note, err := a.chat.Rename(a.c.ctx, a.network.ID, params[0])
 	switch {
 	case errors.Is(err, bouncer.ErrInvalid):
-		a.c.reply("432", params[0], "Erroneous nickname")
+		out.reply("432", params[0], "Erroneous nickname")
 	case errors.Is(err, bouncer.ErrRefused):
-		a.c.reply("433", params[0], reason(err))
+		out.reply("433", params[0], reason(err))
 	case err != nil:
-		a.c.notice("Cannot change your nick: " + reason(err))
+		out.notice("Cannot change your nick: " + reason(err))
 	case note != "":
-		a.c.notice(note)
+		out.notice(note)
 	}
 }
 
 // raw passes any other command to the network and sends the answer back to
 // this client only.
-func (a *attached) raw(message ircmsg.Message) {
+func (a *attached) raw(message ircmsg.Message, out *response) {
+	message.DeleteTag("label")
 	line, err := message.Line()
 	if err != nil {
 		return
 	}
+	// A labeled answer ends when this command does. Replies that come after
+	// it are dropped, since they could no longer carry the label.
 	reply := func(answer ircconn.Answer) {
-		a.c.send(ircmsg.MakeMessage(answer.Tags, answer.Source, answer.Command, answer.Params...))
+		out.within(ircmsg.MakeMessage(answer.Tags, answer.Source, answer.Command, answer.Params...))
 	}
 	result, err := a.chat.Raw(a.c.ctx, a.network.ID, strings.TrimRight(line, "\r\n"), reply)
 	switch {
 	case err != nil:
-		a.c.notice(message.Command + " failed: " + reason(err))
+		out.notice(message.Command + " failed: " + reason(err))
 	case result.Outcome == bouncer.RawDetach:
 		a.c.quit("Closing link")
 		a.c.close()
+	case out.labeled() && result.Done != nil:
+		// The answer is labeled as a whole, so wait for all of it.
+		timeout := time.NewTimer(rawWait)
+		defer timeout.Stop()
+		select {
+		case <-result.Done:
+		case <-timeout.C:
+			out.fail(message.Command, "TIMEOUT", "The network did not answer in time")
+		case <-a.c.ctx.Done():
+		}
 	}
 }
 
