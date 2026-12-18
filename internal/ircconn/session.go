@@ -1081,18 +1081,18 @@ func (s *Session) onHostChanged(message ircmsg.Message) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	refused := s.refused
 	s.refused = nil
-	s.mu.Unlock()
 	for _, name := range refused {
-		if channel, ok := s.configured(name); ok && !s.roster.Seat(name, "", "").Joined {
-			s.mu.Lock()
-			if !slices.Contains(s.retrying, name) {
-				s.retrying = append(s.retrying, name)
-			}
-			s.mu.Unlock()
-			_ = s.join(channel)
+		index := slices.IndexFunc(s.channels, named(name))
+		if index < 0 || s.roster.Seat(name, "", "").Joined {
+			continue
 		}
+		if !slices.Contains(s.retrying, name) {
+			s.retrying = append(s.retrying, name)
+		}
+		_ = s.join(s.channels[index])
 	}
 }
 
