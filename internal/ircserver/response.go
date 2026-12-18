@@ -1,0 +1,135 @@
+package ircserver
+
+import (
+	"github.com/ergochat/irc-go/ircmsg"
+
+	"github.com/s0up4200/blabbrr/internal/guard"
+)
+
+// response collects what one client command answers. When the client sent
+// the command with a label and asked for labeled-response, the answer goes
+// out labeled once the command is done: one line carries the label, several
+// share a labeled-response batch and no line at all becomes ACK. Otherwise
+// every line goes out at once.
+type response struct {
+	c     *client
+	label string
+
+	mu    guard.Mutex
+	lines []ircmsg.Message
+	done  bool
+}
+
+// respond starts the answer to a command from the client.
+func (c *client) respond(command ircmsg.Message) *response {
+	out := &response{c: c}
+	if present, label := command.GetTag("label"); present && label != "" && c.has("labeled-response") && c.has("batch") {
+		out.label = label
+	}
+	return out
+}
+
+// direct is an answer that goes out line by line, for what no client
+// command asked.
+func (c *client) direct() *response {
+	return &response{c: c}
+}
+
+func (r *response) labeled() bool { return r.label != "" }
+
+func (r *response) send(message ircmsg.Message) {
+	if r.label != "" {
+		r.mu.Lock()
+		if !r.done {
+			r.lines = append(r.lines, message)
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+	}
+	r.c.send(message)
+}
+
+// reply sends a numeric or other server reply addressed to the client.
+func (r *response) reply(command string, params ...string) {
+	r.send(ircmsg.MakeMessage(nil, serverName, command, append([]string{r.c.currentNick()}, params...)...))
+}
+
+// notice sends a NOTICE from blabbrr.
+func (r *response) notice(text string) {
+	r.send(ircmsg.MakeMessage(nil, serverName, "NOTICE", r.c.currentNick(), text))
+}
+
+// standard sends a standard reply: FAIL, WARN or NOTE, the command it is
+// about, a code, any context and a description.
+func (r *response) standard(kind, command, code string, context ...string) {
+	r.send(ircmsg.MakeMessage(nil, serverName, kind, append([]string{command, code}, context...)...))
+}
+
+// fail sends FAIL with a description as the last of context.
+func (r *response) fail(command, code string, context ...string) {
+	r.standard("FAIL", command, code, context...)
+}
+
+// batch sends lines as one batch of a type when the client takes batches,
+// or line by line otherwise. Lines that already belong to a batch stay in
+// it, which then nests in the new one.
+func (r *response) batch(kind string, params []string, lines []ircmsg.Message) {
+	if !r.c.has("batch") {
+		for _, line := range lines {
+			r.send(line)
+		}
+		return
+	}
+	ref := r.c.batchRef()
+	r.send(ircmsg.MakeMessage(nil, serverName, "BATCH", append([]string{"+" + ref, kind}, params...)...))
+	for _, line := range lines {
+		r.send(inBatch(line, ref))
+	}
+	r.send(ircmsg.MakeMessage(nil, serverName, "BATCH", "-"+ref))
+}
+
+// inBatch puts a line in a batch unless it is already in one.
+func inBatch(line ircmsg.Message, ref string) ircmsg.Message {
+	if line.HasTag("batch") {
+		return line
+	}
+	tags := line.AllTags()
+	if tags == nil {
+		tags = make(map[string]string, 1)
+	}
+	tags["batch"] = ref
+	return ircmsg.MakeMessage(tags, line.Source, line.Command, line.Params...)
+}
+
+// flush sends a labeled answer. Lines sent afterwards go out at once.
+func (r *response) flush() {
+	r.mu.Lock()
+	lines := r.lines
+	r.lines, r.done = nil, true
+	r.mu.Unlock()
+	if r.label == "" {
+		return
+	}
+	labeled := func(line ircmsg.Message) ircmsg.Message {
+		tags := line.AllTags()
+		if tags == nil {
+			tags = make(map[string]string, 1)
+		}
+		tags["label"] = r.label
+		return ircmsg.MakeMessage(tags, line.Source, line.Command, line.Params...)
+	}
+	switch len(lines) {
+	case 0:
+		r.c.send(labeled(ircmsg.MakeMessage(nil, serverName, "ACK")))
+	case 1:
+		r.c.send(labeled(lines[0]))
+	default:
+		ref := r.c.batchRef()
+		r.c.send(labeled(ircmsg.MakeMessage(nil, serverName, "BATCH", "+"+ref, "labeled-response")))
+		for _, line := range lines {
+			r.c.send(inBatch(line, ref))
+		}
+		r.c.send(ircmsg.MakeMessage(nil, serverName, "BATCH", "-"+ref))
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,19 +35,25 @@ var (
 	errNoNetwork      = errors.New("no network")
 )
 
-// signedIn is a client that proved who it is and chose a network.
+// signedIn is a client that proved who it is.
 type signedIn struct {
 	// grant is checked again while the client stays connected.
-	grant   auth.IRCGrant
-	chat    *bouncer.Bouncer
-	network domain.NetworkStatus
+	grant auth.IRCGrant
+	chat  *bouncer.Bouncer
+	// network is the network named after a slash in the login, if any.
+	network string
+	named   bool
 }
 
-// registration is what the client said before it signed in.
+// registration is a signed-in client and the network it chose.
 type registration struct {
 	signedIn
 	// user is the user name from USER, which the welcome reports.
 	user string
+	// network is the network the client attaches to. Unbound clients, which
+	// manage networks with soju.im/bouncer-networks, have none.
+	network domain.NetworkStatus
+	bound   bool
 }
 
 type registering struct {
@@ -58,6 +66,8 @@ type registering struct {
 	payload   strings.Builder
 	failures  int
 	signed    *signedIn
+	// bind is the network ID from BOUNCER BIND, or "".
+	bind string
 }
 
 // register runs the client through CAP, SASL, PASS, NICK and USER until it
@@ -84,6 +94,10 @@ func (s *server) register(c *client) (registration, bool) {
 			return registration{}, false
 		}
 		if err != nil {
+			// The read deadline can pass just before the timer fires.
+			if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+				c.quit("Closing link: registration timed out")
+			}
 			return registration{}, false
 		}
 		if done, ok := s.step(c, &state, message); !ok {
@@ -99,11 +113,52 @@ func (s *server) register(c *client) (registration, bool) {
 			}
 			state.signed = &signed
 		}
+		reg := registration{signedIn: *state.signed, user: state.user}
+		if err := s.pick(c.ctx, &reg, state.bind, c.has("soju.im/bouncer-networks")); err != nil {
+			if errors.Is(err, errInvalidNetID) {
+				c.direct().fail("BOUNCER", "INVALID_NETID", "BIND", state.bind, "No network with that ID")
+				c.quit("Closing link: unknown network ID")
+				return registration{}, false
+			}
+			s.refuse(c, err, "464")
+			return registration{}, false
+		}
 		if !timer.Stop() || c.conn.SetReadDeadline(time.Time{}) != nil {
 			return registration{}, false
 		}
-		return registration{signedIn: *state.signed, user: state.user}, true
+		return reg, true
 	}
+}
+
+var errInvalidNetID = errors.New("invalid network ID")
+
+// pick chooses the network a signed-in client attaches to: the one BOUNCER
+// BIND named, the one named in the login, none for a client that manages
+// networks itself, or the only one there is.
+func (s *server) pick(ctx context.Context, reg *registration, bind string, managing bool) error {
+	networks, err := reg.chat.Networks(ctx)
+	if err != nil {
+		return err
+	}
+	if bind != "" {
+		id, err := strconv.ParseInt(bind, 10, 64)
+		for _, network := range networks {
+			if err == nil && network.ID == domain.NetworkID(id) {
+				reg.network, reg.bound = network, true
+				return nil
+			}
+		}
+		return errInvalidNetID
+	}
+	if managing && !reg.named {
+		return nil
+	}
+	network, err := choose(networks, reg.signedIn.network, reg.named)
+	if err != nil {
+		return err
+	}
+	reg.network, reg.bound = network, true
+	return nil
 }
 
 // step handles one line before sign-in. It reports whether registration is
@@ -118,7 +173,13 @@ func (s *server) step(c *client, state *registering, message ircmsg.Message) (do
 			state.payload.Reset()
 			c.reply("906", "SASL authentication aborted")
 		}
-		state.negotiating = c.handleCap(params, state.negotiating)
+		state.negotiating = c.handleCap(c.direct(), params, state.negotiating)
+	case "BOUNCER":
+		if len(params) < 2 || !strings.EqualFold(params[0], "BIND") {
+			c.direct().fail("BOUNCER", "REGISTRATION_IS_NOT_COMPLETED", firstOr(params, "*"), "Sign in before managing networks")
+			break
+		}
+		state.bind = params[1]
 	case "AUTHENTICATE":
 		if !s.authenticate(c, state, params) {
 			return false, false
@@ -275,8 +336,7 @@ func (s *server) refuse(c *client, err error, numeric string) {
 
 var errNoLogin = errors.New("no login")
 
-// signIn checks a login of the form user or user/network and the secret,
-// and picks the network the client attaches to.
+// signIn checks a login of the form user or user/network and the secret.
 func (s *server) signIn(ctx context.Context, login, secret string) (signedIn, error) {
 	if login == "" || secret == "" {
 		return signedIn{}, errNoLogin
@@ -293,15 +353,7 @@ func (s *server) signIn(ctx context.Context, login, secret string) (signedIn, er
 	if err != nil {
 		return signedIn{}, err
 	}
-	networks, err := chat.Networks(ctx)
-	if err != nil {
-		return signedIn{}, err
-	}
-	network, err := choose(networks, networkName, named)
-	if err != nil {
-		return signedIn{}, err
-	}
-	return signedIn{grant: grant, chat: chat, network: network}, nil
+	return signedIn{grant: grant, chat: chat, network: networkName, named: named}, nil
 }
 
 func choose(networks []domain.NetworkStatus, name string, named bool) (domain.NetworkStatus, error) {

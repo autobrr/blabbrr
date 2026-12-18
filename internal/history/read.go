@@ -411,3 +411,131 @@ func (r *Reader) MsgID(ctx context.Context, id domain.MessageID) (string, error)
 	}
 	return msgid, nil
 }
+
+// Range returns up to limit messages of a buffer whose IDs lie strictly
+// between after and before, oldest first. With nearBefore it keeps the
+// messages next to before, otherwise those next to after. Unless everything
+// is set, only conversation lines count. It reads sealed blocks like any
+// other page.
+func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, after, before domain.MessageID, limit int, nearBefore, everything bool) ([]domain.Message, error) {
+	limit = min(max(limit, 1), maxPageSize)
+	if before <= 0 {
+		before = newestPossibleID
+	}
+	if after >= before-1 {
+		return []domain.Message{}, nil
+	}
+	where := ` WHERE m.buffer_id = ? AND m.id > ? AND m.id < ?`
+	args := []any{buffer, after, before}
+	if !everything {
+		where += ` AND m.flags & ? != 0`
+		args = append(args, flagConversational)
+	}
+	order := ` ORDER BY m.id`
+	if nearBefore {
+		order = ` ORDER BY m.id DESC`
+	}
+	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+where+order+` LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	if nearBefore {
+		slices.Reverse(messages)
+	}
+	if messages == nil {
+		messages = []domain.Message{}
+	}
+	return messages, nil
+}
+
+// LastBefore returns the ID of the newest message of a buffer stamped before
+// t, or 0 when there is none.
+func (r *Reader) LastBefore(ctx context.Context, buffer domain.BufferID, t domain.UnixMilli) (domain.MessageID, error) {
+	var id domain.MessageID
+	err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = ? AND ts < ?`, buffer, t).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("find a message by time: %w", err)
+	}
+	return id, nil
+}
+
+// ByMsgID returns the ID of the message of a buffer that has an IRC msgid.
+func (r *Reader) ByMsgID(ctx context.Context, buffer domain.BufferID, msgid string) (domain.MessageID, error) {
+	var id domain.MessageID
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM message_log WHERE buffer_id = ? AND msgid = ? ORDER BY id DESC LIMIT 1`, buffer, msgid).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find a message by msgid: %w", err)
+	}
+	return id, nil
+}
+
+// BufferNamed returns the buffer of a network with a name, compared the
+// way IRC compares names.
+func (r *Reader) BufferNamed(ctx context.Context, network domain.NetworkID, name string) (domain.Buffer, error) {
+	var id domain.BufferID
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM buffers WHERE network_id = ? AND folded = ?`, network, domain.Fold(name)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Buffer{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("find buffer %q: %w", name, err)
+	}
+	return r.BufferMeta(ctx, id)
+}
+
+// MessageTime returns when a message was sent.
+func (r *Reader) MessageTime(ctx context.Context, id domain.MessageID) (domain.UnixMilli, error) {
+	var ts domain.UnixMilli
+	err := r.db.QueryRowContext(ctx, `SELECT ts FROM message_log WHERE id = ?`, id).Scan(&ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read message time: %w", err)
+	}
+	return ts, nil
+}
+
+// Activity is when a conversation of a network last had a line.
+type Activity struct {
+	Buffer domain.BufferID
+	Name   string
+	Kind   domain.BufferKind
+	Latest domain.UnixMilli
+}
+
+// Active returns the channels and private conversations of a network whose
+// newest conversation line was sent strictly between two times, oldest
+// first. With newest it keeps the limit conversations active last,
+// otherwise those active first.
+func (r *Reader) Active(ctx context.Context, network domain.NetworkID, from, to domain.UnixMilli, limit int, newest bool) ([]Activity, error) {
+	limit = min(max(limit, 1), maxPageSize)
+	order := ` ORDER BY latest, b.id`
+	if newest {
+		order = ` ORDER BY latest DESC, b.id DESC`
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT b.id, b.name, b.kind, max(m.ts) AS latest FROM buffers b JOIN message_log m ON m.buffer_id = b.id
+		WHERE b.network_id = ? AND b.kind IN (?, ?) AND m.flags & ? != 0
+		GROUP BY b.id HAVING latest > ? AND latest < ?`+order+` LIMIT ?`,
+		network, domain.BufferChannel, domain.BufferQuery, flagConversational, min(from, to), max(from, to), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list active conversations: %w", err)
+	}
+	active, err := collect(rows, func(rows *sql.Rows) (Activity, error) {
+		var a Activity
+		var kind string
+		err := rows.Scan(&a.Buffer, &a.Name, &kind, &a.Latest)
+		a.Kind = domain.BufferKind(kind)
+		return a, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list active conversations: %w", err)
+	}
+	if newest {
+		slices.Reverse(active)
+	}
+	return active, nil
+}
