@@ -676,6 +676,8 @@ func (s *hostChangeServer) serve(c *hostChangeConn) {
 			fmt.Fprintf(c.conn, ":server CAP * ACK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
 		case line == "CAP END":
 			fmt.Fprint(c.conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+		case strings.HasPrefix(line, "PING "):
+			fmt.Fprintf(c.conn, ":server PONG server %s\r\n", strings.TrimPrefix(line, "PING "))
 		case strings.HasPrefix(line, "JOIN "):
 			s.joins.Add(1)
 			channel := strings.Fields(line)[1]
