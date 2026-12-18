@@ -130,7 +130,7 @@ users/ first if you may need it again.`,
 				return errors.New("deleting a user removes their history for good; pass --yes to confirm")
 			}
 			config := load()
-			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, _ control.ControlStore) error {
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, store control.ControlStore) error {
 				user, err := accounts.DeleteUser(ctx, args[0])
 				if errors.Is(err, auth.ErrNoUser) {
 					return fmt.Errorf("there is no user called %q", args[0])
@@ -138,8 +138,10 @@ users/ first if you may need it again.`,
 				if err != nil {
 					return err
 				}
-				if err := os.RemoveAll(tenant.Dir(config.DataDir, user.ID)); err != nil {
-					return fmt.Errorf("deleted %q, but could not remove their folder: %w", user.Username, err)
+				// The deletion recorded the folder, so a removal that fails
+				// here is retried when blabbrr next starts.
+				if err := tenant.RemoveDeleted(ctx, config.DataDir, store); err != nil {
+					return fmt.Errorf("deleted %q, but could not remove their folder yet; blabbrr retries at its next start: %w", user.Username, err)
 				}
 				command.Printf("Deleted %q and their history.\n", user.Username)
 				return nil

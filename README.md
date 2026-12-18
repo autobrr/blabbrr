@@ -29,10 +29,10 @@ For access from other devices, put blabbrr behind an HTTPS reverse proxy and run
 
 Each user's data sits in its own folder, `data/users/<id>/`, with its own `blabbrr.db`, key file and uploads. Users, sign-ins, linked provider identities and IRC tokens live in `data/auth.db`.
 
-- `./blabbrr create-user` adds a user. Pass `--admin` to let them manage the server. The first user is always an admin.
+- `./blabbrr create-user` adds a user. Pass `--admin` to let them manage the server. The first user is always an admin. Usernames cannot contain `/`, because IRC clients sign in as `user/network`.
 - `./blabbrr list-users` lists the users with their role and sign-in method.
 - `./blabbrr reset-password --username NAME` sets a new password, signs out that user's devices and revokes their autobrr grants. `change-password` is the same command.
-- `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first.
+- `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first. If the folder cannot be removed, blabbrr retries at its next start. No later user gets a deleted user's folder.
 - `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. blabbrr stores them now, and a later release adds the IRC listener that accepts them.
 
 Commands that work on one user's data, such as `storage`, `encryption`, `autobrr` and the importers, take `--user NAME` when the server has more than one user. The importers call it `--into-user`, because their own `--user` picks the user in the source.

@@ -346,3 +346,118 @@ func TestAPasswordChangeKeepsTheRenewingSessionAndRecordsItsRevocation(t *testin
 		t.Fatalf("pending revocations after clearing: %+v %v", pending, err)
 	}
 }
+
+func TestADeletedUsersIDIsNeverGivenToAnotherUser(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	if _, err := store.ClaimMeta(ctx, FirstUserMeta, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.AddUser(ctx, NewUser{User: user("fresh", "ivy"), First: true})
+	if err != nil || first.ID != "kept" {
+		t.Fatalf("the first user is %+v %v, want the reserved id", first, err)
+	}
+	if reserved, err := store.Meta(ctx, FirstUserMeta); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the first user left the reserved id %q %v behind, want it consumed", reserved, err)
+	}
+	if _, err := store.DeleteUser(ctx, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.PendingDeletions(ctx); err != nil || !slices.Equal(pending, []string{"kept"}) {
+		t.Fatalf("pending deletions %v %v, want the deleted user's folder", pending, err)
+	}
+	// A data folder from before the reserved id was consumed still names it.
+	if err := store.SetMeta(ctx, FirstUserMeta, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.AddUser(ctx, NewUser{User: user("other", "ash"), First: true})
+	if err != nil || next.ID != "other" {
+		t.Fatalf("the next first user is %+v %v, want its own id instead of the deleted user's", next, err)
+	}
+	if err := store.CreateUser(ctx, user("kept", "cade")); !errors.Is(err, ErrRetired) {
+		t.Fatalf("a user with the deleted id gave %v, want ErrRetired", err)
+	}
+	if err := store.FinishDeletion(ctx, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.PendingDeletions(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending deletions after the folder is gone: %v %v", pending, err)
+	}
+	if err := store.Import(ctx, Import{Users: []User{user("kept", "cade")}}); !errors.Is(err, ErrRetired) {
+		t.Fatalf("importing the deleted id after its folder is gone gave %v, want ErrRetired", err)
+	}
+}
+
+func TestDeletingTheUserThatHoldsTheReservedIDReleasesIt(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	// The single-user migration imports the owner together with the id.
+	if err := store.Import(ctx, Import{Users: []User{user("moved", "ivy")}, Meta: map[string]string{FirstUserMeta: "moved"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeleteUser(ctx, "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if reserved, err := store.Meta(ctx, FirstUserMeta); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the deletion left the reserved id %q %v, want it released", reserved, err)
+	}
+	claimed, err := store.ClaimMeta(ctx, FirstUserMeta, "next")
+	if err != nil || claimed != "next" {
+		t.Fatalf("the next pending tenant is %q %v, want a new id", claimed, err)
+	}
+}
+
+func TestOnlyTheBootstrapOwnerIsClaimedAndOnlyOnce(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	passwordless := func(id, name string) User {
+		u := user(id, name)
+		u.PasswordHash = domain.NoLocalPassword
+		return u
+	}
+	ada := Identity{Issuer: "https://id.test", Subject: "ada", User: "owner"}
+	bryn := Identity{Issuer: "https://id.test", Subject: "bryn", User: "owner"}
+	if _, err := store.AddUser(ctx, NewUser{User: passwordless("owner", "blabbrr"), First: true, Bootstrap: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ClaimBootstrap(ctx, Identity{Issuer: ada.Issuer, Subject: ada.Subject, User: "someone"}); !errors.Is(err, ErrNotBootstrap) {
+		t.Fatalf("claiming another user gave %v, want ErrNotBootstrap", err)
+	}
+	if err := store.ClaimBootstrap(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := store.IdentityUser(ctx, ada.Issuer, ada.Subject); err != nil || found != "owner" {
+		t.Fatalf("ada belongs to %q %v, want the owner", found, err)
+	}
+	if err := store.ClaimBootstrap(ctx, bryn); !errors.Is(err, ErrNotBootstrap) {
+		t.Fatalf("a second claim gave %v, want ErrNotBootstrap", err)
+	}
+	if _, err := store.IdentityUser(ctx, bryn.Issuer, bryn.Subject); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the refused claim linked bryn: %v", err)
+	}
+
+	// A passwordless user without identities that a migration moved over is
+	// not a bootstrap owner.
+	moved := openStore(t, filepath.Join(t.TempDir(), FileName))
+	if err := moved.Import(ctx, Import{Users: []User{passwordless("owner", "blabbrr")}, Meta: map[string]string{LegacyTenantMeta: "owner"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := moved.ClaimBootstrap(ctx, ada); !errors.Is(err, ErrNotBootstrap) {
+		t.Fatalf("claiming a migrated owner gave %v, want ErrNotBootstrap", err)
+	}
+
+	// Linking an identity some other way also claims the owner.
+	linked := openStore(t, filepath.Join(t.TempDir(), FileName))
+	if _, err := linked.AddUser(ctx, NewUser{User: passwordless("owner", "blabbrr"), First: true, Bootstrap: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := linked.LinkIdentity(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if err := linked.ClaimBootstrap(ctx, bryn); !errors.Is(err, ErrNotBootstrap) {
+		t.Fatalf("claiming a linked owner gave %v, want ErrNotBootstrap", err)
+	}
+	if owner, err := linked.Meta(ctx, BootstrapOwnerMeta); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the linked owner is still marked %q %v", owner, err)
+	}
+}

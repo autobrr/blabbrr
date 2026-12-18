@@ -1,7 +1,7 @@
 # Sign in with OpenID Connect
 
 > [!WARNING]
-> **On a server with one blabbrr user, everyone who signs in reaches that user.** This includes all IRC connections, private chats, message history, uploads and settings. Restrict access both at your provider and in blabbrr. Once a server has several users, each provider identity stays linked to the user it first signed in to, and an identity that is not linked yet is refused unless you turn on `--oidc-auto-provision`.
+> **On a server with one blabbrr user, everyone who signs in reaches that user.** This includes all IRC connections, private chats, message history, uploads and settings. Restrict access both at your provider and in blabbrr. Once a server has several users, each provider identity stays linked to the user it first signed in to, and an identity that is not linked yet is refused unless you turn on `--oidc-auto-provision`. With auto-provisioning, only the passwordless owner that startup creates on a new installation goes to the first identity. A passwordless owner moved over from a single-user server without a live provider sign-in stays out of reach until you set `--oidc-allowed-subject` or `--oidc-allowed-email` to its identity and sign in once.
 
 This guide sets up OpenID Connect (OIDC) for the blabbrr web client and the Rune desktop app with an existing Authentik or Authelia server. Register one application for both clients.
 

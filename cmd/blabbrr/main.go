@@ -258,6 +258,10 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			Msg("moved the single-user history into its user folder")
 	}
 
+	if err := tenant.RemoveDeleted(ctx, config.DataDir, controlStore); err != nil {
+		log.Warn().Err(err).Msg("could not remove the folders of deleted users yet, blabbrr retries at the next start")
+	}
+
 	var registry *tenant.Registry
 	options.SessionEnded = func(ctx context.Context, ended control.EndedSession) { registry.SessionEnded(ctx, ended) }
 	options.PasswordChanged = func(ctx context.Context, user string) error { return registry.PasswordChanged(ctx, user) }
@@ -368,7 +372,8 @@ func run(ctx context.Context, config settings, extra hooks) error {
 }
 
 // expireSessions ends sessions as they run out, so each user's tenant drops
-// the notification devices bound to them.
+// the notification devices bound to them. It also retries the autobrr
+// revocations that earlier password changes left pending.
 func expireSessions(ctx context.Context, accounts *auth.Accounts, log zerolog.Logger) error {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
@@ -379,6 +384,9 @@ func expireSessions(ctx context.Context, accounts *auth.Accounts, log zerolog.Lo
 		case <-tick.C:
 			if err := accounts.EndIneligible(ctx); err != nil && ctx.Err() == nil {
 				log.Warn().Err(err).Msg("could not end expired sign-ins")
+			}
+			if err := accounts.FinishRevocations(ctx); err != nil && ctx.Err() == nil {
+				log.Warn().Err(err).Msg("autobrr stays refused for users whose old grants could not be revoked yet")
 			}
 		}
 	}

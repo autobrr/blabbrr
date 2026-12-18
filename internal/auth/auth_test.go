@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
@@ -137,7 +135,7 @@ func TestTheFirstAccountSignsInAndSetupCannotMakeASecondOne(t *testing.T) {
 
 // forgive clears the failed attempts, so a test can try many wrong ones.
 func forgive(accounts *Accounts) {
-	accounts.failures = rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)
+	accounts.failures = newThrottle()
 }
 
 func TestOnlyOneOfManyAccountsMadeAtOnceIsKept(t *testing.T) {
@@ -912,5 +910,269 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}
 	if _, err := accounts.SignInIRC(ctx, "silt", phoneSecret); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a disabled user's token gave %v, want ErrRefused", err)
+	}
+}
+
+func TestAutoProvisioningNeverHandsAMigratedOwnerToTheFirstIdentity(t *testing.T) {
+	const issuer = "https://login.example.test"
+	ada := domain.SignInIdentity{Issuer: issuer, Subject: "Ada", VerifiedEmail: "ada@example.test"}
+	unpinned, err := NewOIDCPolicy(issuer, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("an owner moved over without surviving sessions", func(t *testing.T) {
+		store := openControl(t)
+		ctx := t.Context()
+		// The single-user migration found a passwordless owner whose
+		// sessions had all ended, so it could link no identity.
+		moved := control.User{ID: "moved", Username: "blabbrr", PasswordHash: domain.NoLocalPassword, Stamp: "stamp", Role: control.Admin, Created: time.Now().Add(-time.Hour)}
+		if err := store.Import(ctx, control.Import{Users: []control.User{moved}, Meta: map[string]string{FirstUserMeta: "moved", control.LegacyTenantMeta: "moved"}}); err != nil {
+			t.Fatal(err)
+		}
+		accounts := New(store, Options{OIDC: unpinned, OIDCAutoProvision: true})
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		holder, _, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || holder.UserID == "moved" || holder.Role != control.Member {
+			t.Fatalf("ada signed in as %+v %v, want a new member of their own", holder, err)
+		}
+		// Pinning the owner's identity hands the moved tenant back.
+		bryn := domain.SignInIdentity{Issuer: issuer, Subject: "Bryn"}
+		pinned, err := NewOIDCPolicy(issuer, "Bryn", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner, _, err := New(store, Options{OIDC: pinned, OIDCAutoProvision: true}).SignInOIDC(ctx, bryn)
+		if err != nil || owner.UserID != "moved" {
+			t.Fatalf("the pinned owner signed in as %+v %v, want the moved tenant", owner, err)
+		}
+	})
+
+	t.Run("an owner that startup makes after a migration", func(t *testing.T) {
+		store := openControl(t)
+		ctx := t.Context()
+		if err := store.SetMeta(ctx, control.LegacyTenantMeta, "moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetMeta(ctx, FirstUserMeta, "moved"); err != nil {
+			t.Fatal(err)
+		}
+		accounts := New(store, Options{OIDC: unpinned, OIDCAutoProvision: true})
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		holder, _, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || holder.UserID == "moved" {
+			t.Fatalf("ada signed in as %+v %v, want a new user instead of the moved history", holder, err)
+		}
+	})
+
+	t.Run("the owner of a new installation goes to the first identity only", func(t *testing.T) {
+		store := openControl(t)
+		ctx := t.Context()
+		accounts := New(store, Options{OIDC: unpinned, OIDCAutoProvision: true})
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		first, _, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || first.Username != "blabbrr" || first.Role != control.Admin {
+			t.Fatalf("ada signed in as %+v %v, want the bootstrap owner", first, err)
+		}
+		if _, err := store.Meta(ctx, control.BootstrapOwnerMeta); !errors.Is(err, control.ErrNotFound) {
+			t.Fatalf("the claimed owner is still open to claims: %v", err)
+		}
+	})
+}
+
+// cancelAfterChange cancels the request once the password change is saved,
+// as a client that goes away at the worst moment would.
+type cancelAfterChange struct {
+	*control.SQLite
+	cancel context.CancelFunc
+}
+
+func (s cancelAfterChange) ReplacePassword(ctx context.Context, change control.PasswordChange) (bool, error) {
+	replaced, err := s.SQLite.ReplacePassword(ctx, change)
+	s.cancel()
+	return replaced, err
+}
+
+func TestACancelledPasswordChangeStillRevokesAutobrr(t *testing.T) {
+	store := openControl(t)
+	var revoked atomic.Int32
+	var cancelled atomic.Bool
+	options := Options{PasswordChanged: func(ctx context.Context, _ string) error {
+		if ctx.Err() != nil {
+			cancelled.Store(true)
+			return ctx.Err()
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the revocation runs without a deadline")
+		}
+		revoked.Add(1)
+		return nil
+	}}
+	holder, pass, err := New(store, options).Create(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := resumePassword(t, New(store, options), holder, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	accounts := New(cancelAfterChange{SQLite: store, cancel: cancel}, options)
+	if _, err := accounts.ChangePassword(request, session, pass, owner.Password, "a new password"); err != nil {
+		t.Fatal(err)
+	}
+	request, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	accounts = New(cancelAfterChange{SQLite: store, cancel: cancel}, options)
+	if _, err := accounts.ResetPassword(request, owner.Username, "a third password"); err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.Load() || revoked.Load() != 2 {
+		t.Fatalf("after two cancelled requests %d revocations ran and cancellation reached one: %v", revoked.Load(), cancelled.Load())
+	}
+	if pending, err := store.PendingRevocations(t.Context()); err != nil || len(pending) != 0 {
+		t.Fatalf("the cancelled requests left %+v %v pending", pending, err)
+	}
+}
+
+func TestFailedSignInsSlowDownOnlyTheUsernameTheyTried(t *testing.T) {
+	accounts, _, _ := openAccounts(t)
+	ctx := t.Context()
+	if _, _, err := accounts.Create(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	ivy := Credentials{Username: "ivy", Password: "ivy's password"}
+	if _, err := accounts.AddUser(ctx, ivy, control.Member); err != nil {
+		t.Fatal(err)
+	}
+	_, ivySecret, err := accounts.IssueIRCToken(ctx, "ivy", "weechat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, siltSecret, err := accounts.IssueIRCToken(ctx, "silt", "weechat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"silt", "nobody"} {
+		for range failuresPerMinute {
+			if _, _, err := accounts.SignIn(ctx, Credentials{Username: name, Password: "guess guess"}); !errors.Is(err, ErrRefused) {
+				t.Fatalf("a wrong guess for %s gave %v, want ErrRefused", name, err)
+			}
+		}
+	}
+	if _, _, err := accounts.SignIn(ctx, owner); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("silt after the guesses gave %v, want ErrThrottled", err)
+	}
+	if _, _, err := accounts.SignIn(ctx, ivy); err != nil {
+		t.Fatalf("guesses against other names slowed down ivy: %v", err)
+	}
+	for range failuresPerMinute {
+		if _, err := accounts.SignInIRC(ctx, "ivy", "blabbrr_irc_wrong"); !errors.Is(err, ErrRefused) {
+			t.Fatalf("a wrong IRC token gave %v, want ErrRefused", err)
+		}
+	}
+	if _, err := accounts.SignInIRC(ctx, "ivy", ivySecret); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("ivy's IRC token after wrong ones gave %v, want ErrThrottled", err)
+	}
+	if _, _, err := accounts.SignIn(ctx, ivy); err != nil {
+		t.Fatalf("wrong IRC tokens slowed down ivy's web sign-in: %v", err)
+	}
+	if _, err := accounts.SignInIRC(ctx, "silt", siltSecret); err != nil {
+		t.Fatalf("password guesses slowed down silt's IRC token: %v", err)
+	}
+}
+
+func TestConcurrentGuessesStayWithinTheirBudget(t *testing.T) {
+	accounts, _, _ := openAccounts(t)
+	ctx := t.Context()
+	if _, _, err := accounts.Create(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	const guesses = 4 * failuresPerMinute
+	var refused, throttled atomic.Int32
+	var group sync.WaitGroup
+	for range guesses {
+		group.Go(func() {
+			_, _, err := accounts.SignIn(ctx, Credentials{Username: "silt", Password: "guess guess"})
+			switch {
+			case errors.Is(err, ErrRefused):
+				refused.Add(1)
+			case errors.Is(err, ErrThrottled):
+				throttled.Add(1)
+			default:
+				t.Errorf("a guess gave %v", err)
+			}
+		})
+	}
+	group.Wait()
+	if refused.Load() != failuresPerMinute || throttled.Load() != guesses-failuresPerMinute {
+		t.Fatalf("%d concurrent guesses were checked %d times and throttled %d times, want %d checks", guesses, refused.Load(), throttled.Load(), failuresPerMinute)
+	}
+}
+
+func TestTheThrottleForgetsRecoveredNamesFirstAndStaysBounded(t *testing.T) {
+	now := time.Now()
+	limits := newThrottle()
+	limits.max = 3
+	fail := func(key string) error {
+		attempt, err := limits.begin(key, now)
+		if err == nil {
+			attempt.end(true)
+		}
+		return err
+	}
+	for range failuresPerMinute {
+		if err := fail("guessed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"a", "b", "c", "d", "e"} {
+		attempt, err := limits.begin(key, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempt.end(false)
+		if len(limits.keys) > limits.max {
+			t.Fatalf("the throttle tracks %d names, want at most %d", len(limits.keys), limits.max)
+		}
+	}
+	if err := fail("guessed"); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("the guessed name after other names came and went gave %v, want ErrThrottled", err)
+	}
+}
+
+func TestAUsernameCannotContainASlash(t *testing.T) {
+	accounts, _, _ := openAccounts(t)
+	ctx := t.Context()
+	slashed := Credentials{Username: "alice/work", Password: owner.Password}
+	if _, _, err := accounts.Create(ctx, slashed); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("setup as %q gave %v, want ErrInvalid", slashed.Username, err)
+	}
+	if _, err := accounts.AddUser(ctx, slashed, control.Member); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("adding %q gave %v, want ErrInvalid", slashed.Username, err)
+	}
+	store := openControl(t)
+	policy, err := NewOIDCPolicy("https://login.example.test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioned := New(store, Options{OIDC: policy, OIDCAutoProvision: true})
+	if err := provisioned.ApplyPolicy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := provisioned.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://login.example.test", Subject: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	holder, _, err := provisioned.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://login.example.test", Subject: "users/42"})
+	if err != nil || strings.Contains(holder.Username, "/") {
+		t.Fatalf("a subject with a slash became %+v %v, want a username without one", holder, err)
 	}
 }

@@ -279,3 +279,40 @@ func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
 		t.Fatalf("history after recovery ends at %d: %v", head, err)
 	}
 }
+
+func TestTheNextFirstUserNeverInheritsADeletedUsersFolder(t *testing.T) {
+	data := t.TempDir()
+	if _, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	silt := filepath.Dir(userDatabase(t, data, "silt"))
+	secret := filepath.Join(silt, "uploads", "private.txt")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("silt's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The deletion commits, and the process stops before the folder goes.
+	if _, err := openAccounts(t, data, auth.Options{}).DeleteUser(t.Context(), "silt"); err != nil {
+		t.Fatal(err)
+	}
+	if next := ownDir(t, data); next == silt {
+		t.Fatalf("the next first user would take %s, the deleted user's folder", next)
+	}
+	if _, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "ivy", "--password", "ivy's password"); err != nil {
+		t.Fatal(err)
+	}
+	if ivy := filepath.Dir(userDatabase(t, data, "ivy")); ivy == silt {
+		t.Fatalf("ivy took the deleted user's folder %s", ivy)
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Fatalf("the interrupted deletion's folder went away before a retry: %v", err)
+	}
+	if _, err := runBlabbrr(t, "", "delete-user", "--data-dir", data, "ivy", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(silt); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the retry left the first deleted user's folder behind: %v", err)
+	}
+}

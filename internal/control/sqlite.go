@@ -189,15 +189,34 @@ func insertUser(ctx context.Context, db execer, user User) error {
 	if !user.Role.Valid() {
 		return fmt.Errorf("control: unknown role %q", user.Role)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO users (`+userColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		user.ID, user.Username, user.PasswordHash, user.Stamp, user.Role, user.Disabled, millis(user.Created))
+	// A deleted user's id stays retired, so a new user never opens the
+	// folder that a deletion left behind.
+	result, err := db.ExecContext(ctx, `INSERT INTO users (`+userColumns+`)
+		SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_users WHERE user_id = ?)`,
+		user.ID, user.Username, user.PasswordHash, user.Stamp, user.Role, user.Disabled, millis(user.Created), user.ID)
 	if duplicate(err) {
 		return ErrExists
 	}
 	if err != nil {
 		return fmt.Errorf("create a user: %w", err)
 	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, ErrRetired)
+	}
 	return nil
+}
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func retired(ctx context.Context, db rowQuerier, id string) (bool, error) {
+	var found bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deleted_users WHERE user_id = ?)`, id).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("check for a deleted user: %w", err)
+	}
+	return found, nil
 }
 
 func (s *SQLite) CreateUser(ctx context.Context, user User) error {
@@ -225,13 +244,34 @@ func (s *SQLite) AddUser(ctx context.Context, add NewUser) (User, error) {
 		if exists {
 			return User{}, ErrHasUsers
 		}
-		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE name = ?`, FirstUserMeta).Scan(&user.ID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		var reserved string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE name = ?`, FirstUserMeta).Scan(&reserved)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
 			return User{}, fmt.Errorf("read the first user's id: %w", err)
+		default:
+			gone, err := retired(ctx, tx, reserved)
+			if err != nil {
+				return User{}, err
+			}
+			if !gone {
+				user.ID = reserved
+			}
+		}
+		// The first user takes the reserved id once. A later first user,
+		// after this one is deleted, gets an id of its own.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE name = ?`, FirstUserMeta); err != nil {
+			return User{}, fmt.Errorf("consume the first user's id: %w", err)
 		}
 	}
 	if err := insertUser(ctx, tx, user); err != nil {
 		return User{}, err
+	}
+	if add.Bootstrap && add.Identity == nil {
+		if err := upsertMeta(ctx, tx, BootstrapOwnerMeta, user.ID); err != nil {
+			return User{}, fmt.Errorf("record the bootstrap owner: %w", err)
+		}
 	}
 	if add.Identity != nil {
 		identity := *add.Identity
@@ -265,7 +305,38 @@ func (s *SQLite) DeleteUser(ctx context.Context, id string) ([]EndedSession, err
 	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		return nil, errors.Join(err, ErrNotFound)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_users (user_id, deleted_at) VALUES (?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET removed_at = NULL`, id, millis(s.now())); err != nil {
+		return nil, fmt.Errorf("record the deleted user's folder: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE name IN (?, ?) AND value = ?`, FirstUserMeta, BootstrapOwnerMeta, id); err != nil {
+		return nil, fmt.Errorf("release the deleted user's id: %w", err)
+	}
 	return ended, tx.Commit()
+}
+
+func (s *SQLite) PendingDeletions(ctx context.Context) ([]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT user_id FROM deleted_users WHERE removed_at IS NULL ORDER BY deleted_at, user_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list deleted users: %w", err)
+	}
+	defer rows.Close()
+	var pending []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		pending = append(pending, id)
+	}
+	return pending, rows.Err()
+}
+
+func (s *SQLite) FinishDeletion(ctx context.Context, id string) error {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE deleted_users SET removed_at = ? WHERE user_id = ?`, millis(s.now()), id); err != nil {
+		return fmt.Errorf("finish deleting a user: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLite) ReplacePassword(ctx context.Context, change PasswordChange) (bool, error) {
@@ -542,7 +613,69 @@ func (s *SQLite) LinkIdentity(ctx context.Context, identity Identity) error {
 	if identity.Created.IsZero() {
 		identity.Created = s.now()
 	}
-	return insertIdentity(ctx, s.writer, identity)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	if err := insertIdentity(ctx, tx, identity); err != nil {
+		return err
+	}
+	if err := claimBootstrap(ctx, tx, identity.User); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// claimBootstrap forgets user as the bootstrap owner once an identity links
+// to it, so no later identity can claim it as well.
+func claimBootstrap(ctx context.Context, db execer, user string) error {
+	if _, err := db.ExecContext(ctx, `DELETE FROM meta WHERE name = ? AND value = ?`, BootstrapOwnerMeta, user); err != nil {
+		return fmt.Errorf("claim the bootstrap owner: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) ClaimBootstrap(ctx context.Context, identity Identity) error {
+	if identity.Created.IsZero() {
+		identity.Created = s.now()
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	var owner string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE name = ?`, BootstrapOwnerMeta).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != identity.User) {
+		return ErrNotBootstrap
+	}
+	if err != nil {
+		return fmt.Errorf("read the bootstrap owner: %w", err)
+	}
+	user, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, owner))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotBootstrap
+	}
+	if err != nil {
+		return fmt.Errorf("load the bootstrap owner: %w", err)
+	}
+	var linked bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM oidc_identities WHERE user_id = ?)`, owner).Scan(&linked); err != nil {
+		return fmt.Errorf("check the bootstrap owner's identities: %w", err)
+	}
+	if linked || user.HasPassword() || user.Disabled {
+		return ErrNotBootstrap
+	}
+	if err := insertIdentity(ctx, tx, identity); errors.Is(err, ErrExists) {
+		return ErrLinked
+	} else if err != nil {
+		return fmt.Errorf("link an identity: %w", err)
+	}
+	if err := claimBootstrap(ctx, tx, owner); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *SQLite) Identities(ctx context.Context, user string) ([]Identity, error) {

@@ -230,6 +230,33 @@ func (r *Registry) Delete(ctx context.Context, user string) error {
 	return os.RemoveAll(dir)
 }
 
+// RemoveDeleted removes the folders of deleted users that the control store
+// still lists as pending, such as after a crash between the deletion and the
+// removal or a removal that failed. A folder that stays behind is retried on
+// the next call. No new user ever takes a deleted user's id, so a folder left
+// behind is never opened again.
+func RemoveDeleted(ctx context.Context, dataDir string, store control.ControlStore) error {
+	pending, err := store.PendingDeletions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, user := range pending {
+		if user == "" || filepath.Base(user) != user || user == "." || user == ".." {
+			errs = append(errs, fmt.Errorf("%w: %q", ErrUnknown, user))
+			continue
+		}
+		if err := os.RemoveAll(Dir(dataDir, user)); err != nil {
+			errs = append(errs, fmt.Errorf("remove the folder of deleted user %s: %w", user, err))
+			continue
+		}
+		if err := store.FinishDeletion(ctx, user); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Wait blocks until ctx ends or a tenant stops with an error.
 func (r *Registry) Wait(ctx context.Context) error {
 	select {

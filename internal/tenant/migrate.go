@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	// LegacyTenantMeta names the tenant that the single-user database moved to.
-	LegacyTenantMeta = "legacy_tenant"
+	// LegacyTenantMeta names the tenant that the single-user database moved
+	// to. Its presence also tells startup not to make a bootstrap owner that
+	// the first provider identity could claim.
+	LegacyTenantMeta = control.LegacyTenantMeta
 	// LegacyStateMeta tracks the migration: moving while files move, done after.
 	LegacyStateMeta = "legacy_migration"
 

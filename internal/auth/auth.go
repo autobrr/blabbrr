@@ -14,8 +14,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/time/rate"
-
 	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
@@ -26,6 +24,12 @@ const (
 	maxPasswordBytes  = 1024
 	maxUsernameLength = 64
 	failuresPerMinute = 5
+	// maxThrottled bounds how many usernames the failure throttle tracks.
+	maxThrottled = 4096
+	// revokeTimeout bounds the autobrr revocation that follows a password
+	// change. It runs apart from the request, so a cancelled request cannot
+	// leave the old password's grants in place.
+	revokeTimeout = 30 * time.Second
 
 	// FirstUserMeta names the tenant id that the first user takes.
 	FirstUserMeta  = control.FirstUserMeta
@@ -125,7 +129,7 @@ type Accounts struct {
 	store    control.ControlStore
 	now      func() time.Time
 	mu       guard.Mutex
-	failures *rate.Limiter
+	failures *throttle
 	decoy    string
 }
 
@@ -135,7 +139,7 @@ func New(store control.ControlStore, options Options) *Accounts {
 		now = time.Now
 	}
 	decoy, _ := hashPassword(rand.Text())
-	return &Accounts{store: store, options: options, now: now, decoy: decoy, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+	return &Accounts{store: store, options: options, now: now, decoy: decoy, failures: newThrottle()}
 }
 
 func (a *Accounts) passwordAllowed(hasPassword bool) bool {
@@ -164,7 +168,16 @@ func (a *Accounts) ApplyPolicy(ctx context.Context) error {
 			return err
 		}
 		if len(users) == 0 {
-			if _, err := a.createFirst(ctx, control.User{Username: "blabbrr", PasswordHash: domain.NoLocalPassword}); err != nil && !errors.Is(err, ErrSetUp) {
+			// Only a new installation gets a bootstrap owner that the first
+			// provider identity may claim. A tenant that the single-user
+			// migration moved over keeps its history for an identity that an
+			// admin pins with oidc-allowed-subject or oidc-allowed-email.
+			_, err := a.store.Meta(ctx, control.LegacyTenantMeta)
+			if err != nil && !errors.Is(err, control.ErrNotFound) {
+				return err
+			}
+			bootstrap := errors.Is(err, control.ErrNotFound)
+			if _, err := a.createFirst(ctx, control.User{Username: "blabbrr", PasswordHash: domain.NoLocalPassword}, bootstrap); err != nil && !errors.Is(err, ErrSetUp) {
 				return err
 			}
 		}
@@ -238,9 +251,9 @@ func (a *Accounts) Ready(ctx context.Context) (bool, error) {
 // createFirst creates the first user, an admin, unless a user exists. The
 // control store decides in one transaction, so of several processes only one
 // creates the first user.
-func (a *Accounts) createFirst(ctx context.Context, user control.User) (control.User, error) {
+func (a *Accounts) createFirst(ctx context.Context, user control.User, bootstrap bool) (control.User, error) {
 	user.ID, user.Role, user.Stamp, user.Created = control.NewID(), control.Admin, rand.Text(), a.now()
-	user, err := a.store.AddUser(ctx, control.NewUser{User: user, First: true})
+	user, err := a.store.AddUser(ctx, control.NewUser{User: user, First: true, Bootstrap: bootstrap})
 	if errors.Is(err, control.ErrHasUsers) || errors.Is(err, control.ErrExists) {
 		return control.User{}, ErrSetUp
 	}
@@ -268,7 +281,7 @@ func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil {
 		return Holder{}, "", err
 	}
-	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash})
+	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash}, false)
 	if err != nil {
 		return Holder{}, "", err
 	}
@@ -300,7 +313,7 @@ func (a *Accounts) AddUser(ctx context.Context, given Credentials, role control.
 			return Holder{}, cmp.Or(err, ErrSetUp)
 		}
 	}
-	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash})
+	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash}, false)
 	if !errors.Is(err, ErrSetUp) {
 		return holderOf(user), err
 	}
@@ -314,16 +327,19 @@ func (a *Accounts) AddUser(ctx context.Context, given Credentials, role control.
 	return holderOf(user), nil
 }
 
-func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.throttled(); err != nil {
+// SignIn checks a username and password. Failed attempts slow down only
+// that username, so guesses against one account leave every other alone.
+func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ Pass, err error) {
+	username := strings.TrimSpace(given.Username)
+	attempt, err := a.failures.begin(passwordKey(username), a.now())
+	if err != nil {
 		return Holder{}, "", err
 	}
+	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
 	if ready, err := a.Ready(ctx); err != nil || !ready {
 		return Holder{}, "", cmp.Or(err, ErrNoAccount)
 	}
-	user, err := a.store.UserByName(ctx, strings.TrimSpace(given.Username))
+	user, err := a.store.UserByName(ctx, username)
 	found := err == nil
 	if err != nil && !errors.Is(err, control.ErrNotFound) {
 		return Holder{}, "", fmt.Errorf("auth: %w", err)
@@ -337,7 +353,6 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 		return Holder{}, "", err
 	}
 	if !found || !matched || user.Disabled || !a.passwordAllowed(user.HasPassword()) {
-		a.failed()
 		return Holder{}, "", ErrRefused
 	}
 	return holderOf(user), Pass(user.Stamp), nil
@@ -421,14 +436,23 @@ func (a *Accounts) identityUser(ctx context.Context, identity domain.SignInIdent
 	case len(users) == 1 && !a.options.OIDCAutoProvision:
 		target = users[0]
 	case len(users) == 1 && !users[0].HasPassword():
-		linked, err := a.store.Identities(ctx, users[0].ID)
-		if err != nil {
+		// Only the owner that startup made for a new installation goes to
+		// the first identity. A passwordless user without linked identities
+		// may also be one that the single-user migration moved over after
+		// its sessions ended, and its history is not for whoever signs in
+		// first.
+		claim := control.Identity{Issuer: identity.Issuer, Subject: identity.Subject, User: users[0].ID, Created: a.now()}
+		err := a.store.ClaimBootstrap(ctx, claim)
+		switch {
+		case err == nil:
+			return users[0], nil
+		case errors.Is(err, control.ErrNotBootstrap):
+			return a.provision(ctx, identity, false)
+		case errors.Is(err, control.ErrLinked):
+			return control.User{}, ErrRefused
+		default:
 			return control.User{}, err
 		}
-		if len(linked) > 0 {
-			return a.provision(ctx, identity, false)
-		}
-		target = users[0]
 	case a.options.OIDCAutoProvision:
 		return a.provision(ctx, identity, len(users) == 0)
 	default:
@@ -455,7 +479,9 @@ func oldestAdmin(users []control.User) (control.User, bool) {
 // provision creates a passwordless user for identity and links the identity
 // to it in one transaction, so a failed attempt leaves neither behind.
 func (a *Accounts) provision(ctx context.Context, identity domain.SignInIdentity, first bool) (control.User, error) {
-	base := cmp.Or(identity.VerifiedEmail, "oidc-"+identity.Subject)
+	// A slash would read as a network to IRC clients that sign in as
+	// user/network.
+	base := strings.ReplaceAll(cmp.Or(identity.VerifiedEmail, "oidc-"+identity.Subject), "/", "-")
 	if utf8.RuneCountInString(base) > maxUsernameLength-4 {
 		base = string([]rune(base)[:maxUsernameLength-4])
 	}
@@ -582,35 +608,41 @@ func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pas
 	if err := checkPassword(next); err != nil {
 		return "", err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.throttled(); err != nil {
-		return "", err
-	}
 	user, err := a.user(ctx, session.UserID)
 	if err != nil {
 		return "", err
 	}
+	attempt, err := a.failures.begin(passwordKey(user.Username), a.now())
+	if err != nil {
+		return "", err
+	}
 	if !a.passwordAllowed(user.HasPassword()) || !sameStamp(pass, user.Stamp) {
+		attempt.end(false)
 		return "", ErrRefused
 	}
 	matched, err := matches(current, user.PasswordHash)
+	attempt.end(err == nil && !matched)
 	if err != nil {
 		return "", err
 	}
 	if !matched {
-		a.failed()
 		return "", ErrWrongPassword
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	// The current session moves to the new stamp with the password, so a
 	// check on it while it renews does not end it and drop its devices.
 	stamp, err := a.replace(ctx, user, next, session.SessionID)
 	if err != nil {
 		return "", err
 	}
+	// The password is changed now, so the cleanup runs to the end even if
+	// the request is cancelled.
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
 	// A revocation that fails stays pending and keeps autobrr out.
-	_ = a.revoke(ctx, control.Revocation{User: user.ID, Stamp: string(stamp)})
-	return stamp, a.endUserSessions(ctx, user.ID, session.SessionID, stamp)
+	_ = a.revoke(after, control.Revocation{User: user.ID, Stamp: string(stamp)})
+	return stamp, a.endUserSessions(after, user.ID, session.SessionID, stamp)
 }
 
 func (a *Accounts) Holder(ctx context.Context, id string) (Holder, error) {
@@ -647,15 +679,18 @@ func (a *Accounts) ResetPassword(ctx context.Context, username, next string) (Ho
 	}
 	holder := holderOf(user)
 	holder.HasPassword = true
-	ended := a.endUserSessions(ctx, user.ID, "", stamp)
-	if err := a.revoke(ctx, control.Revocation{User: user.ID, Stamp: string(stamp)}); err != nil {
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	ended := a.endUserSessions(after, user.ID, "", stamp)
+	if err := a.revoke(after, control.Revocation{User: user.ID, Stamp: string(stamp)}); err != nil {
 		ended = errors.Join(ended, fmt.Errorf("the password changed, but its autobrr access is not revoked yet: %w", err))
 	}
 	return holder, ended
 }
 
 // DeleteUser removes a user, their sessions, identities and IRC tokens. The
-// caller removes the user's tenant.
+// control store retires the user's id and records their tenant folder as
+// pending removal, which tenant.RemoveDeleted finishes.
 func (a *Accounts) DeleteUser(ctx context.Context, username string) (control.User, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -713,6 +748,10 @@ func (a *Accounts) replace(ctx context.Context, user control.User, next, keep st
 // revoke ends the autobrr access that the password before revocation granted
 // and then clears the pending revocation.
 func (a *Accounts) revoke(ctx context.Context, revocation control.Revocation) error {
+	// A caller that goes away part way must not leave the grants of the old
+	// password in place while the revocation still counts as pending.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
 	if a.options.PasswordChanged != nil {
 		if err := a.options.PasswordChanged(ctx, revocation.User); err != nil {
 			return err
@@ -816,25 +855,23 @@ func (a *Accounts) RevokeIRCToken(ctx context.Context, username, id string) erro
 }
 
 // SignInIRC checks the username and IRC token an external client sends.
-func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (Holder, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.throttled(); err != nil {
+// Failed attempts slow down only that username's IRC sign-ins.
+func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (_ Holder, err error) {
+	username = strings.TrimSpace(username)
+	attempt, err := a.failures.begin(ircKey(username), a.now())
+	if err != nil {
 		return Holder{}, err
 	}
-	refuse := func() (Holder, error) {
-		a.failed()
-		return Holder{}, ErrRefused
-	}
+	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
 	if !strings.HasPrefix(secret, ircTokenPrefix) {
-		return refuse()
+		return Holder{}, ErrRefused
 	}
 	// The store records the token's use only for the owner it signs in.
 	_, user, err := a.store.UseIRCToken(ctx, ircTokenHash(secret), a.now(), func(user control.User) bool {
-		return !user.Disabled && subtle.ConstantTimeCompare([]byte(user.Username), []byte(strings.TrimSpace(username))) == 1
+		return !user.Disabled && subtle.ConstantTimeCompare([]byte(user.Username), []byte(username)) == 1
 	})
 	if errors.Is(err, control.ErrNotFound) {
-		return refuse()
+		return Holder{}, ErrRefused
 	}
 	if err != nil {
 		return Holder{}, err
@@ -854,17 +891,6 @@ func matches(password, hash string) (bool, error) {
 	return passwordMatches(password, hash)
 }
 
-func (a *Accounts) throttled() error {
-	if a.failures.TokensAt(a.now()) < 1 {
-		return ErrThrottled
-	}
-	return nil
-}
-
-func (a *Accounts) failed() {
-	a.failures.AllowN(a.now(), 1)
-}
-
 func sameStamp(pass Pass, stamp string) bool {
 	return pass != "" && stamp != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(stamp)) == 1
 }
@@ -878,6 +904,9 @@ func checkUsername(raw string) (string, error) {
 		return "", fmt.Errorf("%w: the username has a character that cannot be typed", ErrInvalid)
 	case utf8.RuneCountInString(username) > maxUsernameLength:
 		return "", fmt.Errorf("%w: the username can have at most %d characters", ErrInvalid, maxUsernameLength)
+	case strings.ContainsRune(username, '/'):
+		// IRC clients sign in as user/network.
+		return "", fmt.Errorf("%w: the username cannot contain /", ErrInvalid)
 	}
 	return username, nil
 }

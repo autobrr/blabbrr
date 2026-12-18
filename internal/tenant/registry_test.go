@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -229,5 +230,84 @@ func TestEndedSessionsAndPasswordChangesReachOnlyTheirUsersTenant(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(Dir(data, "ada"), DatabaseName)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestADeletedUsersFolderIsRemovedOnTheNextStartAndNeverReused(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	store := openControl(t, data)
+	first, err := store.ClaimMeta(ctx, control.FirstUserMeta, control.NewID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.AddUser(ctx, control.NewUser{User: control.User{ID: control.NewID(), Username: "ivy", PasswordHash: "hash", Stamp: "stamp", Role: control.Admin}, First: true})
+	if err != nil || owner.ID != first {
+		t.Fatalf("the first user is %+v %v, want the reserved id %s", owner, err, first)
+	}
+	secret := filepath.Join(Dir(data, owner.ID), "uploads", "private.txt")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("ivy's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The deletion commits and the process stops before the folder goes.
+	if _, err := store.DeleteUser(ctx, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.ClaimMeta(ctx, control.FirstUserMeta, control.NewID())
+	if err != nil || next == owner.ID {
+		t.Fatalf("the next pending tenant is %q %v, want a new id instead of the deleted user's", next, err)
+	}
+	if err := RemoveDeleted(ctx, data, store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(Dir(data, owner.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the deleted user's folder is still there: %v", err)
+	}
+	if pending, err := store.PendingDeletions(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending deletions after the removal: %v %v", pending, err)
+	}
+}
+
+func TestAFolderThatCannotBeRemovedStaysPending(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs folder permissions that stop the removal")
+	}
+	ctx := t.Context()
+	data := t.TempDir()
+	store := openControl(t, data)
+	if err := store.CreateUser(ctx, control.User{ID: "gone", Username: "ivy", PasswordHash: "hash", Stamp: "stamp", Role: control.Member}); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(Dir(data, "gone"), "uploads")
+	if err := os.MkdirAll(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "private.txt"), []byte("ivy's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil { //nolint:gosec // G302: a folder needs its execute bit
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // G302: a folder needs its execute bit
+	if _, err := store.DeleteUser(ctx, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveDeleted(ctx, data, store); err == nil {
+		t.Fatal("removing a locked folder reported success")
+	}
+	if pending, err := store.PendingDeletions(ctx); err != nil || !slices.Equal(pending, []string{"gone"}) {
+		t.Fatalf("pending deletions after a failed removal: %v %v, want the folder kept pending", pending, err)
+	}
+	if err := os.Chmod(locked, 0o700); err != nil { //nolint:gosec // G302: a folder needs its execute bit
+		t.Fatal(err)
+	}
+	if err := RemoveDeleted(ctx, data, store); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.PendingDeletions(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending deletions after the retry: %v %v", pending, err)
 	}
 }

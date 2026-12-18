@@ -23,12 +23,27 @@ var (
 	ErrHasUsers = errors.New("control: a user exists already")
 	// ErrLinked reports a provider identity that is linked to a user already.
 	ErrLinked = errors.New("control: the identity is linked already")
+	// ErrRetired reports a user id that belonged to a deleted user.
+	ErrRetired = errors.New("control: the id belonged to a deleted user")
+	// ErrNotBootstrap reports a user that is not an unclaimed bootstrap owner.
+	ErrNotBootstrap = errors.New("control: the user is not an unclaimed bootstrap owner")
 )
 
 // FirstUserMeta names the tenant id that the first user takes. The
 // single-user migration and imports before the first sign-up set it, so the
-// user created later owns the history that was already there.
+// user created later owns the history that was already there. Creating the
+// first user consumes it, and deleting the user that holds it clears it.
 const FirstUserMeta = "first_user_id"
+
+// BootstrapOwnerMeta names the passwordless owner that startup made for a new,
+// empty installation with a sign-in provider. The first provider identity
+// may claim that owner once. A user that the single-user migration moved over
+// never carries it, so a provider identity cannot claim existing history by
+// sign-in alone.
+const BootstrapOwnerMeta = "bootstrap_owner"
+
+// LegacyTenantMeta names the tenant that the single-user database moved to.
+const LegacyTenantMeta = "legacy_tenant"
 
 // LoginStore keeps the data behind each signed-in browser's cookie. The HTTP
 // session manager reads and writes it by token.
@@ -129,6 +144,9 @@ type NewUser struct {
 	// Identity, when set, is linked to the user in the same transaction.
 	// Its User field is filled in.
 	Identity *Identity
+	// Bootstrap records the user under BootstrapOwnerMeta in the same
+	// transaction, so the first provider identity may claim it.
+	Bootstrap bool
 }
 
 // PasswordChange replaces a user's password if it still has stamp From.
@@ -164,7 +182,14 @@ type ControlStore interface {
 	// AddUser creates a user, as the first user or with a linked identity, in
 	// one transaction and returns it as saved.
 	AddUser(ctx context.Context, user NewUser) (User, error)
+	// DeleteUser removes a user and, in the same transaction, retires their
+	// id and records their folder as pending removal.
 	DeleteUser(ctx context.Context, id string) ([]EndedSession, error)
+	// PendingDeletions lists deleted users whose folders are not removed yet.
+	PendingDeletions(ctx context.Context) ([]string, error)
+	// FinishDeletion records that a deleted user's folder is gone. The id
+	// stays retired.
+	FinishDeletion(ctx context.Context, id string) error
 	// ReplacePassword applies change and records a pending Revocation in the
 	// same transaction. It reports false when the stamp moved on.
 	ReplacePassword(ctx context.Context, change PasswordChange) (bool, error)
@@ -183,7 +208,13 @@ type ControlStore interface {
 	EndExpired(ctx context.Context, now time.Time) ([]EndedSession, error)
 
 	IdentityUser(ctx context.Context, issuer, subject string) (string, error)
+	// LinkIdentity links identity to its user. A bootstrap owner that gets an
+	// identity this way is claimed.
 	LinkIdentity(ctx context.Context, identity Identity) error
+	// ClaimBootstrap links identity to its user only while that user is the
+	// unclaimed bootstrap owner, and claims it in the same transaction. It
+	// reports ErrNotBootstrap otherwise.
+	ClaimBootstrap(ctx context.Context, identity Identity) error
 	Identities(ctx context.Context, user string) ([]Identity, error)
 
 	SaveIRCToken(ctx context.Context, token IRCToken, hash string) error
