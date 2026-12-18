@@ -1,6 +1,6 @@
 import { createRef, useCallback, useSyncExternalStore } from "react"
 
-import { appendMention, createComposer, insertLink } from "@/core/presentation"
+import { appendMention, createEmojiEditor, createComposer, insertLink } from "@/core/presentation"
 import type { PendingReply } from "@/core/timeline"
 import { guardDraft, type Attachment, type BufferId, type QuoteMode } from "@/protocol"
 
@@ -92,7 +92,7 @@ export function createDrafts(port: Port) {
   }
 
   return {
-    picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
+    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

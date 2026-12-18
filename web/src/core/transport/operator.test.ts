@@ -66,3 +66,25 @@ it("keeps a reflected password out of request errors", async () => {
   const error = await api.signInOperator(7, "fixture", "simop", marker).catch((cause: unknown) => cause)
   expect(error instanceof ApiError && error.status === 409 && !error.message.includes(marker)).toBe(true)
 })
+
+it("refuses a saved On connect password before sending a network edit over remote HTTP", async () => {
+  const api = createApi({ site: () => "http://chat.example.invalid/", fetch: () => { throw new Error("unexpected request") } })
+  await expect(api.editNetwork(7, { name: "local", address: "irc.test", tls: true, nick: "test", account: "", website: "", onConnect: {
+    enabled: true, revision: "", destination: undefined, saveOperator: true, operatorPassword: "disposable-password", rows: [{ text: "/oper alex ${secret:oper_password}" }], secrets: {},
+  } })).rejects.toThrow("HTTPS")
+})
+
+it("allows disabling a bot template over HTTP and blocks sending a hidden message", async () => {
+  let requests = 0
+  const api = createApi({ site: () => "http://chat.example.invalid/", fetch: () => {
+    requests++
+    return Promise.resolve(Response.json({ error: "fixture" }, { status: 409 }))
+  } })
+  const edit = { name: "local", address: "irc.test", tls: true, nick: "test", account: "", website: "", onConnect: {
+    enabled: false, revision: "v1", destination: undefined, saveOperator: false, operatorPassword: undefined, rows: [{ text: "/msg Gate login ${secret:bot}" }], secrets: {},
+  } }
+  await expect(api.editNetwork(7, edit)).rejects.toThrow("fixture")
+  edit.onConnect.rows = [{ text: "/msg Gate disposable-hidden" }]
+  await expect(api.editNetwork(7, edit)).rejects.toThrow("HTTPS")
+  expect(requests).toBe(1)
+})

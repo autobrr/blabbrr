@@ -25,7 +25,7 @@ const maxHiddenSites = 500
 func Default() domain.Preferences {
 	return domain.Preferences{
 		ImageMode: domain.ImageOptimized, ImageFormat: domain.ImageWebP, ImageQuality: 85, ImageEdge: 2048,
-		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true,
+		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true, Emoticons: true,
 	}
 }
 
@@ -43,6 +43,8 @@ func Decode(document []byte) domain.Preferences {
 		NetworkClick      string           `json:"networkClick"`
 		NetworkIcons      *bool            `json:"networkIcons"`
 		GatherMuted       *bool            `json:"gatherMuted"`
+		Emoticons         *bool            `json:"emoticons"`
+		EmojiTone         int              `json:"emojiTone"`
 		LinkPreviews      bool             `json:"linkPreviews"`
 		NeverPreview      []string         `json:"neverPreview"`
 	}
@@ -76,6 +78,12 @@ func Decode(document []byte) domain.Preferences {
 	}
 	if loose.GatherMuted != nil {
 		decoded.GatherMuted = *loose.GatherMuted
+	}
+	if loose.Emoticons != nil {
+		decoded.Emoticons = *loose.Emoticons
+	}
+	if loose.EmojiTone >= 0 && loose.EmojiTone <= 5 {
+		decoded.EmojiTone = loose.EmojiTone
 	}
 	decoded.LinkPreviews = loose.LinkPreviews
 	for _, site := range loose.NeverPreview {
@@ -141,6 +149,15 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 	}
 	if change.GatherMuted != nil {
 		next.GatherMuted = *change.GatherMuted
+	}
+	if change.Emoticons != nil {
+		next.Emoticons = *change.Emoticons
+	}
+	if tone := change.EmojiTone; tone != nil {
+		if *tone < 0 || *tone > 5 {
+			return current, errors.New("choose a skin tone from 0 to 5")
+		}
+		next.EmojiTone = *tone
 	}
 	if change.LinkPreviews != nil {
 		next.LinkPreviews = *change.LinkPreviews

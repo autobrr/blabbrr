@@ -78,6 +78,7 @@ func cmpDuration(value, fallback time.Duration) time.Duration {
 }
 
 type Config struct {
+	OnConnect       ConnectCommands
 	Username        string
 	Realname        string
 	RequireSASL     bool
@@ -155,13 +156,16 @@ type Sink interface {
 }
 
 type Session struct {
-	config  Config
-	timing  Timing
-	sink    Sink
-	conn    *ircevent.Connection
-	limiter *rate.Limiter
-	cancel  context.CancelFunc
-	done    chan struct{}
+	ctx            context.Context
+	stopConnect    context.CancelFunc
+	connectReplies []connectReply
+	config         Config
+	timing         Timing
+	sink           Sink
+	conn           *ircevent.Connection
+	limiter        *rate.Limiter
+	cancel         context.CancelFunc
+	done           chan struct{}
 
 	mu            guard.Mutex
 	transport     net.Conn
@@ -193,6 +197,7 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 	ctx, cancel := context.WithCancel(ctx)
 	timing := config.Timing.withDefaults()
 	session := &Session{
+		ctx:      ctx,
 		config:   config,
 		timing:   timing,
 		sink:     sink,
@@ -410,7 +415,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	for _, numeric := range []string{
 		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
 		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
-		ircevent.ERR_BADCHANNELKEY, ircevent.ERR_NEEDREGGEDNICK,
+		ircevent.ERR_BADCHANNELKEY, ircevent.ERR_NEEDREGGEDNICK, "405", "476",
 	} {
 		conn.AddCallback(numeric, s.onTargetError)
 	}
@@ -452,9 +457,6 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 		if !s.registered {
 			s.mu.Unlock()
 			return
-		}
-		if s.connection == "" {
-			s.connection = cryptorand.Text()
 		}
 		status.Connection, status.Operator = s.connection, s.operator
 		s.mu.Unlock()
@@ -501,6 +503,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 		return
 	}
 	s.registered = true
+	s.connection = cryptorand.Text()
 	s.topics.server = domain.Fold(message.Source)
 	s.generation++
 	generation := s.generation
@@ -522,7 +525,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 
 	if !needsIdentify {
-		s.joinChannels()
+		s.joinChannels(true)
 		return
 	}
 	s.report(domain.PhaseAuthenticating, "")
@@ -536,6 +539,11 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 func (s *Session) onDisconnected() {
 	s.mu.Lock()
 	s.registered = false
+	if s.stopConnect != nil {
+		s.stopConnect()
+		s.stopConnect = nil
+	}
+	s.connectReplies = nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -572,7 +580,7 @@ func (s *Session) markAuthenticated() {
 	s.mu.Unlock()
 	switch {
 	case pending:
-		s.joinChannels()
+		s.joinChannels(true)
 	case late:
 		s.sendOnce(s.whisper)
 	}
@@ -586,12 +594,16 @@ func (s *Session) finishAuthentication(generation uint64) {
 	}
 	s.mu.Unlock()
 	if current {
-		s.sink.Line(Line{Kind: domain.KindError, Text: "NickServ did not confirm the login in time. Joining anyway.", Time: time.Now()})
-		s.joinChannels()
+		detail := "NickServ did not confirm the login in time. Joining anyway."
+		if len(s.config.OnConnect) > 0 {
+			detail += " Skipped On connect for this connection."
+		}
+		s.sink.Line(Line{Kind: domain.KindError, Text: detail, Time: time.Now()})
+		s.joinChannels(false)
 	}
 }
 
-func (s *Session) joinChannels() {
+func (s *Session) joinChannels(confirmed bool) {
 	s.report(domain.PhaseJoining, "")
 	for _, problem := range s.config.Problems {
 		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
@@ -610,11 +622,25 @@ func (s *Session) joinChannels() {
 	if once {
 		s.sendOnce(s.whisper)
 	}
+	var deferred []Channel
+	run := confirmed && len(s.config.OnConnect) > 0
 	for _, channel := range channels {
+		if run && s.joinsOnConnect(channel.Name) {
+			deferred = append(deferred, channel)
+			continue
+		}
 		_ = s.join(channel)
 	}
-	if len(channels) == 0 {
+	if len(channels) == len(deferred) {
 		s.report(domain.PhaseReady, "")
+	}
+	if run {
+		s.mu.Lock()
+		ctx, cancel := context.WithCancel(s.ctx)
+		s.stopConnect = cancel
+		connection := s.connection
+		s.mu.Unlock()
+		go s.runConnect(ctx, connection, deferred)
 	}
 }
 
@@ -665,6 +691,9 @@ func (s *Session) Part(name, reason string) {
 	s.mu.Lock()
 	before := len(s.channels)
 	s.channels = slices.DeleteFunc(s.channels, named(name))
+	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
+		return r.command == "SAJOIN" && domain.Fold(r.target) == domain.Fold(name)
+	})
 	configured := len(s.channels) < before
 	registered := s.registered
 	s.mu.Unlock()
@@ -808,6 +837,7 @@ func identifiedNotice(text string) bool {
 }
 
 func (s *Session) onJoin(message ircmsg.Message) {
+	s.connectAnswer(message)
 	if len(message.Params) < 1 {
 		return
 	}
@@ -943,7 +973,7 @@ func (s *Session) onMode(message ircmsg.Message) {
 }
 
 func (s *Session) onTargetError(message ircmsg.Message) {
-	if len(message.Params) < 3 || s.claimLabel(&ircevent.Batch{Message: message}) {
+	if len(message.Params) < 3 || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])

@@ -1,8 +1,10 @@
+import type { EmojiCatalog } from "@/core/emoji"
 import { roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import type { Buffer, Member, Role } from "@/protocol"
 
 import { commandSuggestions } from "./command"
+import { emojiAt, emojiSuggestions } from "./emoji"
 import { recentSpeakers } from "./composer"
 
 export type MentionQuery = { readonly command?: true; readonly start: number; readonly end: number; readonly stem: string }
@@ -154,7 +156,7 @@ export function mentionPanel(
   return { start, key: `${start}:${stem}`, command: false, label: "People to mention", options, note }
 }
 
-export type MentionPanel = NonNullable<ReturnType<typeof mentionPanel>>
+export type MentionPanel = NonNullable<ReturnType<typeof mentionPanel | typeof emojiSuggestions>>
 
 export function activeMention(panel: MentionPanel | null, point: MentionPoint | null) {
   if (!panel || !panel.options.length) return -1
@@ -167,7 +169,7 @@ export function mentionNote(panel: MentionPanel, active: number) {
 }
 
 export function steerMention(panel: MentionPanel, active: number, key: string, plain: boolean, point?: MentionPoint | null) {
-  if (key === "Escape") return { kind: "dismiss", start: panel.start } as const
+  if (key === "Escape") return { kind: "dismiss" } as const
   const count = panel.options.length
   if (!count || !plain) return null
   if (key === "ArrowDown" || key === "ArrowUp") {
@@ -175,14 +177,26 @@ export function steerMention(panel: MentionPanel, active: number, key: string, p
   }
   const hit = panel.options[active]
   if (key === "Enter" && panel.key.startsWith("/") && !(point?.keyboard && point.key === panel.key && point.index === active)) return null
-  if ((key === "Enter" || key === "Tab") && hit) return { kind: "pick", nick: hit.nick } as const
+  if ((key === "Enter" || key === "Tab") && hit) {
+    return "base" in hit ? { kind: "emoji", base: hit.base } as const : { kind: "pick", nick: hit.nick } as const
+  }
   return null
 }
 
 type Room = Pick<Buffer, "id" | "kind" | "name">
-type Draft = { text: string; caret: number; dismissed: number | null }
+type Draft = { text: string; caret: number; dismissed: string | null }
+
+function trigger(text: string, start: number) {
+  return text.charAt(start) + String(start)
+}
+
+export function mentionTrigger(text: string, caret: number) {
+  const token = mentionAt(text, caret) ?? emojiAt(text, caret)
+  return token && trigger(text, token.start)
+}
 
 export function createMentionPicker() {
+  let emoji: { key: string; panel: ReturnType<typeof emojiSuggestions> } | undefined
   let last: {
     chunks: Timeline["chunks"] | undefined
     speakers: string[]
@@ -194,9 +208,17 @@ export function createMentionPicker() {
     stem: string
     panel: ReturnType<typeof mentionPanel>
   } | undefined
-  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean) => {
+  return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean,
+    recent: readonly string[] = [], tone = 0, entries?: EmojiCatalog) => {
+    const token = room.kind !== "server" && emojiAt(draft.text, draft.caret)
+    if (token) {
+      if (!entries || trigger(draft.text, token.start) === draft.dismissed) return null
+      const key = JSON.stringify([token.start, token.stem, tone, recent])
+      if (emoji?.key !== key) emoji = { key, panel: emojiSuggestions(entries, draft.text, draft.caret, recent, tone) }
+      return emoji.panel
+    }
     const mention = mentionAt(draft.text, draft.caret)
-    if (!mention || mention.start === draft.dismissed) return null
+    if (!mention || trigger(draft.text, mention.start) === draft.dismissed) return null
     if (mention.command) return mentionPanel(room, mention, undefined, [], self, false)
     const { start, stem } = mention
     const chunks = timeline?.chunks

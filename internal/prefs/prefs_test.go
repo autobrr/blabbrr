@@ -244,3 +244,25 @@ func TestCleanedImagePreferences(t *testing.T) {
 		}
 	}
 }
+
+func TestEmojiPreferences(t *testing.T) {
+	old := prefs.Decode([]byte(`{"revision":7}`))
+	if !old.Emoticons || old.EmojiTone != 0 {
+		t.Fatalf("unexpected defaults: %+v", old)
+	}
+	for tone := range 6 {
+		next, err := prefs.Apply(old, domain.PreferencesChange{EmojiTone: &tone, Emoticons: new(false)})
+		if err != nil || next.Emoticons || next.EmojiTone != tone || next.Revision != 8 {
+			t.Fatalf("tone %d: %+v (%v)", tone, next, err)
+		}
+		raw, err := prefs.Encode(next)
+		if err != nil || differs(prefs.Decode(raw), next) {
+			t.Fatalf("round trip: %s (%v)", raw, err)
+		}
+	}
+	for _, tone := range []int{-1, 6} {
+		if got, err := prefs.Apply(old, domain.PreferencesChange{EmojiTone: &tone}); err == nil || differs(got, old) {
+			t.Errorf("accepted invalid tone %d", tone)
+		}
+	}
+}

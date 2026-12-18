@@ -7,6 +7,13 @@ import { answered, asked, emptyBook, heard, replaced, shown } from "./preference
 const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ ...defaultPreferences, revision, statusMessages })
 
 describe("preferences", () => {
+  it("warns when an older server ignores emoji preferences", () => {
+    for (const change of [{ emoticons: false }, { emojiTone: 3 }] as const) {
+      const result = answered(asked(emptyBook, change).book, { saved: defaultPreferences })
+      expect(result.book.problem).toContain("emoji")
+    }
+  })
+
   it("explains when an older server ignores the image choices but saves other edits", () => {
     const pending = asked(emptyBook, { imageFormat: "jpeg", statusMessages: "each" })
     const result = answered(pending.book, { saved: at(1, "each") })

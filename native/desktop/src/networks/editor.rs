@@ -1,11 +1,42 @@
 use super::*;
-use blabbrr_core::{NetworkEditor, NetworkField, NetworkForm, NetworkInvite};
+use blabbrr_core::{NetworkCommandRow, NetworkEditor, NetworkField, NetworkForm};
 use settings::{body_text, feedback, settings_button};
 
 impl Form {
+    fn row_keys(&mut self, prefix: &str) -> &mut Vec<usize> {
+        if prefix == "command" {
+            &mut self.command_keys
+        } else {
+            &mut self.invite_keys
+        }
+    }
+
     fn network_draft(&self) -> NetworkDraft {
         let password =
             |key: &str| (!self.on(&format!("clear-{key}"))).then(|| self.get(key).to_owned());
+        let rows = |prefix: &str, keys: &[usize]| {
+            keys.iter()
+                .map(|&key| NetworkCommandRow {
+                    key,
+                    value: self.get(&format!("{prefix}-{key}")).into(),
+                    id: self
+                        .fields
+                        .get(&format!("{prefix}-id-{key}"))
+                        .map(|id| id.text.clone()),
+                })
+                .collect()
+        };
+        let secrets = |prefix: &str| {
+            self.fields
+                .keys()
+                .filter_map(|key| {
+                    key.strip_prefix("clear-")
+                        .unwrap_or(key)
+                        .strip_prefix(prefix)
+                })
+                .map(|name| (name.to_owned(), password(&format!("{prefix}{name}"))))
+                .collect()
+        };
         NetworkDraft {
             name: self.get("name").into(),
             address: self.get("address").into(),
@@ -17,28 +48,16 @@ impl Form {
             server_password: password("serverPassword"),
             invite_base: self.invite_base.clone(),
             invite_revision: self.invite_revision.clone(),
-            invites: self
-                .invite_keys
-                .iter()
-                .map(|&key| NetworkInvite {
-                    key,
-                    value: self.get(&format!("invite-{key}")).into(),
-                    id: self
-                        .fields
-                        .get(&format!("invite-id-{key}"))
-                        .map(|id| id.text.clone()),
-                })
-                .collect(),
-            secrets: self
-                .fields
-                .keys()
-                .filter_map(|key| {
-                    key.strip_prefix("clear-")
-                        .unwrap_or(key)
-                        .strip_prefix("secret-")
-                })
-                .map(|name| (name.to_owned(), password(&format!("secret-{name}"))))
-                .collect(),
+            invites: rows("invite", &self.invite_keys),
+            secrets: secrets("secret-"),
+            connect_revision: self.data["onConnect"]["revision"]
+                .as_str()
+                .map(str::to_owned),
+            connect_enabled: self.on("connectEnabled"),
+            save_operator: self.on("saveOperator"),
+            confirm_destination: self.on("confirmDestination"),
+            commands: rows("command", &self.command_keys),
+            connect_secrets: secrets("connect-"),
             legacy: self.on("legacy"),
         }
     }
@@ -58,11 +77,19 @@ impl Window {
         self.form.set("tls", if draft.tls { "yes" } else { "" });
         self.form.invite_base = draft.invite_base;
         self.form.invite_revision = draft.invite_revision;
-        for NetworkInvite { key, value, id } in draft.invites {
-            self.form.invite_keys.push(key);
-            self.form.set(&format!("invite-{key}"), value);
-            if let Some(id) = id {
-                self.form.set(&format!("invite-id-{key}"), id);
+        if draft.connect_enabled {
+            self.form.set("connectEnabled", "yes");
+        }
+        if draft.save_operator {
+            self.form.set("saveOperator", "yes");
+        }
+        for (prefix, rows) in [("invite", draft.invites), ("command", draft.commands)] {
+            for NetworkCommandRow { key, value, id } in rows {
+                self.form.row_keys(prefix).push(key);
+                self.form.set(&format!("{prefix}-{key}"), value);
+                if let Some(id) = id {
+                    self.form.set(&format!("{prefix}-id-{key}"), id)
+                }
             }
         }
         if draft.legacy {
@@ -106,7 +133,10 @@ impl Window {
             tx.scroll_into_view(missing.field);
             return;
         }
-        self.fetch(Call::Edit(id, self.form.network_draft()), Self::finish)
+        self.fetch(
+            Call::Edit(id, Box::new(self.form.network_draft())),
+            Self::finish,
+        )
     }
 
     pub fn edit_drawer(
@@ -211,6 +241,26 @@ impl Window {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
         }
+        let moves = key.starts_with("command-") && self.form.command_keys.len() > 1 && !small;
+        if key.starts_with("command-") {
+            if small {
+                let size = rem.max(16.);
+                input = input.font(TextStyle::new(size, 400.).tracking(-0.025 * size));
+            } else if moves {
+                input = input.pr(5. * rem);
+            }
+            input = input.on_input_paste(|s: &mut Window, content, _| {
+                if !content.text().contains(['\r', '\n']) {
+                    return false;
+                }
+                if let Screen::Network(id) = s.screen
+                    && let Some(form) = s.network_editor(id).and_then(|panel| panel.form)
+                {
+                    s.form.error = form.paste_error;
+                }
+                true
+            });
+        }
         if !secret {
             return input;
         }
@@ -218,6 +268,13 @@ impl Window {
         if matches!(self.screen, Screen::Network(_)) {
             let field = key.to_owned();
             input = input.on_input_change(move |s: &mut Window, _| {
+                if s.form.on("confirmDestination")
+                    && let Screen::Network(id) = s.screen
+                    && let Some(form) = s.network_editor(id).and_then(|panel| panel.form)
+                    && let Some(clear) = form.clears.get(&field)
+                {
+                    s.form.fields.remove(clear);
+                }
                 if let Some(value) = s.form.fields.get_mut(&field)
                     && value.text.is_empty()
                 {
@@ -234,17 +291,21 @@ impl Window {
         } else {
             &chrome::EYE
         };
-        col().min_w(0.).grow(1.).child(input.pr(2.75 * rem)).child(
-            chrome::button(&show, "Show", icon)
-                .checked(revealed)
-                .size(2.25 * rem, 2.25 * rem)
-                .pin(None, Some(0.), Some(0.), None)
-                .on_press(move |s: &mut Window| {
-                    let input = s.form.fields.entry(field.clone()).or_default();
-                    input.set_secure(true);
-                    input.set_revealed(!input.is_revealed());
-                }),
-        )
+        col()
+            .min_w(0.)
+            .grow(1.)
+            .child(input.pr(if moves { 7.25 * rem } else { 2.75 * rem }))
+            .child(
+                chrome::button(&show, "Show", icon)
+                    .checked(revealed)
+                    .size(2.25 * rem, 2.25 * rem)
+                    .pin(None, Some(0.), Some(0.), None)
+                    .on_press(move |s: &mut Window| {
+                        let input = s.form.fields.entry(field.clone()).or_default();
+                        input.set_secure(true);
+                        input.set_revealed(!input.is_revealed());
+                    }),
+            )
     }
 
     fn edit_fields(&self, form: NetworkForm, small: bool) -> El {
@@ -261,71 +322,158 @@ impl Window {
             );
         let mut index = 0;
         for field in form.fields {
-            let (key, name, help, placeholder, secret, disabled, toggle) = match field {
-                NetworkField::Check { key, label } => {
-                    body = body.child(
-                        self.form_check(&key, &label, self.form.on(&key))
-                            .on_press(move |s: &mut Window| s.form.flip(&key)),
+            let (key, name, help, placeholder, secret, disabled, toggle, consent) = match field {
+                NetworkField::Check {
+                    key,
+                    label,
+                    hint,
+                    attached,
+                } => {
+                    let clear = form.clears.get(&key).cloned();
+                    let check = self.form_check(&key, &label, self.form.on(&key)).on_press(
+                        move |s: &mut Window| {
+                            s.form.flip(&key);
+                            if let Some(clear) = &clear {
+                                s.form.fields.remove(clear);
+                            }
+                        },
                     );
+                    let row = if let Some(hint) = hint {
+                        stack()
+                            .gap(0.25 * rem)
+                            .child(check)
+                            .child(help_text(&hint, rem).pl(1.6 * rem))
+                    } else {
+                        check
+                    };
+                    body = body.child(if attached {
+                        row.mt(-0.75 * rem)
+                            .pt(0.5 * rem)
+                            .pl(0.75 * rem)
+                            .border_sides([0., 0., 0., 1.], edge())
+                    } else {
+                        row
+                    });
                     continue;
                 }
-                NetworkField::Invites {
+                NetworkField::Rows {
+                    key,
                     label,
                     hint,
                     add,
                     rows,
                 } => {
+                    let prefix = if key == "commands" {
+                        "command"
+                    } else {
+                        "invite"
+                    };
                     let mut list = stack()
-                        .key("edit-invites")
+                        .key(format!("edit-{key}"))
                         .gap(0.5 * rem)
                         .role("group")
                         .label(&label)
                         .child(body_text(&label, 0.875 * rem, 650., foreground()).pb(0.25 * rem))
                         .child(help_text(&hint, rem));
+                    let count = rows.len();
                     for row in rows {
                         let i = row.key;
-                        let key = format!("invite-{i}");
-                        list = list.child(
-                            group()
-                                .key(format!("invite-row-{i}"))
-                                .gap(0.25 * rem)
-                                .child({
-                                    let input = self.network_input(
-                                        &key,
-                                        &row.label,
-                                        &row.placeholder,
-                                        row.masked,
-                                        false,
-                                        small,
-                                    );
-                                    if row.masked {
-                                        input
-                                    } else {
-                                        col().min_w(0.).grow(1.).child(input)
-                                    }
-                                })
-                                .child(
+                        let key = format!("{prefix}-{i}");
+                        let input = self.network_input(
+                            &key,
+                            &row.label,
+                            &row.placeholder,
+                            row.masked,
+                            false,
+                            small,
+                        );
+                        let mut controls = group().key(format!("{prefix}-row-{i}")).gap(0.25 * rem);
+                        let mut input = if row.masked {
+                            input
+                        } else {
+                            col().min_w(0.).grow(1.).child(input)
+                        };
+                        if small
+                            && count > 1
+                            && self.form.command_options != Some(i)
+                            && let Some(options) = row.options
+                        {
+                            list = list.child(
+                                controls.child(input).child(
                                     chrome::button(
-                                        &format!("remove-invite-{i}"),
-                                        &row.remove,
-                                        &chrome::CLOSE,
+                                        &format!("options-command-{i}"),
+                                        &options,
+                                        &chrome::OPTIONS,
                                     )
                                     .size(2.25 * rem, 2.25 * rem)
                                     .on_press(
-                                        move |s: &mut Window| {
-                                            s.form.invite_keys.retain(|k| *k != i);
-                                            s.form.fields.remove(&key);
-                                            s.form.fields.remove(&format!("invite-id-{i}"));
-                                        },
+                                        move |s: &mut Window| s.form.command_options = Some(i),
                                     ),
                                 ),
+                            );
+                            continue;
+                        }
+                        if count > 1
+                            && let (Some(up), Some(down)) = (row.up, row.down)
+                        {
+                            let mut arrows = group();
+                            for (name, action, icon) in [
+                                ("up", up, &chrome::ARROW_UP),
+                                ("down", down, &chrome::ARROW_DOWN),
+                            ] {
+                                arrows = arrows.child(
+                                    chrome::button(
+                                        &format!("{name}-command-{i}"),
+                                        &action.label,
+                                        icon,
+                                    )
+                                    .size(2.25 * rem, 2.25 * rem)
+                                    .disabled(action.order.is_none())
+                                    .on_press(
+                                        move |s: &mut Window| {
+                                            if let Some(order) = &action.order {
+                                                s.form.command_keys.clone_from(order);
+                                                s.form.command_options = None;
+                                            }
+                                        },
+                                    ),
+                                );
+                            }
+                            if small {
+                                controls = controls.child(arrows);
+                            } else {
+                                let right = if row.masked && !self.form.get(&key).is_empty() {
+                                    2.25 * rem
+                                } else {
+                                    0.
+                                };
+                                input = input.child(arrows.pin(None, Some(0.), Some(right), None));
+                            }
+                        }
+                        controls = controls.child(input).child(
+                            chrome::button(
+                                &format!("remove-{prefix}-{i}"),
+                                &row.remove,
+                                &chrome::CLOSE,
+                            )
+                            .size(2.25 * rem, 2.25 * rem)
+                            .on_press(move |s: &mut Window| {
+                                s.form.command_options = None;
+                                s.form.row_keys(prefix).retain(|k| *k != i);
+                                s.form.fields.remove(&key);
+                                s.form.fields.remove(&format!("{prefix}-id-{i}"));
+                            }),
                         );
+                        list = list.child(controls);
                     }
-                    body = body.child(list.child(group().key("add-invite-row").child(
-                        edit_link("add-invite", &add, true, rem).on_press(|s: &mut Window| {
-                            let key = s.form.invite_keys.last().map_or(0, |k| k + 1);
-                            s.form.invite_keys.push(key);
-                        }),
+                    body = body.child(list.child(group().key(format!("add-{prefix}-row")).child(
+                        edit_link(&format!("add-{prefix}"), &add, true, rem).on_press(
+                            move |s: &mut Window| {
+                                let keys = s.form.row_keys(prefix);
+                                let key = keys.iter().max().map_or(0, |k| k + 1);
+                                keys.push(key);
+                            },
+                        ),
                     )));
                     continue;
                 }
@@ -343,6 +491,7 @@ impl Window {
                     false,
                     false,
                     None,
+                    None,
                 ),
                 NetworkField::Secret {
                     key,
@@ -351,7 +500,17 @@ impl Window {
                     placeholder,
                     disabled,
                     toggle,
-                } => (key, label, hint, placeholder, true, disabled, toggle),
+                    consent,
+                } => (
+                    key,
+                    label,
+                    hint,
+                    placeholder,
+                    true,
+                    disabled,
+                    toggle,
+                    consent,
+                ),
             };
             let target = key.clone();
             let mut group_box = stack()
@@ -366,12 +525,18 @@ impl Window {
                             tx.focus(target.clone(), false)
                         }),
                 );
-            if key.starts_with("secret-") {
+            if key.starts_with("secret-") || key.starts_with("connect-") {
                 group_box = group_box
                     .pl(0.75 * rem)
                     .border_sides([0., 0., 0., 1.], edge());
             }
             let mut field = self.network_input(&key, &name, &placeholder, secret, disabled, small);
+            let clear = form.clears.get(&key).cloned();
+            if !secret && let Some(clear) = clear.clone() {
+                field = field.on_input_change(move |s: &mut Window, _| {
+                    s.form.fields.remove(&clear);
+                });
+            }
             if let Some(toggle) = toggle {
                 let icon = if disabled {
                     &chrome::REPLY
@@ -383,7 +548,14 @@ impl Window {
                         .size(2.25 * rem, 2.25 * rem)
                         .on_press(move |s: &mut Window| {
                             s.form.fields.remove(&key);
-                            s.form.flip(&format!("clear-{key}"));
+                            if let Some(clear) = &clear {
+                                s.form.fields.remove(clear);
+                            }
+                            if let Some(check) = &consent {
+                                s.form.flip(check);
+                            } else {
+                                s.form.flip(&format!("clear-{key}"));
+                            }
                         }),
                 );
             }

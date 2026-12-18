@@ -173,7 +173,7 @@ describe("mention picker", () => {
       expect(steerMention(panel, 0, input, false)).toBeNull()
     }
     const empty = mentionPanel(room, query, [], [], "", false)!
-    expect(steerMention(empty, -1, "Escape", true)).toEqual({ kind: "dismiss", start: 0 })
+    expect(steerMention(empty, -1, "Escape", true)).toEqual({ kind: "dismiss" })
     expect(steerMention(empty, -1, "Enter", true)).toBeNull()
   })
 })

@@ -101,6 +101,11 @@ export const networkMute = z.object({ network: networkStatus, buffers: z.array(b
 const secretState = z.enum(["none", "saved", "unreadable"])
 
 export const networkSettings = z.object({
+  onConnect: z.object({
+    revision: z.string(), enabled: z.boolean(), saveOperator: z.boolean(), operator: secretState,
+    rows: z.array(z.object({ id: z.string(), template: z.string().optional(), state: secretState })),
+    secrets: z.record(z.string(), secretState),
+  }).optional(),
   id,
   name: z.string(),
   address: z.string(),
@@ -161,6 +166,8 @@ export const defaultPreferences = {
   networkClick: "messages",
   networkIcons: true,
   gatherMuted: true,
+  emoticons: true,
+  emojiTone: 0,
   linkPreviews: false,
   neverPreview: [],
 } as const
@@ -175,6 +182,8 @@ export const preferences = z.object({
   statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
   networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
   networkIcons: z.boolean().catch(defaultPreferences.networkIcons),
+  emojiTone: z.literal([0, 1, 2, 3, 4, 5]).catch(defaultPreferences.emojiTone),
+  emoticons: z.boolean().catch(false),
   gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
@@ -393,6 +402,16 @@ export type NetworkStatus = z.infer<typeof networkStatus>
 export type NetworkMute = z.infer<typeof networkMute>
 export type NetworkPhase = NetworkStatus["phase"]
 export type NetworkId = number
+export type ConnectChange = {
+  revision: string
+  enabled: boolean
+  saveOperator: boolean
+  secrets: Record<string, string>
+  operatorPassword?: string
+  destination?: { address: string; tls: boolean; account: string; nick: string }
+  rows: { id?: string; text?: string }[]
+}
+
 export type NetworkSettings = z.infer<typeof networkSettings>
 export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
