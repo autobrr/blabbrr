@@ -7,6 +7,23 @@ impl Window {
         if self.overlay.is_some() || self.screen != Screen::None {
             return false;
         }
+        self.emoji_typed = self.draft.preedit().is_none()
+            && !ev.mods.alt
+            && !ev.mods.ctrl
+            && !ev.mods.logo
+            && !ev.mods.cmd
+            && (matches!(&ev.key, Key::Text(text) if !text.is_empty())
+                || (ev.key == Key::Enter && ev.mods.shift));
+        if self.draft.preedit().is_some() {
+            return false;
+        }
+        if ev.key == Key::Backspace
+            && ev.mods == rune::Mods::default()
+            && self.draft.focus == self.draft.anchor
+            && self.edit_emoji(blabbrr_core::EmojiAction::Undo)
+        {
+            return true;
+        }
         if self.steer_mention(ev, tx) {
             return true;
         }
@@ -552,6 +569,12 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             if let Some(clean) = s.chat.guard_draft(&s.draft.text) {
                 s.draft = TextEdit::new(clean);
             }
+            let typed = std::mem::take(&mut s.emoji_typed);
+            s.edit_emoji(if typed {
+                blabbrr_core::EmojiAction::Input
+            } else {
+                blabbrr_core::EmojiAction::Paste
+            });
             s.mentions.point = None;
             s.cycle = Value::Null;
             if s.mentions.dismissed.is_some()
@@ -563,7 +586,11 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
                 tx.scroll_to_instant("suggestions-list", 0., 0.);
             }
         })
-        .on_submit(Window::submit);
+        .on_submit(move |s: &mut Window, tx: &mut Tx| {
+            if !disabled {
+                s.submit(tx);
+            }
+        });
     let editor = if s.chat.channel().is_some_and(|c| c.kind != "server") {
         editor.role("combobox").expanded(expanded)
     } else {
@@ -585,7 +612,16 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     if let Some(control) = &attach {
         compose = compose.child(attach_button(control, rem));
     }
-    body = body.child(compose.child(editor).child(send));
+    compose = compose.child(editor);
+    if s.chat.channel().is_some_and(|c| c.kind != "server") {
+        compose = compose.child(
+            chrome::button("emoji", "Choose emoji", &chrome::EMOJI)
+                .size(2.75 * rem, 2.75 * rem)
+                .radius(radius_xl(rem))
+                .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Emoji, tx)),
+        );
+    }
+    body = body.child(compose.child(send));
     if let Some(reason) = panel_data.error {
         body = body.child(refusal(&reason, rem));
     }

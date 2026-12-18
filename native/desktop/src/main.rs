@@ -20,6 +20,7 @@ mod composer;
 mod confirmation;
 mod conversation;
 mod drawer;
+mod emoji;
 mod frame;
 mod gate;
 mod history;
@@ -89,6 +90,7 @@ struct Window {
     draft: TextEdit,
     cycle: Value,
     mentions: blabbrr_core::MentionCursor,
+    emoji_typed: bool,
     people_filter: TextEdit,
     drafts: HashMap<u64, (TextEdit, Option<PendingReply>, QuoteMode)>,
     interrupted_sends: Vec<Value>,
@@ -250,6 +252,12 @@ impl Window {
         }
         if !synced && self.chat.synced {
             self.persist();
+            self.mentions.recent = items(&self.settings["recentEmoji"])
+                .iter()
+                .filter_map(Value::as_str)
+                .take(32)
+                .map(str::to_owned)
+                .collect();
             self.folded = items(&self.settings["folded"])
                 .iter()
                 .filter_map(Value::as_u64)
@@ -305,6 +313,10 @@ impl Window {
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
         self.paging = history::Paging::default();
         self.overlay = None;
+        if self.screen == Screen::Emoji {
+            self.show(Screen::None, tx);
+        }
+        self.emoji_typed = false;
         self.park_draft(previous);
         let (draft, reply, quote) = self
             .chat
@@ -392,6 +404,7 @@ impl Window {
         self.read();
     }
     fn submit(&mut self, tx: &mut Tx) {
+        self.edit_emoji(blabbrr_core::EmojiAction::Send);
         if self.chat.send_reply(
             &self.draft.text,
             self.reply.as_ref().map(|target| (target, self.quote)),

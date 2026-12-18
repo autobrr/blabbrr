@@ -294,6 +294,7 @@ async function measureComposer() {
     const field = node.querySelector("textarea")
     const send = node.querySelector(".send")
     box("attach", node.querySelector(".attach"))
+    box("emoji", node.querySelector(".emoji-button"))
     box("composer", field)
     box("send", send)
     const bar = node.querySelector(".reply-bar")

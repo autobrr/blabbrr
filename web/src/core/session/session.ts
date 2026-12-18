@@ -472,12 +472,16 @@ export function createSession(options: SessionOptions): Session {
     const refused = requestFailure()
     api.changePreferences(change).then(
       (saved) => {
-        if (connection === stream) settle(answered(book, { saved }))
+        if (connection !== stream) return
+        const missedTone = change.emojiTone !== undefined && book.queued?.emojiTone === undefined && change.emojiTone !== saved.emojiTone
+        settle(answered(book, { saved }))
+        if (missedTone) patch({ notice: "Could not save your skin tone." })
       },
       (error: unknown) => {
         if (connection !== stream) return
         const signedOut = refused(error)
         settle(answered(book, { problem: preferencesProblem(error, signedOut) }))
+        if (change.emojiTone !== undefined && !signedOut) patch({ notice: "Could not save your skin tone." })
         if (change.doNotDisturbUntil !== undefined && !signedOut) patch({ notice: "Could not change Do Not Disturb." })
       },
     )

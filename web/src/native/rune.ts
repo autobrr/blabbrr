@@ -83,6 +83,10 @@ import {
   replyExplanation,
   mentionAt,
   createMentionPicker,
+  createEmojiEditor,
+  emojiAt,
+  emojiPicker,
+  type EmojiAction,
   previewExceptions,
   canLoadPreviews,
   activeMention,
@@ -147,6 +151,7 @@ let last: {
 } | undefined
 const transcript = createTranscript()
 const copies = createCopyFeedback()
+let editEmoji = createEmojiEditor()
 let mentionPicker: ReturnType<typeof createMentionPicker> | undefined
 const scrollPane = paneWheel()
 let flash: number | undefined
@@ -410,6 +415,7 @@ export function input(raw: string) {
         openStream: (handlers) => openStream({ ...handlers, onNotification: (note) => notifications.push(note) }, stream),
       })
       composer = createComposer(session)
+      editEmoji = createEmojiEditor()
       cachedStorage = undefined
       storage = createStorageEditor({
         read: () => api.storage(),
@@ -563,6 +569,7 @@ export function drain() {
   const state = session.getState()
   if (previous?.auth === "open" && (state.auth !== "open" || previous.username !== state.username)) {
     composer = createComposer(session)
+    editEmoji = createEmojiEditor()
   }
   if (channel) channel.editor.observe(channelSettings.lastOutsideChange(state.timelines.get(channel.room)))
   const { active, roster, preferences, buffers, networks } = state
@@ -680,8 +687,10 @@ type QueryInput =
   | { kind: "appendMention"; text: string; nick: string }
   | { kind: "guardDraft"; text: string }
   | { kind: "recall"; text: string; direction: 1 | -1 }
+  | { kind: "emojiPicker"; query: string; category: number; recent: string[] }
+  | { kind: "emojiEdit"; text: string; caret: number; action: EmojiAction; recent: string[] }
   | { kind: "mentionStart"; text: string; caret: number }
-  | { kind: "mentions"; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
+  | { kind: "mentions"; recent: string[]; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
@@ -691,7 +700,7 @@ function answer(request: QueryInput) {
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
   if (request.kind === "copySelection") return copySelection(request.parts)
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
-  if (request.kind === "mentionStart") return mentionAt(request.text, request.caret)?.start ?? null
+  if (request.kind === "mentionStart") return (mentionAt(request.text, request.caret) ?? emojiAt(request.text, request.caret))?.start ?? null
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
   if (request.kind === "networkEditor") {
     return {
@@ -835,6 +844,11 @@ function answer(request: QueryInput) {
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
     return message ? draftReply(message) : null
   }
+  if (request.kind === "emojiPicker") return emojiPicker(request.query, request.category, request.recent, preferences.emojiTone)
+  if (request.kind === "emojiEdit") {
+    const next = editEmoji(room.id, request.text, request.caret, request.action, preferences, request.recent)
+    return next && { ...next, before: next.text.slice(0, next.caret) }
+  }
   if (request.kind === "guardDraft") return guardDraft(request.text)
   if (request.kind === "recall") {
     const text = composer.recall(room.id, request.text, request.direction)
@@ -868,7 +882,7 @@ function answer(request: QueryInput) {
   }
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
   mentionPicker ??= createMentionPicker()
-  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading")
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading", request.recent, preferences.emojiTone)
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected, note: mentionNote(panel, selected) }

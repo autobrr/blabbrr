@@ -8,7 +8,7 @@ type Props = {
   readonly id: string
   readonly mentions: MentionPanel
   readonly active: number
-  readonly onPick: (nick: string) => void
+  readonly onPick: (nick: string, base?: string) => void
   readonly onPoint: (index: number) => void
 }
 
@@ -21,9 +21,10 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
   return (
     <div className="mentions" onPointerDown={(event) => event.preventDefault()}>
       {mentions.options.length > 0 && (
-        <div ref={list} id={id} role="listbox" aria-label={mentions.label} className="mentions-list">
+        <div ref={list} id={id} role="listbox" aria-label={mentions.label} className="mentions-list" data-emoji={mentions.key.startsWith("emoji:") || undefined}>
           {mentions.options.map((hit, index) => {
             const { mark, highlight } = hit
+            const emoji = "glyph" in hit ? hit : null
             return (
               <div
                 key={hit.nick}
@@ -32,17 +33,17 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
                 aria-selected={index === active}
                 data-index={index}
                 className="mention"
-                onClick={() => onPick(hit.nick)}
+                onClick={() => onPick(hit.nick, emoji?.base)}
                 onPointerMove={() => index !== active && onPoint(index)}
               >
-                {!mentions.command && <span className="mention-role" title={mark?.title}>{mark?.symbol}</span>}
+                {emoji ? <span className="text-xl">{emoji.glyph}</span> : !mentions.command && <span className="mention-role" title={mark?.title}>{mark?.symbol}</span>}
                 <span
-                  className={mentions.command ? "mention-nick" : "mention-nick nick-ref"}
-                  style={mentions.command ? undefined : { "--hue": nickHue(hit.nick) } as CSSProperties}
+                  className={mentions.command || emoji ? "mention-nick" : "mention-nick nick-ref"}
+                  style={mentions.command || emoji ? undefined : { "--hue": nickHue(hit.nick) } as CSSProperties}
                 >
                   {highlight ? <>{highlight.before}<mark>{highlight.text}</mark>{highlight.after}</> : hit.nick}
                 </span>
-                {hit.activity && <span className="mention-active">{hit.activity}</span>}
+                {hit.activity && <span className={emoji ? "mention-active truncate max-w-1/2" : "mention-active"}>{hit.activity}</span>}
               </div>
             )
           })}

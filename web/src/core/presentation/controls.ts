@@ -21,6 +21,16 @@ const definitions = {
     hint: "With previews on, the blabbrr server opens each link to show its title and picture. It never opens your networks’ own sites or links with a passkey, and announce channels stay plain.",
     choices: { false: "Plain links", true: "Show previews" },
   },
+  emoticons: {
+    section: "chat", title: "Emoticons",
+    hint: "Turn text faces like :D into emoji as you type. Shortcodes like :smile: work either way.",
+    choices: { true: "Use emoji", false: "Keep text" },
+  },
+  emojiTone: {
+    section: "chat", title: "Skin tone",
+    hint: "Use this tone for emoji that support it on all your devices.",
+    choices: { 0: "👍", 1: "👍🏻", 2: "👍🏼", 3: "👍🏽", 4: "👍🏾", 5: "👍🏿" },
+  },
   gatherMuted: {
     section: "interface", title: "Muted networks",
     hint: "Gathered, they wait folded away in a Muted group at the end of the list, so the networks you follow get the room. This applies on all your devices.",

@@ -9,6 +9,7 @@ pub enum Screen {
     None,
     Channels,
     Jump,
+    Emoji,
     Shortcuts,
     Quiet(Option<u64>),
     Search,
@@ -39,6 +40,7 @@ impl Screen {
     fn title(self) -> &'static str {
         match self {
             Self::Channels => layout::GROUP_SIDEBAR,
+            Self::Emoji => "Choose emoji",
             Self::Jump => layout::JUMP_TITLE,
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Quiet(None) => layout::QUIET_TITLE,
@@ -410,6 +412,7 @@ impl Window {
                 self.form.example_time = Local::now().timestamp_millis();
                 self.chat.ping(blabbrr_core::PingAction::Refresh);
             }
+            Screen::Emoji => tx.focus("filter", false),
             Screen::Themes => self.open_picker(tx),
             Screen::Jump => {
                 self.first_choice(self.chat.palette("", None));
@@ -580,6 +583,9 @@ impl Window {
     }
 
     pub fn dialog(&self, width: f32, height: f32, sides: layout::SidePanels) -> El {
+        if self.screen == Screen::Emoji {
+            return self.emoji_dialog(width, height, sides);
+        }
         if let Screen::Remove(id) = self.screen {
             return self.removal_dialog(id, width, height);
         }

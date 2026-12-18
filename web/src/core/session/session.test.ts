@@ -1658,6 +1658,14 @@ describe("session", () => {
     expect(built.reads).toEqual([{ buffer: 2, upTo: 9 }])
   })
 
+  it("shows a notice in chat when a skin tone cannot be saved", async () => {
+    const built = await started([])
+    built.session.changePreferences({ emojiTone: 3 })
+    built.settings[0]?.reject(new ApiError("offline", "no route"))
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ preferences: defaultPreferences, notice: "Could not save your skin tone." })
+  })
+
   it("takes back a settings change the server did not save, and follows changes made elsewhere", async () => {
     const built = await started([])
     built.session.changePreferences({ statusMessages: "hidden" })

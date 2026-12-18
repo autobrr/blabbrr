@@ -160,7 +160,8 @@ impl Window {
     }
     pub fn reset_completion(&mut self) {
         self.cycle = Value::Null;
-        self.mentions = Default::default();
+        self.mentions.point = None;
+        self.mentions.dismissed = None;
     }
     pub(super) fn complete(&mut self, nick: Option<&str>, tx: &mut Tx) -> bool {
         let Some(next) = self
