@@ -142,6 +142,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 	saveCtx, cancelSave := context.WithCancelCause(ctx)
 	defer cancelSave(nil)
 	trial := newDirectTrial(config, cmp.Or(b.options.RefusedJoinWait, 30*time.Second), cancelSave)
+	defer trial.stop()
 	var previous *network
 	var away string
 	session, err := b.moveStep(ctx, func(run context.Context) (*ircconn.Session, error) {

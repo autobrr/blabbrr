@@ -662,7 +662,7 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 	defer listener.Close()
 	var mu guard.Mutex
 	var current net.Conn
-	var connections, refusals atomic.Int32
+	var connections, refused atomic.Int32
 	write := func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -696,9 +696,9 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 					case strings.HasPrefix(line, "JOIN #announce") && joined.Load():
 						fmt.Fprint(conn, ":server 443 tester tester #announce :is already on channel\r\n")
 					case strings.HasPrefix(line, "JOIN #announce"):
-						refusals.Add(1)
 						fmt.Fprint(conn, ":server 477 tester #announce :Cannot join channel yet\r\n")
 						if !cloaking.Swap(true) {
+							refused.Add(1)
 							fmt.Fprint(conn, ":server 396 tester cloaked.example.org :is now your displayed host\r\n")
 							time.AfterFunc(150*time.Millisecond, func() {
 								joined.Store(true)
@@ -737,7 +737,7 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 			if errors.Is(err, ErrOffline) {
 				select {
 				case <-ctx.Done():
-					t.Fatalf("round %d: the feed never found the channel after %d refused joins", round, refusals.Load())
+					t.Fatalf("round %d: the feed never found the channel on %d refused connections", round, refused.Load())
 				case <-time.After(10 * time.Millisecond):
 				}
 				continue
@@ -746,9 +746,19 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 				t.Fatalf("round %d: open feed: %v", round, err)
 			}
 		}
-		members, err := s.bouncer.Members(ctx, room)
-		if err != nil || !slices.ContainsFunc(members, func(m domain.Member) bool { return m.Nick == "Announcer" }) {
-			t.Fatalf("round %d: members %+v: %v", round, members, err)
+		for {
+			members, err := s.bouncer.Members(ctx, room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(members, func(m domain.Member) bool { return m.Nick == "Announcer" }) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("round %d: members %+v", round, members)
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
 		if err := feed.Join(ctx, "#announce"); err != nil {
 			t.Fatal(err)
@@ -774,8 +784,20 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 		}
 		feed.Close()
 	}
-	if connections.Load() < 3 || refusals.Load() < 3 {
-		t.Fatalf("%d connections and %d refused joins, want a refused join on every connection", connections.Load(), refusals.Load())
+	if refused.Load() < 3 {
+		t.Fatalf("%d of %d connections refused the first join, want a refusal on every connection", refused.Load(), connections.Load())
+	}
+}
+
+func TestDirectMoveDeadlineNamesAChannelStillAwaitingItsInvite(t *testing.T) {
+	s, _, login := directFixture(t)
+	d := reviewedDirect(reviewDirect(t, s, login))
+	d.Channels = []DirectChannel{{Name: "#invite"}}
+	d.InviteCommands = []string{"Gate enter #invite tester wrong-key"}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, err := s.bouncer.MoveSoju(ctx, d); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "could not join #invite.") {
+		t.Fatalf("want the missing channel named, got %v", err)
 	}
 }
 

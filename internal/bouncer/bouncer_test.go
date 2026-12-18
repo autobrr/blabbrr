@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -58,7 +59,7 @@ func startChatOn(t *testing.T, network simnet.Options) chat {
 
 func startChatWith(t *testing.T, network simnet.Options, options Options) chat {
 	t.Helper()
-	options.Timing, options.RefusedJoinWait = fastTiming, refusedJoinWait
+	options.Timing, options.RefusedJoinWait = fastTiming, cmp.Or(options.RefusedJoinWait, refusedJoinWait)
 	ctx := t.Context()
 	network.Channels = []simnet.ChannelOptions{{Name: "#lounge"}}
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", network)

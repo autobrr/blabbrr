@@ -855,6 +855,9 @@ func (s *Session) onJoin(message ircmsg.Message) {
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	if line.Self {
+		s.mu.Lock()
+		s.refused = slices.DeleteFunc(s.refused, func(name string) bool { return name == domain.Fold(line.Target) })
+		s.mu.Unlock()
 		if s.config.Live {
 			support := s.support()
 			line.Joined = &support
@@ -989,7 +992,7 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
-	if _, configured := s.configured(line.Target); configured && !s.roster.Seat(line.Target, "", "").Joined {
+	if _, configured := s.configured(line.Target); configured && message.Command != ircevent.ERR_CANNOTSENDTOCHAN && !s.roster.Seat(line.Target, "", "").Joined {
 		s.mu.Lock()
 		if folded := domain.Fold(line.Target); !slices.Contains(s.refused, folded) {
 			s.refused = append(s.refused, folded)

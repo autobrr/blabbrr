@@ -21,6 +21,7 @@ type directTrial struct {
 	invites    bool
 	wait       time.Duration
 	expiry     *time.Timer
+	signedIn   bool
 	mapping    ircconn.Support
 	pending    map[string]string
 	ready      ircconn.Status
@@ -92,8 +93,8 @@ func (t *directTrial) Status(s ircconn.Status) {
 		return
 	}
 	t.accept(func() (bool, error) {
-		if s.Phase == domain.PhaseJoining {
-			t.mapping = s.Support
+		if s.Phase == domain.PhaseJoining || s.Phase == domain.PhaseReady {
+			t.mapping, t.signedIn = s.Support, true
 		}
 		if s.Phase == domain.PhaseReady {
 			if s.Support.Fold(s.Nick) != s.Support.Fold(t.nick) {
@@ -144,10 +145,18 @@ func (t *directTrial) expire() {
 }
 
 func (t *directTrial) timedOutLocked() error {
-	if len(t.pending) > 0 && (t.expiry != nil || t.ready.Phase == domain.PhaseReady) {
+	if len(t.pending) > 0 && (t.signedIn || t.expiry != nil) {
 		return t.missingLocked()
 	}
 	return fmt.Errorf("%w: the direct login or a channel join did not finish in time. Check the server, keys and invites", ErrInvalid)
+}
+
+func (t *directTrial) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.expiry != nil {
+		t.expiry.Stop()
+	}
 }
 
 func (t *directTrial) missingLocked() error {
