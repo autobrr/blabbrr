@@ -387,7 +387,8 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
           onCompositionEnd={() => setComposing(false)}
           onChange={(event) => {
             const native = event.nativeEvent as InputEvent
-            if (!composing && native.inputType === "deleteContentBackward" && applyEmoji({ kind: "undo" })) return
+            if (!composing && !native.isComposing && native.inputType === "deleteContentBackward" &&
+                event.target.selectionStart < caret && applyEmoji({ kind: "undo" })) return
             const kind = composing || native.isComposing ? "composition" : ["insertText", "insertLineBreak", "insertParagraph"].includes(native.inputType) ? "input" : "paste"
             if (applyEmoji({ kind }, event.target.value, event.target.selectionStart)) return
             setPointed(null)

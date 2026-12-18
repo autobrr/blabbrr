@@ -1,5 +1,7 @@
 import { expect, it } from "vitest"
 
+import { defaultPreferences, preferences } from "@/protocol"
+
 import { createEmojiEditor, emojiPicker, emojiSuggestions } from "./emoji"
 
 it("finds the same face by name, keyword, alias and typo, without duplicate sequences", () => {
@@ -75,4 +77,16 @@ it("uses recents only within a rank and follows the preferred tone", () => {
   expect(emojiPicker("gri", 0, ["😬"], 0).items[0]?.glyph).toBe("😬")
   expect(emojiPicker("grin", 0, ["😺"], 0).items[0]?.glyph).toBe("😁")
   expect(emojiPicker("", 0, ["👍"], 5).items[0]?.glyph).toBe("👍🏿")
+})
+
+it("keeps typed faces literal if an older server cannot report the account choice", () => {
+  const convert = (snapshot: unknown) => {
+    const edit = createEmojiEditor()
+    const settings = preferences.parse(snapshot)
+    edit(1, ":D", 2, { kind: "input" }, settings, [])
+    return edit(1, ":D", 2, { kind: "send" }, settings, [])?.text ?? ":D"
+  }
+  expect(convert(defaultPreferences)).toBe("😄")
+  expect(convert({ revision: 123, statusMessages: "grouped" })).toBe(":D")
+  expect(convert({ ...defaultPreferences, emoticons: false })).toBe(":D")
 })

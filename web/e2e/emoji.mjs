@@ -109,6 +109,17 @@ async function geometry(page) {
   return layouts
 }
 
+async function deleteAfterEmoji(field) {
+  await field.fill(" abc")
+  await field.press("Home")
+  await field.pressSequentially(":smile:")
+  assert.equal(await field.inputValue(), "😄 abc")
+  await field.press("Shift+End")
+  assert.deepEqual(await selection(field), [2, 6])
+  await field.press("Backspace")
+  assert.equal(await field.inputValue(), "😄")
+}
+
 async function desktop(page, visitor) {
   const field = page.locator(".composer textarea")
   const layouts = await geometry(page)
@@ -139,6 +150,7 @@ async function desktop(page, visitor) {
   assert.equal(await field.inputValue(), "😺")
   await field.press("Backspace")
   assert.equal(await field.inputValue(), ":smiley_cat:")
+  await deleteAfterEmoji(field)
   await field.fill("")
   await field.pressSequentially(":D")
   await field.press("Shift+Enter")

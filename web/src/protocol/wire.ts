@@ -178,7 +178,7 @@ export const preferences = z.object({
   networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
   networkIcons: z.boolean().catch(defaultPreferences.networkIcons),
   emojiTone: z.literal([0, 1, 2, 3, 4, 5]).catch(defaultPreferences.emojiTone),
-  emoticons: z.boolean().catch(defaultPreferences.emoticons),
+  emoticons: z.boolean().catch(false),
   gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
