@@ -152,7 +152,7 @@ impl Window {
         if reveal {
             button = button
                 .group_opacity(0., 1.)
-                .group_focus_within(format!("card-{id}"));
+                .group_focus_within(format!("preview-group-{id}"));
         }
         let button = match look {
             "thumb" => button.pin(

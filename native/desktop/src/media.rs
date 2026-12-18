@@ -169,6 +169,28 @@ impl Window {
                 .any(|entry| entry == site)
     }
 
+    fn shifted_gif_rows(&self) -> Vec<usize> {
+        let mut shifted = Vec::new();
+        if self.media.players.is_empty() || self.paging.matches_rows(&self.chat) {
+            return shifted;
+        }
+        let mut missing: HashSet<_> = self.media.players.keys().map(|id| id.message).collect();
+        for i in self.paging.visible.clone() {
+            if let Some(row) = self.chat.rows.get(i) {
+                missing.remove(&self.chat.lines[row.first].id);
+            }
+        }
+        for (i, row) in self.chat.rows.iter().enumerate() {
+            if missing.is_empty() {
+                break;
+            }
+            if missing.remove(&self.chat.lines[row.first].id) {
+                shifted.push(i);
+            }
+        }
+        shifted
+    }
+
     pub fn load_media(&mut self) {
         self.reconcile_viewer();
         if let Some(Overlay::Preview { room, site, .. }) = &self.overlay
@@ -189,7 +211,7 @@ impl Window {
         let mut gifs = HashSet::new();
         let mut requests = Vec::new();
         if self.allowed_previews() {
-            for index in self.paging.visible.clone() {
+            for index in self.paging.visible.clone().chain(self.shifted_gif_rows()) {
                 let Some(item) = self.chat.rows.get(index) else {
                     continue;
                 };
@@ -459,6 +481,7 @@ impl Window {
         Some(
             row().w_full().py(0.15 * rem).child(
                 row()
+                    .key(format!("preview-group-{id}"))
                     .hover_group_pointer()
                     .on_secondary_press(move |s: &mut Window, point, _| {
                         s.open_preview_menu(room, id, &site, Some(point))

@@ -54,6 +54,7 @@ function Gif({ buffer, message, link, width, height, picture, source, onError, c
     return () => observer.disconnect()
   }, [])
   const state = gifState({ choice, reducedMotion, inView, shown, hovered, press })
+  if (hovered && state === "paused") setHovered(false)
   const button = gifButton(state)
   const over = (event: PointerEvent) => setHovered(event.pointerType === "mouse" || event.pointerType === "pen")
   const leave = () => setHovered(false)

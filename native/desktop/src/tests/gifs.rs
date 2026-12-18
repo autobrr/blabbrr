@@ -139,6 +139,8 @@ fn playback() {
         rt.state.version += 1;
         rt.update(|_, tx| tx.focus("card-84-0", true));
         rt.frame(0.016);
+        assert_focused(rt, "card-84-0");
+        assert_eq!(element(rt, "gif-84-0").opacity, 1.);
         rt.key(Key::Tab.into());
         settle(rt);
         assert_focused(rt, "gif-84-0");
@@ -172,6 +174,19 @@ fn playback() {
         "GIF did not return to the first frame"
     );
     assert_focused(rt, "gif-84-0");
+    let (x, y) = rt.find("gif-84-0").unwrap();
+    rt.pointer_move(x, y);
+    settle(rt);
+    assert_eq!(label(rt, "84-0").as_deref(), Some("Pause GIF"));
+    rt.set_live_visible(false);
+    rt.pointer_leave();
+    settle(rt);
+    assert!(label(rt, "84-0").is_none());
+    rt.set_live_visible(true);
+    settle(rt);
+    assert_eq!(label(rt, "84-0").as_deref(), Some("Play GIF"));
+    rt.update(|_, tx| tx.focus("gif-84-0", true));
+    settle(rt);
     rt.key(Key::Enter.into());
     settle(rt);
     assert_eq!(label(rt, "84-0").as_deref(), Some("Pause GIF"));
@@ -246,8 +261,13 @@ fn playback() {
     wait_until(rt, |rt| label(rt, "84-4").is_some());
     assert_eq!(label(rt, "84-4").as_deref(), Some("Pause GIF"));
     assert_eq!(label(rt, "84-0").as_deref(), Some("Play GIF"));
+    rt.update(|s, tx| s.jump(3, 83, tx));
+    settle(rt);
+    assert_eq!(rt.state.chat.flash, Some(83));
+    assert_eq!(label(rt, "84-4").as_deref(), Some("Pause GIF"));
     advance_fixture();
     wait_until(rt, |rt| rt.find("card-84-4").is_none());
+    assert_eq!(label(rt, "83-0").as_deref(), Some("Play GIF"));
     advance_fixture();
     wait_until(rt, |rt| label(rt, "84-4").is_some());
     assert_eq!(label(rt, "83-0").as_deref(), Some("Pause GIF"));

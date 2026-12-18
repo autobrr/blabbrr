@@ -12,6 +12,10 @@ pub(super) struct Paging {
 }
 
 impl Paging {
+    pub(super) fn matches_rows(&self, chat: &Chat) -> bool {
+        self.first == chat.lines.first().map(|line| line.id) && self.version == chat.row_version()
+    }
+
     pub fn scroll(&mut self, chat: &mut Chat, older: bool) -> bool {
         self.older = older;
         self.remaining = 8;
@@ -38,12 +42,9 @@ impl Paging {
     }
 
     fn observe(&mut self, chat: &mut Chat, visible: std::ops::Range<usize>) -> bool {
-        let first = chat.lines.first().map(|line| line.id);
-        let moved = self.first == first
-            && self.version == chat.row_version()
-            && visible.start != self.visible.start;
+        let moved = self.matches_rows(chat) && visible.start != self.visible.start;
         let older = visible.start < self.visible.start;
-        self.first = first;
+        self.first = chat.lines.first().map(|line| line.id);
         self.version = chat.row_version();
         self.visible = visible;
         if chat.lines.is_empty() {
