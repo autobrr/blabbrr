@@ -9744,12 +9744,9 @@ fn preview_bounds() {
         (v["width"].as_u64().unwrap(), v["size"].as_u64().unwrap())
     }) {
         let width = view["width"].as_f64().unwrap() as f32;
-        rt.state.settings["size"] = view["size"].clone();
-        rt.state.version += 1;
         rt.set_viewport((width, 1400.), 1.);
         rt.frame(0.016);
-        rt.settle_all();
-        rt.frame(0.016);
+        choose_size(&mut rt, view["size"].as_u64().unwrap());
         let elements = rt.elements();
         let find = |key: &str| {
             elements
@@ -9811,6 +9808,7 @@ fn preview_bounds() {
             }
         }
     }
+    choose_size(&mut rt, layout::DEFAULT_SIZE);
 }
 
 #[test]

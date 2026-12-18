@@ -951,12 +951,19 @@ async function previewBounds(url) {
     await page.locator(".link-preview-card").nth(3).waitFor()
     await page.locator(".link-preview-picture").nth(2).waitFor()
     await page.locator(".link-preview-picture").evaluateAll(images => Promise.all([document.fonts.ready, ...images.map(image => image.decode())]))
+    const chooseSize = async name => {
+      await page.keyboard.press("Control+,")
+      const panel = await openSettings(page, "interface")
+      await panel.locator(`button[data-size="${name}"]`).click()
+      await dismissPanel(page, "settings")
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.text ?? "default"), name)
+    }
     const views = []
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height })
       await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
       for (const [size, name] of textSizes.entries()) {
-        await page.evaluate(value => { document.documentElement.dataset.text = value }, name)
+        await chooseSize(name)
         const png = await page.screenshot({ animations: "disabled" })
         const cards = await page.evaluate(async encoded => {
           const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(encoded)], { type: "image/png" }))
@@ -987,6 +994,7 @@ async function previewBounds(url) {
         views.push({ width, size, cards })
       }
     }
+    await chooseSize("default")
     return views
   } finally {
     await browser.close()
