@@ -80,31 +80,64 @@ impl Window {
                     ),
             );
         }
-        for (index, name) in prompt.routes.iter().enumerate() {
-            dialog = dialog.field(
-                row()
-                    .w_full()
-                    .key(format!("upload-route-{index}"))
-                    .role("button")
-                    .label(name)
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .border(1., edge())
-                    .radius(radius_md(rem))
-                    .padding(0.5 * rem)
-                    .center()
-                    .hover_fill(hover())
-                    .child(
-                        text(name.clone())
-                            .wrap_anywhere()
-                            .color(foreground())
-                            .font(TextStyle::new(0.875 * rem, 500.)),
-                    )
-                    .on_press(move |s: &mut Window, tx: &mut Tx| {
-                        s.chat.choose_route(id, index);
-                        tx.focus("composer", false);
-                    }),
+        for (index, route) in prompt.routes.iter().enumerate() {
+            let mut title = row().w_full().center_y().gap(0.5 * rem).child(
+                text(route.name.clone())
+                    .min_w(0.)
+                    .shrink()
+                    .wrap_anywhere()
+                    .color(foreground())
+                    .font(TextStyle::new(0.875 * rem, 500.).lh(1.25 * rem)),
             );
+            if let Some(selected) = &route.selected {
+                title = title
+                    .child(rune::icon(&chrome::CHECK, rem).color(primary()))
+                    .child(
+                        text(selected.clone())
+                            .color(primary())
+                            .font(TextStyle::new(0.875 * rem, 500.)),
+                    );
+            }
+            let mut button = col()
+                .w_full()
+                .key(format!("upload-route-{index}"))
+                .role("button")
+                .label(
+                    [
+                        Some(&route.name),
+                        route.selected.as_ref(),
+                        Some(&route.detail),
+                        route.address.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                )
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .border(1., edge())
+                .radius(radius_md(rem))
+                .px(rem + 1.)
+                .py(0.75 * rem + 1.)
+                .hover_fill(hover())
+                .child(title);
+            for line in std::iter::once(&route.detail).chain(route.address.iter()) {
+                button = button.child(
+                    row().w_full().pl(rem).child(
+                        text(line.clone())
+                            .w_full()
+                            .wrap_anywhere()
+                            .color(dim())
+                            .font(TextStyle::new(0.75 * rem, 400.).lh(rem)),
+                    ),
+                );
+            }
+            dialog = dialog.field(button.on_press(move |s: &mut Window, tx: &mut Tx| {
+                s.chat.choose_route(id, index);
+                tx.focus("composer", false);
+            }));
         }
         if !prompt.choices.is_empty() {
             let mut choices = col().w_full().gap(0.5 * rem);

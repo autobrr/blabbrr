@@ -209,6 +209,7 @@ export type Api = {
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
+  readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
   readonly removeDestination: (version: UploadVersion) => Promise<undefined>
   readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, hosting?: { readBase: string; configuration?: string }, external?: { destination: Destination; current(): boolean }) => Promise<Uploaded>
 }
@@ -301,7 +302,7 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
     if (status === 409 && path.startsWith("/api/uploads?") && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "destination_changed") {
       throw new ApiError("destinationChanged", "The upload destination changed.", status)
     }
-    if (status === 409 && path.startsWith("/api/upload-destinations/")) {
+    if (status === 409 && (path === "/api/upload-default" || path.startsWith("/api/upload-destinations/"))) {
       throw new ApiError("rejected", "The destination changed or is unavailable. Check it in Settings.", status)
     }
     const message = options.sensitive ? null : errorText(payload)
@@ -431,6 +432,7 @@ export function createApi(options: ApiOptions = {}): Api {
       if (change.apiKey) checkTransport("saving an upload key")
       return request(change.version ? "PUT" : "POST", "/api/upload-destinations" + (change.version ? "/" + change.version.id : ""), destination, { body: change, sensitive: true })
     },
+    setUploadDefault: version => request("PUT", "/api/upload-default", nothing, { body: version }),
     removeDestination: version => request("DELETE", "/api/upload-destinations/" + version.id, nothing, { body: version }),
     upload: async ({ name, size, file, cleaned, type }, onCancel, hosting, external) => {
       const timeoutMs = Math.max(uploadTimeoutMs, Math.ceil(size / slowestUploadBytesPerSecond) * 1000)

@@ -24,6 +24,7 @@ type destination struct {
 }
 
 type destinationList struct {
+	Default      string        `json:"default"`
 	Services     []string      `json:"services"`
 	Destinations []destination `json:"destinations"`
 }
@@ -32,9 +33,9 @@ func describeDestination(d history.UploadDestination) destination {
 	return destination{d.Version, d.Name, d.Endpoint.Service, d.Endpoint.UploadBase, d.Endpoint.ReadBase, d.Credential, d.Allowed}
 }
 
-func (s *Server) collection(list []history.UploadDestination) destinationList {
-	result := destinationList{Services: s.destinations.Services()}
-	for _, d := range list {
+func (s *Server) collection(list history.UploadCollection) destinationList {
+	result := destinationList{Default: list.Default, Services: s.destinations.Services()}
+	for _, d := range list.Destinations {
 		result.Destinations = append(result.Destinations, describeDestination(d))
 	}
 	return result
@@ -163,4 +164,23 @@ func (s *Server) grantUpload(w http.ResponseWriter, r *http.Request) {
 		Key        string                `json:"apiKey,omitempty"`
 		Token      string                `json:"token,omitempty"`
 	}{in.Version, grant.Endpoint.UploadBase, grant.Endpoint.ReadBase, grant.Endpoint.Service, grant.APIKey, grant.Token})
+}
+
+func (s *Server) setUploadDefault(w http.ResponseWriter, r *http.Request) {
+	var v history.UploadVersion
+	if !decodeJSON(w, r, &v) {
+		return
+	}
+	if v.ID == history.BuiltIn {
+		host := s.hosting()
+		if host.Status != "enabled" || v.Configuration != host.Configuration || v.Credential != "" {
+			destinationError(w, history.ErrUploadRefused)
+			return
+		}
+	}
+	if err := s.destinations.SetDefault(r.Context(), sessionOf(r.Context()).SessionID, v); err != nil {
+		destinationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -1,15 +1,7 @@
-import { sameVersion, validAddress, type Destination, type DestinationList } from "@/protocol"
+import { sameVersion } from "@/protocol"
 
-import { uploadService } from "../uploads"
+import { uploadService, usable, type Route } from "../uploads"
 import type { SessionState } from "./session"
-
-type Hosting = SessionState["localHosting"]
-export type Route = { local: Hosting; external?: undefined } | { external: Destination; local?: undefined }
-
-export function usable(list: DestinationList, d: Destination) {
-  return d.allowed && d.credential === "saved" && !!uploadService(d.service) && list.services.includes(d.service) &&
-    validAddress(d.uploadBase) && validAddress(d.readBase)
-}
 
 export function routes({ localHosting, destinations }: Pick<SessionState, "localHosting" | "destinations">): Route[] {
   if (localHosting.status === "checking") return []

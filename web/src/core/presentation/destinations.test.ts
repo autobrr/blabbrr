@@ -15,3 +15,23 @@ it("offers only enabled upload services and resolves Zipline's optional public a
   expect(() => destinationChange({ ...draft, apiKey: "" })).toThrow("token")
   expect(destinationPanel({ services: ["other"], destinations: [] })).toBeNull()
 })
+
+it("offers only ready defaults and keeps excluded destinations for removal", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  const saved = {
+    version: { id: "p", configuration: "one", credential: "two" },
+    service: "zipline", name: "Photos", credential: "saved" as const, allowed: true,
+    uploadBase: "https://up.test/", readBase: "https://public.test/",
+  }
+  const list = { services: ["zipline"], destinations: [saved] }
+  expect(destinationPanel(list, local)?.rows[0]?.target).toBeUndefined()
+  const ready = destinationPanel({ ...list, default: "" }, local)
+  expect(ready?.hint).toContain("asks each time")
+  expect(ready?.rows.map(row => row.target?.id)).toEqual(["built-in", "p"])
+  const missing = destinationPanel({ ...list, default: "p", services: [] }, local)
+  expect(missing?.hint).toContain("unavailable")
+  expect(missing?.rows[1]).toMatchObject({ selected: true, editable: false, target: undefined, status: "Zipline · Disabled by server" })
+  const full = destinationPanel({ ...list, default: "built-in" }, { status: "full", limit: 0 })
+  expect(full?.rows[0]?.status).toBe("Storage full")
+  expect(full?.hint).toContain("unavailable")
+})

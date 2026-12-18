@@ -330,9 +330,17 @@ pub struct ImageChoice {
 }
 
 #[derive(Deserialize)]
+pub struct UploadRoute {
+    pub selected: Option<String>,
+    pub address: Option<String>,
+    pub name: String,
+    pub detail: String,
+}
+
+#[derive(Deserialize)]
 pub struct UploadDialog {
     pub original: Option<String>,
-    pub routes: Vec<String>,
+    pub routes: Vec<UploadRoute>,
     pub id: u64,
     pub title: String,
     pub warning: String,

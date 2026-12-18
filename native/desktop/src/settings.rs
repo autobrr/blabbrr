@@ -176,7 +176,6 @@ impl Window {
         }
         match section {
             Section::Uploads => {
-                body = self.preference_controls(body, section, panel);
                 if let Some(destinations) = &panel.destinations {
                     body =
                         body.child(self.destination_settings(
@@ -184,6 +183,7 @@ impl Window {
                             panel.view == SettingsView::Section,
                         ));
                 }
+                body = self.preference_controls(body, section, panel);
             }
             Section::Chat => {
                 body = self.preference_controls(body, section, panel);
@@ -379,6 +379,9 @@ impl Window {
                 );
             }
             let mut group = setting(index, &control.title, &control.hint, rem).child(buttons);
+            if index == 0 && section == Section::Uploads && panel.destinations.is_some() {
+                group = group.pt(rem + 1.).border_sides(TOP_DIVIDER, edge());
+            }
             if control.key == "statusMessages" {
                 group = group.child(example(panel, rem));
             } else if control.key == "linkPreviews" {

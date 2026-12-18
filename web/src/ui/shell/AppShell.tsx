@@ -1,4 +1,4 @@
-import { AtSign, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
+import { AtSign, Check, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog } from "@/core/presentation"
@@ -508,8 +508,15 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
                 <p className="min-w-0 flex-1 text-muted-foreground" dir="ltr">{value}</p>
               </div>
             ))}
-            {upload.routes.map((name, index) => (
-              <Button key={index} className="h-auto whitespace-normal wrap-anywhere" variant="outline" type="button" onClick={() => session.answerUpload(buffer.id, upload.id, index)}>{name}</Button>
+            {upload.routes.map(({ name, detail, selected, address }, index) => (
+              <Button key={index} className="h-auto min-w-0 flex-col items-start gap-0 py-3 text-left whitespace-normal wrap-anywhere" variant="outline" type="button" onClick={() => session.answerUpload(buffer.id, upload.id, index)}>
+                <span className="flex w-full items-center gap-2">
+                  <span>{name}</span>
+                  {selected && <span className="flex items-center gap-1 text-primary"><Check aria-hidden />{selected}</span>}
+                </span>
+                <span className="pl-4 text-xs font-normal text-muted-foreground">{detail}</span>
+                {address && <span className="pl-4 text-xs font-normal text-muted-foreground">{address}</span>}
+              </Button>
             ))}
             {upload.choices.length > 0 && (
               <div className="grid gap-2">

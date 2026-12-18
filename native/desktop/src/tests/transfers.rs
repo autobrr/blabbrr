@@ -837,3 +837,128 @@ fn zipline_uploads() {
         format!("{public}Bob's%20photo.txt")
     );
 }
+
+#[test]
+#[ignore = "web/e2e/upload-default.mjs saves the default and supplies two HTTPS destinations"]
+fn upload_default() {
+    let dir = std::path::PathBuf::from(env::var("BLABBRR__DEMO_DIR").unwrap());
+    let [photos, team]: [String; 2] =
+        serde_json::from_slice(&std::fs::read(dir.join("hosts.json")).unwrap()).unwrap();
+    let mut rt = focused_window((1280., 840.));
+    wait_until(&mut rt, |rt| rt.find("attach").is_some());
+    rt.state
+        .chat
+        .trust_upload_fixture(&std::fs::read(dir.join("ca.pem")).unwrap());
+    let approvals = dir.join("approvals");
+    rt.state
+        .chat
+        .upload_store(move |key, version, save| {
+            account::upload_approval(&approvals, key, version, save)
+        })
+        .unwrap();
+    let make = |name: &str| {
+        let path = dir.join(format!("{name}.txt"));
+        std::fs::write(&path, name).unwrap();
+        path
+    };
+    rt.drop_files(vec![make("native")], Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().details[1].value,
+        photos
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.starts_with(&photos));
+    click(&mut rt, "attach");
+    click(&mut rt, "upload-confirm");
+    rt.resolve_file_dialog_files(Some(vec![make("picked")]))
+        .unwrap();
+    wait_until(&mut rt, |rt| rt.find("upload-route-2").is_some());
+    compare_destination_fields(&mut rt, dir.join("routes.json"), 2);
+    rt.update(|_, tx| tx.focus("upload-route-2", true));
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().details[1].value,
+        team
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.contains(&team));
+    assert_focused(&rt, "composer");
+    rt.update(|_, tx| tx.request_paste());
+    let request = rt.take_paste_requests()[0].id;
+    assert!(rt.complete_paste(
+        request,
+        Some(rune::ClipboardContent::default().with_files([make("pasted")]))
+    ));
+    wait_for(&mut rt, |s| s.draft.text.matches(&photos).count() == 2);
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    wait_until(&mut rt, |rt| rt.find("destination-default-0").is_some());
+    assert!(rt.find("destination-default-1").is_none());
+    edit_click(&mut rt, "destination-default-2");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-1").is_some() && rt.state.form.busy.is_none()
+    });
+    compare_destination_fields(&mut rt, dir.join("defaults.json"), 5);
+    edit_click(&mut rt, "destination-default-0");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-0").is_none() && rt.state.form.busy.is_none()
+    });
+    click(&mut rt, "close");
+    settled(&mut rt);
+    rt.drop_files(vec![make("local")], Some(rt.find("composer").unwrap()));
+    wait_until(&mut rt, |rt| rt.find("upload-confirm").is_some());
+    assert_eq!(
+        rt.state.chat.upload.as_ref().unwrap().title,
+        "Upload to this server?"
+    );
+    click(&mut rt, "upload-confirm");
+    wait_for(&mut rt, |s| s.draft.text.contains("/uploads/"));
+    let links: Vec<_> = rt.state.draft.text.split_whitespace().collect();
+    assert_eq!(links.len(), 4);
+    assert!(
+        links[0].starts_with(&photos)
+            && links[1].starts_with(&team)
+            && links[2].starts_with(&photos)
+    );
+    std::fs::write(dir.join("local-link"), links[3]).unwrap();
+    rt.update(|s, tx| s.show(Screen::Settings, tx));
+    rt.frame(0.016);
+    click(&mut rt, "section-Uploads");
+    edit_click(&mut rt, "destination-default-1");
+    wait_until(&mut rt, |rt| {
+        rt.find("destination-default-0").is_some() && rt.state.form.busy.is_none()
+    });
+    for index in [2, 1] {
+        let remove = format!("destination-remove-{index}");
+        edit_click(&mut rt, &remove);
+        edit_click(&mut rt, "destination-save");
+        wait_until(&mut rt, |rt| {
+            rt.find("destination-add").is_some()
+                && rt.find(&remove).is_none()
+                && rt.state.form.busy.is_none()
+        });
+    }
+    click(&mut rt, "close");
+    settled(&mut rt);
+    for name in ["lost", "again"] {
+        rt.drop_files(vec![make(name)], Some(rt.find("composer").unwrap()));
+        wait_until(&mut rt, |rt| rt.find("upload-route-0").is_some());
+        let prompt = rt.state.chat.upload.as_ref().unwrap();
+        assert_eq!(prompt.routes.len(), 1);
+        assert!(prompt.warning.contains("unavailable"));
+        assert_eq!(
+            rt.state.draft.text.matches("/uploads/").count(),
+            if name == "lost" { 1 } else { 2 }
+        );
+        if name == "lost" {
+            click(&mut rt, "upload-route-0");
+            wait_for(&mut rt, |s| s.draft.text.matches("/uploads/").count() == 2);
+        } else {
+            click(&mut rt, "upload-cancel");
+        }
+    }
+}

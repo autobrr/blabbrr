@@ -42,6 +42,10 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 		}
 	}
 	allowed := history.UploadPolicy{"chibisafe": {}}
+	const preference = "/api/upload-default"
+	if !strings.Contains(request(nil, false)("GET", collection, "", 200), `"default":""`) {
+		t.Fatal("new account has no explicit never-selected state")
+	}
 	for _, local := range []bool{false, true} {
 		on, off := request(allowed, local), request(nil, local)
 		off("POST", collection, add, 409)
@@ -58,6 +62,8 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 		}
 		path := collection + "/" + d.Version.ID
 		version, _ := json.Marshal(d.Version)
+		on("PUT", preference, string(version), 204)
+		off("PUT", preference, string(version), 409)
 		grant := `{"version":` + string(version) + `,"size":12,"mediaType":"text/plain"}`
 		off("POST", path+"/grant", grant, 409)
 		on("POST", path+"/grant", strings.Replace(grant, "12,", "0,", 1), 409)
@@ -75,10 +81,21 @@ func TestUploadGrantsFollowCurrentPolicyAndDestination(t *testing.T) {
 			t.Fatal("key replacement undid another device’s rename")
 		}
 		on("POST", path+"/grant", grant, 409)
+		on("PUT", preference, string(version), 409)
 		version, _ = json.Marshal(d.Version)
 		off("DELETE", path, string(version), 204)
 		if strings.Contains(on("GET", collection, "", 200), "Holiday") {
 			t.Fatal("removed destination returned")
+		}
+		if !strings.Contains(request(nil, local)("GET", collection, "", 200), `"default":"`+d.Version.ID+`"`) {
+			t.Fatal("lost default forgotten after deletion")
+		}
+		builtIn := `{"id":"built-in","configuration":"` + (&Server{}).uploadDestination().Configuration + `","credential":""}`
+		on("PUT", preference, `{"id":"built-in","configuration":"old"}`, 409)
+		request(nil, false)("PUT", preference, builtIn, 409)
+		request(nil, true)("PUT", preference, builtIn, 204)
+		if !strings.Contains(request(nil, false)("GET", collection, "", 200), `"default":"built-in"`) {
+			t.Fatal("lost built-in default forgotten after disablement")
 		}
 	}
 }

@@ -276,6 +276,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...session,
       signOut: api.signOut,
       saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
+      setUploadDefault: version => session.submitForm(session.setUploadDefault(version)),
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: (room, command) => session.submitForm(session.command(room, command)),
@@ -746,7 +747,7 @@ function answer(request: QueryInput) {
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
     const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
-    return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
+    return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

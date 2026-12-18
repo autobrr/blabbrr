@@ -89,7 +89,7 @@ async function chromium() {
     writeFileSync(file("destinations.json"), JSON.stringify(layout))
     await button("Cancel").tap()
     await panel.locator('button[aria-label="Close"]').click()
-    const choose = page.getByRole("button", { name: /^Photos ·/ })
+    const choose = page.getByRole("button", { name: /^Photos / })
     await attach("web")
     await choose.click()
     await button("Cancel").click()
