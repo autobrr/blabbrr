@@ -501,9 +501,13 @@ func (b *Bouncer) save(ctx context.Context, running *network, config domain.Netw
 		return err
 	}
 	b.mu.Lock()
+	before := running.config
 	running.edit++
 	running.config = config
-	moved := b.dressLocked(running)
+	// IRC clients that follow the networks show where each one connects,
+	// so a change there is news even while the network is off.
+	moved := b.dressLocked(running) || before.Address != config.Address || before.TLS != config.TLS ||
+		before.Username != config.Username || before.Realname != config.Realname
 	if running.status.Name != config.Name {
 		running.status.Name = config.Name
 		moved = true

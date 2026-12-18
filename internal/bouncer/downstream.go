@@ -3,6 +3,8 @@ package bouncer
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -74,6 +76,61 @@ func (b *Bouncer) OpenDownstream(ctx context.Context, id domain.NetworkID) (*Dow
 	downstream.Events = events
 	downstream.detach = b.Attach(id)
 	return downstream, nil
+}
+
+// Follow hands an IRC client that manages networks but has not bound to
+// one the events of every network. It does not count as present anywhere.
+func (b *Bouncer) Follow(ctx context.Context) (*Downstream, error) {
+	if err := b.settled(ctx); err != nil {
+		return nil, err
+	}
+	return &Downstream{Events: b.hub.Subscribe(subscriberQueue), detach: func() {}}, nil
+}
+
+// NetworkSummary is a network as an IRC client that manages networks sees
+// it: its status and where it connects.
+type NetworkSummary struct {
+	Status   domain.NetworkStatus
+	Host     string
+	Port     int
+	TLS      bool
+	Username string
+	Realname string
+}
+
+// NetworkSummaries returns every network, in the person's order.
+func (b *Bouncer) NetworkSummaries(ctx context.Context) ([]NetworkSummary, error) {
+	if err := b.settled(ctx); err != nil {
+		return nil, err
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	ordered := b.orderedLocked()
+	summaries := make([]NetworkSummary, 0, len(ordered))
+	for _, running := range ordered {
+		summaries = append(summaries, summarize(running.status, running.config))
+	}
+	return summaries, nil
+}
+
+// NetworkSummaryOf returns one network, or false when it is gone.
+func (b *Bouncer) NetworkSummaryOf(id domain.NetworkID) (NetworkSummary, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	running, known := b.networks[id]
+	if !known {
+		return NetworkSummary{}, false
+	}
+	return summarize(running.status, running.config), true
+}
+
+func summarize(status domain.NetworkStatus, config domain.NetworkConfig) NetworkSummary {
+	summary := NetworkSummary{Status: status, Host: config.Address, TLS: config.TLS, Username: config.Username, Realname: config.Realname}
+	if host, port, err := net.SplitHostPort(config.Address); err == nil {
+		summary.Host = host
+		summary.Port, _ = strconv.Atoi(port)
+	}
+	return summary
 }
 
 func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Downstream, error) {

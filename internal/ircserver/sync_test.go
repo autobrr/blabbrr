@@ -342,7 +342,8 @@ func pipeClient(t *testing.T) (*attached, func() ircmsg.Message) {
 	c := newClient(t.Context(), ours, testLimits, zerolog.Nop())
 	t.Cleanup(c.cancel)
 	c.setNick("renamed")
-	a := &attached{c: c, tagPrefix: "irc-test-", selfUser: "~reader@reader.sim", buffers: make(map[domain.BufferID]domain.Buffer), joined: make(map[string]string), pending: make(map[domain.BufferID]time.Time), partial: make(map[domain.BufferID]bool)}
+	a := &attached{c: c, tagPrefix: "irc-test-", selfUser: "~reader@reader.sim", buffers: make(map[domain.BufferID]domain.Buffer), joined: make(map[string]string), pending: make(map[domain.BufferID]time.Time), partial: make(map[domain.BufferID]bool), replayed: make(map[domain.BufferID]domain.MessageID)}
+	a.watch = &networkWatch{c: c}
 	reader := bufio.NewReader(theirs)
 	next := func() ircmsg.Message {
 		t.Helper()
