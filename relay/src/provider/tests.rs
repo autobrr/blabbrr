@@ -621,6 +621,35 @@ async fn registration_validates_device_key_environment_and_source_budget() {
     assert_eq!(r.register(google(&a)).await.status, 201);
 }
 
+#[tokio::test]
+async fn only_the_configured_proxy_can_supply_one_client_address() {
+    let s = sample();
+    let mut r = Rig::new();
+    let mut relay = Relay::with_clock(&r.db(), r.provider.clone(), move || s.time).unwrap();
+    let proxy: SocketAddr = "127.0.0.1:9876".parse().unwrap();
+    relay.configure(Some(proxy.ip()), None).unwrap();
+    r.app = relay.router().layer(Extension(ConnectInfo(proxy)));
+    let request = |ips: &[&str]| {
+        let mut req = Request::post("/v1/devices");
+        for ip in ips {
+            req = req.header("X-Real-IP", *ip);
+        }
+        req.body(Body::from(apple(&s).to_string())).unwrap()
+    };
+    for invalid in [&[][..], &["192.0.2.15", "192.0.2.16"], &["unknown"]] {
+        assert_eq!(r.request(request(invalid)).await.status, 400);
+    }
+    for _ in 0..30 {
+        assert_eq!(r.request(request(&["192.0.2.15"])).await.status, 201);
+    }
+    assert_eq!(r.request(request(&["192.0.2.15"])).await.status, 429);
+    assert_eq!(r.request(request(&["192.0.2.16"])).await.status, 201);
+    r.app = relay.router().layer(Extension(ConnectInfo(
+        "192.0.2.15:7348".parse::<SocketAddr>().unwrap(),
+    )));
+    assert_eq!(r.request(request(&["192.0.2.17"])).await.status, 429);
+}
+
 #[test]
 fn only_owner_private_regular_files_can_hold_provider_keys() {
     let dir = tempfile::tempdir().unwrap();

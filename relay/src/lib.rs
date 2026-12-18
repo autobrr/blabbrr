@@ -198,9 +198,7 @@ struct Service<S> {
 impl<S> Service<S> {
     fn client(&self, peer: SocketAddr, headers: &HeaderMap) -> Result<IpAddr> {
         if self.proxy == Some(peer.ip()) {
-            return headers
-                .get("x-real-ip")
-                .and_then(|v| v.to_str().ok())
+            return single_header(headers, "x-real-ip")
                 .and_then(|s| s.parse().ok())
                 .ok_or(Error::Invalid);
         }
@@ -390,16 +388,14 @@ async fn register<S: Sender>(
     ))
 }
 
+fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(value)
+}
+
 fn authorization(headers: &HeaderMap) -> Result<&str> {
-    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
-    let value = auth
-        .next()
-        .and_then(|v| v.to_str().ok())
-        .ok_or(Error::Forbidden)?;
-    if auth.next().is_some() {
-        return Err(Error::Forbidden);
-    }
-    Ok(value)
+    single_header(headers, header::AUTHORIZATION.as_str()).ok_or(Error::Forbidden)
 }
 
 fn device_secret(headers: &HeaderMap) -> Result<Vec<u8>> {
