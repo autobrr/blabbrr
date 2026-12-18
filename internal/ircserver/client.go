@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -30,7 +31,7 @@ type caps map[string]bool
 // supportedCaps are the capabilities blabbrr offers a client, in the order
 // CAP LS lists them.
 var supportedCaps = []string{
-	"account-notify", "account-tag", "away-notify", "cap-notify", "chghost", "echo-message", "extended-join",
+	"account-notify", "account-tag", "away-notify", "cap-notify", "chghost", "echo-message",
 	"message-tags", "multi-prefix", "sasl", "server-time", "userhost-in-names",
 }
 
@@ -179,15 +180,24 @@ func (c *client) filterTags(message *ircmsg.Message) {
 		return
 	}
 	known := c.capSet()
-	if known["message-tags"] {
-		return
-	}
 	for name := range tags {
-		keep := (name == "time" && known["server-time"]) || (name == "account" && known["account-tag"])
-		if !keep {
+		if !keepTag(name, known) {
 			message.DeleteTag(name)
 		}
 	}
+}
+
+// keepTag reports whether a client with the known capabilities takes a tag.
+// The time and account tags each need their own capability, and every other
+// tag needs message-tags.
+func keepTag(name string, known caps) bool {
+	switch name {
+	case "time":
+		return known["server-time"]
+	case "account":
+		return known["account-tag"]
+	}
+	return known["message-tags"]
 }
 
 // reply sends a numeric or other server reply addressed to the client.
@@ -239,7 +249,11 @@ func (c *client) handleCap(params []string, negotiating bool) bool {
 	}
 	switch strings.ToUpper(params[0]) {
 	case "LS":
-		c.listCaps(len(params) > 1 && params[1] >= "302")
+		version := 0
+		if len(params) > 1 {
+			version, _ = strconv.Atoi(params[1])
+		}
+		c.listCaps(version >= 302)
 		return true
 	case "LIST":
 		enabled := c.capSet()

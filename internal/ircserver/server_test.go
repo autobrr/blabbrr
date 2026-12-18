@@ -33,7 +33,7 @@ func TestSASLSignsInWithThePasswordOrAnIRCTokenAndReplaysTheNetwork(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := w.dial(t, "weechat")
-			welcome := client.signInSASL(login[0], login[1], "multi-prefix", "userhost-in-names", "extended-join", "server-time")
+			welcome := client.signInSASL(login[0], login[1], "multi-prefix", "userhost-in-names", "server-time")
 			if !has(welcome, "001", func(message ircmsg.Message) bool { return message.Params[0] == "reader" }) {
 				t.Fatalf("the welcome does not give the network nick: %s", render(welcome))
 			}
@@ -46,8 +46,8 @@ func TestSASLSignsInWithThePasswordOrAnIRCTokenAndReplaysTheNetwork(t *testing.T
 				t.Fatalf("the welcome has no message of the day: %s", render(welcome))
 			}
 			join := client.expectCommand("JOIN")
-			if join.Params[0] != "#lounge" || len(join.Params) != 3 || join.Nick() != "reader" {
-				t.Fatalf("the replayed JOIN is %s, want #lounge with extended-join", render([]ircmsg.Message{join}))
+			if join.Params[0] != "#lounge" || len(join.Params) != 1 || join.Nick() != "reader" {
+				t.Fatalf("the replayed JOIN is %s, want #lounge", render([]ircmsg.Message{join}))
 			}
 			topic := client.expectCommand("332")
 			if last(topic) != "keep it \x02friendly\x0f" {
@@ -177,10 +177,14 @@ func TestCapabilitiesAreNegotiatedAndUnknownOnesRefused(t *testing.T) {
 	client.send("CAP LS 302")
 	ls := client.expectCommand("CAP")
 	offered := strings.Fields(last(ls))
-	for _, want := range []string{"sasl=PLAIN", "multi-prefix", "userhost-in-names", "extended-join", "server-time", "message-tags", "echo-message", "account-notify", "chghost", "away-notify", "cap-notify"} {
+	for _, want := range []string{"sasl=PLAIN", "multi-prefix", "userhost-in-names", "server-time", "message-tags", "echo-message", "account-notify", "chghost", "away-notify", "cap-notify"} {
 		if !slices.Contains(offered, want) {
 			t.Errorf("CAP LS 302 left out %s: %v", want, offered)
 		}
+	}
+	// blabbrr does not know the real names extended-join carries.
+	if slices.Contains(offered, "extended-join") {
+		t.Errorf("CAP LS 302 offers extended-join: %v", offered)
 	}
 	client.send("CAP REQ :echo-message bogus")
 	if nak := client.expectCommand("CAP"); nak.Params[1] != "NAK" {

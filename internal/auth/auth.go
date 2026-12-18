@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -131,6 +132,9 @@ type Accounts struct {
 	mu       guard.Mutex
 	failures *throttle
 	decoy    string
+	// access wakes the IRC connections when a credential may have stopped
+	// working, so they check theirs again at once.
+	access accessSignal
 }
 
 func New(store control.ControlStore, options Options) *Accounts {
@@ -642,6 +646,7 @@ func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pas
 	defer cancel()
 	// A revocation that fails stays pending and keeps autobrr out.
 	_ = a.revoke(after, control.Revocation{User: user.ID, Stamp: string(stamp)})
+	a.access.notify()
 	return stamp, a.endUserSessions(after, user.ID, session.SessionID, stamp)
 }
 
@@ -677,6 +682,7 @@ func (a *Accounts) ResetPassword(ctx context.Context, username, next string) (Ho
 	if err != nil {
 		return Holder{}, err
 	}
+	a.access.notify()
 	holder := holderOf(user)
 	holder.HasPassword = true
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
@@ -699,6 +705,7 @@ func (a *Accounts) DeleteUser(ctx context.Context, username string) (control.Use
 		return control.User{}, err
 	}
 	ended, err := a.store.DeleteUser(ctx, user.ID)
+	a.access.notify()
 	a.ended(ctx, ended...)
 	return user, mapMissing(err)
 }
@@ -722,6 +729,7 @@ func (a *Accounts) SetDisabled(ctx context.Context, username string, disabled bo
 		return mapMissing(err)
 	}
 	if disabled {
+		a.access.notify()
 		return a.endUserSessions(ctx, user.ID, "", "")
 	}
 	return nil
@@ -851,38 +859,114 @@ func (a *Accounts) RevokeIRCToken(ctx context.Context, username, id string) erro
 	} else if err != nil {
 		return err
 	}
+	a.access.notify()
 	return nil
+}
+
+// IRCGrant is an IRC client's sign-in and the credential it used, which
+// CheckIRC checks again while the client stays connected.
+type IRCGrant struct {
+	Holder
+	// TokenID names the IRC token the client signed in with, or is "" when
+	// it used the password.
+	TokenID string
+	// stamp is the password stamp at sign-in, for a password sign-in.
+	stamp Pass
+}
+
+// CheckIRC reports ErrRefused once the credential behind grant stops working:
+// its IRC token is revoked, the password it used changes or stops being
+// allowed, or the user is disabled or deleted. IRC tokens outlive password
+// changes.
+func (a *Accounts) CheckIRC(ctx context.Context, grant IRCGrant) error {
+	user, err := a.store.User(ctx, grant.UserID)
+	switch {
+	case errors.Is(err, control.ErrNotFound):
+		return ErrRefused
+	case err != nil:
+		return fmt.Errorf("auth: %w", err)
+	case user.Disabled:
+		return ErrRefused
+	}
+	if grant.TokenID == "" {
+		if !a.passwordAllowed(user.HasPassword()) || !sameStamp(grant.stamp, user.Stamp) {
+			return ErrRefused
+		}
+		return nil
+	}
+	tokens, err := a.store.IRCTokens(ctx, user.ID)
+	if err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	if !slices.ContainsFunc(tokens, func(token control.IRCToken) bool { return token.ID == grant.TokenID }) {
+		return ErrRefused
+	}
+	return nil
+}
+
+// IRCAccessChanged returns a channel that closes the next time a user is
+// disabled or deleted, a password changes or an IRC token is revoked.
+// Connected IRC clients then run CheckIRC again.
+func (a *Accounts) IRCAccessChanged() <-chan struct{} {
+	return a.access.wait()
+}
+
+// accessSignal is closed and replaced each time access may have ended.
+type accessSignal struct {
+	mu      guard.Mutex
+	changed chan struct{}
+}
+
+func (s *accessSignal) wait() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	return s.changed
+}
+
+func (s *accessSignal) notify() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
 }
 
 // SignInIRC checks the username and secret an external IRC client sends.
 // The secret is one of the user's IRC tokens or, where password sign-in is
 // allowed, the user's password. Failed token attempts slow down only that
 // username's IRC sign-ins.
-func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (_ Holder, err error) {
+func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (_ IRCGrant, err error) {
 	if !strings.HasPrefix(secret, ircTokenPrefix) {
-		holder, _, err := a.SignIn(ctx, Credentials{Username: username, Password: secret})
+		holder, stamp, err := a.SignIn(ctx, Credentials{Username: username, Password: secret})
 		if errors.Is(err, ErrNoAccount) {
-			return Holder{}, ErrRefused
+			return IRCGrant{}, ErrRefused
 		}
-		return holder, err
+		if err != nil {
+			return IRCGrant{}, err
+		}
+		return IRCGrant{Holder: holder, stamp: stamp}, nil
 	}
 	username = strings.TrimSpace(username)
 	attempt, err := a.failures.begin(ircKey(username), a.now())
 	if err != nil {
-		return Holder{}, err
+		return IRCGrant{}, err
 	}
 	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
 	// The store records the token's use only for the owner it signs in.
-	_, user, err := a.store.UseIRCToken(ctx, ircTokenHash(secret), a.now(), func(user control.User) bool {
+	token, user, err := a.store.UseIRCToken(ctx, ircTokenHash(secret), a.now(), func(user control.User) bool {
 		return !user.Disabled && subtle.ConstantTimeCompare([]byte(user.Username), []byte(username)) == 1
 	})
 	if errors.Is(err, control.ErrNotFound) {
-		return Holder{}, ErrRefused
+		return IRCGrant{}, ErrRefused
 	}
 	if err != nil {
-		return Holder{}, err
+		return IRCGrant{}, err
 	}
-	return holderOf(user), nil
+	return IRCGrant{Holder: holderOf(user), TokenID: token.ID}, nil
 }
 
 func ircTokenHash(secret string) string {

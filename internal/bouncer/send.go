@@ -179,6 +179,10 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		if options.Notice && !domain.IsChannelName(line.Target) {
 			line = aside(line)
 		}
+		if replyTo == 0 && line.ReplyTo == "" {
+			// A downstream IRC client named the message by its msgid.
+			line.ReplyTo = options.ReplyMsgID
+		}
 		tag := lineTag(clientTag, len(stored))
 		var message domain.Message
 		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {

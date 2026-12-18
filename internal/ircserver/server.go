@@ -62,6 +62,10 @@ type limits struct {
 	// commands and commandBurst pace what a signed-in client sends.
 	commands     rate.Limit
 	commandBurst int
+	// recheck is how often a connected client's sign-in is checked again
+	// when nothing on this server signals a change, such as a revocation
+	// made from the command line.
+	recheck time.Duration
 }
 
 var defaultLimits = limits{
@@ -76,6 +80,7 @@ var defaultLimits = limits{
 	write:        30 * time.Second,
 	commands:     rate.Every(50 * time.Millisecond),
 	commandBurst: 64,
+	recheck:      time.Minute,
 }
 
 // Serve accepts IRC clients over TLS until ctx ends. It returns at once when

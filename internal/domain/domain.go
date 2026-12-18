@@ -288,6 +288,11 @@ type Event interface{ event() }
 
 type MessageAppended struct{ Message Message }
 
+// ActivityUnlogged is a join, part, quit, nick, mode, topic or kick line that
+// the logging settings kept out of history. Its Message has no ID. Only
+// live IRC clients follow it, so they keep up with the channels.
+type ActivityUnlogged struct{ Message Message }
+
 type BufferChanged struct{ Buffer Buffer }
 
 type ReadChanged struct{ State ReadState }
@@ -418,6 +423,7 @@ func PreviewsShown(preferences Preferences, buffer Buffer) bool {
 }
 
 func (MessageAppended) event()           {}
+func (ActivityUnlogged) event()          {}
 func (BufferChanged) event()             {}
 func (ReadChanged) event()               {}
 func (NetworkChanged) event()            {}

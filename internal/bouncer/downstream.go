@@ -32,6 +32,8 @@ type JoinedChannel struct {
 	Name    string
 	Buffer  domain.Buffer
 	Members []domain.Member
+	// Listed is set once the server has sent the full member list.
+	Listed bool
 }
 
 // Downstream is one IRC client attached to one network. It starts with the
@@ -105,10 +107,13 @@ func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Do
 		if !found {
 			continue
 		}
-		downstream.Channels = append(downstream.Channels, JoinedChannel{Name: name, Buffer: buffer, Members: session.Members(name)})
+		downstream.Channels = append(downstream.Channels, JoinedChannel{Name: name, Buffer: buffer, Members: session.Members(name), Listed: session.MembersListed(name)})
 	}
 	return downstream, nil
 }
+
+// maxReplyMsgIDLength bounds the msgid a downstream reply names.
+const maxReplyMsgIDLength = 256
 
 // Speech is one PRIVMSG or NOTICE a downstream IRC client sent.
 type Speech struct {
@@ -119,6 +124,9 @@ type Speech struct {
 	// ClientTag marks the stored lines, so the client that sent them can
 	// tell its own echo apart.
 	ClientTag string
+	// ReplyTo is the msgid of the message this one answers, from the
+	// client's +draft/reply tag, or "".
+	ReplyTo string
 }
 
 // Say sends what a downstream IRC client typed to the network as it is, with
@@ -131,6 +139,8 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 		return nil, fmt.Errorf("%w: the text is empty or too long", ErrInvalid)
 	case len(speech.ClientTag) > maxClientTagLength:
 		return nil, fmt.Errorf("%w: the client tag is too long", ErrInvalid)
+	case len(speech.ReplyTo) > maxReplyMsgIDLength || strings.ContainsAny(speech.ReplyTo, " ;\r\n\x00"):
+		return nil, fmt.Errorf("%w: the reply target is not a message id", ErrInvalid)
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -138,7 +148,7 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 	if !domain.IsChannelName(speech.Target) {
 		kept = withoutSecrets
 	}
-	options := ircconn.SayOptions{Notice: speech.Notice, Action: speech.Action && !speech.Notice}
+	options := ircconn.SayOptions{Notice: speech.Notice, Action: speech.Action && !speech.Notice, ReplyMsgID: speech.ReplyTo}
 	return b.say(ctx, id, speech.Target, speech.Text, options, speech.ClientTag, 0, kept)
 }
 

@@ -56,6 +56,9 @@ type argModes struct {
 type channel struct {
 	name    string
 	members map[string]*member
+	// listed is set once the server ends its first member list after the
+	// join, so members holds everyone rather than only who joined since.
+	listed bool
 }
 
 type member struct {
@@ -173,6 +176,15 @@ func (r *Roster) Members(name string) []domain.Member {
 	return members
 }
 
+// Listed reports whether the server has sent the full member list of a
+// joined channel since the join.
+func (r *Roster) Listed(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	found := r.channels[domain.Fold(name)]
+	return found != nil && found.listed
+}
+
 // Channels returns the names of the joined channels, sorted.
 func (r *Roster) Channels() []string {
 	r.mu.RLock()
@@ -277,8 +289,16 @@ func (r *Roster) endNames(name string) []string {
 	fill, filled := r.filling[key]
 	delete(r.filling, key)
 	found := r.channels[key]
-	if found == nil || !filled {
+	if found == nil {
 		return nil
+	}
+	if !filled {
+		// An empty list still ends the first one.
+		if found.listed {
+			return nil
+		}
+		found.listed = true
+		return []string{found.name}
 	}
 	for folded, each := range fill {
 		if known := found.members[folded]; known != nil && each.account == "" {
@@ -286,6 +306,7 @@ func (r *Roster) endNames(name string) []string {
 		}
 	}
 	found.members = fill
+	found.listed = true
 	return []string{found.name}
 }
 

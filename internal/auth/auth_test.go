@@ -1203,3 +1203,100 @@ func TestAUsernameCannotContainASlash(t *testing.T) {
 		t.Fatalf("a subject with a slash became %+v %v, want a username without one", holder, err)
 	}
 }
+
+func TestConnectedIRCClientsLoseAccessWithTheirCredential(t *testing.T) {
+	store := openControl(t)
+	accounts := New(store, Options{})
+	ctx := t.Context()
+	if _, err := accounts.AddUser(ctx, owner, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	_, laptopSecret, err := accounts.IssueIRCToken(ctx, "silt", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phoneSecret, err := accounts.IssueIRCToken(ctx, "silt", "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(secret string) IRCGrant {
+		t.Helper()
+		grant, err := accounts.SignInIRC(ctx, "silt", secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := accounts.CheckIRC(ctx, grant); err != nil {
+			t.Fatalf("a fresh sign-in failed its check: %v", err)
+		}
+		return grant
+	}
+	laptop, phone, password := signIn(laptopSecret), signIn(phoneSecret), signIn(owner.Password)
+	if laptop.TokenID == "" || password.TokenID != "" {
+		t.Fatalf("the grants name tokens %q and %q", laptop.TokenID, password.TokenID)
+	}
+	signalled := func(what string, signal <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-signal:
+		default:
+			t.Fatalf("%s did not signal the IRC connections", what)
+		}
+	}
+
+	signal := accounts.IRCAccessChanged()
+	if err := accounts.RevokeIRCToken(ctx, "silt", laptop.TokenID); err != nil {
+		t.Fatal(err)
+	}
+	signalled("revoking a token", signal)
+	if err := accounts.CheckIRC(ctx, laptop); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a revoked token passed its check: %v", err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("revoking the laptop failed the phone: %v", err)
+	}
+
+	signal = accounts.IRCAccessChanged()
+	if _, err := accounts.ResetPassword(ctx, "silt", "a brand new password"); err != nil {
+		t.Fatal(err)
+	}
+	signalled("a password reset", signal)
+	if err := accounts.CheckIRC(ctx, password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the old password passed its check: %v", err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("a password reset failed an IRC token: %v", err)
+	}
+	fresh := signIn("a brand new password")
+	if err := New(store, Options{DisableBuiltInLogin: true}).CheckIRC(ctx, fresh); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a password passed its check with built-in sign-in off: %v", err)
+	}
+
+	signal = accounts.IRCAccessChanged()
+	if err := accounts.SetDisabled(ctx, "silt", true); err != nil {
+		t.Fatal(err)
+	}
+	signalled("disabling the user", signal)
+	for name, grant := range map[string]IRCGrant{"token": phone, "password": fresh} {
+		if err := accounts.CheckIRC(ctx, grant); !errors.Is(err, ErrRefused) {
+			t.Errorf("a disabled user's %s passed its check: %v", name, err)
+		}
+	}
+	if err := accounts.SetDisabled(ctx, "silt", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("enabling the user again failed the phone: %v", err)
+	}
+
+	if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	signal = accounts.IRCAccessChanged()
+	if _, err := accounts.DeleteUser(ctx, "silt"); err != nil {
+		t.Fatal(err)
+	}
+	signalled("deleting the user", signal)
+	if err := accounts.CheckIRC(ctx, phone); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a deleted user's token passed its check: %v", err)
+	}
+}

@@ -334,6 +334,12 @@ func (s *Session) Members(channel string) []domain.Member {
 	return s.roster.Members(channel)
 }
 
+// MembersListed reports whether the server has sent the full member list of
+// a joined channel since the join.
+func (s *Session) MembersListed(channel string) bool {
+	return s.roster.Listed(channel)
+}
+
 func (s *Session) track(message ircmsg.Message) []string {
 	_, source, _ := strings.Cut(message.Source, "!")
 	user, host, _ := strings.Cut(source, "@")

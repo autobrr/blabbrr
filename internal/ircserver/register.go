@@ -35,7 +35,8 @@ var (
 
 // signedIn is a client that proved who it is and chose a network.
 type signedIn struct {
-	holder  auth.Holder
+	// grant is checked again while the client stays connected.
+	grant   auth.IRCGrant
 	chat    *bouncer.Bouncer
 	network domain.NetworkStatus
 }
@@ -111,6 +112,12 @@ func (s *server) step(c *client, state *registering, message ircmsg.Message) (do
 	params := message.Params
 	switch message.Command {
 	case "CAP":
+		if len(params) > 0 && strings.EqualFold(params[0], "END") && state.mechanism != "" {
+			// Registration goes on without the sign-in that was under way.
+			state.mechanism = ""
+			state.payload.Reset()
+			c.reply("906", "SASL authentication aborted")
+		}
 		state.negotiating = c.handleCap(params, state.negotiating)
 	case "AUTHENTICATE":
 		if !s.authenticate(c, state, params) {
@@ -203,7 +210,7 @@ func (s *server) authenticate(c *client, state *registering, params []string) bo
 	}
 	state.signed = &signed
 	nick := c.currentNick()
-	c.reply("900", nick+"!"+cmp.Or(state.user, nick)+"@"+serverName, signed.holder.Username, "You are now logged in as "+signed.holder.Username)
+	c.reply("900", nick+"!"+cmp.Or(state.user, nick)+"@"+serverName, signed.grant.Username, "You are now logged in as "+signed.grant.Username)
 	c.reply("903", "SASL authentication successful")
 	return true
 }
@@ -278,11 +285,11 @@ func (s *server) signIn(ctx context.Context, login, secret string) (signedIn, er
 	if err := s.signIns.Wait(ctx); err != nil {
 		return signedIn{}, err
 	}
-	holder, err := s.parts.Accounts.SignInIRC(ctx, username, secret)
+	grant, err := s.parts.Accounts.SignInIRC(ctx, username, secret)
 	if err != nil {
 		return signedIn{}, err
 	}
-	chat, err := s.parts.Chat(ctx, holder.UserID)
+	chat, err := s.parts.Chat(ctx, grant.UserID)
 	if err != nil {
 		return signedIn{}, err
 	}
@@ -294,7 +301,7 @@ func (s *server) signIn(ctx context.Context, login, secret string) (signedIn, er
 	if err != nil {
 		return signedIn{}, err
 	}
-	return signedIn{holder: holder, chat: chat, network: network}, nil
+	return signedIn{grant: grant, chat: chat, network: network}, nil
 }
 
 func choose(networks []domain.NetworkStatus, name string, named bool) (domain.NetworkStatus, error) {

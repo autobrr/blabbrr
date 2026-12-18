@@ -53,6 +53,7 @@ var testLimits = limits{
 	write:        5 * time.Second,
 	commands:     rate.Inf,
 	commandBurst: 64,
+	recheck:      time.Minute,
 }
 
 // world is one blabbrr user with one network on the simulator, and the IRC
@@ -61,10 +62,13 @@ type world struct {
 	network  *simnet.Server
 	chat     *bouncer.Bouncer
 	accounts *auth.Accounts
-	user     auth.Holder
-	token    string
-	id       domain.NetworkID
-	address  string
+	// control is the store behind accounts, for changes made the way
+	// another process would make them.
+	control *control.SQLite
+	user    auth.Holder
+	token   string
+	id      domain.NetworkID
+	address string
 	// events follows the chat without counting as a client.
 	events *hub.Subscription
 }
@@ -126,6 +130,7 @@ func startWorldOn(t *testing.T, limits limits, options simnet.Options) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = controlStore.Close() })
+	w.control = controlStore
 	w.accounts = auth.New(controlStore, auth.Options{})
 	if w.user, err = w.accounts.AddUser(ctx, auth.Credentials{Username: "silt", Password: password}, control.Admin); err != nil {
 		t.Fatal(err)

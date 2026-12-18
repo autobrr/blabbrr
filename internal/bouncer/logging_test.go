@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ func TestEventLoggingFiltersEachDestinationBeforeBatching(t *testing.T) {
 	if err := b.SetLogging(ctx, history.LoggingChange{Buffer: otherRoom, Revision: 2, Rule: history.EventRule{"quit": "save"}}); err != nil {
 		t.Fatal(err)
 	}
-	events := b.hub.Subscribe(256)
+	events := b.hub.Subscribe(1024)
 	defer events.Close()
 	for i := range 33 {
 		for _, kind := range []domain.MessageKind{"join", "mode", "topic", "quit", "part", "nick", "kick"} {
@@ -83,16 +84,27 @@ func TestEventLoggingFiltersEachDestinationBeforeBatching(t *testing.T) {
 		t.Fatal(head, err)
 	}
 	var sent domain.MessageID = 2
+	unlogged := make(map[domain.MessageKind]int)
 	for len(events.Events()) > 0 {
-		if item, ok := (<-events.Events()).(domain.MessageAppended); ok {
+		switch item := (<-events.Events()).(type) {
+		case domain.MessageAppended:
 			sent++
 			if item.Message.ID != sent || item.Message.Text == "not-saved" {
 				t.Fatal(item)
 			}
+		case domain.ActivityUnlogged:
+			// Live IRC clients still hear the skipped lines, once each.
+			if item.Message.ID != 0 || item.Message.Text != "not-saved" || item.Message.Buffer != lounge || item.Message.Origin.Command == "" {
+				t.Fatal(item)
+			}
+			unlogged[item.Message.Kind]++
 		}
 	}
 	if sent != head {
 		t.Fatal("missing or duplicate stream events", sent)
+	}
+	if len(unlogged) != 7 || slices.ContainsFunc(slices.Collect(maps.Values(unlogged)), func(n int) bool { return n != 33 }) {
+		t.Fatal("skipped lines did not reach the live stream once each", unlogged)
 	}
 	page, err := b.reader.Page(ctx, lounge, history.Latest(), 100)
 	if err != nil || len(page.Messages) != 69 || page.Messages[0].Text != "before" || page.Messages[68].Text != "after" {
