@@ -139,8 +139,11 @@ type Line struct {
 	ReplyTo    string
 	// User is the user@host part of the sender's prefix.
 	User string
-	// Account is the sender's services account from the account tag.
+	// Account is the sender's services account from the account tag, or
+	// from an extended-join JOIN.
 	Account string
+	// Realname is the real name an extended-join JOIN came with.
+	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
 	// Aside is the nick a line the person sent went to when the line is
@@ -163,6 +166,9 @@ type Sink interface {
 	Line(Line)
 	Members(channel string)
 	Topic(target string, topic domain.Topic)
+	// Person reports an account, away or host change of someone in a joined
+	// channel. The server sends each once, whatever the channels shared.
+	Person(domain.PersonChange)
 }
 
 type Session struct {
@@ -426,10 +432,12 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onSupport)
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
 	conn.AddCallback(ircevent.RPL_CHANNELMODEIS, s.onChannelModes)
-	conn.AddCallback("CHGHOST", s.onRoster)
+	conn.AddCallback("CHGHOST", s.onPerson)
 	conn.AddCallback("CHGHOST", s.onHostChanged)
 	conn.AddCallback("396", s.onHostChanged)
-	conn.AddCallback("ACCOUNT", s.onRoster)
+	conn.AddCallback("ACCOUNT", s.onPerson)
+	conn.AddCallback("AWAY", s.onPerson)
+	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
 	conn.AddRawCallback(s.onAnswer)
@@ -890,6 +898,14 @@ func (s *Session) onJoin(message ircmsg.Message) {
 	}
 	line := s.lineFrom(message, domain.KindJoin, "")
 	line.Target = message.Params[0]
+	if len(message.Params) >= 3 {
+		// With extended-join the account and the real name follow the
+		// channel, and the account counts even without the account tag.
+		line.Account, line.Realname = "", message.Params[2]
+		if account := message.Params[1]; account != "*" {
+			line.Account = account
+		}
+	}
 	changed := s.track(message)
 	if line.Self {
 		folded := domain.Fold(line.Target)
@@ -982,6 +998,39 @@ func (s *Session) onNick(message ircmsg.Message) {
 		return
 	}
 	s.regainNickFrom(line.Nick)
+}
+
+// onPerson passes on an account, away or host change of someone in a joined
+// channel, and keeps the member lists up to date with it.
+func (s *Session) onPerson(message ircmsg.Message) {
+	nick, params := message.Nick(), message.Params
+	if nick == "" {
+		return
+	}
+	change := domain.PersonChange{Kind: domain.PersonChangeKind(message.Command), Nick: nick, Time: domain.UnixMilli(sentAt(message).UnixMilli()), Self: s.isSelf(nick)}
+	_, change.User, _ = strings.Cut(message.Source, "!")
+	switch change.Kind {
+	case domain.PersonAccount:
+		if len(params) < 1 {
+			return
+		}
+		if params[0] != "*" {
+			change.Account = params[0]
+		}
+	case domain.PersonAway:
+		if len(params) > 0 {
+			change.Away = params[0]
+		}
+	case domain.PersonHost:
+		if len(params) < 2 {
+			return
+		}
+		change.Ident, change.Host = params[0], params[1]
+	}
+	change.Channels = s.roster.Shared(nick)
+	changed := s.track(message)
+	s.sink.Person(change)
+	s.membersChanged(changed)
 }
 
 func (s *Session) regainNickFrom(released string) {
@@ -1105,15 +1154,21 @@ func (s *Session) stopRetrying(name string) {
 
 func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {
 	nick := message.Nick()
-	line := Line{Kind: kind, Nick: nick, Text: text, Time: time.Now(), Self: nick != "" && s.isSelf(nick)}
-	if present, value := message.GetTag("time"); present {
-		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
-			line.Time = parsed
-		}
-	}
+	line := Line{Kind: kind, Nick: nick, Text: text, Time: sentAt(message), Self: nick != "" && s.isSelf(nick)}
 	line.readIDs(message)
 	line.readOrigin(message)
 	return line
+}
+
+// sentAt is when the server says a message was sent, or now when it gave no
+// time.
+func sentAt(message ircmsg.Message) time.Time {
+	if present, value := message.GetTag("time"); present {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			return parsed
+		}
+	}
+	return time.Now()
 }
 
 func (line *Line) readOrigin(message ircmsg.Message) {

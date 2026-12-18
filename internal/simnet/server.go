@@ -102,9 +102,13 @@ type Server struct {
 	ghosts   map[string]string
 	accounts map[string]string
 	away     map[string]string
-	heard    func(Heard)
-	holding  bool
-	held     []func()
+	// hosts holds the user@host a host change gave a nick.
+	hosts map[string]string
+	// realnames holds the real names of people who are not connected.
+	realnames map[string]string
+	heard     func(Heard)
+	holding   bool
+	held      []func()
 	// holdingNames keeps member lists in heldNames until ReleaseNames.
 	holdingNames bool
 	heldNames    []func()
@@ -137,6 +141,7 @@ type client struct {
 	negotiate  bool
 	caps       map[string]bool
 	account    string
+	realname   string
 	lists      int
 	aways      int
 	// capture collects what the server says to this client while it answers
@@ -153,13 +158,15 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 		listener = tls.NewListener(listener, options.TLS)
 	}
 	server := &Server{
-		listener: listener,
-		options:  options,
-		clients:  make(map[*client]struct{}),
-		channels: make(map[string]*channel),
-		ghosts:   make(map[string]string),
-		accounts: make(map[string]string),
-		away:     make(map[string]string),
+		listener:  listener,
+		options:   options,
+		clients:   make(map[*client]struct{}),
+		channels:  make(map[string]*channel),
+		ghosts:    make(map[string]string),
+		accounts:  make(map[string]string),
+		away:      make(map[string]string),
+		hosts:     make(map[string]string),
+		realnames: make(map[string]string),
 	}
 	for _, opts := range options.Channels {
 		ch := newChannel(opts.Name)
@@ -224,6 +231,21 @@ func (s *Server) accountOfLocked(nick string) string {
 	return s.accounts[domain.Fold(nick)]
 }
 
+// SetRealname gives a person who is not connected a real name. Without one
+// the real name is the nick.
+func (s *Server) SetRealname(nick, realname string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.realnames[domain.Fold(nick)] = realname
+}
+
+func (s *Server) realnameOfLocked(nick string) string {
+	if c := s.clientLocked(nick); c != nil && c.realname != "" {
+		return c.realname
+	}
+	return cmp.Or(s.realnames[domain.Fold(nick)], nick)
+}
+
 func (s *Server) joinedLocked(ch *channel, nick string) {
 	account := cmp.Or(s.accountOfLocked(nick), "*")
 	for c := range s.clients {
@@ -231,7 +253,7 @@ func (s *Server) joinedLocked(ch *channel, nick string) {
 			continue
 		}
 		if c.caps["extended-join"] {
-			s.sendLocked(c, nick, "JOIN", ch.name, account, nick)
+			s.sendLocked(c, nick, "JOIN", ch.name, account, s.realnameOfLocked(nick))
 		} else {
 			s.sendLocked(c, nick, "JOIN", ch.name)
 		}
@@ -312,6 +334,8 @@ func (s *Server) Quit(nick, reason string) {
 	defer s.mu.Unlock()
 	s.quitLocked(nick, reason)
 	delete(s.ghosts, domain.Fold(nick))
+	delete(s.hosts, domain.Fold(nick))
+	delete(s.realnames, domain.Fold(nick))
 }
 
 func (s *Server) Mode(by, channelName, change, nick string) {
@@ -476,6 +500,8 @@ func (s *Server) disconnectLocked(c *client) {
 	if c.registered {
 		delete(s.away, domain.Fold(c.nick))
 		s.quitLocked(c.nick, "Connection closed")
+		// The next connection to take the nick starts with its own host.
+		delete(s.hosts, domain.Fold(c.nick))
 	}
 	close(c.out)
 	_ = c.conn.Close()
@@ -513,6 +539,9 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "USER":
 		c.user = true
+		if len(params) >= 4 {
+			c.realname = params[3]
+		}
 		s.registerLocked(c)
 	case "PING":
 		s.sendLocked(c, "", "PONG", serverName, lastParam(params))
@@ -693,6 +722,7 @@ func (s *Server) offeredLocked() []string {
 	offered := []string{
 		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",
 		"batch", "echo-message", "labeled-response", "cap-notify", "account-tag", "away-notify", "invite-notify", "setname",
+		"chghost",
 	}
 	if len(s.options.Upstreams) > 0 {
 		offered = append(offered, upstreamsCap)
@@ -771,6 +801,12 @@ func (s *Server) nickLocked(c *client, nick string) {
 		if other.registered {
 			s.sendLocked(other, previous, "NICK", nick)
 		}
+	}
+	// The NICK line came from the old prefix. A changed host then follows
+	// the new nick.
+	if changed, found := s.hosts[domain.Fold(previous)]; found {
+		delete(s.hosts, domain.Fold(previous))
+		s.hosts[domain.Fold(nick)] = changed
 	}
 	for _, ch := range seated {
 		s.grantAccessLocked(ch, nick)
@@ -945,7 +981,7 @@ func (s *Server) namesLocked(c *client, ch *channel) {
 			prefix = prefix[:1]
 		}
 		if c.caps["userhost-in-names"] {
-			member = sourceOf(member)
+			member = s.sourceLocked(member)
 		}
 		names = append(names, prefix+member)
 	}
@@ -1077,6 +1113,7 @@ type stamp struct {
 	at      string
 	account string
 	client  map[string]string
+	hosts   map[string]string
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
@@ -1084,6 +1121,7 @@ func (s *Server) stampLocked(client map[string]string) stamp {
 		msgid:  "sim" + strconv.FormatUint(s.msgids.Add(1), 36),
 		at:     time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		client: client,
+		hosts:  s.hosts,
 	}
 }
 
@@ -1092,7 +1130,7 @@ func (m stamp) message(c *client, source, command string, params ...string) ircm
 	if c.caps["server-time"] {
 		tags["time"] = m.at
 	}
-	message := ircmsg.MakeMessage(tags, sourceOf(source), command, params...)
+	message := ircmsg.MakeMessage(tags, sourceWith(m.hosts, source), command, params...)
 	if c.caps["message-tags"] {
 		message.SetTag("msgid", m.msgid)
 		for name, value := range m.client {
@@ -1224,7 +1262,7 @@ func (s *Server) numericLocked(c *client, code string, params ...string) {
 func (s *Server) sendLocked(c *client, source, command string, params ...string) {
 	prefix := serverName
 	if source != "" {
-		prefix = sourceOf(source)
+		prefix = s.sourceLocked(source)
 	}
 	var tags map[string]string
 	if command == "PRIVMSG" || command == "NOTICE" {
@@ -1329,6 +1367,50 @@ func (s *Server) shareChannelLocked(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// AccountNotify signs a person in to an account, or out with "", and tells
+// the clients that share a channel with them and asked for account-notify.
+func (s *Server) AccountNotify(nick, account string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.clientLocked(nick); c != nil {
+		c.account = account
+	} else {
+		s.accounts[domain.Fold(nick)] = account
+	}
+	for c := range s.clients {
+		if c.registered && c.caps["account-notify"] && s.shareChannelLocked(c.nick, nick) {
+			s.sendLocked(c, nick, "ACCOUNT", cmp.Or(account, "*"))
+		}
+	}
+}
+
+// ChangeHost gives a person a new user name and host, and tells the clients
+// that share a channel with them and asked for chghost. The line comes from
+// the user name and host they had before.
+func (s *Server) ChangeHost(nick, user, host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		if c.registered && c.caps["chghost"] && s.shareChannelLocked(c.nick, nick) {
+			s.sendLocked(c, nick, "CHGHOST", user, host)
+		}
+	}
+	s.hosts[domain.Fold(nick)] = user + "@" + host
+}
+
+// sourceLocked returns the prefix of a nick, with the user name and host a
+// host change gave it.
+func (s *Server) sourceLocked(nick string) string {
+	return sourceWith(s.hosts, nick)
+}
+
+func sourceWith(hosts map[string]string, nick string) string {
+	if changed, found := hosts[domain.Fold(nick)]; found {
+		return nick + "!" + changed
+	}
+	return sourceOf(nick)
 }
 
 // AwayOf returns the away message the server has for a nick.

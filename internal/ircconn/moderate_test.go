@@ -36,8 +36,8 @@ func TestModerationRunsOnTheServerAndComesBackAsPlainAnswers(t *testing.T) {
 		return slices.ContainsFunc(session.Members(channel), func(member domain.Member) bool { return member.Nick == nick })
 	}
 	sink.waitFor(t, "op in #mod and voice in #help", func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@"}) &&
-			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+"}) && present("#mod", "loud")
+		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@", Realname: "silt"}) &&
+			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+", Realname: "silt"}) && present("#mod", "loud")
 	})
 	if got := session.Powers("#help"); !slices.Equal(got, []moderation.Kind{moderation.Topic, moderation.Invite}) {
 		t.Fatalf("with voice in #help you may %v, want only the topic and invites", got)
@@ -140,8 +140,8 @@ func TestChannelSettingsAreReadAndChangedOnTheServer(t *testing.T) {
 	server.Join("pal", "#mod")
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#mod"}, {Name: "#help"}}})
 	opped := func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@"}) &&
-			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+"})
+		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@", Realname: "silt"}) &&
+			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+", Realname: "silt"})
 	}
 	sink.waitFor(t, "op in #mod and voice in #help", opped)
 	read := func(channel string) moderation.Settings {

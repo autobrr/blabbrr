@@ -669,6 +669,14 @@ func (s networkSink) Members(channel string) {
 	})
 }
 
+// Person publishes the change in order with the lines around it, such as
+// the JOIN that came before.
+func (s networkSink) Person(change domain.PersonChange) {
+	s.enqueue(func(context.Context, *network) {
+		s.bouncer.hub.Publish(domain.PersonChanged{Network: s.id, Change: change})
+	})
+}
+
 func (s networkSink) Line(line ircconn.Line) {
 	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, line: &line})
 	if err != nil {
