@@ -41,6 +41,7 @@ export { settingsPanel, settingsSummaries, statusExample, textSetting, type Sett
 export { accountPanel, checkPassword, gatePanel, gateProblem, minPasswordLength, unavailable, type GateMode } from "./account"
 export { createPingEditor, pingPanel, pingLabels, isWordList, checkingDevice, deviceAlert, type PingEditor, type PingAction } from "./pings"
 export * as networkEditor from "./networkEditor"
+export { byteSize, imageViewer, pictureName, type ImageViewer, type ViewerCommand } from "./viewer"
 
 export { createStorageEditor, storagePanel, type StorageAction } from "./storage"
 export { destinationPanel, destinationChange, type DestinationDraft } from "./destinations"

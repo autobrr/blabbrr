@@ -3890,6 +3890,50 @@
     }
   }
 
+  .image-viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    overflow: hidden;
+    outline: none;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .image-viewer-picture {
+    position: absolute;
+    max-inline-size: none;
+    border-radius: var(--radius-md);
+    background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  }
+
+  .image-viewer[data-zoomed] {
+    cursor: grab;
+  }
+
+  .image-viewer[data-dragging] {
+    cursor: grabbing;
+  }
+
+  .image-viewer-tools {
+    position: absolute;
+    inset-block-start: var(--viewer-inset);
+    inset-inline-end: var(--viewer-inset);
+    display: flex;
+    gap: var(--viewer-gap);
+    cursor: default;
+  }
+
+  .image-viewer-group {
+    display: flex;
+    padding: var(--viewer-pad);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow-md);
+  }
+
   .preview-exceptions {
     display: grid;
     gap: 0.375rem;

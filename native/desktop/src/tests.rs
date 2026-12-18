@@ -4984,6 +4984,104 @@ fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
     assert!(find(rt, &card).focused);
 }
 
+fn inspect_viewer(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
+    let card = format!("card-{id}");
+    let find = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let near = |name: &str, got: &[f32], want: &Value| {
+        let want = items(want);
+        assert_eq!(got.len(), want.len(), "{name}");
+        for (got_one, want_one) in got.iter().zip(want) {
+            assert!(
+                (got_one - want_one.as_f64().unwrap() as f32).abs() <= 1.1,
+                "{name}: Rune {got:?}, Chromium {want:?}"
+            );
+        }
+    };
+    let settle = |rt: &mut Runtime<Window>| {
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    let press = |rt: &mut Runtime<Window>, key: Key| {
+        rt.key(key.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    let tools = |rt: &Runtime<Window>| {
+        let bar = find(rt, "image-viewer-tools");
+        let labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "button" && e.path.starts_with(&bar.path))
+            .map(|e| e.label)
+            .collect();
+        json!(labels)
+    };
+    let picture = |rt: &Runtime<Window>| find(rt, "image-viewer-picture").rect;
+    click(rt, &card);
+    settle(rt);
+    let dialog = find(rt, "image-preview");
+    assert_eq!(dialog.role, "dialog");
+    assert!(dialog.focused, "the viewer takes focus as it opens");
+    assert_eq!(dialog.label.as_deref(), expected["label"].as_str());
+    assert_eq!(tools(rt), expected["tools"]);
+    near("fitted picture", &picture(rt), &expected["fit"]);
+    let [x, y, w, h] = find(rt, "image-viewer-tools").rect;
+    let [left, _, width, _] = dialog.rect;
+    near(
+        "toolbar",
+        &[left + width - x - w, y, w, h],
+        &expected["toolbar"],
+    );
+    near(
+        "button",
+        &find(rt, "viewer-Zoom").rect[2..],
+        &expected["button"],
+    );
+    click(rt, "viewer-Zoom");
+    settle(rt);
+    near("zoomed picture", &picture(rt), &expected["zoomed"]);
+    assert_eq!(tools(rt), expected["zoomedTools"]);
+    click(rt, "viewer-Fit");
+    settle(rt);
+    near("fitted again", &picture(rt), &expected["fit"]);
+    click(rt, &format!("{}-trigger", viewer::MENU));
+    settle(rt);
+    let actions: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .map(|e| e.label)
+        .collect();
+    assert_eq!(json!(actions), expected["actions"]);
+    rt.update(|_, tx| tx.focus("viewer-action-Details", true));
+    press(rt, Key::Right);
+    for line in items(&expected["details"]) {
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == line.as_str()),
+            "View details shows {line}"
+        );
+    }
+    while rt.state.overlay.is_some() {
+        press(rt, Key::Escape);
+    }
+    assert!(
+        rt.state.viewer.is_some(),
+        "closing the menu leaves the viewer open"
+    );
+    press(rt, Key::Escape);
+    assert!(rt.state.viewer.is_none() && rt.find("image-preview").is_none());
+    assert!(find(rt, &card).focused, "focus goes back to the card");
+}
+
 fn previews(rt: &mut Runtime<Window>, cards: &Value) {
     let demo = items(cards);
     assert_eq!(demo.len(), 3);
@@ -5060,6 +5158,9 @@ fn previews(rt: &mut Runtime<Window>, cards: &Value) {
             }
         }
         inspect_preview_menu(rt, id, &web["menu"]);
+        if web["viewer"].is_object() {
+            inspect_viewer(rt, id, &web["viewer"]);
+        }
         if web["look"] == "wide" {
             let notices = items(&web["notices"]);
             assert_eq!(notices.len(), 2);

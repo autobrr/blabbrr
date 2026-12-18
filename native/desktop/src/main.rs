@@ -44,6 +44,7 @@ mod theme;
 mod titlebar;
 mod topic;
 mod tray;
+mod viewer;
 use blabbrr_core::{
     PendingReply, QuoteMode, RoleMark,
     layout::{self, Placement},
@@ -107,6 +108,9 @@ struct Window {
     form: Form,
     screen: Screen,
     overlay: Option<menus::Overlay>,
+    viewer: Option<viewer::Viewer>,
+    /// Counts viewer openings and closings, so a full-size load can tell it is no longer wanted.
+    viewer_openings: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ticket: u64,
     settings: Value,
     folded: std::collections::HashSet<u64>,
@@ -374,6 +378,7 @@ impl Window {
         self.chat.auth == Auth::Open
             && self.screen == Screen::None
             && self.overlay.is_none()
+            && self.viewer.is_none()
             && self.chat.upload.is_none()
     }
     fn can_travel(&self, back: bool) -> bool {
@@ -829,6 +834,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         && s.chat.upload.is_none()
         && sides.channels == Placement::Pane
         && s.overlay.is_none()
+        && s.viewer.is_none()
     {
         root = root.on_wheel(Window::wheel_pane);
     }
@@ -882,6 +888,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     {
         root = root.child(s.upload_dialog(prompt, [width, height]));
     }
+    if let Some(viewer) = s.viewer_layer(width, height) {
+        root = root.child(viewer);
+    }
     if let Some(region) = s.notices.view(width, s.rem()) {
         root = root.child(region);
     }
@@ -898,8 +907,9 @@ fn app() -> App<Window> {
             let preview = s.poll_preview(now, tx);
             let copied = s.poll_copies(now, tx);
             let search = s.poll_search(now, tx);
+            let zoom = s.poll_viewer(now, tx);
             s.poll_flash(now, tx);
-            s.poll_notices(now, tx) || preview || copied || permission || search
+            s.poll_notices(now, tx) || preview || copied || permission || search || zoom
         }),
         ..AppSpec::new("blabbrr", opening.size, Window::default, view)
     })

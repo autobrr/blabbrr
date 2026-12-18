@@ -31,7 +31,7 @@ func (cannedPreviews) Preview(_ context.Context, link string, allow func(string)
 	}
 	switch link {
 	case "https://example.com/ok":
-		return previews.Preview{Link: link, Site: "example.com", Kind: previews.Page, Title: "A page", Picture: previews.Picture{Token: "tok", Width: 2, Height: 1}}, nil
+		return previews.Preview{Link: link, Site: "example.com", Kind: previews.Page, Title: "A page", Picture: previews.Picture{Token: "tok", Width: 2, Height: 1, Type: "image/png", Bytes: 15}}, nil
 	case "https://example.com/empty":
 		return previews.Preview{}, fmt.Errorf("%w: the page has no title", previews.ErrNothing)
 	}
@@ -95,7 +95,7 @@ func TestALinkPreviewAndItsPictureComeThroughTheChatTheyWerePostedIn(t *testing.
 		t.Fatalf("turning previews on answered %d %s", turned.Code, turned.Body.String())
 	}
 	shown := preview("https://example.com/ok")
-	if shown.Code != http.StatusOK || !strings.Contains(shown.Body.String(), `"title":"A page"`) || !strings.Contains(shown.Body.String(), `"picture":{"token":"tok","width":2,"height":1}`) {
+	if shown.Code != http.StatusOK || !strings.Contains(shown.Body.String(), `"title":"A page"`) || !strings.Contains(shown.Body.String(), `"picture":{"token":"tok","width":2,"height":1,"type":"image/png","bytes":15}`) {
 		t.Fatalf("the preview answered %d %s", shown.Code, shown.Body.String())
 	}
 	if empty := preview("https://example.com/empty"); empty.Code != http.StatusNotFound || !strings.Contains(empty.Body.String(), "the page has no title") {
