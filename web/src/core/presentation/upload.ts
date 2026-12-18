@@ -46,7 +46,9 @@ export function uploadDialog(progress: UploadProgress | null, menu = false) {
     ...actions, title: "Upload to this service?", action: "Allow uploads",
     warning: [
       uploadService(prompt.service)?.linkHint,
-      "The service sets expiry and limits and sees your IP address.",
+      prompt.service === "s3"
+        ? "The hosting service sets upload limits and sees your IP address."
+        : "The service sets expiry and limits and sees your IP address.",
       prompt.browser && "Your browser may also reveal your chat host.",
     ].filter(Boolean).join(" "),
     details: [{ label: "Destination", value: prompt.name }, { label: "Upload URL", value: prompt.uploadBase }, { label: prompt.service === "gofile" ? "Page URL prefix" : "Public file URL", value: prompt.readBase }],
