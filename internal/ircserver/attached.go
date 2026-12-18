@@ -46,12 +46,10 @@ var defaultISupport = []string{"CASEMAPPING=rfc1459", "CHANTYPES=#&", "PREFIX=(o
 
 // attached is a signed-in client following one network.
 type attached struct {
-	c        *client
-	chat     *bouncer.Bouncer
-	accounts *auth.Accounts
-	grant    auth.IRCGrant
-	network  domain.NetworkStatus
-	down     *bouncer.Downstream
+	c       *client
+	chat    *bouncer.Bouncer
+	network domain.NetworkStatus
+	down    *bouncer.Downstream
 	// tagPrefix starts the client tag of every line this client sends, so
 	// its own echoes can be told apart.
 	tagPrefix string
@@ -126,8 +124,6 @@ func (s *server) attach(c *client, reg registration) {
 	a := &attached{
 		c:         c,
 		chat:      reg.chat,
-		accounts:  s.parts.Accounts,
-		grant:     reg.grant,
 		network:   down.Network,
 		down:      down,
 		tagPrefix: "irc-" + strings.ToLower(rand.Text()) + "-",
@@ -140,7 +136,7 @@ func (s *server) attach(c *client, reg registration) {
 		pending:   make(map[domain.BufferID]time.Time),
 		partial:   make(map[domain.BufferID]bool),
 		replayed:  make(map[domain.BufferID]domain.MessageID),
-		watch:     newNetworkWatch(c.ctx, c, reg.chat),
+		watch:     newNetworkWatch(c, reg.chat),
 		phase:     down.Network.Phase,
 	}
 	c.log.Info().Str("user", reg.grant.Username).Str("network", down.Network.Name).Msg("IRC client attached")
@@ -151,7 +147,7 @@ func (s *server) attach(c *client, reg registration) {
 	defer running.Wait()
 	defer c.close()
 	running.Go(c.keepAlive)
-	running.Go(a.stayAuthorized)
+	running.Go(func() { stayAuthorized(c, s.parts.Accounts, reg.grant) })
 	running.Go(a.follow)
 	c.serve(a.commands, a.command)
 	c.log.Info().Msg("IRC client detached")
@@ -180,6 +176,7 @@ func (a *attached) welcome(reg registration) {
 		c.reply("372", "- "+a.network.Name+" is "+string(a.network.Phase)+" right now. blabbrr keeps trying.")
 	}
 	c.reply("376", "End of /MOTD command")
+	a.watch.start(c.ctx)
 }
 
 // ownISupport replaces the history and network tokens of the upstream
@@ -284,7 +281,9 @@ func (a *attached) playback(buffer domain.Buffer, query bouncer.HistoryQuery) do
 			lines = append(lines, line)
 		}
 	}
-	last := messages[len(messages)-1].ID
+	// Lines come in the order they were sent, so the newest stored may come
+	// before the end.
+	last := slices.MaxFunc(messages, func(x, y domain.Message) int { return cmp.Compare(x.ID, y.ID) }).ID
 	a.replayed[buffer.ID] = last
 	a.c.direct().batch("chathistory", []string{buffer.Name}, lines)
 	return last
@@ -433,40 +432,42 @@ func (a *attached) answerMarker(target string, at *domain.UnixMilli, out *respon
 	a.c.send(markerLine(target, *held))
 }
 
+// markerLine tells the client where it read up to in a conversation, or *
+// when nothing there was read.
 func markerLine(target string, at domain.UnixMilli) ircmsg.Message {
-	stamp := "*"
-	if at > 0 {
-		stamp = formatTime(at)
+	if at == 0 {
+		return ircmsg.MakeMessage(nil, serverName, "MARKREAD", target, "*")
 	}
-	return ircmsg.MakeMessage(nil, serverName, "MARKREAD", target, "timestamp="+stamp)
+	return ircmsg.MakeMessage(nil, serverName, "MARKREAD", target, "timestamp="+formatTime(at))
 }
 
-// stayAuthorized checks the credential the client signed in with whenever
+// stayAuthorized checks the credential a client signed in with whenever
 // access may have changed, and at least every recheck interval, and drops
-// the client once it stops working.
-func (a *attached) stayAuthorized() {
-	tick := time.NewTicker(a.c.limits.recheck)
+// the client once it stops working. Attached and unbound clients alike run
+// it.
+func stayAuthorized(c *client, accounts *auth.Accounts, grant auth.IRCGrant) {
+	tick := time.NewTicker(c.limits.recheck)
 	defer tick.Stop()
-	changed := a.accounts.IRCAccessChanged()
+	changed := accounts.IRCAccessChanged()
 	for {
 		select {
-		case <-a.c.ctx.Done():
+		case <-c.ctx.Done():
 			return
 		case <-changed:
 		case <-tick.C:
 		}
 		// Take the next signal before checking, so a change during the check
 		// is not missed.
-		changed = a.accounts.IRCAccessChanged()
-		err := a.accounts.CheckIRC(a.c.ctx, a.grant)
+		changed = accounts.IRCAccessChanged()
+		err := accounts.CheckIRC(c.ctx, grant)
 		switch {
 		case errors.Is(err, auth.ErrRefused):
-			a.c.log.Info().Msg("an IRC client's sign-in stopped working")
-			a.c.quit("Closing link: your IRC token or password no longer works, sign in again")
-			a.c.close()
+			c.log.Info().Msg("an IRC client's sign-in stopped working")
+			c.quit("Closing link: your IRC token or password no longer works, sign in again")
+			c.close()
 			return
-		case err != nil && a.c.ctx.Err() == nil:
-			a.c.log.Warn().Err(err).Msg("could not check an IRC client's sign-in")
+		case err != nil && c.ctx.Err() == nil:
+			c.log.Warn().Err(err).Msg("could not check an IRC client's sign-in")
 		}
 	}
 }

@@ -113,19 +113,19 @@ func TestRangeAndReadThroughFollowTimesOutOfOrder(t *testing.T) {
 		return ids(messages)
 	}
 	half := at(1) + 30_000
-	if got := pick(Span{Until: half, HasUntil: true}); !slices.Equal(got, []domain.MessageID{a, c}) {
+	if got := pick(Span{Until: StartOf(half), HasUntil: true}); !slices.Equal(got, []domain.MessageID{a, c}) {
 		t.Fatalf("the lines before minute 1.5 are %v, want A and C", got)
 	}
-	if got := pick(Span{Since: half, HasSince: true}); !slices.Equal(got, []domain.MessageID{b}) {
+	if got := pick(Span{Since: EndOf(half), HasSince: true}); !slices.Equal(got, []domain.MessageID{b}) {
 		t.Fatalf("the lines after minute 1.5 are %v, want B", got)
 	}
-	if got := pick(Span{Since: at(0), HasSince: true, Until: at(2), HasUntil: true}); !slices.Equal(got, []domain.MessageID{c}) {
+	if got := pick(Span{Since: EndOf(at(0)), HasSince: true, Until: StartOf(at(2)), HasUntil: true}); !slices.Equal(got, []domain.MessageID{c}) {
 		t.Fatalf("the lines strictly between minutes 0 and 2 are %v, want C", got)
 	}
-	if got := pick(Span{After: a, Until: half, HasUntil: true}); !slices.Equal(got, []domain.MessageID{c}) {
+	if got := pick(Span{After: a, Until: StartOf(half), HasUntil: true}); !slices.Equal(got, []domain.MessageID{c}) {
 		t.Fatalf("the lines after A and before minute 1.5 are %v, want C", got)
 	}
-	if got := pick(Span{Since: 0, HasSince: true}); len(got) != 3 {
+	if got := pick(Span{Since: EndOf(0), HasSince: true}); len(got) != 3 {
 		t.Fatalf("the lines after the epoch are %v", got)
 	}
 
@@ -157,5 +157,80 @@ func TestRangeAndReadThroughFollowTimesOutOfOrder(t *testing.T) {
 	later := r.say(t, own, line(r.lounge, 3, "zeph", "D"))
 	if got := through(c, at(4)); got != later[1].ID {
 		t.Fatalf("an own line held the marker back at %d, want D %d", got, later[1].ID)
+	}
+}
+
+// Paging one line at a time, by the position of the last line or by the
+// time of a line sent alone in its millisecond, brings every line once, in
+// the order lines were sent, across sealed blocks and live rows.
+func TestRangePagesInTheOrderLinesWereSent(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	// Stored as 0, 2, 1, then two in minute 3 and one in minute 4.
+	// Sealing needs enough text to be worth it.
+	filler := strings.Repeat(" the same words again", 8)
+	say := func(minute int, name string) Draft { return line(r.lounge, minute, "zeph", name+filler) }
+	stored := r.say(t, say(0, "A"), say(2, "B"), say(1, "C"), say(3, "D"), say(3, "E"), say(4, "F"))
+	if sealed, err := r.store.Seal(ctx, SealRequest{Buffer: r.lounge, Through: stored[2].ID, Cutoff: time.Now().Add(time.Hour)}); err != nil || sealed.Records != 3 {
+		t.Fatalf("sealed %+v: %v", sealed, err)
+	}
+	sent := []string{"A", "C", "B", "D", "E", "F"}
+	page := func(span Span, nearBefore bool) domain.Message {
+		t.Helper()
+		messages, err := r.reader.Range(ctx, r.lounge, span, 1, nearBefore, false)
+		if err != nil || len(messages) != 1 {
+			t.Fatalf("a page of %+v gave %v: %v", span, messages, err)
+		}
+		m := messages[0]
+		m.Text = strings.TrimSuffix(m.Text, filler)
+		return m
+	}
+	var forward []string
+	span := Span{}
+	for range sent {
+		m := page(span, false)
+		forward = append(forward, m.Text)
+		span = Span{Since: Position{At: m.Time, ID: m.ID}, HasSince: true}
+	}
+	if !slices.Equal(forward, sent) {
+		t.Fatalf("paging forward gave %v, want %v", forward, sent)
+	}
+	var backward []string
+	span = Span{}
+	for range sent {
+		m := page(span, true)
+		backward = append([]string{m.Text}, backward...)
+		span = Span{Until: Position{At: m.Time, ID: m.ID}, HasUntil: true}
+	}
+	if !slices.Equal(backward, sent) {
+		t.Fatalf("paging backward gave %v, want %v", backward, sent)
+	}
+	// Before B by time comes C, which was stored after B.
+	if m := page(Span{Until: StartOf(stored[1].Time), HasUntil: true}, true); m.Text != "C" {
+		t.Fatalf("the line before minute 2 is %q, want C", m.Text)
+	}
+	// Lines sent in the same millisecond keep the order they were stored in.
+	if m := page(Span{Since: Position{At: stored[3].Time, ID: stored[3].ID}, HasSince: true, Until: EndOf(stored[3].Time), HasUntil: true}, false); m.Text != "E" {
+		t.Fatalf("the line after D in its millisecond is %q, want E", m.Text)
+	}
+}
+
+// A conversation that had a line in the interval counts even when it had a
+// newer one after it, and carries the newest line inside the interval.
+func TestActiveCountsLinesInsideTheInterval(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	stored := r.say(t, line(r.lounge, 0, "zeph", "early"), line(r.lounge, 120, "zeph", "late"), line(r.help, 30, "ivy", "middle"))
+	lounge, err := r.reader.BufferMeta(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := stored[0].Time-1, stored[0].Time+domain.UnixMilli(time.Hour.Milliseconds())
+	active, err := r.reader.Active(ctx, lounge.Network, from, to, 10, false)
+	if err != nil || len(active) != 2 || active[0].Name != "#lounge" || active[0].Latest != stored[0].Time || active[1].Name != "#help" {
+		t.Fatalf("the conversations active in the first hour are %+v: %v", active, err)
+	}
+	if later, err := r.reader.Active(ctx, lounge.Network, to, stored[1].Time+1, 10, false); err != nil || len(later) != 1 || later[0].Latest != stored[1].Time {
+		t.Fatalf("the conversations active later are %+v: %v", later, err)
 	}
 }

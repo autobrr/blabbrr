@@ -19,10 +19,16 @@ import (
 var networkAttrNames = []string{"name", "state", "host", "port", "tls", "nickname", "username", "realname", "error"}
 
 // networkAttrs describes a network with the attributes of
-// soju.im/bouncer-networks.
+// soju.im/bouncer-networks. An attribute blabbrr has no value for yet is
+// left out, since one without a value means it was removed.
 func networkAttrs(network bouncer.NetworkSummary) map[string]string {
 	status := network.Status
-	attrs := map[string]string{"name": status.Name, "state": networkState(status.Phase), "host": network.Host, "tls": "0", "nickname": status.Nick}
+	attrs := map[string]string{"state": networkState(status.Phase), "tls": "0"}
+	for name, value := range map[string]string{"name": status.Name, "host": network.Host, "nickname": status.Nick} {
+		if value != "" {
+			attrs[name] = value
+		}
+	}
 	if network.Port > 0 {
 		attrs["port"] = strconv.Itoa(network.Port)
 	}
@@ -78,6 +84,10 @@ func networkLine(id domain.NetworkID, attrs string) ircmsg.Message {
 	return ircmsg.MakeMessage(nil, serverName, "BOUNCER", "NETWORK", strconv.FormatInt(int64(id), 10), attrs)
 }
 
+// controlISupport is what a connection bound to no network supports. It
+// has no channels, so CHANTYPES is empty and the channel tokens are gone.
+var controlISupport = []string{"CASEMAPPING=rfc1459", "CHANTYPES="}
+
 // manageNetworks answers BOUNCER after registration. blabbrr lists the
 // networks here, and the person adds and edits them in blabbrr itself.
 func manageNetworks(ctx context.Context, chat *bouncer.Bouncer, watch *networkWatch, params []string, out *response) {
@@ -125,14 +135,31 @@ type networkWatch struct {
 	sent map[domain.NetworkID]map[string]string
 }
 
-func newNetworkWatch(ctx context.Context, c *client, chat *bouncer.Bouncer) *networkWatch {
-	w := &networkWatch{c: c, chat: chat, sent: make(map[domain.NetworkID]map[string]string)}
-	if summaries, err := chat.NetworkSummaries(ctx); err == nil {
-		for _, summary := range summaries {
-			w.sent[summary.Status.ID] = networkAttrs(summary)
-		}
+func newNetworkWatch(c *client, chat *bouncer.Bouncer) *networkWatch {
+	return &networkWatch{c: c, chat: chat, sent: make(map[domain.NetworkID]map[string]string)}
+}
+
+// start notes the networks as they are when the client finishes
+// registering, and tells a client with soju.im/bouncer-networks-notify of
+// each, as the capability asks. It runs right after the MOTD and before the
+// watch follows any change, which then builds on the same list.
+func (w *networkWatch) start(ctx context.Context) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	summaries, err := w.chat.NetworkSummaries(ctx)
+	if err != nil {
+		w.c.log.Debug().Err(err).Msg("could not list the networks for an IRC client")
+		return
 	}
-	return w
+	lines := make([]ircmsg.Message, len(summaries))
+	for i, summary := range summaries {
+		attrs := networkAttrs(summary)
+		w.sent[summary.Status.ID] = attrs
+		lines[i] = networkLine(summary.Status.ID, formatAttrs(attrs))
+	}
+	if w.c.has("soju.im/bouncer-networks-notify") {
+		w.c.direct().batch("soju.im/bouncer-networks", nil, lines)
+	}
 }
 
 func (w *networkWatch) event(event domain.Event) {
@@ -198,15 +225,17 @@ func (s *server) control(c *client, reg registration) {
 	c.reply("002", "Your host is "+serverName)
 	c.reply("003", "This server keeps your chat while you are away")
 	c.reply("004", serverName, serverName, "iorw", "beIklmnopqstv")
-	sendISupport(c, defaultISupport)
+	sendISupport(c, controlISupport)
 	c.reply("375", "- "+serverName+" message of the day -")
 	c.reply("372", "- This connection lists your networks. Bind to one with BOUNCER BIND.")
 	c.reply("376", "End of /MOTD command")
-	watch := newNetworkWatch(c.ctx, c, reg.chat)
+	watch := newNetworkWatch(c, reg.chat)
+	watch.start(c.ctx)
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer c.close()
 	running.Go(c.keepAlive)
+	running.Go(func() { stayAuthorized(c, s.parts.Accounts, reg.grant) })
 	running.Go(func() {
 		for {
 			select {
@@ -240,6 +269,11 @@ func (s *server) control(c *client, reg registration) {
 		case "BOUNCER":
 			manageNetworks(c.ctx, reg.chat, watch, params, out)
 		case "CHATHISTORY":
+			if len(params) > 0 && strings.EqualFold(params[0], "TARGETS") {
+				// No network, so no conversation had a line.
+				out.batch("draft/chathistory-targets", nil, nil)
+				break
+			}
 			out.fail("CHATHISTORY", "INVALID_TARGET", firstOr(params, "*"), "*", "Bind to a network to read its history")
 		case "MARKREAD":
 			out.fail("MARKREAD", "INVALID_PARAMS", firstOr(params, "*"), "Bind to a network to read its conversations")

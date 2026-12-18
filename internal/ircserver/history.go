@@ -25,17 +25,17 @@ var historyKinds = map[string]bouncer.HistoryKind{
 // describes.
 func (a *attached) history(params []string, out *response) {
 	if len(params) == 0 {
-		out.fail("CHATHISTORY", "NEED_MORE_PARAMS", "Missing parameters")
+		out.fail("CHATHISTORY", "INVALID_PARAMS", "*", "Missing subcommand")
 		return
 	}
 	sub := strings.ToUpper(params[0])
 	need, known := historyParams[sub]
 	switch {
 	case !known:
-		out.fail("CHATHISTORY", "UNKNOWN_COMMAND", params[0], "Unknown subcommand")
+		out.fail("CHATHISTORY", "INVALID_PARAMS", params[0], "Unknown subcommand")
 		return
 	case len(params) < need:
-		out.fail("CHATHISTORY", "NEED_MORE_PARAMS", sub, "Missing parameters")
+		out.fail("CHATHISTORY", "INVALID_PARAMS", sub, "Missing parameters")
 		return
 	}
 	limit, err := strconv.Atoi(params[need-1])
@@ -152,7 +152,8 @@ func parseTime(value string) (domain.UnixMilli, error) {
 }
 
 // markRead answers MARKREAD: with only a target it gives the read marker,
-// with a timestamp it moves the marker on, as draft/read-marker describes.
+// or * for a conversation blabbrr has not seen yet, and with a timestamp it
+// moves the marker on, as draft/read-marker describes.
 // Moving it clears unread lines in every client and drops notifications
 // still held for them.
 func (a *attached) markRead(params []string, out *response) {
@@ -173,6 +174,10 @@ func (a *attached) markRead(params []string, out *response) {
 	}
 	a.holdMarkers(target)
 	at, err := read()
+	if len(params) == 1 && errors.Is(err, bouncer.ErrUnknownTarget) {
+		// A conversation that never had a line has nothing read yet.
+		at, err = 0, nil
+	}
 	switch {
 	case errors.Is(err, bouncer.ErrUnknownTarget):
 		a.answerMarker(target, nil, out, func() { out.fail("MARKREAD", "INVALID_PARAMS", target, "No such conversation") })

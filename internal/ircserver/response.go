@@ -6,18 +6,24 @@ import (
 	"github.com/s0up4200/blabbrr/internal/guard"
 )
 
-// response collects what one client command answers. When the client sent
+// response gathers what one client command answers. When the client sent
 // the command with a label and asked for labeled-response, the answer goes
-// out labeled once the command is done: one line carries the label, several
-// share a labeled-response batch and no line at all becomes ACK. Otherwise
-// every line goes out at once.
+// out labeled: one line carries the label, several share a
+// labeled-response batch and no line at all becomes ACK. The first line
+// waits until the command is done or a second line comes. From the second
+// line on the batch is open and each line goes out as it comes, so a long
+// answer such as LIST holds no more than one line back. Otherwise every
+// line goes out at once.
 type response struct {
 	c     *client
 	label string
 
-	mu    guard.Mutex
-	lines []ircmsg.Message
-	done  bool
+	mu guard.Mutex
+	// first is the line held back while it may be the only one.
+	first *ircmsg.Message
+	// ref names the labeled-response batch once it is open.
+	ref  string
+	done bool
 }
 
 // respond starts the answer to a command from the client.
@@ -38,20 +44,21 @@ func (c *client) direct() *response {
 func (r *response) labeled() bool { return r.label != "" }
 
 func (r *response) send(message ircmsg.Message) {
-	if r.label != "" {
-		r.mu.Lock()
-		if !r.done {
-			r.lines = append(r.lines, message)
-			r.mu.Unlock()
-			return
-		}
-		r.mu.Unlock()
+	if r.label == "" {
+		r.c.send(message)
+		return
 	}
-	r.c.send(message)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done {
+		r.c.send(message)
+		return
+	}
+	r.add(message)
 }
 
-// within adds a line to a labeled answer still being collected and drops it
-// once the answer went out. Without a label it sends the line at once.
+// within adds a line to a labeled answer still under way and drops it once
+// the answer is done. Without a label it sends the line at once.
 func (r *response) within(message ircmsg.Message) {
 	if r.label == "" {
 		r.c.send(message)
@@ -60,8 +67,33 @@ func (r *response) within(message ircmsg.Message) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.done {
-		r.lines = append(r.lines, message)
+		r.add(message)
 	}
+}
+
+// add puts a line in a labeled answer under way. The caller holds mu.
+func (r *response) add(message ircmsg.Message) {
+	switch {
+	case r.ref != "":
+		r.c.send(inBatch(message, r.ref))
+	case r.first == nil:
+		r.first = &message
+	default:
+		r.ref = r.c.batchRef()
+		r.c.sendLabeled(r.withLabel(ircmsg.MakeMessage(nil, serverName, "BATCH", "+"+r.ref, "labeled-response")))
+		r.c.send(inBatch(*r.first, r.ref))
+		r.first = nil
+		r.c.send(inBatch(message, r.ref))
+	}
+}
+
+func (r *response) withLabel(line ircmsg.Message) ircmsg.Message {
+	tags := line.AllTags()
+	if tags == nil {
+		tags = make(map[string]string, 1)
+	}
+	tags["label"] = r.label
+	return ircmsg.MakeMessage(tags, line.Source, line.Command, line.Params...)
 }
 
 // reply sends a numeric or other server reply addressed to the client.
@@ -116,36 +148,26 @@ func inBatch(line ircmsg.Message, ref string) ircmsg.Message {
 	return ircmsg.MakeMessage(tags, line.Source, line.Command, line.Params...)
 }
 
-// flush sends a labeled answer once. Lines sent afterwards go out at once.
+// flush ends a labeled answer once. Lines sent afterwards go out at once.
 // The label goes out even when the command itself turned labeled-response
 // off, since the client asked for it when it sent the command.
 func (r *response) flush() {
-	r.mu.Lock()
-	lines, finished := r.lines, r.done
-	r.lines, r.done = nil, true
-	r.mu.Unlock()
-	if r.label == "" || finished {
+	if r.label == "" {
 		return
 	}
-	labeled := func(line ircmsg.Message) ircmsg.Message {
-		tags := line.AllTags()
-		if tags == nil {
-			tags = make(map[string]string, 1)
-		}
-		tags["label"] = r.label
-		return ircmsg.MakeMessage(tags, line.Source, line.Command, line.Params...)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done {
+		return
 	}
-	switch len(lines) {
-	case 0:
-		r.c.sendLabeled(labeled(ircmsg.MakeMessage(nil, serverName, "ACK")))
-	case 1:
-		r.c.sendLabeled(labeled(lines[0]))
+	r.done = true
+	switch {
+	case r.ref != "":
+		r.c.send(ircmsg.MakeMessage(nil, serverName, "BATCH", "-"+r.ref))
+	case r.first != nil:
+		r.c.sendLabeled(r.withLabel(*r.first))
+		r.first = nil
 	default:
-		ref := r.c.batchRef()
-		r.c.sendLabeled(labeled(ircmsg.MakeMessage(nil, serverName, "BATCH", "+"+ref, "labeled-response")))
-		for _, line := range lines {
-			r.c.send(inBatch(line, ref))
-		}
-		r.c.send(ircmsg.MakeMessage(nil, serverName, "BATCH", "-"+ref))
+		r.c.sendLabeled(r.withLabel(ircmsg.MakeMessage(nil, serverName, "ACK")))
 	}
 }

@@ -178,8 +178,9 @@ func TestChatHistoryReadsLiveAndSealedLinesAlike(t *testing.T) {
 
 	for command, code := range map[string]string{
 		"CHATHISTORY BEFORE #lounge msgid=nothing 5":                          "INVALID_MSGREFTOKEN",
-		"CHATHISTORY SIDEWAYS #lounge * 5":                                    "UNKNOWN_COMMAND",
-		"CHATHISTORY BEFORE #lounge":                                          "NEED_MORE_PARAMS",
+		"CHATHISTORY SIDEWAYS #lounge * 5":                                    "INVALID_PARAMS",
+		"CHATHISTORY BEFORE #lounge":                                          "INVALID_PARAMS",
+		"CHATHISTORY":                                                         "INVALID_PARAMS",
 		"CHATHISTORY BEFORE #lounge yesterday 5":                              "INVALID_PARAMS",
 		"CHATHISTORY LATEST #lounge * many":                                   "INVALID_PARAMS",
 		"CHATHISTORY TARGETS msgid=" + msgid(1) + " msgid=" + msgid(2) + " 5": "INVALID_PARAMS",
@@ -318,12 +319,32 @@ func TestBouncerNetworksListsBindsAndFollowsNetworks(t *testing.T) {
 	}
 	eventually(t, "auto away with nobody attached", func() bool { return w.network.AwayOf("reader") == "detached" })
 
+	netID := strconv.FormatInt(int64(w.id), 10)
+	port := w.network.Addr()[strings.LastIndex(w.network.Addr(), ":")+1:]
+	wantAttrs := "name=simnet;state=connected;host=127.0.0.1;port=" + port + ";tls=0;nickname=reader"
+
 	manager := w.dial(t, "goguma")
-	welcome := manager.signInSASL("silt", w.token, "soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "batch", "labeled-response")
+	welcome := manager.signInSASL("silt", w.token, "soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "batch", "labeled-response", "draft/chathistory")
 	if has(welcome, "005", func(message ircmsg.Message) bool {
 		return slices.ContainsFunc(message.Params, func(token string) bool { return strings.HasPrefix(token, "BOUNCER_NETID") })
 	}) {
 		t.Fatalf("an unbound connection has a network ID: %s", render(welcome))
+	}
+	// An unbound connection has no channels.
+	if !has(welcome, "005", func(message ircmsg.Message) bool { return slices.Contains(message.Params, "CHANTYPES=") }) || has(welcome, "005", func(message ircmsg.Message) bool {
+		return slices.ContainsFunc(message.Params, func(token string) bool {
+			return strings.HasPrefix(token, "PREFIX=") || strings.HasPrefix(token, "CHANMODES=") || strings.HasPrefix(token, "CHANTYPES=#")
+		})
+	}) {
+		t.Fatalf("an unbound connection supports channels: %s", render(welcome))
+	}
+	// bouncer-networks-notify lists every network right after the MOTD.
+	if _, initial := manager.readBatch("soju.im/bouncer-networks"); len(initial) != 1 || initial[0].Params[1] != netID || initial[0].Params[2] != wantAttrs {
+		t.Fatalf("the networks after the MOTD are %s, want %s %s", render(initial), netID, wantAttrs)
+	}
+	manager.send("CHATHISTORY TARGETS timestamp=" + formatTime(0) + " timestamp=" + formatTime(domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli())) + " 10")
+	if _, targets := manager.readBatch("draft/chathistory-targets"); len(targets) != 0 {
+		t.Fatalf("an unbound connection has history targets: %s", render(targets))
 	}
 	if seen := manager.sync("unbound"); has(seen, "JOIN", nil) {
 		t.Fatalf("an unbound connection joined channels: %s", render(seen))
@@ -332,11 +353,8 @@ func TestBouncerNetworksListsBindsAndFollowsNetworks(t *testing.T) {
 		t.Fatal("an unbound connection counted as present on the network")
 	}
 
-	netID := strconv.FormatInt(int64(w.id), 10)
 	manager.send("BOUNCER LISTNETWORKS")
 	_, listed := manager.readBatch("soju.im/bouncer-networks")
-	port := w.network.Addr()[strings.LastIndex(w.network.Addr(), ":")+1:]
-	wantAttrs := "name=simnet;state=connected;host=127.0.0.1;port=" + port + ";tls=0;nickname=reader"
 	if len(listed) != 1 || listed[0].Params[1] != netID || listed[0].Params[2] != wantAttrs {
 		t.Fatalf("LISTNETWORKS gave %s, want %s %s", render(listed), netID, wantAttrs)
 	}
@@ -385,6 +403,9 @@ func TestBouncerNetworksListsBindsAndFollowsNetworks(t *testing.T) {
 	}
 	if join := bound.expectCommand("JOIN"); join.Params[0] != "#lounge" {
 		t.Fatalf("a bound connection got %s", render([]ircmsg.Message{join}))
+	}
+	if seen := bound.sync("no network list"); has(seen, "BOUNCER", nil) {
+		t.Fatalf("a client without bouncer-networks-notify got the networks: %s", render(seen))
 	}
 	eventually(t, "the bound client counted as present", func() bool { return w.network.AwayOf("reader") == "" })
 	bound.send("BOUNCER BIND " + netID)
@@ -438,7 +459,7 @@ func TestMarkReadSyncsWithTheWebClientAndOtherIRCClients(t *testing.T) {
 
 	first := w.dial(t, "senpai")
 	first.signInSASL("silt", w.token, "draft/read-marker", "draft/chathistory")
-	if marker, _ := first.expect("the read marker", func(message ircmsg.Message) bool { return message.Command == "MARKREAD" }); last(marker) != "timestamp=*" {
+	if marker, _ := first.expect("the read marker", func(message ircmsg.Message) bool { return message.Command == "MARKREAD" }); len(marker.Params) != 2 || last(marker) != "*" {
 		t.Fatalf("an unread channel came with %s", render([]ircmsg.Message{marker}))
 	}
 	first.expectCommand("366")
@@ -489,10 +510,16 @@ func TestMarkReadSyncsWithTheWebClientAndOtherIRCClients(t *testing.T) {
 	if !has(joined, "MARKREAD", func(message ircmsg.Message) bool { return last(message) == "timestamp="+formatTime(stored[2].Time) }) {
 		t.Fatalf("joining again came without the read marker: %s", render(joined))
 	}
+	// A conversation blabbrr has not seen has nothing read, but a marker
+	// cannot move there.
+	second.send("MARKREAD nobody")
+	if marker := second.expectCommand("MARKREAD"); marker.Params[0] != "nobody" || len(marker.Params) != 2 || last(marker) != "*" {
+		t.Fatalf("a query for a new conversation answered %s", render([]ircmsg.Message{marker}))
+	}
 	for command, code := range map[string]string{
-		"MARKREAD #lounge yesterday": "INVALID_PARAMS",
-		"MARKREAD #nowhere":          "INVALID_PARAMS",
-		"MARKREAD":                   "NEED_MORE_PARAMS",
+		"MARKREAD #lounge yesterday":                   "INVALID_PARAMS",
+		"MARKREAD #nowhere timestamp=" + formatTime(1): "INVALID_PARAMS",
+		"MARKREAD": "NEED_MORE_PARAMS",
 	} {
 		second.send(command)
 		if fail := second.expectCommand("FAIL"); fail.Params[0] != "MARKREAD" || fail.Params[1] != code {
@@ -926,4 +953,73 @@ func TestBacklogKeepsLaterJoins(t *testing.T) {
 	if len(lines) != 2 || lines[0].Command != "JOIN" || lines[0].Nick() != "ivy" || last(lines[1]) != "new" {
 		t.Fatalf("after the backlog came %s", render(lines))
 	}
+}
+
+// A network blabbrr has no name, host or nick for yet leaves those
+// attributes out, since one without a value says it was removed.
+func TestNetworkAttributesLeaveOutWhatIsNotKnown(t *testing.T) {
+	attrs := formatAttrs(networkAttrs(bouncer.NetworkSummary{Status: domain.NetworkStatus{ID: 3, Phase: domain.PhaseConnecting}}))
+	if attrs != "state=connecting;tls=0" {
+		t.Fatalf("a network with nothing known yet came as %q", attrs)
+	}
+	named := formatAttrs(networkAttrs(bouncer.NetworkSummary{Status: domain.NetworkStatus{ID: 3, Name: "libera", Nick: "silt", Phase: domain.PhaseReady}, Host: "irc.libera.chat"}))
+	if named != "name=libera;state=connected;host=irc.libera.chat;tls=0;nickname=silt" {
+		t.Fatalf("a known network came as %q", named)
+	}
+	// Losing a nick later tells the client it was removed.
+	if diff := formatAttrs(changedAttrs(map[string]string{"nickname": "silt", "state": "connected"}, map[string]string{"state": "connected"})); diff != "nickname" {
+		t.Fatalf("a lost nick came as %q", diff)
+	}
+}
+
+// A labeled answer holds back no more than its first line. From the second
+// line on it goes out in an open labeled-response batch, so a huge answer
+// is never gathered in memory.
+func TestLabeledAnswersStreamAfterTheFirstLine(t *testing.T) {
+	c := fakeClient(t, "labeled-response", "batch", "message-tags")
+	out := c.respond(ircmsg.MakeMessage(map[string]string{"label": "list"}, "", "LIST"))
+	out.reply("321", "Channel", "Users Name")
+	if lines := queued(t, c); len(lines) != 0 {
+		t.Fatalf("the first line went out before the answer was known to have more: %s", render(lines))
+	}
+	for i := range 40 {
+		out.reply("322", "#room"+strconv.Itoa(i), "1", "")
+		lines := queued(t, c)
+		want := 1
+		if i == 0 {
+			want = 3
+		}
+		if len(lines) != want {
+			t.Fatalf("after line %d of the answer %s went out", i+2, render(lines))
+		}
+		if i == 0 && (lines[0].Command != "BATCH" || tagOf(lines[0], "label") != "list" || lines[0].Params[1] != "labeled-response" || lines[1].Command != "321") {
+			t.Fatalf("the answer started as %s", render(lines))
+		}
+	}
+	out.reply("323", "End of /LIST")
+	out.flush()
+	lines := queued(t, c)
+	if len(lines) != 2 || lines[0].Command != "323" || lines[1].Command != "BATCH" || !strings.HasPrefix(lines[1].Params[0], "-") {
+		t.Fatalf("the answer ended as %s", render(lines))
+	}
+	// A line after the answer goes out on its own.
+	out.within(ircmsg.MakeMessage(nil, serverName, "322", "silt", "#late", "1", ""))
+	if lines := queued(t, c); len(lines) != 0 {
+		t.Fatalf("a late line went out as %s", render(lines))
+	}
+}
+
+// A connection that manages networks without binding to one also ends
+// once its sign-in stops working.
+func TestARevokedSignInEndsAnUnboundConnection(t *testing.T) {
+	limits := testLimits
+	limits.recheck = time.Hour
+	w := startWorld(t, limits)
+	manager := w.dial(t, "goguma")
+	manager.signInSASL("silt", w.token, "soju.im/bouncer-networks", "batch")
+	manager.sync("unbound")
+	if err := w.accounts.RevokeIRCToken(t.Context(), "silt", tokenID(t, w.accounts, "weechat")); err != nil {
+		t.Fatal(err)
+	}
+	endedForSignIn(t, manager, "revoking its token")
 }

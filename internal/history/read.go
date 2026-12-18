@@ -412,48 +412,83 @@ func (r *Reader) MsgID(ctx context.Context, id domain.MessageID) (string, error)
 	return msgid, nil
 }
 
+// Position is a place in the order history is read in: by the time each
+// line was sent, and among lines sent in the same millisecond by the order
+// they were stored in. Lines keep the time the network gave them, so a line
+// stored later can come earlier.
+type Position struct {
+	At domain.UnixMilli
+	ID domain.MessageID
+}
+
+// Before reports whether p comes before q.
+func (p Position) Before(q Position) bool {
+	return p.At < q.At || (p.At == q.At && p.ID < q.ID)
+}
+
+// StartOf is the position just before every line sent at t.
+func StartOf(t domain.UnixMilli) Position { return Position{At: t} }
+
+// EndOf is the position just after every line sent at t.
+func EndOf(t domain.UnixMilli) Position { return Position{At: t, ID: newestPossibleID} }
+
 // Span bounds the messages of a Range. Messages lie strictly after After
-// and before Before by ID, and strictly after Since and before Until by the
-// time they were sent. A zero ID bound is open, and so is a time bound
-// whose Has flag is unset, so the epoch still counts as a moment.
+// and before Before by the order they were stored in, where zero is open.
+// They also lie strictly after Since and before Until, each of which counts
+// only when its Has flag is set.
 type Span struct {
 	After, Before      domain.MessageID
-	Since, Until       domain.UnixMilli
+	Since, Until       Position
 	HasSince, HasUntil bool
 }
 
-// Range returns up to limit messages of a buffer within a span, oldest
-// first. With nearBefore it keeps the messages with the highest IDs,
-// otherwise those with the lowest. Unless everything is set, only
-// conversation lines count. It reads sealed blocks like any other page.
+// Range returns up to limit messages of a buffer within a span, in
+// Position order. With nearBefore it keeps the last messages of the span,
+// otherwise the first. Unless everything is set, only conversation lines
+// count. It reads sealed blocks like any other page.
 func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, span Span, limit int, nearBefore, everything bool) ([]domain.Message, error) {
 	limit = min(max(limit, 1), maxPageSize)
 	before := span.Before
 	if before <= 0 {
 		before = newestPossibleID
 	}
-	if span.After >= before-1 || (span.HasSince && span.HasUntil && span.Since >= span.Until-1) {
+	if span.After >= before-1 || (span.HasSince && span.HasUntil && !span.Since.Before(span.Until)) {
 		return []domain.Message{}, nil
 	}
-	where := ` WHERE m.buffer_id = ? AND m.id > ? AND m.id < ?`
-	args := []any{buffer, span.After, before}
+	// Time order comes from an index. A span bounded by the order lines
+	// were stored in leaves the choice to SQLite, since it can be narrow.
+	from := ` FROM message_log m INDEXED BY messages_buffer_time` + replyJoin
+	if span.After > 0 || span.Before > 0 {
+		from = messageFrom
+	}
+	where := ` WHERE m.buffer_id = ?`
+	args := []any{buffer}
+	if span.After > 0 {
+		where += ` AND m.id > ?`
+		args = append(args, span.After)
+	}
+	if span.Before > 0 {
+		where += ` AND m.id < ?`
+		args = append(args, span.Before)
+	}
+	// Each bound compares the time first, so SQLite can seek to it.
 	if span.HasSince {
-		where += ` AND m.ts > ?`
-		args = append(args, span.Since)
+		where += ` AND m.ts >= ? AND (m.ts > ? OR m.id > ?)`
+		args = append(args, span.Since.At, span.Since.At, span.Since.ID)
 	}
 	if span.HasUntil {
-		where += ` AND m.ts < ?`
-		args = append(args, span.Until)
+		where += ` AND m.ts <= ? AND (m.ts < ? OR m.id < ?)`
+		args = append(args, span.Until.At, span.Until.At, span.Until.ID)
 	}
 	if !everything {
 		where += ` AND m.flags & ? != 0`
 		args = append(args, flagConversational)
 	}
-	order := ` ORDER BY m.id`
+	order := ` ORDER BY m.ts, m.id`
 	if nearBefore {
-		order = ` ORDER BY m.id DESC`
+		order = ` ORDER BY m.ts DESC, m.id DESC`
 	}
-	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+where+order+` LIMIT ?`, append(args, limit)...)
+	messages, err := queryMessages(ctx, r.db, messageSelect+from+where+order+` LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -531,10 +566,11 @@ type Activity struct {
 	Latest domain.UnixMilli
 }
 
-// Active returns the channels and private conversations of a network whose
-// newest conversation line was sent strictly between two times, oldest
-// first. With newest it keeps the limit conversations active last,
-// otherwise those active first.
+// Active returns the channels and private conversations of a network that
+// had a conversation line strictly between two times, each with the newest
+// such line, oldest first. A line sent after the later time does not hide
+// the conversation. With newest it keeps the limit conversations active
+// last, otherwise those active first.
 func (r *Reader) Active(ctx context.Context, network domain.NetworkID, from, to domain.UnixMilli, limit int, newest bool) ([]Activity, error) {
 	limit = min(max(limit, 1), maxPageSize)
 	order := ` ORDER BY latest, b.id`
@@ -542,8 +578,8 @@ func (r *Reader) Active(ctx context.Context, network domain.NetworkID, from, to 
 		order = ` ORDER BY latest DESC, b.id DESC`
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT b.id, b.name, b.kind, max(m.ts) AS latest FROM buffers b JOIN message_log m ON m.buffer_id = b.id
-		WHERE b.network_id = ? AND b.kind IN (?, ?) AND m.flags & ? != 0
-		GROUP BY b.id HAVING latest > ? AND latest < ?`+order+` LIMIT ?`,
+		WHERE b.network_id = ? AND b.kind IN (?, ?) AND m.flags & ? != 0 AND m.ts > ? AND m.ts < ?
+		GROUP BY b.id`+order+` LIMIT ?`,
 		network, domain.BufferChannel, domain.BufferQuery, flagConversational, min(from, to), max(from, to), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list active conversations: %w", err)
