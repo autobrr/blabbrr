@@ -36,7 +36,13 @@ fn composer_emoji() {
         rt.frame(0.016);
         click(rt, "emoji");
         rt.frame(0.25);
-        compare_boxes(rt, &rt.elements(), &sample["boxes"], width);
+        let elements = rt.elements();
+        let trigger = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("emoji"))
+            .unwrap();
+        assert_eq!(trigger.fill, hover());
+        compare_boxes(rt, &elements, &sample["boxes"], width);
         click(rt, "close");
     }
     replace_input(rt, "composer", ":gri");

@@ -2017,27 +2017,33 @@
     border-radius: var(--radius-xl);
   }
 
+  .composer-row > .emoji-button[aria-expanded="true"] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
   .emoji-panel {
+    --emoji-control: 2.5rem;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     padding: 0.75rem;
     inline-size: min(25rem, 100vw);
-    max-block-size: min(26rem, var(--radix-popover-content-available-height, 100dvh));
+    block-size: min(26rem, var(--radix-popover-content-available-height, 100dvh));
     min-block-size: 0;
   }
 
   [data-panel="emoji"] .emoji-panel {
     inline-size: 100%;
-    max-block-size: min(32rem, 75dvh, var(--visible-height, 100dvh) - 3.5rem);
+    block-size: min(27.25rem + var(--emoji-control) + 1px, 75dvh, var(--visible-height, 100dvh) - 3.5rem);
   }
 
   .emoji-panel .icon-button {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: 2.5rem;
-    block-size: 2.5rem;
+    min-inline-size: var(--emoji-control);
+    block-size: var(--emoji-control);
   }
 
   .emoji-categories {
@@ -2051,17 +2057,13 @@
 
   .emoji-grid {
     display: grid;
-    max-block-size: calc(5 * 2.75rem);
+    flex: 1;
     grid-auto-rows: 2.75rem;
     grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr));
     align-content: start;
     overflow-y: auto;
     overscroll-behavior: contain;
     font-size: 1.5rem;
-  }
-
-  [data-panel="emoji"] .emoji-grid {
-    max-block-size: calc(8 * 2.75rem);
   }
 
   .emoji-grid button, .emoji-categories button {
@@ -2082,9 +2084,12 @@
   }
 
   @media (pointer: coarse) {
-    .emoji-panel .icon-button, .emoji-categories button {
+    .emoji-panel {
+      --emoji-control: 2.75rem;
+    }
+
+    .emoji-categories button {
       min-inline-size: 2.75rem;
-      min-block-size: 2.75rem;
     }
   }
 

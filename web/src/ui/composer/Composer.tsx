@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 
-import { emojiAt, type EmojiAction, completeNick, completionNames, insertMention, composerPanel, composerPaste, draftReply, replyBar, replyExplanation, mentionAt, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
+import { closedEmojiAt, emojiAt, type EmojiAction, completeNick, completionNames, insertMention, composerPanel, composerPaste, draftReply, replyBar, replyExplanation, mentionAt, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -12,6 +12,7 @@ import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, useDraft } from "./drafts"
 import { EmojiPicker } from "./EmojiPicker"
 import { MentionList } from "./MentionList"
+import { useEmojiCatalog } from "./useEmojiCatalog"
 
 const recentEmoji = stored<readonly string[]>("blabbrr.recentEmoji", value =>
   Array.isArray(value) ? value.filter(entry => typeof entry === "string").slice(0, 32) : [], [])
@@ -64,9 +65,14 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     }
   })
 
+  const candidate = focused && !composing && buffer.kind !== "server" && draft.text.includes(":")
+  const token = candidate && emojiAt(draft.text, caret)
+  const closed = candidate && closedEmojiAt(draft.text, caret)
+  const { data: catalog, isFetching } = useEmojiCatalog(Boolean(token || closed))
+  const pending = useRef<{ room: number; text: string; at: number; kind: "input" | "Enter" | "Tab" } | null>(null)
   const [mentions] = useState(createMentionPicker)
   const listing = focused && !composing ? mentions(
-    buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading", recent, preferences.emojiTone,
+    buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading", recent, preferences.emojiTone, catalog,
   ) : null
   const selected = activeMention(listing, pointed)
 
@@ -86,6 +92,49 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
 
   const panel = composerPanel(buffer, network, draft.text, running, uploads)
   useLayoutEffect(() => drafts.restoreSelection(buffer.id), [drafts, buffer.id, panel.kind])
+
+  const emoji = (action: EmojiAction, text = draft.text, at = caret) => {
+    if (panel.kind !== "write" || panel.server) return null
+    const next = drafts.emoji(buffer.id, text, at, action, preferences, recent, catalog)
+    if (next?.recent) recentEmoji.write(next.recent)
+    return next
+  }
+
+  const placeCaret = (text: string, at: number) => {
+    if (input.current?.value === text) {
+      input.current.setSelectionRange(at, at)
+    } else {
+      caretTo.current = at
+    }
+  }
+
+  const applyEmoji = (action: EmojiAction, text = draft.text, at = caret) => {
+    const next = emoji(action, text, at)
+    if (!next) return false
+    completion.current = null
+    setPointed(null)
+    setDismissed(null)
+    placeCaret(next.text, next.caret)
+    change({ text: next.text })
+    setCaret(next.caret)
+    return true
+  }
+
+  useLayoutEffect(() => {
+    const waiting = pending.current
+    if (!waiting) return
+    if (!focused || composing || waiting.room !== buffer.id || waiting.text !== draft.text || waiting.at !== caret || panel.kind !== "write") {
+      pending.current = null
+      return
+    }
+    if (!catalog) return
+    pending.current = null
+    if (waiting.kind === "input") applyEmoji({ kind: "input" })
+    else if (listing) {
+      const action = steerMention(listing, selected, waiting.kind, true)
+      if (action?.kind === "emoji") applyEmoji({ kind: "pick", base: action.base })
+    }
+  })
 
   const refused = refusal !== null && (
     <p id={`composer-refusal-${buffer.id}`} className="composer-refusal" role="alert">
@@ -144,38 +193,11 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
   }
 
   const { server } = panel
-  const emoji = (action: EmojiAction, text = draft.text, at = caret) => {
-    if (server) return null
-    const next = drafts.emoji(buffer.id, text, at, action, preferences, recent)
-    if (next?.recent) recentEmoji.write(next.recent)
-    return next
-  }
-
   const submit = () => {
     if (panel.disabled) return
     resumeTyping()
     completion.current = null
     void drafts.commands.submit(buffer, network, { text: emoji({ kind: "send" })?.text ?? draft.text, quote: draft.quote, replyTo: replyTo ?? undefined }, clear)
-  }
-
-  const placeCaret = (text: string, at: number) => {
-    if (input.current?.value === text) {
-      input.current.setSelectionRange(at, at)
-    } else {
-      caretTo.current = at
-    }
-  }
-
-  const applyEmoji = (action: EmojiAction, text = draft.text, at = caret) => {
-    const next = emoji(action, text, at)
-    if (!next) return false
-    completion.current = null
-    setPointed(null)
-    setDismissed(null)
-    placeCaret(next.text, next.caret)
-    change({ text: next.text })
-    setCaret(next.caret)
-    return true
   }
 
   const pickMention = (nick: string, base?: string) => {
@@ -222,6 +244,12 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     if (event.key === "Backspace" && !event.altKey && !event.metaKey && !event.ctrlKey &&
         event.currentTarget.selectionStart === event.currentTarget.selectionEnd && applyEmoji({ kind: "undo" })) {
       event.preventDefault()
+      return
+    }
+    if (token && isFetching && !catalog && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+        (event.key === "Tab" || event.key === "Enter")) {
+      event.preventDefault()
+      pending.current = { room: buffer.id, text: draft.text, at: caret, kind: event.key }
       return
     }
     if (steerMentions(event)) {
@@ -390,7 +418,9 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
             if (!composing && !native.isComposing && native.inputType === "deleteContentBackward" &&
                 event.target.selectionStart < caret && applyEmoji({ kind: "undo" })) return
             const kind = composing || native.isComposing ? "composition" : ["insertText", "insertLineBreak", "insertParagraph"].includes(native.inputType) ? "input" : "paste"
-            if (applyEmoji({ kind }, event.target.value, event.target.selectionStart)) return
+            const { value: text, selectionStart: at } = event.target
+            pending.current = !catalog && kind === "input" && closedEmojiAt(text, at) ? { room: buffer.id, text, at, kind } : null
+            if (applyEmoji({ kind }, text, at)) return
             setPointed(null)
             completion.current = null
             setCaret(event.target.selectionStart)

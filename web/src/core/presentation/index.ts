@@ -44,4 +44,4 @@ export * as networkEditor from "./networkEditor"
 
 export { createStorageEditor, storagePanel, type StorageAction } from "./storage"
 export { destinationPanel, destinationChange, type DestinationDraft } from "./destinations"
-export { createEmojiEditor, emojiAt, emojiPicker, type EmojiAction } from "./emoji"
+export { createEmojiEditor, emojiAt, closedEmojiAt, emojiPicker, type EmojiAction } from "./emoji"

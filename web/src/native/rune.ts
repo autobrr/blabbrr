@@ -1,3 +1,4 @@
+import { emojiCatalog } from "@/core/emoji"
 import {
   catalog,
   matchingThemes,
@@ -844,9 +845,9 @@ function answer(request: QueryInput) {
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)
     return message ? draftReply(message) : null
   }
-  if (request.kind === "emojiPicker") return emojiPicker(request.query, request.category, request.recent, preferences.emojiTone)
+  if (request.kind === "emojiPicker") return emojiPicker(emojiCatalog, request.query, request.category, request.recent, preferences.emojiTone)
   if (request.kind === "emojiEdit") {
-    const next = editEmoji(room.id, request.text, request.caret, request.action, preferences, request.recent)
+    const next = editEmoji(room.id, request.text, request.caret, request.action, preferences, request.recent, emojiCatalog)
     return next && { ...next, before: next.text.slice(0, next.caret) }
   }
   if (request.kind === "guardDraft") return guardDraft(request.text)
@@ -882,7 +883,7 @@ function answer(request: QueryInput) {
   }
   const self = networks.find((n) => n.id === room.network)?.nick ?? ""
   mentionPicker ??= createMentionPicker()
-  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading", request.recent, preferences.emojiTone)
+  const panel = mentionPicker(room, request, timeline, members, self, roster.state === "loading", request.recent, preferences.emojiTone, emojiCatalog)
   if (!panel) return null
   const selected = activeMention(panel, request.point)
   return request.key === null ? { ...panel, active: selected < 0 ? null : selected, note: mentionNote(panel, selected) }

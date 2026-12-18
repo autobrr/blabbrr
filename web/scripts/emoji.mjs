@@ -33,4 +33,4 @@ const lines = bases.map(({ emoji, hexcode, group, label, tags, skins }) => {
   const keywords = (tags ?? []).flatMap(tag => tag.toLowerCase().split(" ")).filter(tag => !words.has(tag))
   return [group, emoji, label, aliases.join(" "), [...new Set(keywords)].join(" "), variants.map(skin => skin.emoji).join(" ")].join("\t").trimEnd()
 })
-writeFileSync(new URL("../src/core/presentation/emoji.txt", import.meta.url), lines.join("\n") + "\n")
+writeFileSync(new URL("../src/core/emoji/emoji.txt", import.meta.url), lines.join("\n") + "\n")

@@ -5,12 +5,46 @@ import { activeWorker, baseUrl, dismissPanel, openPage, openSettings, savePrefer
 import { visitLounge } from "./visitor.mjs"
 
 assert.match(baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/?$/)
+const catalog = /\/assets\/emoji-[^/]+\.js$/
 const focus = locator => locator.evaluate(node => document.activeElement === node)
 const selection = field => field.evaluate(node => [node.selectionStart, node.selectionEnd])
 const trigger = page => page.getByRole("button", { name: "Choose emoji", exact: true })
 const search = page => page.getByPlaceholder("Search emoji")
 const grid = page => page.locator(".emoji-grid button")
 const options = page => page.getByRole("listbox", { name: "Emoji" }).getByRole("option")
+
+async function searchCats(page) {
+  const toolbar = page.locator(".emoji-header")
+  const before = await toolbar.boundingBox()
+  await search(page).fill("grinning cat")
+  assert.deepEqual(await grid(page).allTextContents(), ["😺", "😸"])
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await toolbar.boundingBox(), before)
+}
+
+async function firstSuggestion(key) {
+  const { browser, page } = await openPage()
+  const gate = Promise.withResolvers()
+  try {
+    await page.route(catalog, async route => {
+      await gate.promise
+      await route.continue()
+    })
+    const field = page.locator(".composer textarea")
+    const loading = page.waitForRequest(catalog)
+    await field.pressSequentially(":smiley_cat")
+    await loading
+    if (key === ":") await field.pressSequentially(key)
+    else await field.press(key)
+    assert.equal(await field.inputValue(), key === ":" ? ":smiley_cat:" : ":smiley_cat")
+    gate.resolve()
+    await page.waitForFunction(() => document.querySelector(".composer textarea").value === "😺", null, { timeout: 5000 })
+    assert.deepEqual(await selection(field), [2, 2])
+  } finally {
+    gate.resolve()
+    await browser.close()
+  }
+}
 
 async function phone() {
   const { browser, page, context } = await openPage({ width: 320, height: 760 },
@@ -28,12 +62,11 @@ async function phone() {
     const scroll = () => page.locator(".timeline").evaluate(node => node.scrollTop)
     const before = await scroll()
     await context.setOffline(true)
-    assert.ok(await page.evaluate(async () => {
-      const entry = document.querySelector('script[type="module"][src]')
-      const cached = await caches.match(entry.src)
-      return cached?.ok && (await cached.text()).includes("smiley_cat")
-    }), "The installed app must cache the shortcode catalog before first use")
+    const assets = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
+    assert.ok(!assets.some(url => catalog.test(url)), "Initial navigation loaded the catalog")
+    const requested = page.waitForResponse(catalog)
     await trigger(page).tap()
+    assert.ok((await requested).fromServiceWorker(), "The catalog must be available offline before first use")
     await search(page).waitFor()
     assert.equal(await focus(search(page)), false)
     const sheet = page.locator('[data-panel="emoji"]')
@@ -61,8 +94,7 @@ async function phone() {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     }, height)
     await keyboard(370)
-    await search(page).fill("grinning cat")
-    assert.deepEqual(await grid(page).allTextContents(), ["😺", "😸"])
+    await searchCats(page)
     const box = await grid(page).first().boundingBox()
     assert.ok(box.y >= 30 && box.y + box.height <= 400 - 24)
     await grid(page).first().tap()
@@ -102,6 +134,11 @@ async function geometry(page) {
       return { emoji: rect(".emoji-button"), "emoji-picker": rect('[data-panel="emoji"], [data-slot="popover-content"]') }
     })
     layouts.push({ width, boxes })
+    if (width === 390 || width === 1280) {
+      await page.mouse.move(0, 0)
+      assert.notEqual(await page.locator(".emoji-button").evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)")
+      await searchCats(page)
+    }
     if (width < 640) await page.getByRole("button", { name: "Close emoji picker" }).click()
     else await trigger(page).click()
     await search(page).waitFor({ state: "detached", timeout: 2000 })
@@ -198,6 +235,7 @@ async function desktop(page, visitor) {
 }
 
 await phone()
+for (const key of ["Tab", "Enter", ":"]) await firstSuggestion(key)
 const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" })
 let visitor
 try {

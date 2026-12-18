@@ -1,35 +1,6 @@
+import type { EmojiCatalog, Entry } from "@/core/emoji"
+
 import { isCommand } from "./command"
-import data from "./emoji.txt?raw"
-
-type Entry = {
-  group: number
-  base: string
-  name: string
-  aliases: string[]
-  words: string[]
-  keywords: string[]
-  variants: string[] | undefined
-}
-
-function catalog() {
-  const aliases = new Map<string, Entry>()
-  const rows = new Map<string, Entry>()
-  for (const line of data.trimEnd().split("\n")) {
-    const [group, base = "", name = "", codes = "", tags = "", skins] = line.split("\t")
-    const names = codes.split(" ")
-    const variants = skins?.split(" ")
-    const words = [...new Set((name.toLowerCase() + " " + codes).split(/[ _-]/))]
-    const row = { group: Number(group), base, name, aliases: names, words, keywords: tags.split(" "), variants }
-    for (const alias of names) aliases.set(alias, row)
-    rows.set(base, row)
-  }
-  return { rows, aliases }
-}
-
-let index: ReturnType<typeof catalog> | undefined
-function entries() {
-  return index ??= catalog()
-}
 
 function glyph(row: Entry, tone: number) {
   return row.variants?.[tone - 1] ?? row.base
@@ -59,7 +30,7 @@ function rank(row: Entry, query: string, terms: string[]) {
   return -1
 }
 
-function matchesFor(query: string, recent: readonly string[]) {
+function matchesFor(entries: EmojiCatalog, query: string, recent: readonly string[]) {
   const terms = query.split(/\s+/)
   const recentOrder = new Map(recent.map((base, i) => [base, i]))
   const matches = []
@@ -81,7 +52,7 @@ function choice(row: Entry, tone: number) {
   return { base: row.base, code, name: row.name, glyph: glyph(row, tone), title: row.name + "  :" + code + ":" }
 }
 
-export function emojiPicker(search: string, category: number, recent: readonly string[], tone: number) {
+export function emojiPicker(entries: EmojiCatalog, search: string, category: number, recent: readonly string[], tone: number) {
   const { rows } = entries()
   const query = search.trim().toLowerCase().replace(/^:|:$/g, "")
   const sections: (readonly [string, string] | null)[] = [...groups]
@@ -95,7 +66,7 @@ export function emojiPicker(search: string, category: number, recent: readonly s
   }))
   const items = []
   if (query) {
-    for (const { row } of matchesFor(query, recent)) items.push(choice(row, tone))
+    for (const { row } of matchesFor(entries, query, recent)) items.push(choice(row, tone))
   } else if (category === 0) {
     const seen = new Set(recent)
     for (const base of seen) {
@@ -126,11 +97,19 @@ export function emojiAt(text: string, caret: number) {
   return { start, end: caret + suffix.length, stem: stem.toLowerCase() }
 }
 
-export function emojiSuggestions(text: string, caret: number, recent: readonly string[], tone: number) {
+export function closedEmojiAt(text: string, caret: number) {
+  if (text[caret - 1] !== ":") return null
+  const code = /(?:^|\s):([a-z0-9_+-]+):$/i.exec(text.slice(0, caret))?.[1]
+  if (!code) return null
+  const start = caret - code.length - 2
+  return allowed(text, start) ? { start, code: code.toLowerCase() } : null
+}
+
+export function emojiSuggestions(entries: EmojiCatalog, text: string, caret: number, recent: readonly string[], tone: number) {
   const token = emojiAt(text, caret)
   if (!token) return null
   const { start, stem } = token
-  const options = matchesFor(stem, recent).slice(0, 8).map(({ row }) => {
+  const options = matchesFor(entries, stem, recent).slice(0, 8).map(({ row }) => {
     const { base, glyph, code, name } = choice(row, tone)
     const alias = row.aliases.find(value => value.startsWith(stem)) ?? row.aliases.find(value => value.includes(stem)) ?? code
     const nick = ":" + alias + ":"
@@ -161,13 +140,12 @@ type Pending = { text: string; caret: number } & (
 
 export function createEmojiEditor() {
   const pending = new Map<number, Pending>()
-  return (room: number, text: string, caret: number, action: EmojiAction, prefs: Preferences, recent: readonly string[]) => {
+  return (room: number, text: string, caret: number, action: EmojiAction, prefs: Preferences, recent: readonly string[], entries?: EmojiCatalog) => {
     const last = pending.get(room)
     pending.delete(room)
     function replace(start: number, end: number, base: string) {
-      const row = entries().rows.get(base)
-      if (!row) return null
-      const before = text.slice(0, start) + glyph(row, prefs.emojiTone)
+      const row = entries?.().rows.get(base)
+      const before = text.slice(0, start) + (row ? glyph(row, prefs.emojiTone) : base)
       const next = { text: before + text.slice(end), caret: before.length + caret - Math.min(caret, end) }
       if (action.kind === "input") pending.set(room, { kind: "undo", ...next, literal: text, position: caret })
       return { ...next, recent: [base, ...recent.filter(value => value !== base)].slice(0, 32) }
@@ -187,13 +165,10 @@ export function createEmojiEditor() {
     }
     if (action.kind !== "input") return null
     const before = text.slice(0, caret)
-    if (before.endsWith(":")) {
-      const code = /(?:^|\s):([a-z0-9_+-]+):$/i.exec(before)?.[1]
-      if (code) {
-        const start = caret - code.length - 2
-        const row = entries().aliases.get(code.toLowerCase())
-        if (row && allowed(text, start)) return replace(start, caret, row.base)
-      }
+    const closed = closedEmojiAt(text, caret)
+    if (closed) {
+      const row = entries?.().aliases.get(closed.code)
+      if (row) return replace(closed.start, caret, row.base)
     }
     if (!prefs.emoticons) return null
     if (last?.kind === "face" && last.caret + 1 === caret && /[\s!?,.;]$/.test(before) &&

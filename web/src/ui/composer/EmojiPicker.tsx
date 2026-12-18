@@ -5,6 +5,7 @@ import { emojiPicker, layout } from "@/core/presentation"
 
 import { TextInput, useMediaQuery, useSession } from "../kit"
 import { Drawer, DrawerContent, DrawerTitle, Popover, PopoverAnchor, PopoverContent } from "../primitives"
+import { useEmojiCatalog } from "./useEmojiCatalog"
 
 type Props = {
   input: RefObject<HTMLTextAreaElement | null>
@@ -27,7 +28,11 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
   const grid = useRef<HTMLDivElement>(null)
   const selection = useRef<{ text: string; start: number; end: number } | null>(null)
   useLayoutEffect(() => { grid.current?.scrollTo(0, 0) }, [category, query])
-  const panel = useMemo(() => open ? emojiPicker(query, category, recent, tone) : null, [open, query, category, recent, tone])
+  const { data: catalog, isError } = useEmojiCatalog(open)
+  const panel = useMemo(() => open && catalog ? emojiPicker(catalog, query, category, recent, tone) : null, [open, catalog, query, category, recent, tone])
+  useLayoutEffect(() => {
+    if (open && catalog && !small) search.current?.focus({ preventScroll: true })
+  }, [open, catalog, small])
   const tiles = useMemo(() => panel?.items.map(item => (
     <button type="button" key={item.base} data-base={item.base} aria-label={item.title}
       onFocus={small ? undefined : () => setHint(item.title)}
@@ -73,7 +78,12 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
       <Smile size={19} aria-hidden />
     </button>
   )
-  const content = panel && (
+  const content = !panel ? (
+    <div role="status" className="emoji-panel">
+      {isError ? "Couldn’t load emoji. Close the picker and try again." : "Loading emoji…"}
+      <button type="button" onClick={close}>Close</button>
+    </div>
+  ) : (
     <div className="emoji-panel">
       <div className="emoji-header flex items-center gap-2">
         <TextInput ref={search} className="focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-ring" placeholder="Search emoji" aria-label="Search emoji"

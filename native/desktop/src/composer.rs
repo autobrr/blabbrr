@@ -614,12 +614,15 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     }
     compose = compose.child(editor);
     if s.chat.channel().is_some_and(|c| c.kind != "server") {
-        compose = compose.child(
-            chrome::button("emoji", "Choose emoji", &chrome::EMOJI)
-                .size(2.75 * rem, 2.75 * rem)
-                .radius(radius_xl(rem))
-                .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Emoji, tx)),
-        );
+        let button = chrome::button("emoji", "Choose emoji", &chrome::EMOJI)
+            .size(2.75 * rem, 2.75 * rem)
+            .radius(radius_xl(rem))
+            .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Emoji, tx));
+        compose = compose.child(if s.screen == Screen::Emoji {
+            button.fill(hover())
+        } else {
+            button
+        });
     }
     body = body.child(compose.child(send));
     if let Some(reason) = panel_data.error {

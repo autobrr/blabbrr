@@ -1,11 +1,12 @@
 import { expect, it } from "vitest"
 
+import { emojiCatalog } from "@/core/emoji"
 import { defaultPreferences, preferences } from "@/protocol"
 
 import { createEmojiEditor, emojiPicker, emojiSuggestions } from "./emoji"
 
 it("finds the same face by name, keyword, alias and typo, without duplicate sequences", () => {
-  const find = (query: string) => emojiPicker(query, 0, [], 0).items
+  const find = (query: string) => emojiPicker(emojiCatalog, query, 0, [], 0).items
   expect(find("grinning cat").slice(0, 2).map(item => [item.glyph, item.code])).toEqual([["😺", "smiley_cat"], ["😸", "smile_cat"]])
   expect(find("awkward").map(item => item.glyph)).toContain("😬")
   expect(find("grimacng")[0]?.glyph).toBe("😬")
@@ -19,7 +20,7 @@ const prefs = { emojiTone: 3, emoticons: true }
 const editor = () => {
   const edit = createEmojiEditor()
   return (text: string, action: "input" | "send" | "undo" | "paste" | "composition" = "input", enabled = true) =>
-    edit(1, text, text.length, { kind: action }, { ...prefs, emoticons: enabled }, [])
+    edit(1, text, text.length, { kind: action }, { ...prefs, emoticons: enabled }, [], emojiCatalog)
 }
 
 it("replaces only an exact shortcode, and Backspace restores literal text for sending", () => {
@@ -36,15 +37,15 @@ it("replaces only an exact shortcode, and Backspace restores literal text for se
 })
 
 it("keeps suggestions out of commands, URLs, times and code, and replaces only the active token", () => {
-  const find = (text: string) => emojiSuggestions(text, text.length, [], 0)
+  const find = (text: string) => emojiSuggestions(emojiCatalog, text, text.length, [], 0)
   for (const text of [":", ":s", "12:30", "https://x/:sm", "/msg n :sm", "`code :sm", "hi:sm"]) expect(find(text)).toBeNull()
   expect(find("/me :+1")?.options[0]?.glyph).toBe("👍")
   expect(find(":grimacng")?.options[0]?.glyph).toBe("😬")
   expect(find(":sm")?.options).toHaveLength(8)
   const edit = createEmojiEditor()
-  expect(edit(1, "a :grin! b", 5, { kind: "pick", base: "😬" }, prefs, [])).toMatchObject({ text: "a 😬! b", caret: 4 })
-  expect(edit(1, ":gri👍🏽", 4, { kind: "pick", base: "😬" }, prefs, [])).toMatchObject({ text: "😬👍🏽", caret: 2 })
-  expect(edit(1, "a b c", 3, { kind: "insert", base: "👩‍💻", start: 2 }, prefs, [])).toMatchObject({ text: "a 👩🏽‍💻 c", caret: 9 })
+  expect(edit(1, "a :grin! b", 5, { kind: "pick", base: "😬" }, prefs, [], emojiCatalog)).toMatchObject({ text: "a 😬! b", caret: 4 })
+  expect(edit(1, ":gri👍🏽", 4, { kind: "pick", base: "😬" }, prefs, [], emojiCatalog)).toMatchObject({ text: "😬👍🏽", caret: 2 })
+  expect(edit(1, "a b c", 3, { kind: "insert", base: "👩‍💻", start: 2 }, prefs, [], emojiCatalog)).toMatchObject({ text: "a 👩🏽‍💻 c", caret: 9 })
 })
 
 it("waits for a word boundary or Send and never scans pasted, composing or restored text on send", () => {
@@ -74,9 +75,9 @@ it("waits for a word boundary or Send and never scans pasted, composing or resto
 })
 
 it("uses recents only within a rank and follows the preferred tone", () => {
-  expect(emojiPicker("gri", 0, ["😬"], 0).items[0]?.glyph).toBe("😬")
-  expect(emojiPicker("grin", 0, ["😺"], 0).items[0]?.glyph).toBe("😁")
-  expect(emojiPicker("", 0, ["👍"], 5).items[0]?.glyph).toBe("👍🏿")
+  expect(emojiPicker(emojiCatalog, "gri", 0, ["😬"], 0).items[0]?.glyph).toBe("😬")
+  expect(emojiPicker(emojiCatalog, "grin", 0, ["😺"], 0).items[0]?.glyph).toBe("😁")
+  expect(emojiPicker(emojiCatalog, "", 0, ["👍"], 5).items[0]?.glyph).toBe("👍🏿")
 })
 
 it("keeps typed faces literal if an older server cannot report the account choice", () => {

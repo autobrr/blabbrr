@@ -1,3 +1,4 @@
+import type { EmojiCatalog } from "@/core/emoji"
 import { roleMark } from "@/core/roster"
 import type { Timeline } from "@/core/timeline"
 import type { Buffer, Member, Role } from "@/protocol"
@@ -199,12 +200,12 @@ export function createMentionPicker() {
     panel: ReturnType<typeof mentionPanel>
   } | undefined
   return (room: Room, draft: Draft, timeline: Timeline | null, members: readonly Member[] | undefined, self: string, loading: boolean,
-    recent: readonly string[] = [], tone = 0) => {
+    recent: readonly string[] = [], tone = 0, entries?: EmojiCatalog) => {
     const token = room.kind !== "server" && emojiAt(draft.text, draft.caret)
     if (token) {
-      if (token.start === draft.dismissed) return null
+      if (!entries || token.start === draft.dismissed) return null
       const key = JSON.stringify([token.start, token.stem, tone, recent])
-      if (emoji?.key !== key) emoji = { key, panel: emojiSuggestions(draft.text, draft.caret, recent, tone) }
+      if (emoji?.key !== key) emoji = { key, panel: emojiSuggestions(entries, draft.text, draft.caret, recent, tone) }
       return emoji.panel
     }
     const mention = mentionAt(draft.text, draft.caret)
