@@ -1,5 +1,4 @@
-#ifndef BLABBRR_H
-#define BLABBRR_H
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -22,5 +21,3 @@ char *blabbrr_ask(const BlabbrrClient *client, const uint8_t *json, size_t lengt
 char *blabbrr_catalog(void);
 void blabbrr_release(char *text);
 void blabbrr_stop(BlabbrrClient *client);
-
-#endif
