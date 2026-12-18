@@ -40,7 +40,6 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 	if !known {
 		channel = Channel{Name: name}
 	}
-	s.stopRetrying(name)
 	var refused error
 	err := s.inquire(ctx, s.timing.AnswerWait, func(m ircmsg.Message) bool {
 		switch m.Command {
@@ -59,7 +58,10 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 		}
 		refused = RefusedError{Target: name, Reason: Plain(m.Params[len(m.Params)-1])}
 		return true
-	}, func() error { return s.join(channel) })
+	}, func() error {
+		s.stopRetrying(name)
+		return s.join(channel)
+	})
 	if err != nil {
 		return 0, err
 	}

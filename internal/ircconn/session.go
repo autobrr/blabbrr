@@ -734,6 +734,8 @@ func (s *Session) Part(name, reason string) {
 	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
 		return r.command == "SAJOIN" && domain.Fold(r.target) == domain.Fold(name)
 	})
+	s.refused = slices.DeleteFunc(s.refused, func(refused string) bool { return refused == domain.Fold(name) })
+	s.retrying = slices.DeleteFunc(s.retrying, func(retrying string) bool { return retrying == domain.Fold(name) })
 	configured := len(s.channels) < before
 	registered := s.registered
 	s.mu.Unlock()
@@ -779,6 +781,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
+	}
+	if message.Command == "JOIN" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.stopRetrying(channel)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1026,30 +1033,47 @@ func (s *Session) onMode(message ircmsg.Message) {
 	}
 }
 
+var joinRefusals = []string{
+	ircevent.ERR_TOOMANYCHANNELS, ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
+	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK,
+}
+
 func (s *Session) onTargetError(message ircmsg.Message) {
-	if len(message.Params) < 3 || s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
+	if len(message.Params) < 3 {
+		return
+	}
+	retried := s.noteJoinRefusal(message)
+	if s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
-	retried := false
-	if _, configured := s.configured(line.Target); configured && message.Command != ircevent.ERR_CANNOTSENDTOCHAN && !s.roster.Seat(line.Target, "", "").Joined {
-		folded := domain.Fold(line.Target)
-		s.mu.Lock()
-		if !slices.Contains(s.refused, folded) {
-			s.refused = append(s.refused, folded)
-		}
-		retried = slices.Contains(s.retrying, folded)
-		s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
-		s.mu.Unlock()
-	}
 	if !retried {
 		s.sink.Line(line)
 	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
 	}
+}
+
+func (s *Session) noteJoinRefusal(message ircmsg.Message) (retried bool) {
+	channel := message.Params[1]
+	if message.HasTag("label") || !slices.Contains(joinRefusals, message.Command) {
+		return false
+	}
+	if _, configured := s.configured(channel); !configured || s.roster.Seat(channel, "", "").Joined {
+		return false
+	}
+	folded := domain.Fold(channel)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.refused, folded) {
+		s.refused = append(s.refused, folded)
+	}
+	retried = slices.Contains(s.retrying, folded)
+	s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
+	return retried
 }
 
 func (s *Session) onHostChanged(message ircmsg.Message) {

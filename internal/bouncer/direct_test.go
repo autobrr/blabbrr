@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -574,13 +575,19 @@ type hostChangeCase struct {
 	hostChanges   []string
 	serverJoins   bool
 	refuseForever bool
+	invites       []string
+	refusal       int
 }
+
+const servicesLogin = ":server 900 tester tester!u@cloaked.example.org tester :You are now logged in as tester\r\n:server 396 tester cloaked.example.org :is now your displayed host\r\n"
 
 var hostChangeCases = []hostChangeCase{
 	{name: "server joins after a displayed host", hostChanges: []string{":server 396 tester cloaked.example.org :is now your displayed host\r\n"}, serverJoins: true},
 	{name: "join accepted after a host change", hostChanges: []string{":tester!u@host CHGHOST u cloaked.example.org\r\n"}, serverJoins: false},
 	{name: "server joins after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST ident host\r\n", ":tester!ident@host CHGHOST ident cloaked.example.org\r\n"}, serverJoins: true},
 	{name: "join accepted after the ident and then the host change", hostChanges: []string{":tester!u@host CHGHOST u2 host\r\n", ":tester!u2@host CHGHOST u2 cloaked.example.org\r\n"}, serverJoins: false},
+	{name: "join accepted after a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}},
+	{name: "invite-only refusal before a services login on an invite-command network", hostChanges: []string{servicesLogin}, invites: []string{"Services identify fixture-only"}, refusal: 473},
 }
 
 type hostChangeServer struct {
@@ -687,7 +694,7 @@ func (s *hostChangeServer) serve(c *hostChangeConn) {
 			default:
 				s.refusals.Add(1)
 				c.refusals++
-				fmt.Fprintf(c.conn, ":server %d tester %s :Cannot join channel yet\r\n", []int{474, 477, 475}[c.refusals%3], channel)
+				fmt.Fprintf(c.conn, ":server %d tester %s :Cannot join channel yet\r\n", cmp.Or(s.hostChange.refusal, []int{474, 477, 475}[c.refusals%3]), channel)
 				if c.stage == len(changes) {
 					break
 				}
@@ -722,6 +729,7 @@ func TestDirectMoveWaitsForJoinsAfterAHostChange(t *testing.T) {
 			d := reviewedDirect(reviewDirect(t, s, login))
 			d.Address, d.Account, d.AccountPassword = server.listener.Addr().String(), "", ""
 			d.Channels = []DirectChannel{{Name: "#announce"}, {Name: "#chat"}}
+			d.InviteCommands = test.invites
 			moved, err := s.bouncer.MoveSoju(ctx, d)
 			if err != nil || moved.Phase != domain.PhaseReady {
 				t.Fatalf("switch returned %+v: %v", moved, err)
@@ -770,6 +778,7 @@ func TestServerJoinsRestoreMembershipAndTheFeedAfterEachReconnect(t *testing.T) 
 			d := reviewedDirect(reviewDirect(t, s, login))
 			d.Address, d.Account, d.AccountPassword = server.listener.Addr().String(), "", ""
 			d.Channels = []DirectChannel{{Name: "#announce"}}
+			d.InviteCommands = test.invites
 			moved, err := s.bouncer.MoveSoju(ctx, d)
 			if err != nil {
 				t.Fatalf("switch: %v", err)
