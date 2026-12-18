@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 
-import { createMentionPicker, activeMention, steerMention, type MentionPoint } from "./mention"
+import { createMentionPicker, mentionTrigger, activeMention, steerMention, type MentionPoint } from "./mention"
 import { createTimeline, type Chunk } from "@/core/timeline"
 import type { Message } from "@/protocol"
 
@@ -22,7 +22,7 @@ it("skips history after finishing or dismissing a mention", () => {
   const picker = createMentionPicker()
   const { timeline, reads } = history("silt")
   expect(picker(channel, at("hi @silt and"), timeline, undefined, "fox", false)).toBeNull()
-  expect(picker(channel, { ...at("@s"), dismissed: 0 }, timeline, undefined, "fox", false)).toBeNull()
+  expect(picker(channel, { ...at("@s"), dismissed: mentionTrigger("@", 1) }, timeline, undefined, "fox", false)).toBeNull()
   expect(reads()).toBe(0)
 })
 
@@ -35,7 +35,7 @@ it("navigates 100 times without reranking 5000 members or rereading 800 messages
   const first = draw()
   expect(first?.options[0]?.nick).toBe("guest4999")
   const initial = { visits, reads: reads() }
-  expect(picker(channel, { ...at("@g"), dismissed: 0 }, timeline, members, "fox", false)).toBeNull()
+  expect(picker(channel, { ...at("@g"), dismissed: mentionTrigger("@", 1) }, timeline, members, "fox", false)).toBeNull()
   let point: MentionPoint | null = null
   for (let i = 0; i < 100; i++) {
     const panel = draw()

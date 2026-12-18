@@ -433,7 +433,10 @@ export function createApi(options: ApiOptions = {}): Api {
     setChannelType: (buffer, type) => request("PUT", `/api/buffers/${buffer}/type`, storageReport, { body: { type } }),
     mentionWords: async (signal) => (await request("GET", "/api/mention-words", mentionWords, { signal })).words,
     saveMentionWords: async (words) => (await request("PUT", "/api/mention-words", mentionWords, { body: { words } })).words,
-    changePreferences: (change) => request("PATCH", "/api/preferences", preferences, { body: change }),
+    changePreferences: change => request("PATCH", "/api/preferences", preferences.extend({
+      emojiTone: change.emojiTone === undefined ? preferences.shape.emojiTone : preferences.shape.emojiTone.unwrap(),
+      emoticons: change.emoticons === undefined ? preferences.shape.emoticons : preferences.shape.emoticons.unwrap(),
+    }), { body: change }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey) checkTransport("saving an upload key")

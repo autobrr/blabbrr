@@ -291,6 +291,8 @@ type Preferences struct {
 	NetworkClick      NetworkClick `json:"networkClick"`
 	NetworkIcons      bool         `json:"networkIcons"`
 	GatherMuted       bool         `json:"gatherMuted"`
+	Emoticons         bool         `json:"emoticons"`
+	EmojiTone         int          `json:"emojiTone"`
 	LinkPreviews      bool         `json:"linkPreviews"`
 	NeverPreview      []string     `json:"neverPreview"`
 }
@@ -309,6 +311,8 @@ type PreferencesChange struct {
 	NetworkClick      *NetworkClick `json:"networkClick,omitzero"`
 	NetworkIcons      *bool         `json:"networkIcons,omitzero"`
 	GatherMuted       *bool         `json:"gatherMuted,omitzero"`
+	Emoticons         *bool         `json:"emoticons,omitzero"`
+	EmojiTone         *int          `json:"emojiTone,omitzero"`
 	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
 }

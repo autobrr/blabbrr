@@ -97,9 +97,9 @@ impl Chat {
         }
         self.query(json!({"kind":"composerPaste","text":text,"files":files}))
     }
-    pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
+    pub fn mention_trigger(&self, text: &str, pos: usize) -> Option<String> {
         self.query(
-            json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
+            json!({"kind":"mentionTrigger", "text":text, "caret":text[..pos].encode_utf16().count()}),
         )
     }
     fn mention_query<T: DeserializeOwned>(
@@ -111,12 +111,18 @@ impl Chat {
         plain: bool,
     ) -> Option<T> {
         let before = text.get(..pos)?;
-        if !before.contains('@') && !before.starts_with('/') {
+        if !before.contains('@')
+            && !before.starts_with('/')
+            && !before
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|word| word.starts_with(':'))
+        {
             return None;
         }
         self.query(json!({
             "kind":"mentions","text":text,"caret":before.encode_utf16().count(),
-            "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
+            "recent":cursor.recent, "point":cursor.point, "dismissed":cursor.dismissed, "key":key, "plain":plain,
         }))
     }
     pub fn mentions(&self, text: &str, pos: usize, cursor: &MentionCursor) -> Option<MentionPanel> {
@@ -157,8 +163,9 @@ impl Chat {
 
 #[derive(Default)]
 pub struct MentionCursor {
+    pub recent: Vec<String>,
     pub point: Option<MentionPoint>,
-    pub dismissed: Option<usize>,
+    pub dismissed: Option<String>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -171,9 +178,10 @@ pub struct MentionPoint {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum MentionAction {
-    Dismiss { start: usize },
+    Dismiss,
     Point(MentionPoint),
     Pick { nick: String },
+    Emoji { base: String },
 }
 
 #[derive(Deserialize)]
@@ -188,6 +196,8 @@ pub struct MentionPanel {
 
 #[derive(Deserialize)]
 pub struct MentionOption {
+    pub glyph: Option<String>,
+    pub base: Option<String>,
     pub nick: String,
     pub mark: Option<RoleMark>,
     pub activity: Option<String>,
@@ -1759,4 +1769,108 @@ pub struct DestinationRow {
     #[serde(default)]
     pub draft: Value,
     pub status: String,
+}
+
+#[derive(Deserialize)]
+pub struct EmojiEdit {
+    pub text: String,
+    pub before: String,
+    pub recent: Option<Vec<String>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum EmojiAction<'a> {
+    Input,
+    Paste,
+    Undo,
+    Send,
+    Pick { base: &'a str },
+    Insert { base: &'a str, start: usize },
+}
+
+#[derive(Deserialize)]
+pub struct EmojiPicker {
+    pub categories: Vec<EmojiCategory>,
+    pub tones: Vec<EmojiTone>,
+    pub items: Vec<EmojiChoice>,
+    pub heading: String,
+    pub empty: String,
+}
+#[derive(Deserialize)]
+pub struct EmojiCategory {
+    pub id: usize,
+    pub label: String,
+    pub icon: String,
+    pub selected: bool,
+}
+#[derive(Deserialize)]
+pub struct EmojiTone {
+    pub id: usize,
+    pub label: String,
+    pub glyph: String,
+    pub selected: bool,
+}
+#[derive(Deserialize)]
+pub struct EmojiChoice {
+    pub base: String,
+    pub glyph: String,
+    pub title: String,
+}
+
+pub(super) struct CachedEmoji {
+    query: String,
+    category: usize,
+    recent: Vec<String>,
+    tone: u64,
+    picker: std::rc::Rc<EmojiPicker>,
+}
+
+impl Chat {
+    pub fn emoji_picker(
+        &self,
+        query: &str,
+        category: usize,
+        recent: &[String],
+    ) -> Option<std::rc::Rc<EmojiPicker>> {
+        let tone = self.preferences["emojiTone"].as_u64().unwrap_or_default();
+        let mut cache = self.emoji_cache.borrow_mut();
+        if let Some(last) = cache.as_ref()
+            && last.query == query
+            && last.category == category
+            && last.recent == recent
+            && last.tone == tone
+        {
+            return Some(last.picker.clone());
+        }
+        let picker = std::rc::Rc::new(self.query::<Option<EmojiPicker>>(
+            json!({"kind":"emojiPicker","query":query,"category":category,"recent":recent}),
+        )?);
+        *cache = Some(CachedEmoji {
+            query: query.into(),
+            category,
+            recent: recent.to_vec(),
+            tone,
+            picker: picker.clone(),
+        });
+        Some(picker)
+    }
+
+    pub fn emoji_edit(
+        &self,
+        text: &str,
+        pos: usize,
+        action: EmojiAction<'_>,
+        recent: &[String],
+    ) -> Option<EmojiEdit> {
+        if matches!(
+            action,
+            EmojiAction::Input | EmojiAction::Undo | EmojiAction::Send
+        ) && text.is_ascii()
+            && !text.contains([':', ';', '<'])
+        {
+            return None;
+        }
+        self.query(json!({"kind":"emojiEdit","text":text,"caret":text.get(..pos)?.encode_utf16().count(),"action":action,"recent":recent}))
+    }
 }

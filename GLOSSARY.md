@@ -56,6 +56,14 @@ A transfer from a device directly to another service that hosts the file and pro
 
 Authorization for one prepared transfer to a specific destination version. An upload service may require a reusable token.
 
+**Emoji shortcode**
+
+A colon-delimited name for a Unicode emoji, such as `:grimacing:` for 😬.
+
+**Emoticon**
+
+A text expression such as `:D` that blabbrr can convert to an emoji. Turning off emoticon conversion leaves shortcode completion available.
+
 **On connect**
 
 An ordered list of commands that blabbrr runs on each new IRC connection for one network after account sign-in. It can include a separate IRC operator sign-in.

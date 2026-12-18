@@ -10,16 +10,17 @@ mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
     ComposerBody, ComposerPanel, Control, ConversationForm, Destination, DestinationPanel,
-    DeviceState, DirectControl, DirectDraft, DirectPanel, Edit, GateField, GatePanel, GateProblem,
-    MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
-    MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
-    MuteTarget, NetworkCommand, NetworkCommandRow, NetworkDraft, NetworkEditor, NetworkField,
-    NetworkForm, NetworkSection, NickAction, NickCommand, Palette, PaletteGlyph, Pane,
-    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
-    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
+    DeviceState, DirectControl, DirectDraft, DirectPanel, Edit, EmojiAction, EmojiEdit,
+    EmojiPicker, GateField, GatePanel, GateProblem, MemberContent, MemberRow, MentionAction,
+    MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus,
+    ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkCommandRow,
+    NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkSection, NickAction,
+    NickCommand, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
+    PingHit, Placed, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand,
+    RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView,
+    SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar,
+    SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Trackers,
+    TransferControls, Unavailable,
 };
 pub mod storage;
 mod transport;
@@ -798,6 +799,7 @@ pub struct Chat {
     header_version: u64,
     attending: Option<bool>,
     composer_cache: std::cell::RefCell<Option<presentation::CachedComposer>>,
+    emoji_cache: std::cell::RefCell<Option<presentation::CachedEmoji>>,
     uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     #[cfg(test)]

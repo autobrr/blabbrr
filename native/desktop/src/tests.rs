@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 mod background;
 mod conversations;
 mod direct;
+mod emoji;
 mod provider;
 mod sidebar;
 mod storage;
@@ -7063,10 +7064,19 @@ fn failed_preference() {
         alert.text_style.as_ref().unwrap().size,
         web["size"].as_f64().unwrap() as f32
     );
+    let last_chat_setting = rt
+        .state
+        .chat
+        .controls
+        .iter()
+        .filter(|control| control.section == layout::Section::Chat)
+        .count()
+        - 1;
+    let key = format!("setting-{last_chat_setting}");
     let last = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("setting-1"))
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
         .unwrap()
         .rect;
     let gap = alert.rect[1] + alert.inset[1] - last[1] - last[3];

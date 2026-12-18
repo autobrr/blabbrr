@@ -470,7 +470,7 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
     assert_eq!(hit.activity.as_deref(), Some("talked lately"));
     let matched = hit.highlight.as_ref().unwrap();
     assert_eq!((&*matched.before, &*matched.text), ("b", "itow"));
-    assert_eq!(chat.mention_start(text, pos), Some(3));
+    let trigger = chat.mention_trigger(text, pos).unwrap();
     assert!(
         chat.mention_key(text, pos, &cursor, "Enter", false)
             .is_none()
@@ -478,7 +478,7 @@ fn nick_completion_cycles_and_replaces_the_whole_mention_after_emoji() {
     assert!(
         matches!(chat.mention_key(text,pos,&cursor,"Enter",true),Some(MentionAction::Pick{nick}) if nick=="bitowl")
     );
-    cursor.dismissed = Some(3);
+    cursor.dismissed = Some(trigger);
     assert!(chat.mentions(text, pos, &cursor).is_none());
     let mention = chat
         .complete(text, pos, Some("bitowl"), &Value::Null)

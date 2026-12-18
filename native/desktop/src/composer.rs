@@ -7,6 +7,23 @@ impl Window {
         if self.overlay.is_some() || self.screen != Screen::None {
             return false;
         }
+        self.emoji_typed = self.draft.preedit().is_none()
+            && !ev.mods.alt
+            && !ev.mods.ctrl
+            && !ev.mods.logo
+            && !ev.mods.cmd
+            && (matches!(&ev.key, Key::Text(text) if !text.is_empty())
+                || (ev.key == Key::Enter && ev.mods.shift));
+        if self.draft.preedit().is_some() {
+            return false;
+        }
+        if ev.key == Key::Backspace
+            && ev.mods == rune::Mods::default()
+            && self.draft.focus == self.draft.anchor
+            && self.edit_emoji(blabbrr_core::EmojiAction::Undo)
+        {
+            return true;
+        }
         if self.steer_mention(ev, tx) {
             return true;
         }
@@ -24,7 +41,7 @@ impl Window {
                     return false;
                 };
                 self.reset_completion();
-                self.mentions.dismissed = self.chat.mention_start(&text, text.len());
+                self.mentions.dismissed = self.chat.mention_trigger(&text, text.len());
                 self.draft.replace_text_recorded(text);
             }
             Key::Up | Key::Down if ev.mods.alt => {
@@ -546,16 +563,25 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .no_focus_ring()
         .autofocus()
         .on_edit(|s: &mut Window| &mut s.draft)
-        .on_input_paste(|s: &mut Window, content, _| s.paste_files(content))
+        .on_input_paste(|s: &mut Window, content, _| {
+            s.emoji_typed = false;
+            s.paste_files(content)
+        })
         .on_input_change(move |s: &mut Window, tx| {
             s.chat.edited();
             if let Some(clean) = s.chat.guard_draft(&s.draft.text) {
                 s.draft = TextEdit::new(clean);
             }
+            let typed = std::mem::take(&mut s.emoji_typed);
+            s.edit_emoji(if typed {
+                blabbrr_core::EmojiAction::Input
+            } else {
+                blabbrr_core::EmojiAction::Paste
+            });
             s.mentions.point = None;
             s.cycle = Value::Null;
             if s.mentions.dismissed.is_some()
-                && s.chat.mention_start(&s.draft.text, s.draft.focus).is_none()
+                && s.chat.mention_trigger(&s.draft.text, s.draft.focus) != s.mentions.dismissed
             {
                 s.mentions.dismissed = None;
             }
@@ -563,7 +589,11 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
                 tx.scroll_to_instant("suggestions-list", 0., 0.);
             }
         })
-        .on_submit(Window::submit);
+        .on_submit(move |s: &mut Window, tx: &mut Tx| {
+            if !disabled {
+                s.submit(tx);
+            }
+        });
     let editor = if s.chat.channel().is_some_and(|c| c.kind != "server") {
         editor.role("combobox").expanded(expanded)
     } else {
@@ -585,7 +615,19 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     if let Some(control) = &attach {
         compose = compose.child(attach_button(control, rem));
     }
-    body = body.child(compose.child(editor).child(send));
+    compose = compose.child(editor);
+    if s.chat.channel().is_some_and(|c| c.kind != "server") {
+        let button = chrome::button("emoji", "Choose emoji", &chrome::EMOJI)
+            .size(2.75 * rem, 2.75 * rem)
+            .radius(radius_xl(rem))
+            .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Emoji, tx));
+        compose = compose.child(if s.screen == Screen::Emoji {
+            button.fill(hover())
+        } else {
+            button
+        });
+    }
+    body = body.child(compose.child(send));
     if let Some(reason) = panel_data.error {
         body = body.child(refusal(&reason, rem));
     }
