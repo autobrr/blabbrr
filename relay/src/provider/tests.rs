@@ -225,7 +225,7 @@ impl Rig {
     }
 }
 
-pub(super) async fn send_through(sender: impl Sender, platform: Platform, expected: &[u16]) {
+pub(super) async fn send_through(sender: impl Sender, platform: Platform, expected: &[u16]) -> u16 {
     let s = sample();
     let rig = Rig::with_sender(sender);
     let body = match platform {
@@ -236,6 +236,7 @@ pub(super) async fn send_through(sender: impl Sender, platform: Platform, expect
     for &status in expected {
         assert_eq!(rig.push(&phone, &s).await.status, status);
     }
+    rig.health().await.status
 }
 
 fn apple(s: &Sample) -> Value {

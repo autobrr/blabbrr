@@ -152,7 +152,8 @@ impl Apple {
             response.json::<ErrorBody>().await.map(|body| body.reason),
         ) {
             (StatusCode::BAD_REQUEST, Ok(ErrorReason::BadDeviceToken)) => Outcome::Gone,
-            (StatusCode::BAD_REQUEST, Ok(ErrorReason::DeviceTokenNotForTopic)) => Outcome::Refused,
+            (StatusCode::BAD_REQUEST, Ok(ErrorReason::DeviceTokenNotForTopic))
+            | (StatusCode::TOO_MANY_REQUESTS, Ok(ErrorReason::TooManyRequests)) => Outcome::Refused,
             (StatusCode::FORBIDDEN, Ok(ErrorReason::ExpiredProviderToken)) => {
                 if let Ok(mut token) = self.token.lock()
                     && token
@@ -285,5 +286,31 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 5);
         task.abort();
         let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn a_phone_apple_throttles_leaves_provider_health_as_it_was() {
+        for (reason, health) in [
+            ("TooManyRequests", 200),
+            ("TooManyProviderTokenUpdates", 503),
+        ] {
+            let mut sender = apple();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            sender.url = format!("http://{}/3/device", listener.local_addr().unwrap());
+            let provider = Router::new().route(
+                &format!("/3/device/{}", "0123456789abcdef".repeat(4)),
+                post(move || async move {
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        Json(json!({ "reason": reason })),
+                    )
+                }),
+            );
+            let task = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+            let status = super::super::tests::send_through(sender, Platform::Apple, &[502]).await;
+            assert_eq!(status, health, "{reason}");
+            task.abort();
+            let _ = task.await;
+        }
     }
 }
