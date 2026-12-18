@@ -9,13 +9,18 @@ import { type Buffer, type NetworkStatus } from "@/protocol"
 import { stored, useLookups, useSession, useSessionState } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { type createDrafts, useDraft } from "./drafts"
+import { type createDrafts, type DraftState, useDraft } from "./drafts"
 import { EmojiPicker } from "./EmojiPicker"
 import { MentionList } from "./MentionList"
 import { useEmojiCatalog } from "./useEmojiCatalog"
 
 const recentEmoji = stored<readonly string[]>("blabbrr.recentEmoji", value =>
   Array.isArray(value) ? value.filter(entry => typeof entry === "string").slice(0, 32) : [], [])
+
+type PendingEmoji = { room: number; at: number } & (
+  | { kind: "input"; text: string }
+  | { kind: "send" | "Enter" | "Tab"; draft: DraftState }
+)
 
 type Props = {
   readonly drafts: ReturnType<typeof createDrafts>
@@ -70,7 +75,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
   const token = candidate && emojiAt(draft.text, caret)
   const closed = candidate && closedEmojiAt(draft.text, caret)
   const { data: catalog, isFetching } = useEmojiCatalog(Boolean(token || closed))
-  const pending = useRef<{ room: number; text: string; at: number; kind: "input" | "send" | "Enter" | "Tab" } | null>(null)
+  const pending = useRef<PendingEmoji | null>(null)
   const [mentions] = useState(createMentionPicker)
   const listing = focused && !composing ? mentions(
     buffer, { text: draft.text, caret, dismissed }, timeline, members.list, network?.nick ?? "", members.state === "loading", recent, preferences.emojiTone, catalog,
@@ -126,7 +131,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     const waiting = pending.current
     if (waiting?.kind === "send") return
     if (waiting?.kind === "input" && !catalog && isFetching) {
-      waiting.kind = "send"
+      pending.current = { kind: "send", draft, room: waiting.room, at: waiting.at }
       return
     }
     resumeTyping()
@@ -150,12 +155,14 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     const waiting = pending.current
     if (!waiting) return
     const shortcut = waiting.kind === "Enter" || waiting.kind === "Tab"
-    if ((shortcut && !focused) || composing || waiting.room !== buffer.id || waiting.text !== draft.text || waiting.at !== caret || panel.kind !== "write") {
+    const changed = waiting.kind === "input" ? waiting.text !== draft.text : waiting.draft !== draft
+    if ((shortcut && !focused) || composing || waiting.room !== buffer.id || changed || waiting.at !== caret || panel.kind !== "write") {
       pending.current = null
       return
     }
     if (!catalog && isFetching) return
     pending.current = null
+    if (!catalog) return
     if (waiting.kind === "send") submit(emoji({ kind: "input" })?.text ?? draft.text)
     else if (waiting.kind === "input") applyEmoji({ kind: "input" })
     else if (listing) {
@@ -278,7 +285,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
       }
       if (plain && (event.key === "Tab" || event.key === "Enter")) {
         event.preventDefault()
-        pending.current = { room: buffer.id, text: draft.text, at: caret, kind: event.key }
+        pending.current = { room: buffer.id, draft, at: caret, kind: event.key }
         return
       }
     }
@@ -410,6 +417,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
           aria-describedby={refusal !== null ? `composer-refusal-${buffer.id}` : undefined}
           role={server ? undefined : "combobox"}
           aria-autocomplete={server ? undefined : "list"}
+          aria-busy={isFetching || undefined}
           aria-expanded={server ? undefined : listing !== null && listing.options.length > 0}
           aria-controls={listing !== null && listing.options.length > 0 ? mentionListId : undefined}
           aria-activedescendant={selected >= 0 ? `${mentionListId}-${selected}` : undefined}

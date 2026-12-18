@@ -31,36 +31,38 @@ async function searchCats(page) {
 
 const unknown = ":qqqqqqqqqqqqqq"
 
-async function firstSuggestion(key, text = ":smiley_cat") {
+async function firstSuggestion(key, text = ":smiley_cat", interruption) {
   const { browser, page } = await openPage()
   const gate = Promise.withResolvers()
   try {
     await page.route(catalog, async route => {
       await gate.promise
-      await route.continue()
+      if (interruption === "failure") await route.abort()
+      else await route.continue()
     })
     await page.locator(".room", { hasText: "#lounge" }).first().click()
     const field = page.getByRole("combobox", { name: "Message #lounge" })
-    if (key === "Escape") await startReply(page, field)
-    const loading = page.waitForRequest(catalog)
+    if (key === "Escape" || interruption) await startReply(page, field)
+    const loading = page.locator('.composer textarea[aria-busy="true"]')
     await field.pressSequentially(text)
-    await loading
+    await loading.waitFor()
     if (key === "Send") await page.locator(".send").click()
     else if (key === "Escape") {
       await field.press("Tab")
       await field.press("Escape")
     } else if (key !== ":") await field.press(key)
     assert.equal(await field.inputValue(), text)
-    const loaded = page.waitForResponse(catalog)
+    if (interruption === "cancel") await page.getByRole("button", { name: "Stop replying" }).click()
+    if (interruption === "quote") await page.getByRole("radio", { name: "Quote", exact: true }).click()
     gate.resolve()
-    await (await loaded).finished()
-    if (key === "Send" || (key === "Enter" && text === unknown)) {
+    await loading.waitFor({ state: "detached" })
+    if (interruption || key === "Escape") {
+      assert.equal(await field.inputValue(), text)
+      assert.equal(await page.locator(".reply-bar").count(), interruption === "cancel" ? 0 : 1)
+      if (interruption === "quote") assert.ok(await page.getByRole("radio", { name: "Quote", exact: true }).isChecked())
+    } else if (key === "Send" || (key === "Enter" && text === unknown)) {
       await page.getByText(key === "Send" ? "😄" : text, { exact: true }).last().waitFor({ timeout: 5000 })
       assert.equal(await field.inputValue(), "")
-    } else if (key === "Escape") {
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      assert.equal(await field.inputValue(), text)
-      assert.ok(await page.locator(".reply-bar").count())
     } else if (text === unknown) {
       await page.waitForFunction(() => document.activeElement === document.querySelector(".emoji-button"))
       assert.equal(await field.inputValue(), text)
@@ -323,6 +325,9 @@ for (const key of ["Tab", "Enter"]) {
 await firstSuggestion(":", ":smiley_cat:")
 await firstSuggestion("Send", ":smile:")
 await firstSuggestion("Escape", ":smile")
+await firstSuggestion("Enter", ":smile", "failure")
+await firstSuggestion("Send", ":smile:", "cancel")
+await firstSuggestion("Send", ":smile:", "quote")
 const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" })
 let visitor
 try {
