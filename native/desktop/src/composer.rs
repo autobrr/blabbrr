@@ -185,16 +185,17 @@ impl Window {
         }
     }
     fn paste_files(&mut self, content: &rune::ClipboardContent) -> bool {
-        if !content.text().is_empty() {
-            return false;
-        }
         let Some(room) = self.takes_files() else {
             return false;
         };
-        let files: Vec<_> = if content.files().is_empty() {
-            let Some(image) = content.image() else {
-                return false;
-            };
+        let image = content.image().filter(|_| content.files().is_empty());
+        if !self
+            .chat
+            .uploads_paste(content.text(), content.files(), image.is_some())
+        {
+            return false;
+        }
+        let files = if let Some(image) = image {
             vec![Attachment::Bytes {
                 name: "image.png".into(),
                 bytes: image.png().to_vec(),

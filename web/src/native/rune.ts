@@ -71,6 +71,7 @@ import {
   appendMention,
   appendSearchFilter,
   insertMention,
+  composerPaste,
   insertLink,
   uploadDialog, destinationChange, destinationPanel,
   composerPanel,
@@ -637,6 +638,7 @@ type QueryInput =
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; prefix: string | null }
+  | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
@@ -696,6 +698,7 @@ function answer(request: QueryInput) {
       form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
     }
   }
+  if (request.kind === "composerPaste") return composerPaste(request).kind === "upload"
   if (request.kind === "attachLink") {
     const next = insertLink(request.text, request.caret ?? request.text.length, request.link)
     return { text: next.text, before: next.text.slice(0, next.caret) }
