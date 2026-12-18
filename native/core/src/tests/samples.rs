@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 const DAY: i64 = 1_750_000_000_000;
 const MINUTE: i64 = 60_000;
+const CERTIFICATE: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 struct Session {
     chat: Chat,
@@ -69,7 +70,8 @@ fn rooms() -> Value {
     json!({"head":30,"bookmarks":[12],
         "networks":[
             {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1,"connection":"fixture","icon":"https://example.org/icon.png","iconTone":"dark"},
-            {"id":2,"name":"South","nick":"fox","phase":"waiting","detail":"Waiting to reconnect","muted":true,"revision":1},
+            {"id":2,"name":"South","nick":"fox","phase":"waiting","muted":true,"revision":1,
+             "untrusted":CERTIFICATE,"detail":format!("The TLS certificate is not trusted.\nSHA-256 fingerprint\n{CERTIFICATE}")},
             {"id":3,"name":"East","nick":"fox","phase":"ready","revision":1}],
         "buffers":[
             {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
@@ -141,6 +143,7 @@ fn open() -> Session {
     session.chat.frame("snapshot", rooms());
     assert_eq!(session.chat.active, Some(2), "{}", session.chat.problem);
     session.keep("sync");
+    assert!(session.updates["sync"][0]["sidebar"]["quiet"][0]["trust"].is_string());
     let page = session.chat.http("/messages?");
     session.chat.response(
         page,
@@ -348,6 +351,29 @@ fn questions(session: &mut Session) {
     session.ask(json!({"kind":"finishCopy","id":12,"attempt":attempt.as_u64().unwrap_or(1),"accepted":true}));
     let draft = session.ask(json!({"kind":"initialNetwork","settings":settings}));
     session.ask(json!({"kind":"networkEditor","name":"North","settings":settings,"draft":draft,"saving":false}));
+    let waiting = with(
+        settings,
+        json!({
+            "id":2,"name":"South","connected":false,"invites":[],"inviteSecrets":[],
+            "pins":["ab".repeat(32)],"untrusted":CERTIFICATE,
+            "onConnect":{
+                "revision":"r1","enabled":true,"saveOperator":false,"operator":"none","secrets":{"key":"saved"},
+                "rows":[
+                    {"id":"a","template":"/mode +R","state":"none"},
+                    {"id":"b","template":"/msg Bot auth ${secret:key}","state":"none"},
+                    {"id":"c","state":"saved"}
+                ]
+            }
+        }),
+    );
+    let draft = session.ask(json!({"kind":"initialNetwork","settings":waiting}));
+    let editor = session.ask(json!({"kind":"networkEditor","name":"South","settings":waiting,"draft":draft,"saving":false}));
+    let fields = editor["form"]["fields"].as_array().unwrap();
+    let commands = fields.iter().find(|f| f["kind"] == "commands").unwrap();
+    assert_eq!(commands["rows"][1]["up"]["order"], json!([1, 0, 2]));
+    assert_eq!(commands["rows"][2]["masked"], true);
+    assert!(fields.iter().any(|f| f["key"] == "connect-key"));
+    assert!(fields.iter().any(|f| f["key"] == "trustCertificate"));
     session.ask(
         json!({"kind":"networkEditor","name":"North","settings":null,"draft":null,"saving":false}),
     );
