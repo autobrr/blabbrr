@@ -1,8 +1,11 @@
 package ircconn_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -811,4 +814,171 @@ func TestSessionClearsATopicThatWasRemovedWhileAway(t *testing.T) {
 	server.SetTopic("ops", "#chat", "")
 	sink.waitFor(t, "the rejoin", func(lines []ircconn.Line, _ []ircconn.Status) bool { return selfJoins(lines, "#chat") == 2 })
 	waitTopic(t, sink, "#chat", "the topic cleared on the rejoin", func(topic domain.Topic) bool { return topic.Text == "" })
+}
+
+const joinRefusal = ":server 477 tester #announce :Cannot join channel yet\r\n"
+
+func hostChange(n int) string {
+	return fmt.Sprintf(":server 396 tester host%d.example.org :is now your displayed host\r\n", n)
+}
+
+func marker(text string) string {
+	return ":Peer!p@example.org PRIVMSG tester :" + text + "\r\n"
+}
+
+func refusingSession(t *testing.T, answer func(line string, joins int) string) (*ircconn.Session, *recorder) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		joins := 0
+		lines := bufio.NewScanner(conn)
+		for lines.Scan() {
+			line := lines.Text()
+			switch {
+			case strings.HasPrefix(line, "CAP LS"):
+				fmt.Fprint(conn, ":server CAP * LS :\r\n")
+			case strings.HasPrefix(line, "CAP REQ "):
+				fmt.Fprintf(conn, ":server CAP * NAK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
+			case line == "CAP END":
+				fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+			default:
+				if strings.HasPrefix(line, "JOIN #announce") {
+					joins++
+				}
+				fmt.Fprint(conn, answer(line, joins))
+			}
+		}
+	}()
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: listener.Addr().String(), Nick: "tester", Timing: fastTiming, Channels: []ircconn.Channel{{Name: "#announce"}}}, sink)
+	t.Cleanup(session.Stop)
+	return session, sink
+}
+
+func pong(line string) string {
+	if token, ok := strings.CutPrefix(line, "PING "); ok {
+		return ":server PONG server " + token + "\r\n"
+	}
+	return ""
+}
+
+func refusalsShownBy(t *testing.T, sink *recorder, text string) int {
+	t.Helper()
+	sink.waitFor(t, text, hasLine(func(line ircconn.Line) bool { return line.Text == text }))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	count := 0
+	for _, line := range sink.lines {
+		if line.Kind == domain.KindError && line.Target == "#announce" {
+			count++
+		}
+	}
+	return count
+}
+
+func TestSessionHidesOnlyTheRefusalOfItsOwnRetry(t *testing.T) {
+	session, sink := refusingSession(t, func(line string, joins int) string {
+		if !strings.HasPrefix(line, "JOIN #announce") {
+			return pong(line)
+		}
+		answer := joinRefusal
+		if joins%2 == 1 {
+			answer += hostChange(joins)
+		}
+		return answer + marker(fmt.Sprintf("after join %d", joins))
+	})
+	for _, step := range []struct {
+		joins, want int
+		typed       bool
+	}{{1, 1, false}, {2, 1, false}, {3, 2, true}, {4, 2, false}} {
+		if step.typed {
+			session.Join(ircconn.Channel{Name: "#announce"})
+		}
+		if got := refusalsShownBy(t, sink, fmt.Sprintf("after join %d", step.joins)); got != step.want {
+			t.Fatalf("after join %d: %d refusal lines, want %d", step.joins, got, step.want)
+		}
+	}
+}
+
+func TestSessionShowsARefusalOnceTheRetryNoLongerWaits(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		settle   func(*ircconn.Session)
+		unanswer string
+	}{
+		{"the person joins while the retry is unanswered", func(session *ircconn.Session) {
+			session.Join(ircconn.Channel{Name: "#announce"})
+		}, ""},
+		{"the server joins the account while the retry is unanswered", func(*ircconn.Session) {}, ":tester!u@host JOIN #announce\r\n:Op!o@example.org KICK #announce tester :later\r\n:Op!o@example.org INVITE tester #announce\r\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			session, sink := refusingSession(t, func(line string, joins int) string {
+				switch {
+				case !strings.HasPrefix(line, "JOIN #announce"):
+					return pong(line)
+				case joins == 1:
+					return joinRefusal + hostChange(1)
+				case joins == 2:
+					return test.unanswer + marker("retry sent")
+				default:
+					return joinRefusal + marker("refused again")
+				}
+			})
+			refusalsShownBy(t, sink, "retry sent")
+			test.settle(session)
+			if got := refusalsShownBy(t, sink, "refused again"); got != 2 {
+				t.Fatalf("%d refusal lines, want the first and the latest", got)
+			}
+		})
+	}
+}
+
+func TestSessionRetriesAfterARelayTakesTheRetrysRefusal(t *testing.T) {
+	var topic atomic.Bool
+	session, sink := refusingSession(t, func(line string, joins int) string {
+		switch {
+		case strings.HasPrefix(line, "TOPIC #announce"):
+			topic.Store(true)
+			return joinRefusal
+		case strings.HasPrefix(line, "PING ") && topic.Swap(false):
+			return pong(line) + hostChange(2)
+		case !strings.HasPrefix(line, "JOIN #announce"):
+			return pong(line)
+		case joins == 1:
+			return joinRefusal + hostChange(1)
+		case joins == 2:
+			return marker("retry sent")
+		default:
+			return ":tester!u@host JOIN #announce\r\n"
+		}
+	})
+	refusalsShownBy(t, sink, "retry sent")
+	var relayed atomic.Int32
+	done, err := session.Passthrough(t.Context(), "TOPIC #announce", func(ircconn.Answer) { relayed.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(waitLimit):
+		t.Fatal("the relayed TOPIC never finished")
+	}
+	sink.waitFor(t, "a join after the second host change", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Target == "#announce"
+	}))
+	if relayed.Load() == 0 {
+		t.Fatal("the relay never took the refusal")
+	}
+	if got := refusalsShownBy(t, sink, "retry sent"); got != 1 {
+		t.Fatalf("%d refusal lines, want only the first", got)
+	}
 }

@@ -183,6 +183,8 @@ type Session struct {
 	mu            guard.Mutex
 	transport     net.Conn
 	channels      []Channel
+	refused       []string
+	retrying      []string
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
@@ -425,6 +427,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
 	conn.AddCallback(ircevent.RPL_CHANNELMODEIS, s.onChannelModes)
 	conn.AddCallback("CHGHOST", s.onRoster)
+	conn.AddCallback("CHGHOST", s.onHostChanged)
+	conn.AddCallback("396", s.onHostChanged)
 	conn.AddCallback("ACCOUNT", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
@@ -575,6 +579,7 @@ func (s *Session) onDisconnected() {
 		s.stopConnect = nil
 	}
 	s.connectReplies = nil
+	s.refused, s.retrying = nil, nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -716,6 +721,7 @@ func (s *Session) Remember(channel Channel, generation uint64) bool {
 }
 
 func (s *Session) Join(channel Channel) {
+	s.stopRetrying(channel.Name)
 	if s.Remember(channel, 0) {
 		_ = s.join(channel)
 	}
@@ -728,6 +734,8 @@ func (s *Session) Part(name, reason string) {
 	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
 		return r.command == "SAJOIN" && domain.Fold(r.target) == domain.Fold(name)
 	})
+	s.refused = slices.DeleteFunc(s.refused, func(refused string) bool { return refused == domain.Fold(name) })
+	s.retrying = slices.DeleteFunc(s.retrying, func(retrying string) bool { return retrying == domain.Fold(name) })
 	configured := len(s.channels) < before
 	registered := s.registered
 	s.mu.Unlock()
@@ -773,6 +781,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 	}
 	if err := s.limiter.Wait(ctx); err != nil {
 		return fmt.Errorf("wait for send slot: %w", err)
+	}
+	if message.Command == "JOIN" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.stopRetrying(channel)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -879,6 +892,11 @@ func (s *Session) onJoin(message ircmsg.Message) {
 	line.Target = message.Params[0]
 	changed := s.track(message)
 	if line.Self {
+		folded := domain.Fold(line.Target)
+		s.mu.Lock()
+		s.refused = slices.DeleteFunc(s.refused, func(name string) bool { return name == folded })
+		s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
+		s.mu.Unlock()
 		if s.config.Live {
 			support := s.support()
 			line.Joined = &support
@@ -1015,17 +1033,74 @@ func (s *Session) onMode(message ircmsg.Message) {
 	}
 }
 
+var joinRefusals = []string{
+	ircevent.ERR_TOOMANYCHANNELS, ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
+	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK,
+}
+
 func (s *Session) onTargetError(message ircmsg.Message) {
-	if len(message.Params) < 3 || s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
+	if len(message.Params) < 3 {
+		return
+	}
+	retried := s.noteJoinRefusal(message)
+	if s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
-	s.sink.Line(line)
+	if !retried {
+		s.sink.Line(line)
+	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
 	}
+}
+
+func (s *Session) noteJoinRefusal(message ircmsg.Message) (retried bool) {
+	channel := message.Params[1]
+	if message.HasTag("label") || !slices.Contains(joinRefusals, message.Command) {
+		return false
+	}
+	if _, configured := s.configured(channel); !configured || s.roster.Seat(channel, "", "").Joined {
+		return false
+	}
+	folded := domain.Fold(channel)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.refused, folded) {
+		s.refused = append(s.refused, folded)
+	}
+	retried = slices.Contains(s.retrying, folded)
+	s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
+	return retried
+}
+
+func (s *Session) onHostChanged(message ircmsg.Message) {
+	if message.Command == "CHGHOST" && !s.isSelf(message.Nick()) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	refused := s.refused
+	s.refused = nil
+	for _, name := range refused {
+		index := slices.IndexFunc(s.channels, named(name))
+		if index < 0 || s.roster.Seat(name, "", "").Joined {
+			continue
+		}
+		if !slices.Contains(s.retrying, name) {
+			s.retrying = append(s.retrying, name)
+		}
+		_ = s.join(s.channels[index])
+	}
+}
+
+func (s *Session) stopRetrying(name string) {
+	folded := domain.Fold(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retrying = slices.DeleteFunc(s.retrying, func(name string) bool { return name == folded })
 }
 
 func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text string) Line {

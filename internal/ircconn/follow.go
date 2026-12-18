@@ -58,7 +58,10 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 		}
 		refused = RefusedError{Target: name, Reason: Plain(m.Params[len(m.Params)-1])}
 		return true
-	}, func() error { return s.join(channel) })
+	}, func() error {
+		s.stopRetrying(name)
+		return s.join(channel)
+	})
 	if err != nil {
 		return 0, err
 	}
