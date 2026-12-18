@@ -742,6 +742,13 @@ func (a *attached) flushNames(id domain.BufferID) {
 // message sends one new stored line the way the network sent it, and keeps
 // track of the channels the client is in.
 func (a *attached) message(m domain.Message, buffer domain.Buffer) {
+	if m.Kind == domain.KindJoin && m.Self && m.Origin.Realname == "" {
+		// The person's own JOIN came without extended-join, so it says
+		// nothing of them. What the network said elsewhere fills in. Only
+		// a new JOIN gets it. History keeps a JOIN as it came.
+		self := a.knownSelf()
+		m.Origin.Account, m.Origin.Realname = cmp.Or(m.Origin.Account, self.account), self.realname
+	}
 	line, ok := a.render(m, buffer)
 	if !ok {
 		return
@@ -824,15 +831,10 @@ func (a *attached) render(m domain.Message, buffer domain.Buffer) (ircmsg.Messag
 		}
 		return ircmsg.MakeMessage(tags, serverName, "NOTICE", target, text), true
 	case domain.KindJoin:
-		account, realname := m.Origin.Account, m.Origin.Realname
-		if m.Self {
-			self := a.knownSelf()
-			account, realname = cmp.Or(account, self.account), cmp.Or(realname, self.realname)
-		}
 		// A stored JOIN, and one from a network without extended-join, has
 		// no real name. The nick stands in, as it does for a client that
 		// registers without one.
-		return a.joinLine(tags, source, channel, account, cmp.Or(realname, nick)), true
+		return a.joinLine(tags, source, channel, m.Origin.Account, cmp.Or(m.Origin.Realname, nick)), true
 	case domain.KindPart:
 		return line("PART", channel, m.Text)
 	case domain.KindKick:

@@ -383,3 +383,35 @@ func TestEndToEndPersonChangesStayWithTheUserWhoSharesTheChannel(t *testing.T) {
 		t.Fatalf("bryn's client got a JOIN from ada's channel: %s", render(before))
 	}
 }
+
+// A stored JOIN of the person's own keeps the account it came with, also
+// when they signed in to one later.
+func TestHistoryKeepsThePersonsOwnJoinAsItCame(t *testing.T) {
+	a := personClient(t, "extended-join", "account-tag")
+	a.changeSelf(func(known *identity) { known.account, known.realname = "readeracct", "Reader Now" })
+	lounge := domain.Buffer{ID: 1, Network: 3, Kind: domain.BufferChannel, Name: "#lounge"}
+	for _, test := range []struct {
+		name   string
+		origin domain.Origin
+		want   []string
+	}{
+		{"a JOIN from before the sign-in", domain.Origin{User: "reader@reader.sim"}, []string{"#lounge", "*", "reader"}},
+		{"a JOIN under another account", domain.Origin{User: "reader@reader.sim", Account: "oldacct"}, []string{"#lounge", "oldacct", "reader"}},
+	} {
+		line, ok := a.render(domain.Message{ID: 9, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "reader", Self: true, Origin: test.origin}, lounge)
+		if !ok || !slices.Equal(line.Params, test.want) || line.HasTag("account") != (test.origin.Account != "") {
+			t.Errorf("%s replays as %s, want JOIN %q", test.name, render([]ircmsg.Message{line}), test.want)
+		}
+	}
+
+	// A new plain JOIN gets what the network said of the person elsewhere,
+	// and an extended one is taken at its word.
+	second := domain.Buffer{ID: 2, Network: 3, Kind: domain.BufferChannel, Name: "#second"}
+	third := domain.Buffer{ID: 3, Network: 3, Kind: domain.BufferChannel, Name: "#third"}
+	a.message(domain.Message{Buffer: second.ID, Kind: domain.KindJoin, Nick: "reader", Self: true}, second)
+	a.message(domain.Message{Buffer: third.ID, Kind: domain.KindJoin, Nick: "reader", Self: true, Origin: domain.Origin{Realname: "Reader Then"}}, third)
+	lines := queued(t, a.c)
+	if len(lines) != 2 || !slices.Equal(lines[0].Params, []string{"#second", "readeracct", "Reader Now"}) || !slices.Equal(lines[1].Params, []string{"#third", "*", "Reader Then"}) {
+		t.Fatalf("the new JOINs went out as %s", render(lines))
+	}
+}
