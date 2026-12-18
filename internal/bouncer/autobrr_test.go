@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
@@ -17,9 +16,6 @@ func feedFixture(t *testing.T) (*Bouncer, networkSink, string) {
 	t.Helper()
 	b, sink, _ := queuedWithOptions(t, operationQueue, Options{Autobrr: true})
 	ctx := t.Context()
-	if _, _, err := auth.New(b.store, auth.Options{}).Create(ctx, auth.Credentials{Username: "ivy", Password: "fixture-only"}); err != nil {
-		t.Fatal(err)
-	}
 	pass, err := IssueAutobrrGrant(ctx, b.store, "local", []string{"#lounge"})
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +175,7 @@ func TestGrantRotationRevocationAndNetworkEdits(t *testing.T) {
 	}
 	feed.Close()
 	account := openFeedFixture(t, b, sink, issue())
-	if err := auth.New(b.store, auth.Options{}).ResetPassword(ctx, "ivy", "next-fixture"); err != nil {
+	if err := b.store.RevokeAllAutobrr(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if account.Check(ctx) == nil {

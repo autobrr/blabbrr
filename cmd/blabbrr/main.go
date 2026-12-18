@@ -8,14 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/s0up4200/blabbrr/internal/capacity"
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
@@ -28,14 +25,14 @@ import (
 	"github.com/s0up4200/blabbrr/internal/autobrr"
 	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/history"
-	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/icons"
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
 	"github.com/s0up4200/blabbrr/internal/push"
-	"github.com/s0up4200/blabbrr/internal/uploads"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 	"github.com/s0up4200/blabbrr/web"
 )
 
@@ -48,6 +45,7 @@ const (
 
 type settings struct {
 	OIDC                                        oidcSettings
+	User                                        string
 	HistoryCompression                          string
 	Listen                                      string
 	DataDir                                     string
@@ -91,7 +89,8 @@ func rootCommand() *cobra.Command {
 
 	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
-	root.PersistentFlags().String("data-dir", "data", "folder for the history database")
+	root.PersistentFlags().String("data-dir", "data", "folder for auth.db and each user's history under users/")
+	root.PersistentFlags().String("user", "", "user whose data a command reads or changes; may be left out when the server has one user")
 	root.PersistentFlags().String("encryption-key-file", "", "file with the keys that encrypt saved credentials; defaults to blabbrr.key in the data folder, which blabbrr generates. A file you name is never generated")
 	root.PersistentFlags().String("base-url", "/", "path the web client is served under behind a reverse proxy, such as /blabbrr/")
 	root.PersistentFlags().Bool("secure-cookies", false, "mark the session cookie Secure (set this behind HTTPS)")
@@ -117,6 +116,7 @@ func rootCommand() *cobra.Command {
 			ExternalUploadsEnabled:  config.GetBool("external-uploads-enabled"),
 			ExternalUploadProviders: providers,
 			OIDC:                    loadOIDC(config),
+			User:                    config.GetString("user"),
 			HistoryCompression:      config.GetString("history-compression"),
 			Listen:                  config.GetString("listen"),
 			DataDir:                 config.GetString("data-dir"),
@@ -150,7 +150,23 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
 	bind(serve.Flags())
-	root.AddCommand(serve, autobrrCommand(load), storageCommand(load), demoCommand(load), createUserCommand(load), changePasswordCommand(load), importLoungeCommand(load), archiveCommand(load, "soju", backlog.OpenSoju), quasselCommand(load), encryptionCommand(load))
+	userLoad, forUser := scoped(load)
+	perUser := []*cobra.Command{autobrrCommand(userLoad), storageCommand(userLoad), importLoungeCommand(userLoad), archiveCommand(userLoad, "soju", backlog.OpenSoju), quasselCommand(userLoad)}
+	for _, command := range perUser {
+		command.PersistentPreRunE = forUser
+		if command.Flags().Lookup("user") != nil {
+			// The importer's own --user names the user in the source.
+			command.PersistentFlags().String(intoUser, "", "blabbrr user who receives the import; may be left out when the server has one user")
+		}
+	}
+	keys := encryptionCommand(userLoad)
+	for _, command := range keys.Commands() {
+		if command.Name() != "generate-key" {
+			command.PreRunE = forUser
+		}
+	}
+	root.AddCommand(serve, demoCommand(load), createUserCommand(load), listUsersCommand(load), deleteUserCommand(load), resetPasswordCommand(load), ircTokenCommand(load), keys)
+	root.AddCommand(perUser...)
 	return root
 }
 
@@ -213,9 +229,6 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
-		return fmt.Errorf("create data folder: %w", err)
-	}
 	limit, err := uploadLimit(config.UploadLimit)
 	if err != nil {
 		return err
@@ -223,75 +236,86 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if !config.UploadsEnabled {
 		limit = 0
 	}
-	files, err := uploads.Open(filepath.Join(config.DataDir, "uploads"), limit)
-	switch {
-	case err != nil && limit == 0:
-		log.Warn().Err(err).Msg("could not clean up unfinished uploads")
-		files = &uploads.Store{}
-	case err != nil:
-		log.Warn().Err(err).Msg("file sharing unavailable, check the uploads folder and restart blabbrr")
-	default:
-		defer func() {
-			if err := files.Close(); err != nil {
-				log.Error().Err(err).Msg("closing the uploads folder failed")
-			}
-		}()
-	}
 	limits, err := config.spaceLimits()
 	if err != nil {
 		return err
-	}
-	path, err := startupDatabase(ctx, config.DataDir)
-	if err != nil {
-		return err
-	}
-	disk, err := capacity.ForDatabase(ctx, path, limits)
-	if err != nil {
-		return err
-	}
-	store, err := history.OpenWith(ctx, path, history.Options{Sync: extra.historySync, KeyFile: config.KeyFile})
-	if err != nil {
-		return err
-	}
-	logCredentials(log, store)
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
-		defer cancel()
-		if err := store.Close(closeCtx); err != nil {
-			log.Error().Err(err).Msg("closing the history database failed")
-		}
-	}()
-	var paused bool
-	haveSpace := func() bool {
-		report, err := disk.Report()
-		ready := err == nil && report.CanGrowHistory(32<<20)
-		if ready == paused {
-			if ready {
-				log.Info().Msg("free space available, resuming history maintenance")
-			} else {
-				log.Warn().Msg("history maintenance paused, check free space and the storage budget")
-			}
-			paused = !ready
-		}
-		return ready
 	}
 	dist, err := web.Dist()
 	if err != nil {
 		return err
 	}
-	if extra.beforeStart != nil {
-		if err := extra.beforeStart(ctx, store, log); err != nil {
-			return err
-		}
+	controlStore, migration, err := openControl(ctx, config)
+	if err != nil {
+		return err
 	}
-	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website})
-	accounts := auth.New(store, options)
+	defer func() {
+		if err := controlStore.Close(); err != nil {
+			log.Error().Err(err).Msg("closing the control database failed")
+		}
+	}()
+	if migration.User != "" {
+		log.Info().Str("user", migration.User).Str("username", migration.Username).Int("sessions", migration.Sessions).
+			Msg("moved the single-user history into its user folder")
+	}
+
+	if err := tenant.RemoveDeleted(ctx, config.DataDir, controlStore); err != nil {
+		log.Warn().Err(err).Msg("could not remove the folders of deleted users yet, blabbrr retries at the next start")
+	}
+
+	var registry *tenant.Registry
+	options.SessionEnded = func(ctx context.Context, ended control.EndedSession) { registry.SessionEnded(ctx, ended) }
+	options.PasswordChanged = func(ctx context.Context, user string) error { return registry.PasswordChanged(ctx, user) }
+	accounts := auth.New(controlStore, options)
+	opener := tenant.Config{
+		Log:         log,
+		History:     history.Options{Sync: extra.historySync, KeyFile: config.KeyFile},
+		Bouncer:     bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website},
+		Push:        push.Options{Contact: config.PushContact},
+		UploadLimit: limit,
+		Uploads:     policy,
+		Storage:     limits,
+		Compression: compression,
+		Session:     accounts.SessionOf,
+		Opened: func(ctx context.Context, _ string, store *history.Store, log zerolog.Logger) error {
+			logCredentials(log, store)
+			if extra.beforeStart != nil {
+				return extra.beforeStart(ctx, store, log)
+			}
+			return nil
+		},
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	registry = tenant.NewRegistry(groupCtx, config.DataDir, opener.Open, log)
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
+		defer cancel()
+		if err := registry.Shutdown(closeCtx); err != nil {
+			log.Error().Err(err).Msg("closing the users' history databases failed")
+		}
+	}()
 	if err := accounts.ApplyPolicy(ctx); err != nil {
 		return fmt.Errorf("apply sign-in policy: %w", err)
 	}
-	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{CheckSession: api.PushEligibility(accounts), Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
+	users, err := accounts.Users(ctx)
 	if err != nil {
 		return err
+	}
+	ids := make([]string, 0, len(users))
+	for _, user := range users {
+		ids = append(ids, user.ID)
+	}
+	if len(ids) == 0 {
+		pending, err := pendingTenant(ctx, controlStore)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, pending)
+	}
+	if err := registry.Load(ctx, ids); err != nil {
+		return err
+	}
+	if err := accounts.FinishRevocations(ctx); err != nil {
+		log.Warn().Err(err).Msg("autobrr stays refused for users whose old grants could not be revoked yet")
 	}
 	address := public.ChatAddress("http://" + config.Listen + base.Path())
 	mode, err := accounts.SignInMode(ctx)
@@ -303,43 +327,24 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	case auth.Setup:
 		log.Warn().Str("address", address).Msg("no account yet: open the web client and create one, or run blabbrr create-user")
 	case auth.NoLogin:
-		log.Warn().Msg("No sign-in method is available because the account has no password and OpenID Connect is disabled. Run blabbrr change-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
+		log.Warn().Msg("No sign-in method is available because no user has a password and OpenID Connect is disabled. Run blabbrr reset-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
 	}
-	parts := api.Parts{Destinations: bouncer.NewUploadDestinations(store, accounts, policy), OIDC: provider, Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: dist, Log: log}
+	parts := api.Parts{Tenants: registry, ExternalUploads: true, UploadLimit: limit, OIDC: provider, Accounts: accounts, Logins: controlStore.Logins(), Web: dist, Log: log}
 	server := &http.Server{
 		DisableGeneralOptionsHandler: config.UploadsURL != "",
 		Addr:                         config.Listen,
-		Handler:                      api.New(parts, api.Config{Storage: disk, Base: base, Public: public, SecureCookies: config.SecureCookies}),
+		Handler:                      api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies}),
 		ReadHeaderTimeout:            10 * time.Second,
 		IdleTimeout:                  3 * time.Minute,
 	}
 
-	group, groupCtx := errgroup.WithContext(ctx)
 	if provider != nil {
 		group.Go(func() error { return provider.Run(groupCtx) })
 	}
-	group.Go(func() error { return chat.Run(groupCtx) })
+	group.Go(func() error { return registry.Wait(groupCtx) })
+	group.Go(func() error { return expireSessions(groupCtx, accounts, log) })
 	group.Go(func() error {
-		return store.Checkpoint(groupCtx, func(err error) {
-			log.Warn().Err(err).Msg("could not checkpoint history")
-		})
-	})
-	group.Go(func() error { return chat.Maintain(groupCtx) })
-	group.Go(func() error {
-		return store.MaintainWhileIdle(groupCtx, compression, func() bool { return chat.Ingestion().Queued == 0 && haveSpace() }, func(err error) {
-			log.Warn().Err(err).Msg("background history maintenance paused")
-		})
-	})
-	group.Go(func() error { return watchSpace(groupCtx, disk, log) })
-	group.Go(func() error { return extra.autobrr.Serve(groupCtx, chat, log) })
-	group.Go(func() error {
-		return notifier.Run(groupCtx, func(ctx context.Context) (push.Feed, error) {
-			_, feed, err := chat.Watch(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return feed, nil
-		})
+		return extra.autobrr.Serve(groupCtx, tenant.Feeds{Registry: registry, Blocked: accounts.FeedsBlocked}, log)
 	})
 	group.Go(func() error {
 		if extra.alongside != nil {
@@ -364,4 +369,25 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		return nil
 	})
 	return group.Wait()
+}
+
+// expireSessions ends sessions as they run out, so each user's tenant drops
+// the notification devices bound to them. It also retries the autobrr
+// revocations that earlier password changes left pending.
+func expireSessions(ctx context.Context, accounts *auth.Accounts, log zerolog.Logger) error {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+			if err := accounts.EndIneligible(ctx); err != nil && ctx.Err() == nil {
+				log.Warn().Err(err).Msg("could not end expired sign-ins")
+			}
+			if err := accounts.FinishRevocations(ctx); err != nil && ctx.Err() == nil {
+				log.Warn().Err(err).Msg("autobrr stays refused for users whose old grants could not be revoked yet")
+			}
+		}
+	}
 }

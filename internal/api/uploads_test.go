@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/uploads"
@@ -64,6 +65,17 @@ func put(t *testing.T, handler http.Handler, target, body string) uploaded {
 
 func uploadServer(t *testing.T, limit int64, config Config) (http.Handler, http.Handler) {
 	t.Helper()
+	return storedUploadServer(t, limit, config, nil)
+}
+
+// budgetServer counts uploads against b.
+func budgetServer(t *testing.T, limit int64, b *capacity.Budget) (http.Handler, http.Handler) {
+	t.Helper()
+	return storedUploadServer(t, limit, Config{}, b)
+}
+
+func storedUploadServer(t *testing.T, limit int64, config Config, b *capacity.Budget) (http.Handler, http.Handler) {
+	t.Helper()
 	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +88,8 @@ func uploadServer(t *testing.T, limit int64, config Config) (http.Handler, http.
 	}
 	t.Cleanup(func() { _ = files.Close() })
 	parts.Uploads = files
-	raw := New(parts, config)
+	parts.Storage = b
+	raw := parts.serve(config)
 	return signedIn{next: raw, cookie: setUp(t, raw, config.Public.ChatAddress(config.Base.Path()))}, raw
 }
 

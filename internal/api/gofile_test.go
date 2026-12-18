@@ -13,8 +13,8 @@ import (
 func TestGofileGuestTokenOnlyInGrant(t *testing.T) {
 	r := startRig(t, Config{})
 	parts := newParts(t, r.store, r.chat, nil)
-	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.Accounts, history.UploadPolicy{"gofile": {MaxBytes: 12}})
-	h := signedIn{New(parts, Config{}), r.handler.(signedIn).cookie}
+	parts.Destinations = bouncer.NewUploadDestinations(r.store, parts.check, history.UploadPolicy{"gofile": {MaxBytes: 12}})
+	h := signedIn{parts.serve(Config{}), r.handler.(signedIn).cookie}
 	request := func(method, path, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, "/api/upload-destinations"+path, strings.NewReader(body))

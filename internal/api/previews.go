@@ -40,7 +40,9 @@ func (s *Server) linkPreview(w http.ResponseWriter, r *http.Request) {
 	found, err := s.chat.LinkPreview(r.Context(), buffer, r.URL.Query().Get("link"))
 	switch {
 	case err == nil:
-		w.Header().Set("Cache-Control", "private, max-age=600")
+		// Several accounts can share a browser, so every preview goes
+		// through the signed-in user's preview settings.
+		w.Header().Set("Cache-Control", "no-store")
 		respond(w, http.StatusOK, found)
 	case errors.Is(err, previews.ErrRefused):
 		respondError(w, http.StatusForbidden, publicMessage(err))

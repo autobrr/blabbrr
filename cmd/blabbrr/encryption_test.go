@@ -156,24 +156,28 @@ func keyLines(t *testing.T, path string) []string {
 func TestUploadDestinationLostKeyRecovery(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	path := filepath.Join(data, "blabbrr.db")
+	if _, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "ivy", "--password", "disposable sign-in"); err != nil {
+		t.Fatal(err)
+	}
+	path := userDatabase(t, data, "ivy")
 	store, err := history.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts := auth.New(store, auth.Options{})
-	_, pass, err := accounts.Create(ctx, auth.Credentials{Username: "ivy", Password: "disposable sign-in"})
+	accounts := openAccounts(t, data, auth.Options{})
+	holder, pass, err := accounts.SignIn(ctx, auth.Credentials{Username: "ivy", Password: "disposable sign-in"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"phone", "desktop"} {
-		if err := accounts.StartSession(ctx, token, pass, []byte("session"), time.Now().Add(time.Hour)); err != nil {
+		if err := accounts.StartSession(ctx, token, holder.UserID, pass, []byte("session"), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
+	signedIn := func(ctx context.Context, id string) (bool, error) { return accounts.SessionOf(ctx, holder.UserID, id) }
 	phone, desktop := auth.SessionID("phone"), auth.SessionID("desktop")
 	policy := history.UploadPolicy{"chibisafe": {}}
-	service := bouncer.NewUploadDestinations(store, accounts, policy)
+	service := bouncer.NewUploadDestinations(store, signedIn, policy)
 	list, sub, err := service.Connect(ctx, desktop)
 	if err != nil || len(list.Destinations) != 0 {
 		t.Fatalf("first connect: %v", err)
@@ -231,7 +235,7 @@ func TestUploadDestinationLostKeyRecovery(t *testing.T) {
 	if strings.Contains(logs.String(), marker) || !strings.Contains(logs.String(), "Photos") {
 		t.Fatal("startup log must identify only the affected destination")
 	}
-	service = bouncer.NewUploadDestinations(recovered, auth.New(recovered, auth.Options{}), policy)
+	service = bouncer.NewUploadDestinations(recovered, signedIn, policy)
 	renamed, err := service.Edit(ctx, phone, saved.Version, history.UploadEdit{Name: new("Images")})
 	if err != nil || renamed.Credential != domain.SecretUnreadable {
 		t.Fatalf("rename lost unreadable key: %v", err)

@@ -200,6 +200,23 @@ func (b *Bouncer) OpenFeed(ctx context.Context, password string) (*Feed, error) 
 	})
 }
 
+// EndFeeds closes every open autobrr feed, for when its grant may outlive the
+// password that issued it.
+func (b *Bouncer) EndFeeds(ctx context.Context) error {
+	_, err := perform(ctx, b, func(context.Context) (struct{}, error) {
+		b.mu.RLock()
+		defer b.mu.RUnlock()
+		for _, running := range b.networks {
+			if feed := running.live.feed; feed != nil {
+				feed.cancel(ErrAutobrrLogin)
+				running.live.feed = nil
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
 func (f *Feed) Support() (string, string)     { return f.rules.mapping, f.rules.types }
 func (f *Feed) Messages() <-chan Announcement { return f.lines }
 func (f *Feed) Done() <-chan struct{}         { return f.ctx.Done() }

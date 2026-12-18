@@ -64,7 +64,12 @@ func (s *Server) redeemRune(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.saveOIDCSession(w, r, identity, pass, body.Remember, func(w http.ResponseWriter, _ *http.Request) {
-		respond(w, http.StatusOK, s.holder(holder, domain.OIDC))
+	view, err := s.as(r.Context(), holder.UserID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.saveOIDCSession(w, r, identity, holder.UserID, pass, body.Remember, func(w http.ResponseWriter, _ *http.Request) {
+		respond(w, http.StatusOK, view.holder(holder, domain.OIDC))
 	})
 }

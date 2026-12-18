@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/autobrr/autobrr/pkg/sqlite3store"
 	"modernc.org/sqlite"
 
 	"github.com/s0up4200/blabbrr/internal/encryption"
@@ -37,7 +36,6 @@ type Store struct {
 	dirty         chan struct{}
 	writer        *sql.DB
 	reader        *sql.DB
-	logins        *sqlite3store.SQLite3Store
 	insert        *sql.Stmt
 	keys          *encryption.Keyring
 	keyFile       string
@@ -116,9 +114,6 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 		return nil, errors.Join(err, writer.Close())
 	}
 	credentials.Generated = setup.generated
-	if _, err := writer.ExecContext(ctx, `DELETE FROM sessions WHERE expiry < julianday('now')`); err != nil {
-		return nil, errors.Join(fmt.Errorf("drop the logins that ran out: %w", err), writer.Close())
-	}
 	reader, err := openReader(path)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), writer.Close())
@@ -130,8 +125,7 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("prepare append: %w", err), reader.Close(), writer.Close())
 	}
-	logins := sqlite3store.New(writer, sqlite3store.WithCleanupInterval(0))
-	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, logins: logins, insert: insert, keys: setup.ring, keyFile: setup.file, credentials: credentials}, nil
+	return &Store{path: path, writerDSN: writerDSN, dirty: make(chan struct{}, 1), writer: writer, reader: reader, insert: insert, keys: setup.ring, keyFile: setup.file, credentials: credentials}, nil
 }
 
 // KeyFilePath names the encryption key file this store reads.
@@ -140,10 +134,6 @@ func (s *Store) KeyFilePath() string { return s.keyFile }
 // Credentials reports what the startup pass found: the values it moved to
 // the current key, the ones no key opens and the keys nothing uses any more.
 func (s *Store) Credentials() KeyReport { return s.credentials }
-
-func (s *Store) Logins() *sqlite3store.SQLite3Store {
-	return s.logins
-}
 
 func (s *Store) Reader() *Reader {
 	return &Reader{path: s.path, waitingPages: &s.waitingPages, db: s.reader, window: candidateWindow}

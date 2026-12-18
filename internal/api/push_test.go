@@ -82,14 +82,15 @@ func TestPushFollowsTheSignedInDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		accounts = auth.New(store, auth.Options{Now: func() time.Time { return start.Add(time.Duration(advance.Load())) }})
+		parts := newParts(t, store, nil, nil)
+		accounts = parts.accounts(auth.Options{Now: func() time.Time { return start.Add(time.Duration(advance.Load())) }})
 		pending := make(pendingAlert)
-		notifier, err := push.New(ctx, store, pending, zerolog.Nop(), push.Options{CheckSession: PushEligibility(accounts), Hold: time.Millisecond, Client: service.Client()})
+		notifier, err := push.New(ctx, store, pending, zerolog.Nop(), push.Options{CheckSession: parts.check, Hold: time.Millisecond, Client: service.Client()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		parts := Parts{Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Log: zerolog.Nop()}
-		server = httptest.NewServer(New(parts, Config{}))
+		parts.Notifier = notifier
+		server = httptest.NewServer(parts.serve(Config{}))
 		feed := make(alertFeed, 1)
 		run, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
@@ -222,7 +223,7 @@ func TestPushFollowsTheSignedInDevice(t *testing.T) {
 		}
 	}, "/extra", "/laptop", "/phone")
 	check(func() {
-		if err := accounts.ResetPassword(ctx, "silt", "reset password"); err != nil {
+		if _, err := accounts.ResetPassword(ctx, "silt", "reset password"); err != nil {
 			t.Fatal(err)
 		}
 	})

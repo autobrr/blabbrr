@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store, err := history.Open(ctx, filepath.Join(data, "blabbrr.db"))
+	store, err := history.Open(ctx, userDatabase(t, data, "ivy"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,17 +81,21 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts := auth.New(store, auth.Options{OIDC: policy, DisableBuiltInLogin: true})
+	accounts := openAccounts(t, data, auth.Options{OIDC: policy, DisableBuiltInLogin: true})
 	if err := accounts.ApplyPolicy(ctx); err != nil {
 		t.Fatal(err)
 	}
 	valid(grant, true)
-	_, pass, err := accounts.SignInOIDC(ctx, id)
+	holder, pass, err := accounts.SignInOIDC(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"phone", "laptop"} {
-		if err := accounts.StartOIDCSession(ctx, token, pass, id, []byte("device"), accounts.SessionDeadline()); err != nil {
+		if err := accounts.StartOIDCSession(ctx, token, holder.UserID, pass, id, []byte("device"), accounts.SessionDeadline()); err != nil {
+			t.Fatal(err)
+		}
+		device := domain.PushDevice{SessionID: auth.SessionID(token), Endpoint: "https://push.test/" + token, P256dh: "key", Auth: "secret"}
+		if err := store.SavePushDevice(ctx, device, 1, 16); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,6 +103,9 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid(grant, false)
+	if devices, err := store.PushDevices(ctx); err != nil || len(devices) != 0 {
+		t.Fatalf("the CLI reset left the ended sign-ins' devices %+v %v", devices, err)
+	}
 	for _, token := range []string{"phone", "laptop"} {
 		if _, err := accounts.Resume(ctx, token, pass); !errors.Is(err, auth.ErrRefused) {
 			t.Fatalf("%s after CLI reset: %v", token, err)
@@ -109,7 +115,7 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 	if _, _, err := accounts.SignIn(ctx, credentials); !errors.Is(err, auth.ErrRefused) {
 		t.Fatalf("CLI reset bypassed the password ban: %v", err)
 	}
-	if _, _, err := auth.New(store, auth.Options{}).SignIn(ctx, credentials); err != nil {
+	if _, _, err := openAccounts(t, data, auth.Options{}).SignIn(ctx, credentials); err != nil {
 		t.Fatalf("password after lifting the ban: %v", err)
 	}
 }
