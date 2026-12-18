@@ -66,6 +66,22 @@ fn percentile(values: &[u64], percent: usize) -> u64 {
     values[(values.len() * percent).div_ceil(100) - 1]
 }
 
+fn flat(samples: &[u64]) -> bool {
+    const WARMUP: usize = 30;
+    const WINDOW: usize = 300;
+    const GROWTH_KIB: u64 = 16 * 1024;
+    if samples.len() < WARMUP + 2 * WINDOW {
+        return true;
+    }
+    let median = |window: &[u64]| {
+        let mut window = window.to_vec();
+        window.sort_unstable();
+        percentile(&window, 50)
+    };
+    median(&samples[samples.len() - WINDOW..])
+        <= median(&samples[WARMUP..WARMUP + WINDOW]) + GROWTH_KIB
+}
+
 #[derive(Default)]
 pub struct Results {
     codes: BTreeMap<u16, usize>,
@@ -276,7 +292,7 @@ async fn rss(pid: u32) -> Result<u64> {
     Ok(kib)
 }
 
-async fn memory(pid: u32, start: Instant, seconds: usize) -> Result<u64> {
+async fn memory(pid: u32, start: Instant, seconds: usize) -> Result<Vec<u64>> {
     let mut values = Vec::new();
     for second in (0..seconds).step_by(2) {
         sleep_until((start + Duration::from_secs(second as u64)).into()).await;
@@ -293,15 +309,15 @@ async fn memory(pid: u32, start: Instant, seconds: usize) -> Result<u64> {
             );
         }
     }
-    let peak = *values.iter().max().unwrap();
     println!(
-        "rss_kib samples={} first={} last={} min={} peak={peak}",
+        "rss_kib samples={} first={} last={} min={} peak={}",
         values.len(),
         values[0],
         values.last().unwrap(),
-        values.iter().min().unwrap()
+        values.iter().min().unwrap(),
+        values.iter().max().unwrap()
     );
-    Ok(peak)
+    Ok(values)
 }
 
 pub async fn load(seconds: usize) -> Result<()> {
@@ -310,7 +326,7 @@ pub async fn load(seconds: usize) -> Result<()> {
     let phones = Arc::new(rig.phones(accounts).await?);
     println!("load accounts={accounts} rate=500 seconds={seconds}");
     let start = Instant::now() + Duration::from_millis(100);
-    let (result, peak) = tokio::join!(
+    let (result, samples) = tokio::join!(
         run(
             rig.driver.clone(),
             phones,
@@ -339,7 +355,12 @@ pub async fn load(seconds: usize) -> Result<()> {
         "acceptance count mismatch"
     );
     ensure!(result.p99() < 50_000, "p99 reached 50 ms");
-    ensure!(peak? * 1024 < 64_000_000, "RSS reached 64 MB");
+    let samples = samples?;
+    ensure!(
+        samples.iter().max().unwrap() * 1024 < 64_000_000,
+        "RSS reached 64 MB"
+    );
+    ensure!(flat(&samples), "RSS grew by more than 16 MiB over the run");
     Ok(())
 }
 
@@ -386,6 +407,10 @@ pub async fn fairness() -> Result<()> {
         before.verify(Policy::Normal)?;
         during.verify(Policy::Normal)?;
         flood_result?.verify(Policy::Flood)?;
+        ensure!(
+            during.p99() < 50_000,
+            "the flood pushed the other accounts' p99 to 50 ms"
+        );
     }
     rig.stop().await?;
     Ok(())
@@ -401,6 +426,20 @@ mod tests {
         assert_eq!(percentile(&values[..1], 99), 1);
         assert_eq!(percentile(&values[..100], 99), 99);
         assert_eq!(percentile(&values, 99), 100);
+    }
+
+    #[test]
+    fn memory_is_flat_when_only_bursts_rise() {
+        let steady: Vec<u64> = (0..1800).map(|i| 14_000 + i % 7 * 100).collect();
+        assert!(flat(&steady));
+        let mut bursts = steady.clone();
+        for i in (0..1800).step_by(97) {
+            bursts[i] = 42_000;
+        }
+        assert!(flat(&bursts));
+        let leak: Vec<u64> = (0..1800).map(|i| 14_000 + i as u64 * 20).collect();
+        assert!(!flat(&leak));
+        assert!(flat(&leak[..60]));
     }
 
     #[test]
