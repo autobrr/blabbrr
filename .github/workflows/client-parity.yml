@@ -44,6 +44,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
