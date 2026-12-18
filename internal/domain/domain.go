@@ -124,6 +124,12 @@ type Origin struct {
 	Command string
 	// ReplyTo is the msgid named by the +draft/reply tag.
 	ReplyTo string
+	// Lead is the text a relay bot put before the speech that Relayed cut
+	// off, such as "<alice> ".
+	Lead string
+	// Aside is the nick a line the person sent went to when the line is
+	// kept in the server buffer as "nick: text". Only the live event has it.
+	Aside string
 }
 
 // Prefix returns the sender as nick!user@host, or the bare nick or server
@@ -139,7 +145,7 @@ func (m Message) Relayed(speaker string, cut int) Message {
 	if speaker == "" || cut <= 0 || cut >= len(m.Text) {
 		return m
 	}
-	m.Via, m.Nick, m.Text = m.Nick, speaker, m.Text[cut:]
+	m.Via, m.Nick, m.Origin.Lead, m.Text = m.Nick, speaker, m.Text[:cut], m.Text[cut:]
 	m.Style = trimSpans(m.Style, cut)
 	m.Role = ""
 	return m
@@ -180,6 +186,12 @@ type Member struct {
 	Role    Role   `json:"role,omitempty"`
 	Host    string `json:"host,omitempty"`
 	Account string `json:"account,omitempty"`
+	// User is the user name before the @ in the member's prefix, for
+	// downstream IRC clients.
+	User string `json:"-"`
+	// Prefix holds the symbols of every rank the member holds, highest
+	// first, such as "@+", for downstream IRC clients.
+	Prefix string `json:"-"`
 }
 
 type Span struct {

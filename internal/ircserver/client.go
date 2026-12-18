@@ -1,0 +1,308 @@
+package ircserver
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/ergochat/irc-go/ircmsg"
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/guard"
+)
+
+const (
+	// maxLine is the longest line a client may send: tags of up to 4094
+	// bytes, a space and a 512 byte message.
+	maxLine = ircmsg.MaxlenTagsFromClient + 512
+	// maxBody is the longest message after the tags.
+	maxBody = 512
+)
+
+// caps is a set of negotiated capabilities.
+type caps map[string]bool
+
+// supportedCaps are the capabilities blabbrr offers a client, in the order
+// CAP LS lists them.
+var supportedCaps = []string{
+	"account-notify", "account-tag", "away-notify", "cap-notify", "chghost", "echo-message", "extended-join",
+	"message-tags", "multi-prefix", "sasl", "server-time", "userhost-in-names",
+}
+
+// capValues are the values CAP LS 302 gives with a capability.
+var capValues = map[string]string{"sasl": "PLAIN"}
+
+var errLineTooLong = errors.New("ircserver: line too long")
+
+// client is one connection. A reader takes lines in order, and a writer
+// sends what queues up. When the queue overflows the client is dropped, so a
+// slow client never holds up the network or other clients.
+type client struct {
+	conn   net.Conn
+	reader *bufio.Reader
+	limits limits
+	log    zerolog.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+	queue  chan []byte
+	done   chan struct{}
+	// lastRead is when the client last sent a line, in Unix nanoseconds.
+	lastRead atomic.Int64
+	// quitting is set once the closing ERROR line is queued.
+	quitting atomic.Bool
+
+	mu   guard.Mutex
+	caps caps
+	nick string
+}
+
+func newClient(ctx context.Context, conn net.Conn, limits limits, log zerolog.Logger) *client {
+	ctx, cancel := context.WithCancel(ctx)
+	c := &client{
+		conn:   conn,
+		reader: bufio.NewReaderSize(conn, maxLine+2),
+		limits: limits,
+		log:    log,
+		ctx:    ctx,
+		cancel: cancel,
+		queue:  make(chan []byte, limits.queue),
+		done:   make(chan struct{}),
+		caps:   make(caps),
+		nick:   "*",
+	}
+	c.lastRead.Store(time.Now().UnixNano())
+	context.AfterFunc(ctx, func() { _ = conn.Close() })
+	go c.write()
+	return c
+}
+
+// close drops the connection once the queued lines are out or the write
+// timeout passes.
+func (c *client) close() {
+	select {
+	case c.queue <- nil:
+	default:
+		c.cancel()
+	}
+	select {
+	case <-c.done:
+	case <-time.After(c.limits.write):
+	}
+	c.cancel()
+}
+
+func (c *client) write() {
+	defer close(c.done)
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case line := <-c.queue:
+			if line == nil {
+				c.cancel()
+				return
+			}
+			if err := c.conn.SetWriteDeadline(time.Now().Add(c.limits.write)); err != nil {
+				c.cancel()
+				return
+			}
+			if _, err := c.conn.Write(line); err != nil {
+				c.cancel()
+				return
+			}
+		}
+	}
+}
+
+// read returns the next line from the client. Empty lines are skipped. A
+// line whose message is too long comes back with ircmsg.ErrorBodyTooLong.
+func (c *client) read() (ircmsg.Message, error) {
+	for {
+		wire, err := c.reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			return ircmsg.Message{}, errLineTooLong
+		}
+		if err != nil {
+			return ircmsg.Message{}, err
+		}
+		c.lastRead.Store(time.Now().UnixNano())
+		line := strings.TrimRight(string(wire), "\r\n")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		message, err := ircmsg.ParseLineStrict(line, true, maxBody)
+		if err != nil && !errors.Is(err, ircmsg.ErrorBodyTooLong) {
+			return ircmsg.Message{}, err
+		}
+		message.Command = strings.ToUpper(message.Command)
+		return message, err
+	}
+}
+
+// idleFor reports how long the client has been quiet.
+func (c *client) idleFor() time.Duration {
+	return time.Since(time.Unix(0, c.lastRead.Load()))
+}
+
+// send queues a message, keeping only the tags the client asked for. It
+// drops the client if the queue is full.
+func (c *client) send(message ircmsg.Message) {
+	if c.quitting.Load() {
+		return
+	}
+	c.sendNow(message)
+}
+
+func (c *client) sendNow(message ircmsg.Message) {
+	c.filterTags(&message)
+	line, err := message.LineBytesStrict(false, 0)
+	if err != nil {
+		c.log.Debug().Err(err).Str("command", message.Command).Msg("could not write a line for an IRC client")
+		return
+	}
+	select {
+	case c.queue <- line:
+	default:
+		c.log.Warn().Msg("an IRC client fell too far behind and was disconnected")
+		c.cancel()
+	}
+}
+
+func (c *client) filterTags(message *ircmsg.Message) {
+	tags := message.AllTags()
+	if len(tags) == 0 {
+		return
+	}
+	known := c.capSet()
+	if known["message-tags"] {
+		return
+	}
+	for name := range tags {
+		keep := (name == "time" && known["server-time"]) || (name == "account" && known["account-tag"])
+		if !keep {
+			message.DeleteTag(name)
+		}
+	}
+}
+
+// reply sends a numeric or other server reply addressed to the client.
+func (c *client) reply(command string, params ...string) {
+	c.send(ircmsg.MakeMessage(nil, serverName, command, append([]string{c.currentNick()}, params...)...))
+}
+
+// notice sends a NOTICE from blabbrr.
+func (c *client) notice(text string) {
+	c.send(ircmsg.MakeMessage(nil, serverName, "NOTICE", c.currentNick(), text))
+}
+
+// quit sends ERROR and lets close drop the connection after it.
+func (c *client) quit(reason string) {
+	if c.quitting.Swap(true) {
+		return
+	}
+	c.sendNow(ircmsg.MakeMessage(nil, "", "ERROR", reason))
+}
+
+func (c *client) capSet() caps {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.caps
+}
+
+func (c *client) has(name string) bool {
+	return c.capSet()[name]
+}
+
+func (c *client) currentNick() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nick
+}
+
+func (c *client) setNick(nick string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nick = nick
+}
+
+// handleCap answers one CAP command. It reports whether negotiation is under
+// way afterwards, which holds registration back until CAP END.
+func (c *client) handleCap(params []string, negotiating bool) bool {
+	if len(params) == 0 {
+		c.reply("461", "CAP", "Not enough parameters")
+		return negotiating
+	}
+	switch strings.ToUpper(params[0]) {
+	case "LS":
+		c.listCaps(len(params) > 1 && params[1] >= "302")
+		return true
+	case "LIST":
+		enabled := c.capSet()
+		var names []string
+		for _, name := range supportedCaps {
+			if enabled[name] {
+				names = append(names, name)
+			}
+		}
+		c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LIST", strings.Join(names, " ")))
+		return negotiating
+	case "REQ":
+		requested := ""
+		if len(params) > 1 {
+			requested = params[1]
+		}
+		c.request(requested)
+		return true
+	case "END":
+		return false
+	}
+	c.reply("410", params[0], "Invalid CAP command")
+	return negotiating
+}
+
+func (c *client) listCaps(withValues bool) {
+	var entries []string
+	for _, name := range supportedCaps {
+		if value := capValues[name]; value != "" && withValues {
+			name += "=" + value
+		}
+		entries = append(entries, name)
+	}
+	c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "LS", strings.Join(entries, " ")))
+}
+
+func (c *client) request(requested string) {
+	fields := strings.Fields(requested)
+	changes := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		name, removing := strings.CutPrefix(field, "-")
+		if !slices.Contains(supportedCaps, name) {
+			break
+		}
+		changes[name] = !removing
+	}
+	if len(fields) == 0 || len(changes) != len(fields) {
+		c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "NAK", requested))
+		return
+	}
+	c.mu.Lock()
+	next := make(caps, len(c.caps)+len(changes))
+	for name, on := range c.caps {
+		next[name] = on
+	}
+	for name, on := range changes {
+		if on {
+			next[name] = true
+		} else {
+			delete(next, name)
+		}
+	}
+	c.caps = next
+	c.mu.Unlock()
+	c.send(ircmsg.MakeMessage(nil, serverName, "CAP", c.currentNick(), "ACK", requested))
+}

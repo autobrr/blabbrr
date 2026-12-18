@@ -28,6 +28,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/icons"
+	"github.com/s0up4200/blabbrr/internal/ircserver"
 	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
@@ -142,6 +143,7 @@ func rootCommand() *cobra.Command {
 				historySync: config.GetString("history-sync"),
 				icons:       icons.NewFetcher(iconAgent), previews: previews.New(publicweb.New(iconAgent)),
 				autobrr: autobrr.Config{Listen: config.GetString("autobrr-listen"), Cert: config.GetString("autobrr-cert"), Key: config.GetString("autobrr-key")},
+				irc:     ircserver.Config{Listen: config.GetString("irc-listen"), Cert: config.GetString("irc-cert"), Key: config.GetString("irc-key")},
 			})
 		},
 	}
@@ -149,6 +151,9 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("autobrr-listen", "", "address for read-only autobrr connections over TLS (off by default)")
 	serve.Flags().String("autobrr-cert", "", "PEM certificate for the autobrr listener")
 	serve.Flags().String("autobrr-key", "", "PEM private key for the autobrr listener")
+	serve.Flags().String("irc-listen", "", "address for IRC clients such as irssi or WeeChat over TLS (off by default)")
+	serve.Flags().String("irc-cert", "", "PEM certificate for the IRC listener")
+	serve.Flags().String("irc-key", "", "PEM private key for the IRC listener")
 	bind(serve.Flags())
 	userLoad, forUser := scoped(load)
 	perUser := []*cobra.Command{autobrrCommand(userLoad), storageCommand(userLoad), importLoungeCommand(userLoad), archiveCommand(userLoad, "soju", backlog.OpenSoju), quasselCommand(userLoad)}
@@ -173,6 +178,7 @@ func rootCommand() *cobra.Command {
 type hooks struct {
 	historySync string
 	autobrr     autobrr.Config
+	irc         ircserver.Config
 	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
 	alongside   func(ctx context.Context)
 	icons       bouncer.IconSource
@@ -345,6 +351,15 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	group.Go(func() error { return expireSessions(groupCtx, accounts, log) })
 	group.Go(func() error {
 		return extra.autobrr.Serve(groupCtx, tenant.Feeds{Registry: registry, Blocked: accounts.FeedsBlocked}, log)
+	})
+	group.Go(func() error {
+		return extra.irc.Serve(groupCtx, ircserver.Parts{Accounts: accounts, Chat: func(ctx context.Context, user string) (*bouncer.Bouncer, error) {
+			runtime, err := registry.Create(ctx, user)
+			if err != nil {
+				return nil, err
+			}
+			return runtime.Chat, nil
+		}, Log: log})
 	})
 	group.Go(func() error {
 		if extra.alongside != nil {

@@ -60,3 +60,21 @@ func TestStyledKeepsThePlainTextAndTheLookApart(t *testing.T) {
 		}
 	}
 }
+
+func TestFormattedGivesBackTheLookThatStyledRead(t *testing.T) {
+	for _, raw := range []string{
+		"just words",
+		"\x0307NOW BROADCASTING!\x03 [ \x0309Elsbeth.S04E08\x03 ] [ \x0305 2026 \x03]",
+		"\x02bold\x02 and \x1ditalic \x1funder\x0f plain",
+		"\x0304,12red on blue\x03,5 then a comma",
+		"\x04ff8800orange\x0f and \x0312blue\x03 1 2 3",
+		"\x0304red\x16reversed\x0f",
+	} {
+		text, style := Styled(raw)
+		formatted := Formatted(text, style)
+		again, restyled := Styled(formatted)
+		if again != text || !slices.EqualFunc(restyled, style, func(a, b domain.Span) bool { return a == b }) {
+			t.Errorf("%q came back as %q: %q %+v, want %q %+v", raw, formatted, again, restyled, text, style)
+		}
+	}
+}

@@ -878,14 +878,17 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}) {
 		t.Fatalf("the laptop token was not marked used: %+v %v", listed, err)
 	}
+	if holder, err := accounts.SignInIRC(ctx, "silt", owner.Password); err != nil || holder.UserID != silt.UserID {
+		t.Fatalf("signing in with the password gave %+v %v", holder, err)
+	}
 	changed := laptopSecret[:len(laptopSecret)-1] + "x"
 	if changed == laptopSecret {
 		changed = laptopSecret[:len(laptopSecret)-1] + "y"
 	}
 	for name, attempt := range map[string][2]string{
-		"another user":   {"ivy", laptopSecret},
-		"a password":     {"silt", owner.Password},
-		"a changed char": {"silt", changed},
+		"another user":       {"ivy", laptopSecret},
+		"another's password": {"silt", "ivy's password"},
+		"a changed char":     {"silt", changed},
 	} {
 		forgive(accounts)
 		if _, err := accounts.SignInIRC(ctx, attempt[0], attempt[1]); !errors.Is(err, ErrRefused) {
@@ -910,6 +913,30 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}
 	if _, err := accounts.SignInIRC(ctx, "silt", phoneSecret); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a disabled user's token gave %v, want ErrRefused", err)
+	}
+	forgive(accounts)
+	if _, err := accounts.SignInIRC(ctx, "silt", owner.Password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a disabled user's password gave %v, want ErrRefused", err)
+	}
+}
+
+func TestIRCClientsSignInWithAPasswordOnlyWhereThePolicyAllowsIt(t *testing.T) {
+	store := openControl(t)
+	accounts := New(store, Options{})
+	ctx := t.Context()
+	if _, err := accounts.AddUser(ctx, owner, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := accounts.IssueIRCToken(ctx, "silt", "weechat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := New(store, Options{DisableBuiltInLogin: true})
+	if _, err := locked.SignInIRC(ctx, "silt", owner.Password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the password signed in with built-in sign-in off: %v", err)
+	}
+	if _, err := locked.SignInIRC(ctx, "silt", token); err != nil {
+		t.Fatalf("an IRC token stopped working with built-in sign-in off: %v", err)
 	}
 }
 

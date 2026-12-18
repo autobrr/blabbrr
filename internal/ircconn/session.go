@@ -143,6 +143,9 @@ type Line struct {
 	Account string
 	// Command is the IRC command the line arrived as.
 	Command string
+	// Aside is the nick a line the person sent went to when the line is
+	// kept in the server buffer instead, as "nick: text".
+	Aside string
 }
 
 type Status struct {
@@ -332,8 +335,9 @@ func (s *Session) Members(channel string) []domain.Member {
 }
 
 func (s *Session) track(message ircmsg.Message) []string {
-	_, host, _ := strings.Cut(message.Source, "@")
-	return s.roster.Apply(roster.Event{Command: message.Command, Nick: message.Nick(), Host: host, Me: s.conn.CurrentNick(), Params: message.Params})
+	_, source, _ := strings.Cut(message.Source, "!")
+	user, host, _ := strings.Cut(source, "@")
+	return s.roster.Apply(roster.Event{Command: message.Command, Nick: message.Nick(), User: user, Host: host, Me: s.conn.CurrentNick(), Params: message.Params})
 }
 
 func (s *Session) membersChanged(channels []string) {

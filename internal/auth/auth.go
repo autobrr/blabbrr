@@ -854,18 +854,24 @@ func (a *Accounts) RevokeIRCToken(ctx context.Context, username, id string) erro
 	return nil
 }
 
-// SignInIRC checks the username and IRC token an external client sends.
-// Failed attempts slow down only that username's IRC sign-ins.
+// SignInIRC checks the username and secret an external IRC client sends.
+// The secret is one of the user's IRC tokens or, where password sign-in is
+// allowed, the user's password. Failed token attempts slow down only that
+// username's IRC sign-ins.
 func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (_ Holder, err error) {
+	if !strings.HasPrefix(secret, ircTokenPrefix) {
+		holder, _, err := a.SignIn(ctx, Credentials{Username: username, Password: secret})
+		if errors.Is(err, ErrNoAccount) {
+			return Holder{}, ErrRefused
+		}
+		return holder, err
+	}
 	username = strings.TrimSpace(username)
 	attempt, err := a.failures.begin(ircKey(username), a.now())
 	if err != nil {
 		return Holder{}, err
 	}
 	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
-	if !strings.HasPrefix(secret, ircTokenPrefix) {
-		return Holder{}, ErrRefused
-	}
 	// The store records the token's use only for the owner it signs in.
 	_, user, err := a.store.UseIRCToken(ctx, ircTokenHash(secret), a.now(), func(user control.User) bool {
 		return !user.Disabled && subtle.ConstantTimeCompare([]byte(user.Username), []byte(username)) == 1

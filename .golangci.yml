@@ -201,9 +201,26 @@ linters:
             - { pkg: github.com/s0up4200/blabbrr/internal/simnet, desc: "simnet is the fake IRC network of the demo and the tests" }
             - { pkg: github.com/s0up4200/blabbrr/internal/replies, desc: "a handler asks Bouncer.PlanReply, which knows how far away the target is" }
         the-irc-library-stays-behind-ircconn:
-          files: [$all, "!**/internal/ircconn/**", "!**/internal/simnet/**"]
+          files: [$all, "!**/internal/ircconn/**", "!**/internal/simnet/**", "!**/internal/ircserver/**"]
           deny:
-            - { pkg: github.com/ergochat/irc-go, desc: "only ircconn speaks IRC (and simnet, the fake network); start a connection with ircconn.Start and send with Session.Say" }
+            - { pkg: github.com/ergochat/irc-go, desc: "only ircconn speaks IRC upstream, ircserver to downstream IRC clients and simnet as the fake network; start a connection with ircconn.Start and send with Session.Say" }
+        ircserver-reaches-chat-only-through-the-bouncer:
+          list-mode: strict
+          files: ["**/internal/ircserver/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/auth
+            - github.com/s0up4200/blabbrr/internal/bouncer
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
+            - github.com/s0up4200/blabbrr/internal/ircconn
+            - github.com/ergochat/irc-go/ircmsg
+            - github.com/rs/zerolog
+            - golang.org/x/time/rate
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "ircserver reads and sends through the bouncer (Bouncer.OpenDownstream, Bouncer.Say, Bouncer.Raw), which stores and publishes each line in one order" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "ircserver follows the events that Bouncer.OpenDownstream hands out" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "ircserver serves IRC clients beside the web client and shares no HTTP code with it" }
         autobrr-is-linked-only-as-the-login-store:
           files: [$all, "!**/internal/history/**"]
           deny:

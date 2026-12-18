@@ -12,9 +12,11 @@ import (
 type Event struct {
 	Command string
 	Nick    string
-	Host    string
-	Me      string
-	Params  []string
+	// User is the user name before the @ in the sender's prefix.
+	User   string
+	Host   string
+	Me     string
+	Params []string
 }
 
 type Seat struct {
@@ -58,6 +60,7 @@ type channel struct {
 
 type member struct {
 	nick    string
+	user    string
 	host    string
 	account string
 	ranks   uint32
@@ -106,7 +109,7 @@ func (r *Roster) Apply(event Event) []string {
 			if len(params) >= 3 {
 				account = signedIn(params[1], "*")
 			}
-			return r.join(params[0], event.Nick, event.Host, account, isMe(event, event.Nick))
+			return r.join(params[0], event.Nick, event.User, event.Host, account, isMe(event, event.Nick))
 		}
 	case "ACCOUNT":
 		if len(params) >= 1 {
@@ -140,7 +143,7 @@ func (r *Roster) Apply(event Event) []string {
 		}
 	case "CHGHOST":
 		if len(params) >= 2 {
-			return r.rehost(event.Nick, params[1])
+			return r.rehost(event.Nick, params[0], params[1])
 		}
 	}
 	return nil
@@ -165,9 +168,21 @@ func (r *Roster) Members(name string) []domain.Member {
 	})
 	members := make([]domain.Member, len(ordered))
 	for index, each := range ordered {
-		members[index] = domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account}
+		members[index] = domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account, User: each.user, Prefix: r.prefixOf(each.ranks)}
 	}
 	return members
+}
+
+// Channels returns the names of the joined channels, sorted.
+func (r *Roster) Channels() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	names := make([]string, 0, len(r.channels))
+	for _, each := range r.channels {
+		names = append(names, each.name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 func (r *Roster) Role(name, nick string) domain.Role {
@@ -250,9 +265,9 @@ func (r *Roster) names(name, list string) {
 			token = token[1:]
 		}
 		nick, source, _ := strings.Cut(token, "!")
-		_, host, _ := strings.Cut(source, "@")
+		user, host, _ := strings.Cut(source, "@")
 		if nick != "" {
-			fill[domain.Fold(nick)] = &member{nick: nick, host: host, ranks: ranks}
+			fill[domain.Fold(nick)] = &member{nick: nick, user: user, host: host, ranks: ranks}
 		}
 	}
 }
@@ -274,7 +289,7 @@ func (r *Roster) endNames(name string) []string {
 	return []string{found.name}
 }
 
-func (r *Roster) join(name, nick, host, account string, me bool) []string {
+func (r *Roster) join(name, nick, user, host, account string, me bool) []string {
 	key := domain.Fold(name)
 	found := r.channels[key]
 	if found == nil || me {
@@ -283,7 +298,7 @@ func (r *Roster) join(name, nick, host, account string, me bool) []string {
 		delete(r.filling, key)
 		delete(r.asking, key)
 	}
-	found.members[domain.Fold(nick)] = &member{nick: nick, host: host, account: account}
+	found.members[domain.Fold(nick)] = &member{nick: nick, user: user, host: host, account: account}
 	return []string{found.name}
 }
 
@@ -389,12 +404,12 @@ func (r *Roster) rename(from, to string) []string {
 	return touched
 }
 
-func (r *Roster) rehost(nick, host string) []string {
+func (r *Roster) rehost(nick, user, host string) []string {
 	folded := domain.Fold(nick)
 	var touched []string
 	for _, each := range r.channels {
-		if found, present := each.members[folded]; present && found.host != host {
-			found.host = host
+		if found, present := each.members[folded]; present && (found.host != host || found.user != user) {
+			found.user, found.host = user, host
 			touched = append(touched, each.name)
 		}
 	}
@@ -467,6 +482,17 @@ func (r *Roster) rolesOf(ranks uint32) []domain.Role {
 		}
 	}
 	return roles
+}
+
+// prefixOf returns the symbols of every rank held, highest first.
+func (r *Roster) prefixOf(ranks uint32) string {
+	var symbols []byte
+	for index, each := range r.ranks {
+		if ranks&(1<<index) != 0 {
+			symbols = append(symbols, each.symbol)
+		}
+	}
+	return string(symbols)
 }
 
 func (r *Roster) roleOf(ranks uint32) domain.Role {
