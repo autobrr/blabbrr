@@ -198,12 +198,13 @@ linters:
           files: [$all, "!**/internal/history/**"]
           deny:
             - { pkg: github.com/autobrr/autobrr, desc: "blabbrr links one autobrr package, pkg/sqlite3store, and only history imports it; take the store from history.Store.Logins. autobrr's IRC code is internal to autobrr and cannot be imported: blabbrr speaks IRC through ircconn" }
-        push-imports-only-domain-and-the-push-library:
+        push-imports-only-domain-guard-and-the-push-library:
           list-mode: strict
           files: ["**/internal/push/**", "!$test"]
           allow:
             - $gostd
             - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
             - github.com/SherClockHolmes/webpush-go
             - github.com/rs/zerolog
           deny:
