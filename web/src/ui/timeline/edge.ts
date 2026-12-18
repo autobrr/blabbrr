@@ -2,7 +2,7 @@ const minimumMarginPx = 1500
 const restingViewports = 2.5
 const farthestViewports = 8
 const lookaheadMs = 600
-const quietGapMs = 200
+export const quietGapMs = 200
 const carriedSpeed = 0.5
 
 export type Speed = { readonly at: number; readonly scrollTop: number; readonly olderPxPerMs: number }
