@@ -1658,6 +1658,26 @@ describe("session", () => {
     expect(built.reads).toEqual([{ buffer: 2, upTo: 9 }])
   })
 
+  it("warns when an older server omits the emoji choices queued behind another save", async () => {
+    const requests: unknown[] = []
+    const { changePreferences } = createApi({
+      exchange: (_method, _path, { body }) => {
+        requests.push(body)
+        return Promise.resolve({ status: 200, payload: { revision: 1 } })
+      },
+    })
+    const built = await started([], {}, { changePreferences })
+    const first: PreferencesChange = { emojiTone: 3, emoticons: true }
+    const last: PreferencesChange = { emojiTone: 0, emoticons: false }
+    built.session.changePreferences(first)
+    built.session.changePreferences(last)
+    await built.flush()
+    await built.flush()
+    expect(requests).toEqual([first, last])
+    expect(built.session.getState().preferencesProblem).toBeTruthy()
+    expect(built.session.getState().notice).toContain("skin tone")
+  })
+
   it("shows a notice in chat when a skin tone cannot be saved", async () => {
     const built = await started([])
     built.session.changePreferences({ emojiTone: 3 })

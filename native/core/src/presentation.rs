@@ -97,9 +97,9 @@ impl Chat {
         }
         self.query(json!({"kind":"composerPaste","text":text,"files":files}))
     }
-    pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
+    pub fn mention_trigger(&self, text: &str, pos: usize) -> Option<String> {
         self.query(
-            json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
+            json!({"kind":"mentionTrigger", "text":text, "caret":text[..pos].encode_utf16().count()}),
         )
     }
     fn mention_query<T: DeserializeOwned>(
@@ -165,7 +165,7 @@ impl Chat {
 pub struct MentionCursor {
     pub recent: Vec<String>,
     pub point: Option<MentionPoint>,
-    pub dismissed: Option<usize>,
+    pub dismissed: Option<String>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -178,7 +178,7 @@ pub struct MentionPoint {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum MentionAction {
-    Dismiss { start: usize },
+    Dismiss,
     Point(MentionPoint),
     Pick { nick: String },
     Emoji { base: String },

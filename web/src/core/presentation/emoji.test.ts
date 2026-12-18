@@ -91,3 +91,15 @@ it("keeps typed faces literal if an older server cannot report the account choic
   expect(convert({ revision: 123, statusMessages: "grouped" })).toBe(":D")
   expect(convert({ ...defaultPreferences, emoticons: false })).toBe(":D")
 })
+
+it("keeps suggestions and conversions outside matching backtick runs", () => {
+  const edit = editor()
+  for (const prefix of ["`` ", "`` a ` b ", "```\n`` "]) {
+    const draft = prefix + ":sm"
+    expect(emojiSuggestions(emojiCatalog, draft, draft.length, [], 0)).toBeNull()
+    expect(edit(prefix + ":smile:")).toBeNull()
+    edit(prefix + ":D")
+    expect(edit(prefix + ":D", "send")).toBeNull()
+  }
+  expect(edit("`` ` `` :smile:")?.text).toBe("`` ` `` 😄")
+})

@@ -12,7 +12,7 @@ export { buildRows, landingRow, sameMessageLayout, type MessageLayout, messageAc
 export { messageBody, quoteCut, shownOf, shownText } from "./styled"
 export type { Look, Piece, Shown } from "./styled"
 export { completeNick, type Completion } from "./completion"
-export { appendMention, insertMention, mentionAt, activeMention, mentionNote, createMentionPicker, steerMention, type MentionPanel, type MentionPoint } from "./mention"
+export { appendMention, insertMention, mentionAt, mentionTrigger, activeMention, mentionNote, createMentionPicker, steerMention, type MentionPanel, type MentionPoint } from "./mention"
 export { delivery } from "./pending"
 export { composerPaste } from "./paste"
 export { insertLink, uploadDialog, type UploadProgress } from "./upload"

@@ -3,6 +3,7 @@ import { useEffect, useRef, type CSSProperties } from "react"
 import { mentionNote, type MentionPanel } from "@/core/presentation"
 
 import { nickHue } from "../kit"
+import { useEmojiTap } from "./useEmojiTap"
 
 type Props = {
   readonly id: string
@@ -13,6 +14,8 @@ type Props = {
 }
 
 export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
+  const tap = useEmojiTap()
+  const emojiList = mentions.key.startsWith("emoji:")
   const note = mentionNote(mentions, active)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -21,7 +24,7 @@ export function MentionList({ id, mentions, active, onPick, onPoint }: Props) {
   return (
     <div className="mentions" onPointerDown={(event) => event.preventDefault()}>
       {mentions.options.length > 0 && (
-        <div ref={list} id={id} role="listbox" aria-label={mentions.label} className="mentions-list" data-emoji={mentions.key.startsWith("emoji:") || undefined}>
+        <div ref={list} id={id} role="listbox" aria-label={mentions.label} className="mentions-list" data-emoji={emojiList || undefined} {...(emojiList && tap)}>
           {mentions.options.map((hit, index) => {
             const { mark, highlight } = hit
             const emoji = "glyph" in hit ? hit : null

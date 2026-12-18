@@ -30,7 +30,11 @@ impl Window {
             return false;
         };
         match action {
-            MentionAction::Dismiss { start } => self.mentions.dismissed = Some(start),
+            MentionAction::Dismiss => {
+                self.mentions.dismissed = self
+                    .chat
+                    .mention_trigger(&self.draft.text, self.draft.focus)
+            }
             MentionAction::Point(point) => {
                 tx.scroll_into_view(format!("complete-{}", point.index));
                 self.mentions.point = Some(point);

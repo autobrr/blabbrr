@@ -22,7 +22,9 @@ async function searchCats(page) {
   assert.deepEqual(await toolbar.boundingBox(), before)
 }
 
-async function firstSuggestion(key) {
+const unknown = ":qqqqqqqqqqqqqq"
+
+async function firstSuggestion(key, text = ":smiley_cat") {
   const { browser, page } = await openPage()
   const gate = Promise.withResolvers()
   try {
@@ -30,20 +32,55 @@ async function firstSuggestion(key) {
       await gate.promise
       await route.continue()
     })
+    await page.locator(".room", { hasText: "#lounge" }).first().click()
     const field = page.locator(".composer textarea")
+    if (key === "Escape") {
+      await field.press("Alt+ArrowUp")
+      await page.locator(".reply-bar").waitFor()
+    }
     const loading = page.waitForRequest(catalog)
-    await field.pressSequentially(":smiley_cat")
+    await field.pressSequentially(text)
     await loading
-    if (key === ":") await field.pressSequentially(key)
-    else await field.press(key)
-    assert.equal(await field.inputValue(), key === ":" ? ":smiley_cat:" : ":smiley_cat")
+    if (key === "Send") await page.locator(".send").click()
+    else if (key === "Escape") {
+      await field.press("Tab")
+      await field.press("Escape")
+    } else if (key !== ":") await field.press(key)
+    assert.equal(await field.inputValue(), text)
+    const loaded = page.waitForResponse(catalog)
     gate.resolve()
-    await page.waitForFunction(() => document.querySelector(".composer textarea").value === "😺", null, { timeout: 5000 })
-    assert.deepEqual(await selection(field), [2, 2])
+    await (await loaded).finished()
+    if (key === "Send" || (key === "Enter" && text === unknown)) {
+      await page.getByText(key === "Send" ? "😄" : text, { exact: true }).last().waitFor({ timeout: 5000 })
+      assert.equal(await field.inputValue(), "")
+    } else if (key === "Escape") {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await field.inputValue(), text)
+      assert.ok(await page.locator(".reply-bar").count())
+    } else if (text === unknown) {
+      await page.waitForFunction(() => document.activeElement === document.querySelector(".emoji-button"))
+      assert.equal(await field.inputValue(), text)
+    } else {
+      await page.waitForFunction(() => document.querySelector(".composer textarea").value === "😺", null, { timeout: 5000 })
+      assert.deepEqual(await selection(field), [2, 2])
+    }
   } finally {
     gate.resolve()
     await browser.close()
   }
+}
+
+async function tapWithKeyboard(target, field) {
+  await target.evaluate(() => {
+    document.addEventListener("touchend", event => {
+      if (!event.defaultPrevented) {
+        document.activeElement.blur()
+        event.preventDefault()
+      }
+    }, { once: true })
+  })
+  await target.tap()
+  assert.ok(await focus(field))
 }
 
 async function phone() {
@@ -77,7 +114,20 @@ async function phone() {
     assert.equal(await grid(page).first().textContent(), "🐵")
     assert.ok(bounds.x >= 0 && bounds.width <= 320)
     assert.ok(await grid(page).evaluateAll(nodes => nodes.every(node => node.offsetWidth >= 44 && node.offsetHeight >= 44)))
-    await page.locator(".emoji-grid").evaluate(node => { node.scrollTop = 300 })
+    const tile = await grid(page).nth(15).boundingBox()
+    const touch = (type, dy) => device.send("Input.dispatchTouchEvent", {
+      type, touchPoints: type === "touchEnd" ? [] : [{ x: tile.x + 10, y: tile.y + 10 - dy }],
+    })
+    await page.locator(".emoji-grid").evaluate(node => {
+      node.addEventListener("scrollend", () => { node.dataset.scrolled = "true" }, { once: true })
+    })
+    await touch("touchStart", 0)
+    await touch("touchMove", 30)
+    await touch("touchMove", 90)
+    await touch("touchEnd")
+    await page.locator(".emoji-grid[data-scrolled]").waitFor()
+    assert.ok(await page.locator(".emoji-grid").evaluate(node => node.scrollTop > 0))
+    assert.equal(await field.inputValue(), "before old after")
     assert.equal(await scroll(), before)
     await page.getByRole("button", { name: "Close emoji picker" }).tap()
     await sheet.waitFor({ state: "detached" })
@@ -97,7 +147,7 @@ async function phone() {
     await searchCats(page)
     const box = await grid(page).first().boundingBox()
     assert.ok(box.y >= 30 && box.y + box.height <= 400 - 24)
-    await grid(page).first().tap()
+    await tapWithKeyboard(grid(page).first(), field)
     await sheet.waitFor({ state: "detached" })
     assert.equal(await field.inputValue(), "before 😺 after")
     await page.waitForFunction(() => document.activeElement === document.querySelector(".composer textarea"))
@@ -105,10 +155,17 @@ async function phone() {
     await field.pressSequentially("!")
     assert.equal(await field.inputValue(), "before 😺! after")
     await field.fill(":gri")
-    await options(page).filter({ hasText: "😬" }).tap()
+    await tapWithKeyboard(options(page).filter({ hasText: "😬" }), field)
     assert.equal(await field.inputValue(), "😬")
     assert.ok(await focus(field))
     assert.ok(await page.locator(".reply-bar").isVisible())
+    await field.fill("")
+    await field.tap()
+    await field.pressSequentially(":gri")
+    const first = await options(page).first().evaluate(node => node.firstChild.textContent)
+    await field.press("Shift+Tab")
+    assert.equal(await field.inputValue(), first)
+    assert.ok(await focus(field))
     await keyboard(760)
     await context.setOffline(false)
   } finally {
@@ -139,19 +196,20 @@ async function geometry(page) {
       assert.notEqual(await page.locator(".emoji-button").evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)")
       await searchCats(page)
     }
-    if (width < 640) await page.getByRole("button", { name: "Close emoji picker" }).click()
+    if (width < 640) await page.getByRole("button", { name: "Close emoji picker" }).press("Enter")
     else await trigger(page).click()
     await search(page).waitFor({ state: "detached", timeout: 2000 })
+    if (width < 640) await page.waitForFunction(() => document.activeElement === document.querySelector(".emoji-button"))
   }
   return layouts
 }
 
 async function deleteAfterEmoji(field) {
   await field.fill(" abc")
-  await field.press("Home")
+  await field.evaluate(node => node.setSelectionRange(0, 0))
   await field.pressSequentially(":smile:")
   assert.equal(await field.inputValue(), "😄 abc")
-  await field.press("Shift+End")
+  await field.evaluate(node => node.setSelectionRange(node.selectionStart, node.value.length))
   assert.deepEqual(await selection(field), [2, 6])
   await field.press("Backspace")
   assert.equal(await field.inputValue(), "😄")
@@ -163,6 +221,11 @@ async function desktop(page, visitor) {
   const incoming = "literal :smiley_cat: :D"
   visitor.send("PRIVMSG #lounge :" + incoming)
   await page.getByText(incoming, { exact: true }).waitFor()
+  await field.fill(":gri")
+  await field.press("Escape")
+  await field.selectText()
+  await field.pressSequentially("@a")
+  await page.getByRole("listbox", { name: "People to mention" }).waitFor()
   await field.fill(":gri")
   const choices = await options(page).evaluateAll(nodes => nodes.map(node => [node.firstChild.textContent, node.querySelector(".mention-nick").textContent]))
   assert.equal(choices.length, 8)
@@ -235,7 +298,13 @@ async function desktop(page, visitor) {
 }
 
 await phone()
-for (const key of ["Tab", "Enter", ":"]) await firstSuggestion(key)
+for (const key of ["Tab", "Enter"]) {
+  await firstSuggestion(key)
+  await firstSuggestion(key, unknown)
+}
+await firstSuggestion(":", ":smiley_cat:")
+await firstSuggestion("Send", ":smile:")
+await firstSuggestion("Escape", ":smile")
 const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" })
 let visitor
 try {

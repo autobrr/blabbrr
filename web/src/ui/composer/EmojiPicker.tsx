@@ -1,20 +1,24 @@
 import { ChevronDown, Smile, X } from "lucide-react"
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { flushSync } from "react-dom"
 
 import { emojiPicker, layout } from "@/core/presentation"
 
 import { TextInput, useMediaQuery, useSession } from "../kit"
 import { Drawer, DrawerContent, DrawerTitle, Popover, PopoverAnchor, PopoverContent } from "../primitives"
+import { useEmojiTap } from "./useEmojiTap"
 import { useEmojiCatalog } from "./useEmojiCatalog"
 
 type Props = {
   input: RefObject<HTMLTextAreaElement | null>
+  trigger: RefObject<HTMLButtonElement | null>
   recent: readonly string[]
   tone: number
   onPick: (base: string, start: number, end: number) => void
 }
 
-export function EmojiPicker({ input, recent, tone, onPick }: Props) {
+export function EmojiPicker({ input, trigger, recent, tone, onPick }: Props) {
+  const tap = useEmojiTap()
   const small = !useMediaQuery("(min-width: " + String(layout.split) + "rem)")
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -23,7 +27,6 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
   const [hint, setHint] = useState("")
   const session = useSession()
   const picked = useRef(false)
-  const trigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const selection = useRef<{ text: string; start: number; end: number } | null>(null)
@@ -41,7 +44,8 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
   const close = () => setOpen(false)
   const resume = (event: Event) => {
     event.preventDefault()
-    if (!small || picked.current) input.current?.focus({ preventScroll: true })
+    const target = small && !picked.current ? trigger : input
+    target.current?.focus({ preventScroll: true })
   }
   const pick = (base: string, multiple: boolean) => {
     const field = input.current
@@ -52,7 +56,8 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
     selection.current = null
     if (!multiple) {
       picked.current = true
-      close()
+      if (small) flushSync(close)
+      else close()
       field.focus({ preventScroll: true })
     }
   }
@@ -124,7 +129,7 @@ export function EmojiPicker({ input, recent, tone, onPick }: Props) {
         ))}
       </div>}
       {(!small || !panel.categories.length || tones) && <h3 className="text-sm font-semibold">{panel.heading}</h3>}
-      <div ref={grid} className="emoji-grid" data-vaul-no-drag="" onPointerLeave={() => setHint("")}
+      <div ref={grid} {...tap} className="emoji-grid" data-vaul-no-drag="" onPointerLeave={() => setHint("")}
         onClick={event => {
           const base = event.target instanceof HTMLButtonElement && event.target.dataset.base
           if (base) pick(base, event.shiftKey && !small)

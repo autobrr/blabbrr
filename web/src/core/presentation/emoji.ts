@@ -82,9 +82,12 @@ export function emojiPicker(entries: EmojiCatalog, search: string, category: num
 
 function allowed(text: string, start: number) {
   if (isCommand(text)) return false
-  let code = false
-  for (let i = 0; i < start; i++) if (text[i] === "`") code = !code
-  return !code
+  let width = 0
+  for (const [run] of text.slice(0, start).matchAll(/`+/g)) {
+    if (width === 0) width = run.length
+    else if (width === run.length) width = 0
+  }
+  return width === 0
 }
 
 export function emojiAt(text: string, caret: number) {

@@ -85,7 +85,7 @@ import {
   mentionAt,
   createMentionPicker,
   createEmojiEditor,
-  emojiAt,
+  mentionTrigger,
   emojiPicker,
   type EmojiAction,
   previewExceptions,
@@ -690,8 +690,8 @@ type QueryInput =
   | { kind: "recall"; text: string; direction: 1 | -1 }
   | { kind: "emojiPicker"; query: string; category: number; recent: string[] }
   | { kind: "emojiEdit"; text: string; caret: number; action: EmojiAction; recent: string[] }
-  | { kind: "mentionStart"; text: string; caret: number }
-  | { kind: "mentions"; recent: string[]; text: string; caret: number; point: MentionPoint | null; dismissed: number | null; key: string | null; plain: boolean }
+  | { kind: "mentionTrigger"; text: string; caret: number }
+  | { kind: "mentions"; recent: string[]; text: string; caret: number; point: MentionPoint | null; dismissed: string | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
@@ -701,7 +701,7 @@ function answer(request: QueryInput) {
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
   if (request.kind === "copySelection") return copySelection(request.parts)
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
-  if (request.kind === "mentionStart") return (mentionAt(request.text, request.caret) ?? emojiAt(request.text, request.caret))?.start ?? null
+  if (request.kind === "mentionTrigger") return mentionTrigger(request.text, request.caret)
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
   if (request.kind === "networkEditor") {
     return {

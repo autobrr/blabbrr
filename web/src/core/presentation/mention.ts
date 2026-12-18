@@ -169,7 +169,7 @@ export function mentionNote(panel: MentionPanel, active: number) {
 }
 
 export function steerMention(panel: MentionPanel, active: number, key: string, plain: boolean, point?: MentionPoint | null) {
-  if (key === "Escape") return { kind: "dismiss", start: panel.start } as const
+  if (key === "Escape") return { kind: "dismiss" } as const
   const count = panel.options.length
   if (!count || !plain) return null
   if (key === "ArrowDown" || key === "ArrowUp") {
@@ -184,7 +184,16 @@ export function steerMention(panel: MentionPanel, active: number, key: string, p
 }
 
 type Room = Pick<Buffer, "id" | "kind" | "name">
-type Draft = { text: string; caret: number; dismissed: number | null }
+type Draft = { text: string; caret: number; dismissed: string | null }
+
+function trigger(text: string, start: number) {
+  return text.charAt(start) + String(start)
+}
+
+export function mentionTrigger(text: string, caret: number) {
+  const token = mentionAt(text, caret) ?? emojiAt(text, caret)
+  return token && trigger(text, token.start)
+}
 
 export function createMentionPicker() {
   let emoji: { key: string; panel: ReturnType<typeof emojiSuggestions> } | undefined
@@ -203,13 +212,13 @@ export function createMentionPicker() {
     recent: readonly string[] = [], tone = 0, entries?: EmojiCatalog) => {
     const token = room.kind !== "server" && emojiAt(draft.text, draft.caret)
     if (token) {
-      if (!entries || token.start === draft.dismissed) return null
+      if (!entries || trigger(draft.text, token.start) === draft.dismissed) return null
       const key = JSON.stringify([token.start, token.stem, tone, recent])
       if (emoji?.key !== key) emoji = { key, panel: emojiSuggestions(entries, draft.text, draft.caret, recent, tone) }
       return emoji.panel
     }
     const mention = mentionAt(draft.text, draft.caret)
-    if (!mention || mention.start === draft.dismissed) return null
+    if (!mention || trigger(draft.text, mention.start) === draft.dismissed) return null
     if (mention.command) return mentionPanel(room, mention, undefined, [], self, false)
     const { start, stem } = mention
     const chunks = timeline?.chunks

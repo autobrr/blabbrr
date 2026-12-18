@@ -30,7 +30,7 @@ export const modules = {
   "ui/kit": { imports: ["core/presentation", "protocol", "core/transport", "core/session", "core/alerts", "core/roster", "ui/primitives"], packages: screen },
   "ui/previews": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives"], packages: screen },
   "ui/timeline": { imports: ["core/presentation", "protocol", "core/timeline", "core/roster", "ui/kit", "ui/previews"], packages: screen },
-  "ui/composer": { imports: ["core/emoji", "core/presentation", "protocol", "core/timeline", "core/roster", "ui/kit", "ui/primitives", "ui/members"], packages: screen },
+  "ui/composer": { imports: ["core/emoji", "core/presentation", "protocol", "core/timeline", "core/roster", "ui/kit", "ui/primitives", "ui/members"], packages: [...screen, "react-dom"] },
   "ui/members": { imports: ["core/presentation", "protocol", "core/session", "core/roster", "ui/kit", "ui/primitives"], packages: [...screen, "@tanstack/react-virtual"] },
   "ui/sortable": { imports: ["core/presentation"], packages: ["react", "@dnd-kit/core", "@dnd-kit/sortable", "@dnd-kit/utilities"] },
   "ui/sidebar": { imports: ["core/presentation", "protocol", "ui/kit", "ui/primitives", "ui/networks", "ui/sortable", "ui/previews"], packages: screen },

@@ -41,7 +41,7 @@ impl Window {
                     return false;
                 };
                 self.reset_completion();
-                self.mentions.dismissed = self.chat.mention_start(&text, text.len());
+                self.mentions.dismissed = self.chat.mention_trigger(&text, text.len());
                 self.draft.replace_text_recorded(text);
             }
             Key::Up | Key::Down if ev.mods.alt => {
@@ -563,7 +563,10 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         .no_focus_ring()
         .autofocus()
         .on_edit(|s: &mut Window| &mut s.draft)
-        .on_input_paste(|s: &mut Window, content, _| s.paste_files(content))
+        .on_input_paste(|s: &mut Window, content, _| {
+            s.emoji_typed = false;
+            s.paste_files(content)
+        })
         .on_input_change(move |s: &mut Window, tx| {
             s.chat.edited();
             if let Some(clean) = s.chat.guard_draft(&s.draft.text) {
@@ -578,7 +581,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             s.mentions.point = None;
             s.cycle = Value::Null;
             if s.mentions.dismissed.is_some()
-                && s.chat.mention_start(&s.draft.text, s.draft.focus).is_none()
+                && s.chat.mention_trigger(&s.draft.text, s.draft.focus) != s.mentions.dismissed
             {
                 s.mentions.dismissed = None;
             }

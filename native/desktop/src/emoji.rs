@@ -178,20 +178,22 @@ impl Window {
                     for (j, item) in chunk.iter().enumerate() {
                         let base = item.base.clone();
                         let title = item.title.clone();
+                        let describe = move |s: &mut Window, active: bool, _: &mut Tx| {
+                            if active || s.form.get("emoji-hint") == title {
+                                s.form.set("emoji-hint", if active { &title } else { "" });
+                            }
+                        };
                         line = line.child(
                             button(
                                 &format!("emoji-{}", i * columns + j),
-                                &title,
+                                &item.title,
                                 &item.glyph,
                                 false,
                                 1.25 * rem,
                             )
                             .size(inner / columns as f32, 2.75 * rem)
-                            .on_hover_change(move |s: &mut Window, over, _| {
-                                if over || s.form.get("emoji-hint") == title {
-                                    s.form.set("emoji-hint", if over { &title } else { "" });
-                                }
-                            })
+                            .on_hover_change(describe.clone())
+                            .on_focus_change(describe)
                             .on_press(move |s: &mut Window, tx: &mut Tx| s.insert_emoji(&base, tx)),
                         );
                     }
