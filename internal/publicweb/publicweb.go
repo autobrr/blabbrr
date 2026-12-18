@@ -27,11 +27,15 @@ type Client struct {
 	agent string
 }
 
-func New(agent string) *Client {
+func Transport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = (&net.Dialer{Timeout: requestTimeout, KeepAlive: 30 * time.Second, Control: dialPublic}).DialContext
-	return &Client{http: &http.Client{Transport: transport, CheckRedirect: limitRedirects}, agent: agent}
+	return transport
+}
+
+func New(agent string) *Client {
+	return &Client{http: &http.Client{Transport: Transport(), CheckRedirect: limitRedirects}, agent: agent}
 }
 
 func Unguarded(client *http.Client, agent string) *Client {

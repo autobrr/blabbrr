@@ -30,7 +30,7 @@ import {
   page,
   preferences,
   presetCatalog,
-  pushKey,
+  pushKey, type PushKey,
   readState,
   replyPlan,
   searchResult,
@@ -202,7 +202,7 @@ export type Api = {
   readonly reviewSoju: (login: SojuLogin, id: string, name: string) => Promise<SojuReview>
   readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<NetworkStatus[]>
-  readonly pushKey: () => Promise<string>
+  readonly pushKey: () => Promise<PushKey>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
   readonly storage: () => Promise<StorageReport>
@@ -477,7 +477,7 @@ export function createApi(options: ApiOptions = {}): Api {
     reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
     moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),
     importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
-    pushKey: async () => (await request("GET", "/api/push", pushKey)).publicKey,
+    pushKey: () => request("GET", "/api/push", pushKey),
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),
     storage: () => request("GET", "/api/storage", storageReport),

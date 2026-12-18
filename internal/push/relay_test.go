@@ -1,0 +1,244 @@
+package push_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/cryptotest"
+	"testing/synctest"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/push"
+)
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+type relayRun struct {
+	*memory
+	events    chan domain.Event
+	notifier  *push.Notifier
+	signedOut atomic.Bool
+	requests  []delivery
+	times     []time.Time
+	results   []int
+	stop      context.CancelFunc
+}
+
+const relayAddress = "https://push.blabbrr.com/v1/push/test"
+
+func relay(t *testing.T, answers ...int) *relayRun {
+	t.Helper()
+	r := &relayRun{
+		memory: &memory{}, events: make(chan domain.Event, 8), results: answers,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	r.stop = cancel
+	buffers := rooms{1: {ID: 1, Name: "#lounge", Kind: domain.BufferChannel}}
+	n, err := push.New(ctx, r.memory, buffers, zerolog.Nop(), push.Options{
+		CheckSession: func(context.Context, string) (bool, error) { return !r.signedOut.Load(), nil },
+		Client:       &http.Client{Transport: transportFunc(r.reply)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.notifier = n
+	go func() {
+		if err := n.Run(ctx, func(context.Context) (push.Feed, error) { return feed{events: r.events}, nil }); err != nil {
+			t.Error(err)
+		}
+	}()
+	synctest.Wait()
+	return r
+}
+
+func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
+	defer request.Body.Close()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		return nil, err
+	}
+	r.requests = append(r.requests, delivery{path: request.URL.Path, header: request.Header.Clone(), body: body})
+	r.times = append(r.times, time.Now())
+	if len(r.results) == 0 {
+		return nil, errors.New("no response")
+	}
+	answer := r.results[0]
+	r.results = r.results[1:]
+	if answer == 0 {
+		return nil, errors.New("no response")
+	}
+	return &http.Response{StatusCode: answer, Body: http.NoBody}, nil
+}
+
+func (r *relayRun) send(t *testing.T, owner phone, nick, text string) {
+	t.Helper()
+	if err := r.notifier.Register(t.Context(), owner.device(relayAddress)); err != nil {
+		t.Fatal(err)
+	}
+	r.mention(t, 1, nick, text)
+}
+
+func (r *relayRun) mention(t *testing.T, id domain.MessageID, nick, text string) {
+	t.Helper()
+	select {
+	case r.events <- mention(id, 1, nick, text):
+	case <-t.Context().Done():
+		t.Fatal("could not queue mention")
+	}
+	advance(t, 3*time.Second)
+}
+
+func advance(t *testing.T, duration time.Duration) {
+	t.Helper()
+	select {
+	case <-time.After(duration):
+		synctest.Wait()
+	case <-t.Context().Done():
+		t.Fatal("time did not advance")
+	}
+}
+
+func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		code   int
+		change string
+		want   int
+	}{
+		{"no answer", 0, "", 2}, {"provider down", 502, "", 2}, {"relay restarting", 503, "", 2},
+		{"accepted", 201, "", 1}, {"denied", 403, "", 1}, {"missing", 404, "", 1}, {"gone", 410, "", 1},
+		{"oversize", 413, "", 1}, {"limit", 429, "", 1}, {"other error", 500, "", 1},
+		{"signed out", 503, "session", 1}, {"unregistered", 502, "drop", 1}, {"new device", 0, "rotate", 1},
+		{"newer mention", 502, "replace", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := relay(t, tc.code, 503)
+				defer r.stop()
+				owner := newPhone(t)
+				r.send(t, owner, "zeph", "first")
+				r.mu.Lock()
+				first := len(r.requests)
+				r.mu.Unlock()
+				if first != 1 {
+					t.Fatalf("got %d first attempts", first)
+				}
+				switch tc.change {
+				case "session":
+					r.signedOut.Store(true)
+				case "drop", "rotate":
+					if err := r.notifier.Forget(t.Context(), relayAddress, "signed in"); err != nil {
+						t.Fatal(err)
+					}
+					if tc.change == "rotate" {
+						if err := r.notifier.Register(t.Context(), newPhone(t).device(relayAddress)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				case "replace":
+					r.mu.Lock()
+					r.results = []int{201}
+					r.mu.Unlock()
+					r.mention(t, 2, "zeph", "newer")
+				}
+				advance(t, 30*time.Second)
+				if len(r.requests) != tc.want {
+					t.Fatalf("got %d attempts, want %d", len(r.requests), tc.want)
+				}
+				if tc.want == 2 && tc.change == "" && r.times[1].Sub(r.times[0]) != 5*time.Second {
+					t.Fatalf("wrong retry time %v", r.times)
+				}
+				if tc.change == "replace" && owner.read(t, r.requests[1].body).Body != "newer" {
+					t.Fatal("the older mention replaced the newer one")
+				}
+				if (tc.code == 404 || tc.code == 410) && len(r.devices) != 0 {
+					t.Error("dead address kept")
+				}
+			})
+		})
+	}
+}
+
+func TestPushBoundsTheRecordEvenForEscapedText(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := relay(t, 201)
+		defer r.stop()
+		owner := newPhone(t)
+		r.send(t, owner, strings.Repeat("🎉", 300), strings.Repeat("\u0001", 181))
+		if len(r.requests) != 1 || len(r.requests[0].body) != 2048 {
+			t.Fatal("missing 2048-byte alert")
+		}
+		note := owner.read(t, r.requests[0].body)
+		if !strings.HasSuffix(note.Title, "…") || note.Body != strings.Repeat("\u0001", 180)+"…" {
+			t.Fatalf("wrong truncation: %+v", note)
+		}
+	})
+}
+
+func TestRelayRecord(t *testing.T) {
+	cryptotest.SetGlobalRandom(t, 215)
+	synctest.Test(t, func(t *testing.T) {
+		r := relay(t, 201)
+		defer r.stop()
+		raw := make([]byte, 32)
+		for i := range raw {
+			raw[i] = byte(i + 1)
+		}
+		private, err := ecdh.P256().NewPrivateKey(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := phone{private: private, auth: slices.Clone(raw[:16])}
+		r.send(t, owner, "zeph", "fox: blåbær 🍇")
+		if len(r.requests) != 1 {
+			t.Fatal("missing sample")
+		}
+		request := r.requests[0]
+		if len(request.body) != 2048 || binary.BigEndian.Uint32(request.body[16:20]) != 2048 || request.header.Get("User-Agent") != "blabbrr/dev ("+runtime.GOOS+" "+runtime.GOARCH+")" {
+			t.Fatal("wrong record size or user agent")
+		}
+		request.header.Set("User-Agent", "blabbrr/dev (linux amd64)")
+		sample, err := json.Marshal(struct {
+			Time      int64       `json:"time"`
+			Headers   http.Header `json:"headers"`
+			Body      string      `json:"body"`
+			PublicKey string      `json:"publicKey"`
+			Session   string      `json:"session"`
+			Note      push.Note   `json:"note"`
+		}{time.Now().Unix(), request.header, base64.RawURLEncoding.EncodeToString(request.body), r.notifier.PublicKey(), push.SessionTag("signed in"), owner.read(t, request.body)}, json.Deterministic(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const path = "testdata/relay.json"
+		if os.Getenv("BLABBRR__RECORD_RELAY") == "1" {
+			if err := os.WriteFile(path, append(sample, '\n'), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kept, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(bytes.TrimSpace(kept), sample) {
+			t.Fatal("relay sample has changed, verify the protocol and run BLABBRR__RECORD_RELAY=1 go test -run '^TestRelayRecord$' ./internal/push")
+		}
+	})
+}

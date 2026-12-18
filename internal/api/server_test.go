@@ -517,9 +517,11 @@ func TestADeviceSignsUpForNotificationsAndLeavesAgain(t *testing.T) {
 	}
 	status, body := call(http.MethodGet, "/api/push", "")
 	var answer struct {
-		PublicKey string `json:"publicKey"`
+		PublicKey  string `json:"publicKey"`
+		Session    string `json:"session"`
+		RecordSize int    `json:"recordSize"`
 	}
-	if err := json.Unmarshal([]byte(body), &answer); err != nil || status != http.StatusOK || len(answer.PublicKey) < 80 {
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || status != http.StatusOK || len(answer.PublicKey) < 80 || answer.Session == "" || answer.RecordSize != 2048 {
 		t.Fatalf("the notification key came back as %d %q", status, body)
 	}
 	again, _ := call(http.MethodGet, "/api/push", "")

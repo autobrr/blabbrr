@@ -7,10 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -112,9 +110,10 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 	if options.Timeout <= 0 {
 		options.Timeout = defaultTimeout
 	}
-	if options.Client == nil {
-		options.Client = &http.Client{}
-	}
+	client := *cmp.Or(options.Client, &http.Client{})
+	client.Transport = pushTransport{cmp.Or(client.Transport, http.DefaultTransport)}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	options.Client = &client
 	return &Notifier{
 		store:   store,
 		buffers: buffers,
@@ -200,12 +199,13 @@ func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
 }
 
 func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
+	ctx, cancel := context.WithCancel(ctx)
 	delivered := make(chan struct{})
 	go func() {
 		defer close(delivered)
 		n.deliverQueued(ctx)
 	}()
-	defer func() { <-delivered }()
+	defer func() { cancel(); <-delivered }()
 	for {
 		feed, err := watch(ctx)
 		if err != nil {
@@ -301,18 +301,20 @@ func (n *Notifier) enqueue(message domain.Message) {
 }
 
 func (n *Notifier) deliverQueued(ctx context.Context) {
+	jobs := &deliveries{slots: make(chan struct{}, queueSize*deviceLimit)}
+	defer jobs.running.Wait()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case message := <-n.queue:
-			n.deliver(ctx, message)
+			n.deliver(ctx, jobs, message)
 		}
 	}
 }
 
-func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
-	ctx, cancel := context.WithTimeout(ctx, n.options.Timeout)
+func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message domain.Message) {
+	ctx, cancel := context.WithTimeout(parent, n.options.Timeout)
 	defer cancel()
 	buffer, err := n.buffers.BufferMeta(ctx, message.Buffer)
 	if err != nil {
@@ -334,9 +336,10 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 	}
 	var sending sync.WaitGroup
 	for _, device := range devices {
-		if device.SessionID != "" {
-			sending.Go(func() { n.send(ctx, device, note) })
+		if device.SessionID == "" {
+			continue
 		}
+		n.dispatch(parent, jobs, &sending, &delivery{device, note})
 	}
 	sending.Wait()
 }
@@ -344,52 +347,6 @@ func (n *Notifier) deliver(ctx context.Context, message domain.Message) {
 func SessionTag(id string) string {
 	digest := sha256.Sum256([]byte("push:" + id))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
-}
-
-func (n *Notifier) send(ctx context.Context, device domain.PushDevice, note Note) {
-	payload, err := json.Marshal(struct {
-		Note
-		Session string `json:"session"`
-	}{note, SessionTag(device.SessionID)})
-	if err != nil {
-		n.log.Error().Err(err).Msg("could not encode a notification")
-		return
-	}
-	if eligible, err := n.options.CheckSession(ctx, device.SessionID); err != nil || !eligible {
-		if err != nil {
-			n.log.Error().Err(err).Msg("could not check a notification session")
-		}
-		return
-	}
-	response, err := webpush.SendNotificationWithContext(ctx, payload,
-		&webpush.Subscription{Endpoint: device.Endpoint, Keys: webpush.Keys{P256dh: device.P256dh, Auth: device.Auth}},
-		&webpush.Options{
-			HTTPClient:      n.options.Client,
-			Subscriber:      n.options.Contact,
-			Topic:           topicOf(note.Buffer),
-			TTL:             ttlSeconds,
-			Urgency:         webpush.UrgencyHigh,
-			VAPIDPublicKey:  n.keys.Public,
-			VAPIDPrivateKey: n.keys.Private,
-		})
-	if err != nil {
-		n.log.Warn().Err(err).Str("host", hostOf(device.Endpoint)).Msg("a notification could not be sent")
-		return
-	}
-	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, reasonBytes))
-	switch {
-	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone:
-		if err := n.store.DropPushDevice(ctx, device.Endpoint, device.SessionID); err != nil {
-			n.log.Error().Err(err).Msg("could not forget a device that is gone")
-		}
-	case response.StatusCode >= http.StatusMultipleChoices:
-		n.log.Warn().Int("status", response.StatusCode).Str("host", hostOf(device.Endpoint)).
-			Str("reason", strings.ToValidUTF8(strings.TrimSpace(string(answer)), "")).
-			Msg("the push service refused a notification")
-	default:
-		n.log.Info().Int("status", response.StatusCode).Str("host", hostOf(device.Endpoint)).Msg("a notification went to the push service")
-	}
 }
 
 func topicOf(buffer domain.BufferID) string {

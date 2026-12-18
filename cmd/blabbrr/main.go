@@ -289,7 +289,10 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	if err := accounts.ApplyPolicy(ctx); err != nil {
 		return fmt.Errorf("apply sign-in policy: %w", err)
 	}
-	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{CheckSession: api.PushEligibility(accounts), Contact: config.PushContact, DoNotDisturb: chat.DoNotDisturb})
+	notifier, err := push.New(ctx, store, store.Reader(), log, push.Options{
+		CheckSession: api.PushEligibility(accounts), Contact: config.PushContact,
+		DoNotDisturb: chat.DoNotDisturb, Client: &http.Client{Transport: publicweb.Transport()},
+	})
 	if err != nil {
 		return err
 	}
