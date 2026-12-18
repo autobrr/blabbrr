@@ -917,6 +917,82 @@ async function channelLinks(url) {
   }
 }
 
+const previewLooks = ["picture", "wide", "thumb", "words"]
+const previewMessages = messages.slice(-4).map((line, i) => ({ ...line, text: "https://example.test/" + previewLooks[i] }))
+
+function previewStream(channel) {
+  const stream = controlledStream([channel])
+  return (path, res) => {
+    if (path === "/api/buffers/3/preview") {
+      const link = new URL(res.req.url, "http://fixture").searchParams.get("link")
+      const look = new URL(link).pathname.slice(1)
+      assert(previewLooks.includes(look))
+      const picture = look === "words" ? undefined : look === "thumb"
+        ? { token: "small", width: 192, height: 192 } : { token: "large", width: 640, height: 480 }
+      res.end(JSON.stringify({
+        link, site: "example.test", kind: look === "picture" ? "image" : "page", picture,
+        title: "A weekend on the coastal path from the old lighthouse to the fishing village beyond the headland",
+        description: look === "wide" ? "https://example.test/" + "coast".repeat(50) :
+          "Follow the footpath from the harbour past the old boathouse and across the dunes. The last stretch takes you through a pine forest before the trail drops down to a sheltered beach near the village.",
+      }))
+    } else if (path === "/api/previews/small" || path === "/api/previews/large") {
+      const image = path.endsWith("small") ? "../public/icon-192.png" : "../src/core/media/display-p3.test.png"
+      res.setHeader("Content-Type", "image/png")
+      res.end(readFileSync(new URL(image, import.meta.url)))
+    } else return stream(path, res)
+    return true
+  }
+}
+
+async function previewBounds(url) {
+  const height = 1400
+  const { browser, page } = await openHistory(url, ".link-preview-card", "meridian", { viewport: { width: 1280, height } })
+  try {
+    await page.locator(".link-preview-card").nth(3).waitFor()
+    await page.locator(".link-preview-picture").nth(2).waitFor()
+    await page.locator(".link-preview-picture").evaluateAll(images => Promise.all([document.fonts.ready, ...images.map(image => image.decode())]))
+    const views = []
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height })
+      await page.locator(width === 1280 ? ".app[data-wide]" : ".panes").waitFor()
+      for (const [size, name] of textSizes.entries()) {
+        await page.evaluate(value => { document.documentElement.dataset.text = value }, name)
+        const png = await page.screenshot({ animations: "disabled" })
+        const cards = await page.evaluate(async encoded => {
+          const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(encoded)], { type: "image/png" }))
+          const context = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true })
+          context.drawImage(image, 0, 0)
+          return Array.from(document.querySelectorAll(".link-preview-card"), node => {
+            const body = node.closest(".body").getBoundingClientRect()
+            const box = child => {
+              const { x, y, width, height } = child.getBoundingClientRect()
+              return [x - body.x, y - body.y, width, height]
+            }
+            const picture = node.querySelector("img")
+            const fields = Array.from(node.querySelectorAll(".link-preview-words > span"), field => {
+              const rect = field.getBoundingClientRect()
+              const leading = parseFloat(getComputedStyle(field).lineHeight)
+              let lines = 0
+              for (let y = rect.top + leading / 2; y < rect.bottom; y += leading) {
+                const band = context.getImageData(Math.ceil(rect.left), Math.round(y) - 2, Math.floor(rect.width) - 1, 5).data
+                if (band.some((value, i) => i % 4 !== 3 && value > 80)) lines++
+              }
+              return { box: box(field), lines }
+            })
+            return { look: node.parentElement.dataset.look, box: box(node), image: picture && box(picture), fields }
+          })
+        }, png.toString("base64"))
+        assert.deepEqual(cards.map(card => card.look), previewLooks)
+        for (const card of cards.slice(1)) assert.deepEqual(card.fields.map(field => field.lines), [1, 2, 3])
+        views.push({ width, size, cards })
+      }
+    }
+    return views
+  } finally {
+    await browser.close()
+  }
+}
+
 async function activateLinks(url) {
   const { browser, page } = await openHistory(url, ".link-preview-card")
   try {
@@ -4567,6 +4643,7 @@ try {
   const linked = { ...channel, preferences: { revision: 1, linkPreviews: true } }
   await run("setup_link", setupLink, [channel])
   await run("channel_links", channelLinks, channelStream, channelMessages)
+  await run("preview_bounds", previewBounds, () => previewStream(linked), previewMessages)
   await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
   const arrivals = [85, 86].map((id) => ({ ...messages[83], id, text: "Line " + id, ts: today + id * 1000 }))
   await run("copy_feedback", copyFeedback, [channel, arrivals[0]])

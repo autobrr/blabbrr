@@ -9627,6 +9627,92 @@ fn channel_links() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs compares link preview bounds"]
+fn preview_bounds() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 1400.));
+    wait_until(&mut rt, |rt| {
+        (81..=83).all(|id| rt.find(&format!("card-image-{id}")).is_some())
+            && rt.find("card-84").is_some()
+    });
+    let cases = [1280, 320]
+        .into_iter()
+        .flat_map(|width| (0..layout::SIZES.len() as u64).map(move |size| (width, size)))
+        .collect::<Vec<_>>();
+    for view in measured_cases(&web, &cases, |v| {
+        (v["width"].as_u64().unwrap(), v["size"].as_u64().unwrap())
+    }) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.state.settings["size"] = view["size"].clone();
+        rt.state.version += 1;
+        rt.set_viewport((width, 1400.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let cards = items(&view["cards"]);
+        assert_eq!(cards.len(), 4);
+        for (id, expected) in (81..=84).zip(cards) {
+            let card = find(&format!("card-{id}"));
+            let [left, top, available, ..] = find(&format!("body-{id}")).rect;
+            assert!(card.rect[0] + card.rect[2] <= left + available + 1.);
+            let compare = |rect: [f32; 4], web: &Value| {
+                let [x, y, w, h] = rect;
+                let actual = [x - left, y - top, w, h];
+                let browser: [f32; 4] = serde_json::from_value(web.clone()).unwrap();
+                assert!(
+                    actual
+                        .iter()
+                        .zip(browser)
+                        .all(|(a, b)| (a - b).abs() <= 1.1),
+                    "{width}px card {id}: Rune {actual:?}, Chromium {browser:?}"
+                );
+            };
+            compare(card.rect, &expected["box"]);
+            if !expected["image"].is_null() {
+                compare(find(&format!("card-image-{id}")).rect, &expected["image"]);
+            }
+            let fields: Vec<_> = elements
+                .iter()
+                .filter(|e| !e.exiting && e.path.starts_with(&card.path) && e.text_size.is_some())
+                .collect();
+            assert_eq!(fields.len(), items(&expected["fields"]).len());
+            for (field, web) in fields.iter().zip(items(&expected["fields"])) {
+                compare(field.rect, &web["box"]);
+                let [w, h] = field.text_size.unwrap();
+                assert!(w <= field.rect[2] + 1. && h <= field.rect[3] + 1.);
+                let leading = field.text_style.as_ref().unwrap().line_height;
+                let [x, y, field_width, height] = field.rect;
+                let mut painted = std::collections::BTreeSet::new();
+                for glyph in rt.instances().iter().filter(|p| rune::compose::is_glyph(p)) {
+                    let [gx, gy, gw, gh] = glyph.rect;
+                    let center = gy + gh / 2. - y;
+                    if (left..left + available).contains(&(gx + gw / 2.))
+                        && (0.0..height).contains(&center)
+                    {
+                        assert!(
+                            gx >= x - 2. && gx + gw <= x + field_width + 2.,
+                            "glyph outside {id}: {:?} vs {:?}",
+                            glyph.rect,
+                            field.rect
+                        );
+                        painted.insert((center / leading) as usize);
+                    }
+                }
+                assert_eq!(painted.len(), web["lines"].as_u64().unwrap() as usize);
+                assert_eq!(field.text_cut, painted.len() > 1);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs checks preview and inline link activation"]
 fn activate_links() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
