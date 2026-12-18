@@ -148,6 +148,10 @@ func TestOperatorSignInOnlyReachesTheConfirmedConnection(t *testing.T) {
 	if confirmed := wait(first.ID, domain.PhaseReady, true); confirmed.Connection != first.Connection {
 		t.Fatal("confirmation moved to another connection")
 	}
+	settings, err := started.chat.NetworkSettings(ctx, first.ID)
+	if err != nil || settings.OnConnect.SaveOperator || settings.OnConnect.Operator != domain.SecretNone || len(settings.OnConnect.Rows) != 0 {
+		t.Fatal("manual sign-in changed the saved automation")
+	}
 	send := func(text string) {
 		t.Helper()
 		if _, err := started.chat.Send(ctx, bouncer.SendRequest{Buffer: snapshot.Buffers[0].ID, Text: text, ClientTag: text}); err != nil {

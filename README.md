@@ -25,7 +25,7 @@ To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenI
 
 For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
 
-**Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
+**Keep `data/` and its backups private.** blabbrr encrypts IRC passwords, channel keys, invite commands, On connect credentials and the push signing key in SQLite. Messages, uploads and the rest of the database stay readable, and the default key file sits in the same folder. See [Protect saved credentials](#protect-saved-credentials).
 
 **Breaking change for file links.** Before you stop the server, [choose whether to keep hosting files](#share-files). The upgrade turns off new uploads and takes old links offline unless you opt in with a positive limit. See the [release notes](docs/release-notes.md).
 
@@ -227,9 +227,24 @@ For remote IRC connections, turn on TLS and certificate verification. blabbrr al
 
 Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
 
-When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting. Channel operators (`@nick`) have a separate role.
+When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting unless you [run commands on connect](#run-commands-on-connect). Channel operators (`@nick`) have a separate role.
 
 For example, `/sajoin alex #help` asks the server to move Alex into `#help`. The server decides which commands you can use and what syntax they accept.
+
+### Run commands on connect
+
+Open **Edit network** and turn on **Run commands on connect** to run an ordered list of commands on a network. The setting is off by default for each network. The server runs the list once on each new IRC connection, even when all clients are closed. It waits for SASL or NickServ to confirm your account login. If login times out, blabbrr skips the list for that connection. Without an account login, the list starts after IRC registration. Saving changes to an enabled list reconnects the network.
+
+You can add, reorder and remove rows. blabbrr supports four command forms.
+
+- `/mode +R` sets user modes on your current nick.
+- `/msg Gate login ${secret:service_key}` sends a bot or service message using separate masked secret fields. Plain `/msg` rows without a secret reference stay hidden once saved. Templates stay visible, so keep secrets in the masked fields instead of typing them directly into a command.
+- `/oper alex ${secret:oper_password}` signs in as an IRC operator using the dedicated operator password field. Turn on **Save and reuse IRC operator password** to allow it. OperServ messages do not grant IRC operator status.
+- `/sajoin #channel` or `/sajoin nick #channel` runs only after IRC operator status is confirmed on the same connection. Syntax depends on the IRC server, and blabbrr does not guess or retry it.
+
+Saving new secrets requires HTTPS or a direct loopback connection to blabbrr. Automatic operator sign-in requires verified TLS or a loopback connection to the IRC server. Anyone signed in to your blabbrr account can change this list. Changing the server address, TLS setting, account or server password requires fresh confirmation before blabbrr carries your commands and secrets over. A bouncer login can select a different network. If you connect through a relay, check that it verifies TLS on the onward connection.
+
+Turn off **Run commands on connect** to stop future runs while keeping your settings. To delete a saved operator password, turn off automation, uncheck **Save and reuse IRC operator password** and save. Removing rows deletes unused secret keys when you save. Manual `/oper` sign-in in chat remains temporary and never saves to automation. For invite bots, keep using **Invite commands** with the bot’s nick and message without `/msg`.
 
 ## Manage message history
 
@@ -310,7 +325,7 @@ If an older server reports `no such column: filename` after an upgrade, stop it.
 
 ### Protect saved credentials
 
-blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
+blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, On connect passwords, keys and hidden messages, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
 
 Migration 034 adds encrypted upload credentials shared by everyone who can sign in to the account, while destination names and addresses stay readable in the database and its backups. An operator with the database and key file can read those credentials, and a device that receives a reusable token can keep a copy even after sign-out.
 
@@ -376,7 +391,7 @@ Rotation leaves upload destination revisions, autobrr grants and push subscripti
 
 blabbrr never replaces a key by itself. If the database holds encrypted values and the key file is gone, the server refuses to start and names the file. Put the file back or point `--encryption-key-file` at it.
 
-If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands and their values. Enter them again to replace them. Saved upload credentials also stay unreadable until you restore the original key or replace the credentials. Other settings, messages and uploaded files are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
+If the key is lost for good, write a new one with `./blabbrr encryption generate-key --output data/blabbrr.key` and start the server. The encrypted values stay in the database, but nothing can read them. Each affected network stays disconnected and says which password it cannot read. Edit network shows the same for invite commands, On connect commands and their saved values. A missing On connect credential stops the list and leaves ordinary chat available. Enter them again to replace them. Saved upload credentials also stay unreadable until you restore the original key or replace the credentials. Other settings, messages and uploaded files are unaffected. Web push stays off, because the old signing key is unreadable. If the old key turns up later, add it below the current one in the key file and restart. Every value you have not replaced reads again.
 
 A value encrypted for one network does not open if someone moves it to another row, so a tampered database shows the same unreadable state.
 

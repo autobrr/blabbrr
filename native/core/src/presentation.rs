@@ -1339,7 +1339,7 @@ impl Chat {
 }
 
 #[derive(serde::Serialize, Deserialize)]
-pub struct NetworkInvite {
+pub struct NetworkCommandRow {
     pub key: usize,
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1349,6 +1349,13 @@ pub struct NetworkInvite {
 #[derive(serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkDraft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_revision: Option<String>,
+    pub connect_enabled: bool,
+    pub save_operator: bool,
+    pub confirm_destination: bool,
+    pub commands: Vec<NetworkCommandRow>,
+    pub connect_secrets: std::collections::HashMap<String, Option<String>>,
     pub name: String,
     pub address: String,
     pub tls: bool,
@@ -1357,7 +1364,7 @@ pub struct NetworkDraft {
     pub website: String,
     pub account_password: Option<String>,
     pub server_password: Option<String>,
-    pub invites: Vec<NetworkInvite>,
+    pub invites: Vec<NetworkCommandRow>,
     pub invite_base: Vec<String>,
     pub invite_revision: String,
     pub secrets: std::collections::HashMap<String, Option<String>>,
@@ -1374,6 +1381,9 @@ pub struct NetworkEditor {
 
 #[derive(Deserialize)]
 pub struct NetworkForm {
+    pub clears: std::collections::HashMap<String, String>,
+    #[serde(rename = "pasteError")]
+    pub paste_error: String,
     pub hint: String,
     pub action: String,
     pub fields: Vec<NetworkField>,
@@ -1387,7 +1397,16 @@ pub struct MissingField {
 }
 
 #[derive(Deserialize)]
-pub struct InviteRow {
+pub struct RowMove {
+    pub label: String,
+    pub order: Option<Vec<usize>>,
+}
+
+#[derive(Deserialize)]
+pub struct CommandRow {
+    pub options: Option<String>,
+    pub up: Option<RowMove>,
+    pub down: Option<RowMove>,
     pub key: usize,
     pub label: String,
     pub remove: String,
@@ -1412,16 +1431,22 @@ pub enum NetworkField {
         placeholder: String,
         disabled: bool,
         toggle: Option<String>,
+        consent: Option<String>,
     },
     Check {
+        #[serde(default)]
+        attached: bool,
         key: String,
         label: String,
+        hint: Option<String>,
     },
-    Invites {
+    #[serde(rename = "invites", alias = "commands")]
+    Rows {
+        key: String,
         label: String,
         hint: String,
         add: String,
-        rows: Vec<InviteRow>,
+        rows: Vec<CommandRow>,
     },
 }
 
@@ -1443,6 +1468,17 @@ impl Chat {
         {
             if !value.is_empty() {
                 *value = "*".into();
+            }
+        }
+        for value in draft.connect_secrets.values_mut().flatten() {
+            if value.contains(['\n', '\r', '\0']) {
+                *value = "\n".into();
+            } else {
+                let trailing = value.starts_with(':') || value.contains(' ');
+                *value = "*".repeat(value.len().min(511));
+                if trailing {
+                    value.replace_range(..1, ":")
+                }
             }
         }
         for value in draft.secrets.values_mut().flatten() {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Run commands on connect
+
+In **Edit network**, turn on [Run commands on connect](../README.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
+
 ### Invite commands
 
 In **Edit network**, enter the bot’s nick and message without `/msg`, for example `Gate invite`. blabbrr skips saved rows that start with a slash and tells you which row to fix in the server tab.

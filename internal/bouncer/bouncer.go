@@ -475,6 +475,14 @@ func (b *Bouncer) connection(config domain.NetworkConfig, channels []ircconn.Cha
 		connection.Live = true
 		connection.OnSupport = onSupport
 	}
+	if config.OnConnect.Enabled {
+		commands, err := ircconn.PrepareOnConnect(config)
+		if err != nil {
+			connection.Problems = append(connection.Problems, err.Error())
+		} else {
+			connection.OnConnect = commands
+		}
+	}
 	return connection
 }
 
