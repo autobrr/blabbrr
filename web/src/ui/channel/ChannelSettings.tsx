@@ -1,7 +1,7 @@
 import { X } from "lucide-react"
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type SubmitEvent } from "react"
 
-import { channelSettings, channelTitle, layout, topicEditor, topicText } from "@/core/presentation"
+import { channelSettings, channelTitle, layout, topicEditor, topicText, channelLabels, actionLabels } from "@/core/presentation"
 import type { BufferId, Moderation, ModerationKind } from "@/protocol"
 
 import { Panel, TextInput, useLookups, useSession, useSessionState } from "../kit"
@@ -86,7 +86,7 @@ function Body({ id }: { readonly id: BufferId }) {
     <div className="sheet-body channel-settings">
       <TopicField current={topic} topicLock={settings?.topicLock ?? false} may={may} change={changes.get("topic")} act={act} />
       {!data && error === undefined && (
-        <div className="skeleton" role="status" aria-label="Asking the server how the channel is set">
+        <div className="skeleton" role="status" aria-label={channelLabels.asking}>
           <span />
           <span />
           <span />
@@ -96,7 +96,7 @@ function Body({ id }: { readonly id: BufferId }) {
         <div className="search-message" role="alert">
           <p>{error}</p>
           <Button type="button" variant="outline" onClick={() => void editor.refresh()}>
-            Try again
+            {actionLabels.retry}
           </Button>
         </div>
       )}
@@ -163,7 +163,7 @@ function TopicField({ current, topicLock, may, change, act }: { readonly current
       ) : (
         <div className="channel-actions">
           <Button type="submit" size="sm" disabled={sending || request === null}>
-            {sending ? "Saving…" : action}
+            {sending ? channelLabels.saving : action}
           </Button>
         </div>
       )}
@@ -257,7 +257,7 @@ function ModeField({ field, change, act }: { readonly field: channelSettings.Fie
           />
           <Button type="submit" size="sm" disabled={sending || !dirty}>Set</Button>
           {remove && (
-            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => act(kind, remove)}>Remove</Button>
+            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => act(kind, remove)}>{channelLabels.remove}</Button>
           )}
         </div>
       ) : (
@@ -274,7 +274,7 @@ function Lists({ lists, changes, act }: { readonly lists: channelSettings.Modes[
   const [now] = useState(() => Date.now())
   return (
     <section className="setting" aria-labelledby={headingId}>
-      <h3 id={headingId}>Lists</h3>
+      <h3 id={headingId}>{channelLabels.lists}</h3>
       {lists.map((list) => {
         return (
           <details key={list.name} className="channel-list" data-list={list.name}>
@@ -306,7 +306,7 @@ function Lists({ lists, changes, act }: { readonly lists: channelSettings.Modes[
                           aria-label={entry.label}
                           onClick={() => act(slot, remove)}
                         >
-                          {sending ? "Removing…" : "Remove"}
+                          {sending ? channelLabels.removing : channelLabels.remove}
                         </Button>
                       )}
                       <Failure change={change} />

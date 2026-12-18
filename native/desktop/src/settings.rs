@@ -223,7 +223,11 @@ impl Window {
             }
             Section::Networks => {
                 if self.chat.networks.is_empty() {
-                    body = body.child(body_text("No networks yet. Add one and blabbrr connects, signs in and joins its channels.", 0.875 * rem, 400., dim()).w_full().wrap());
+                    body = body.child(
+                        body_text(layout::NETWORK_NONE, 0.875 * rem, 400., dim())
+                            .w_full()
+                            .wrap(),
+                    );
                 } else {
                     let mut cards = stack()
                         .key("network-list")
@@ -242,7 +246,7 @@ impl Window {
                 }
                 let add = network_button(
                     "network-button-add",
-                    "Add a network",
+                    layout::TOOL_ADD,
                     &chrome::PLUS,
                     foreground(),
                     rem,

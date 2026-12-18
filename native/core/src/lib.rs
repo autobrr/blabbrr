@@ -3,6 +3,7 @@ pub mod layout {
     pub const THEMES: &str = include_str!(concat!(env!("OUT_DIR"), "/themes.json"));
 }
 include!(concat!(env!("OUT_DIR"), "/calls.rs"));
+include!(concat!(env!("OUT_DIR"), "/questions.rs"));
 mod dates;
 mod images;
 pub use dates::{clock_time, full_time};
@@ -29,7 +30,7 @@ use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use transport::Connection;
-pub use transport::{Login, SessionStore, same_server};
+pub use transport::{Login, SessionStore, same_server, upload_approval};
 use uuid::Uuid;
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -656,6 +657,8 @@ pub struct Changes {
     pub preferences: bool,
 }
 
+type Mirror = Box<dyn FnMut(&str)>;
+
 #[derive(Clone)]
 struct Model(Context);
 impl Model {
@@ -685,7 +688,7 @@ impl Model {
         })?;
         Ok(Self(context))
     }
-    fn dispatch(&self, event: Input) -> Result<Update, String> {
+    fn dispatch(&self, event: Input) -> Result<String, String> {
         self.0.with(|ctx| {
             let module: Object = ctx
                 .globals()
@@ -710,8 +713,7 @@ impl Model {
             let drain: Function = module
                 .get("drain")
                 .map_err(|e: rquickjs::Error| e.to_string())?;
-            let raw: String = drain.call(()).catch(&ctx).map_err(|e| e.to_string())?;
-            serde_json::from_str(&raw).map_err(|e| e.to_string())
+            drain.call(()).catch(&ctx).map_err(|e| e.to_string())
         })
     }
 }
@@ -802,6 +804,7 @@ pub struct Chat {
     emoji_cache: std::cell::RefCell<Option<presentation::CachedEmoji>>,
     uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
+    mirror: Option<Mirror>,
     #[cfg(test)]
     effects: Vec<Effect>,
 }
@@ -837,6 +840,9 @@ impl Chat {
             },
             ..Self::default()
         })
+    }
+    pub fn mirror(&mut self, renderer: impl FnMut(&str) + 'static) {
+        self.mirror = Some(Box::new(renderer));
     }
     pub fn picture(&self, key: Picture, done: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {
         if let Some(connection) = &self.connection {
@@ -1057,13 +1063,21 @@ impl Chat {
         self.apply(json!({"op":"dismiss"}));
     }
     pub fn apply(&mut self, event: impl Into<Input>) -> Option<Changes> {
-        let update = match self.model.as_ref()?.dispatch(event.into()) {
+        let raw = self.model.as_ref()?.dispatch(event.into());
+        let update: Update = match raw
+            .as_deref()
+            .map_err(|e| e.to_string())
+            .and_then(|raw| serde_json::from_str(raw).map_err(|e| e.to_string()))
+        {
             Ok(update) => update,
             Err(error) => {
                 self.problem = format!("Client error: {error}");
                 return None;
             }
         };
+        if let (Some(mirror), Ok(raw)) = (&mut self.mirror, &raw) {
+            mirror(raw);
+        }
         self.running = update.running;
         self.refused = update.refused;
         if let Some(roster) = update.roster {

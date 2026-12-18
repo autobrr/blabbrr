@@ -640,7 +640,7 @@ export function drain() {
   return result
 }
 
-type QueryInput =
+export type QueryInput =
   | { kind: "interruptedSends" }
   | { kind: "beginCopy"; id: number }
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }

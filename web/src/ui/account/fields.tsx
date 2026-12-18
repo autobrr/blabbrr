@@ -1,3 +1,4 @@
+import { actionLabels } from "@/core/presentation"
 import { useId, useRef, useState, type ComponentProps } from "react"
 
 import { Input, Label } from "../primitives"
@@ -16,7 +17,7 @@ export function useWork(): [Work, (task: () => Promise<void>) => void] {
     task()
       .then(
         () => setWork({ kind: "idle" }),
-        (error: unknown) => setWork({ kind: "refused", reason: error instanceof Error ? error.message : "That did not work. Try again." }),
+        (error: unknown) => setWork({ kind: "refused", reason: error instanceof Error ? error.message : actionLabels.failed }),
       )
       .finally(() => {
         busy.current = false

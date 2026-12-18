@@ -1,5 +1,7 @@
 import type { BufferId } from "@/protocol"
 
+import { toolLabels } from "./layout"
+
 type StageState = {
   readonly active: BufferId | null
   readonly buffers: readonly { id: BufferId }[]
@@ -12,7 +14,7 @@ const welcome = {
   kind: "welcome",
   title: "Pull up a chair.",
   description: "Pick your tracker and blabbrr connects, signs in and joins its channels. It stays connected while you are away, so you come back to what you missed.",
-  action: "Add a network",
+  action: toolLabels.add,
 } as const
 const conversation = { kind: "conversation" } as const
 const waiting = { kind: "waiting" } as const

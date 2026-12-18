@@ -18,7 +18,7 @@ import {
   ToggleGroupItem,
   dialogFocus,
 } from "../primitives"
-import { moderationPrompt, type Asked, type ModerationDraft } from "@/core/presentation"
+import { moderationPrompt, type Asked, type ModerationDraft, actionLabels } from "@/core/presentation"
 
 export type Asking = { readonly kind: Asked; readonly member: Member }
 
@@ -84,7 +84,7 @@ function Ask({ asking, buffer, channel, accountMask, onDone }: AskProps) {
         toast(result.note)
       }
     } catch (error) {
-      setStep({ kind: "failed", reason: error instanceof Error ? error.message : "That did not work. Try again." })
+      setStep({ kind: "failed", reason: error instanceof Error ? error.message : actionLabels.failed })
     }
   }
 

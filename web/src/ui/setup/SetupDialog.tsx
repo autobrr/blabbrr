@@ -6,7 +6,7 @@ import type { Preset } from "@/protocol"
 
 import { checkedDay, Panel, SheetForm, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { directMove, networkSetup, trackerPanel } from "@/core/presentation"
+import { directMove, networkSetup, trackerPanel, networkLabels } from "@/core/presentation"
 import { SetupField } from "./SetupField"
 import { SojuImport, startSoju, type SojuState } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
@@ -132,7 +132,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
       <SetupField key={key} field={field} value={draft.fields[key] ?? field.fallback} onChange={(value) => write(key, value)}>
         {link !== undefined && (
           <small>
-            Find it on{" "}
+            {networkLabels.find}{" "}
             <a href={link} target="_blank" rel="noreferrer">{pageName(link)}</a>.
           </small>
         )}
@@ -165,7 +165,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
             <legend>{field.label}</legend>
             {field.hint !== undefined && <small>{field.hint}</small>}
             <p className="invite-preview">
-              <span className="sr-only">The command: </span>
+              <span className="sr-only">{networkLabels.command}</span>
               <code>
                 {field.preview.map((segment, i) => (
                   <Fragment key={i}>

@@ -1,7 +1,7 @@
 import { AtSign, Check, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog } from "@/core/presentation"
+import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -417,7 +417,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             <span aria-hidden>{people.count}</span>
           </IconAction>
         )}
-        <IconAction label="Search history" keys={keys(panelKeys.search)} onClick={() => openSearch({ text: "" })}>
+        <IconAction label={toolLabels.search} keys={keys(panelKeys.search)} onClick={() => openSearch({ text: "" })}>
           <Search aria-hidden />
         </IconAction>
         <IconAction label="Show mentions of you" onClick={showMentions}>

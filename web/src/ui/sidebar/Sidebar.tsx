@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -156,12 +156,12 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
         </button>
         <button type="button" className="tool" onClick={onSearch}>
           <Search size={15} aria-hidden />
-          <span>Search history</span>
+          <span>{toolLabels.search}</span>
           <kbd>{keys(panelKeys.search)}</kbd>
         </button>
         <button type="button" className="tool" onClick={onMentions}>
           <AtSign size={15} aria-hidden />
-          <span>Mentions</span>
+          <span>{toolLabels.mentions}</span>
           {mentions > 0 && <span className="badge badge-mention">{mentions}</span>}
         </button>
       </div>
@@ -223,12 +223,12 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
       <div className="sidebar-foot">
         <button type="button" className="tool add-network" onClick={onAddNetwork}>
           <Plus size={15} aria-hidden />
-          <span>Add a network</span>
+          <span>{toolLabels.add}</span>
         </button>
-        <IconAction label="Change the theme" onClick={onAppearance}>
+        <IconAction label={toolLabels.themes} onClick={onAppearance}>
           <Palette aria-hidden />
         </IconAction>
-        <IconAction label="Settings" keys={keys(panelKeys.settings)} onClick={onSettings}>
+        <IconAction label={toolLabels.settings} keys={keys(panelKeys.settings)} onClick={onSettings}>
           <Settings aria-hidden />
         </IconAction>
       </div>

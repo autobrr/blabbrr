@@ -1,4 +1,5 @@
 import type { Buffer, NetworkStatus } from "@/protocol"
+import { toolLabels } from "./layout.ts"
 import { quietTitle } from "./quiet.ts"
 import type { SettingsSection } from "./settings"
 
@@ -8,8 +9,8 @@ export const panelKeys = { jump: "K", search: "F", settings: ",", shortcuts: "/"
 export const shortcutsTitle = "Keyboard shortcuts"
 export const shortcuts = (apple: boolean) => [
   ["Jump to a conversation or action", panelKeys.jump, true],
-  ["Search history", panelKeys.search, true],
-  ["Settings", panelKeys.settings, true],
+  [toolLabels.search, panelKeys.search, true],
+  [toolLabels.settings, panelKeys.settings, true],
   [shortcutsTitle, panelKeys.shortcuts, true],
   ["Next unread conversation", "Alt Shift ↓", false],
   ["Previous unread conversation", "Alt Shift ↑", false],
@@ -53,16 +54,16 @@ function toggle<K extends "channels" | "people">(target: "Channels" | "People", 
 
 function entries(channel: boolean, docking: Docking | null) {
   return [
-    entry("Search", "search", "Search history", "search history", panelKeys.search),
+    entry("Search", "search", toolLabels.search, "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
     entry("Unread", "unread", "Next unread conversation", "next unread conversation activity"),
-    entry("Bookmarks", "bookmarks", "Show bookmarks", "bookmarks saved messages"),
+    entry("Bookmarks", "bookmarks", toolLabels.bookmarks, "bookmarks saved messages"),
     entry("Quiet", "quiet", quietTitle, "do not disturb dnd pause resume alerts notifications"),
     entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
-    entry("Add", "add", "Add a network", "add a network tracker"),
-    entry("Themes", "appearance", "Change the theme", "appearance theme colours light dark"),
-    settings(null, "settings", "Settings", "settings preferences options", panelKeys.settings),
+    entry("Add", "add", toolLabels.add, "add a network tracker"),
+    entry("Themes", "appearance", toolLabels.themes, "appearance theme colours light dark"),
+    settings(null, "settings", toolLabels.settings, "settings preferences options", panelKeys.settings),
     settings("notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
     settings("uploads", "uploads", "Change upload settings", "uploads images photos files format quality resolution destinations"),
     settings("storage", "storage", "Manage message history", "storage retention history limits cleanup announce channels disk usage"),

@@ -71,7 +71,7 @@ impl Window {
                 self.chat
                     .request(self.ticket, Call::Password(current.clone(), next.clone()));
             }
-            None => account.change = Change::Refused("That did not work. Try again.".into()),
+            None => account.change = Change::Refused(blabbrr_core::layout::ACTION_FAILED.into()),
         }
     }
 

@@ -1,8 +1,9 @@
 import type { Preset } from "@/protocol"
+import { toolLabels } from "./layout"
 import { matchScore } from "./match"
 
 export const trackerPanel = {
-  title: "Add a network",
+  title: toolLabels.add,
   loading: "Loading the tracker list",
   error: "The tracker list could not be loaded.",
   retry: "Load it again",

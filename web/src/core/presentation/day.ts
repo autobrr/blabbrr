@@ -4,6 +4,15 @@ export function startOfDay(ts: number): number {
   return date.getTime()
 }
 
+export function dayBounds(ts: number): readonly [number, number] {
+  const date = new Date(ts)
+  date.setHours(0, 0, 0, 0)
+  const start = date.getTime()
+  date.setDate(date.getDate() + 1)
+  date.setHours(0, 0, 0, 0)
+  return [start, date.getTime()]
+}
+
 export function sameDay(left: number, right: number): boolean {
   return startOfDay(left) === startOfDay(right)
 }

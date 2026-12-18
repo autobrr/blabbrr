@@ -2,7 +2,7 @@ import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope } from "@/core/presentation"
+import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
@@ -21,7 +21,7 @@ const lastPlace = stored<"here" | "everywhere">("snug.search.place", (value) => 
 
 export function SearchDialog({ request, scope, onClose, onJump }: Props) {
   return (
-    <Panel open={request !== null} onClose={onClose} name="search" title="Search history">
+    <Panel open={request !== null} onClose={onClose} name="search" title={toolLabels.search}>
       {request !== null && <SearchBody request={request} scope={scope} onJump={onJump} />}
     </Panel>
   )
@@ -192,7 +192,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           className="search-input"
           value={text}
           placeholder={placeholder}
-          aria-label="Search history"
+          aria-label={toolLabels.search}
           aria-controls={listId}
           aria-describedby={hintId}
           aria-activedescendant={selected === undefined ? undefined : `${listId}-${selected.id}`}

@@ -1,5 +1,7 @@
 use super::*;
 
+mod samples;
+
 fn line(id: u64) -> Value {
     json!({"id":id,"buffer":3,"ts":0,"nick":"bitowl","text":format!("Line {id}"),"kind":"message","highlight":true})
 }

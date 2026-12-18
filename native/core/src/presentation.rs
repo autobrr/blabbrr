@@ -29,6 +29,19 @@ impl Chat {
             .unwrap_or_default()
     }
 
+    pub fn answer(&self, request: &str) -> String {
+        self.model
+            .as_ref()
+            .and_then(|model| match model.query_raw(request) {
+                Ok(value) => Some(value),
+                Err(reason) => {
+                    eprintln!("Presentation error: {reason}");
+                    None
+                }
+            })
+            .unwrap_or_else(|| "null".into())
+    }
+
     pub fn interrupted_sends(&self) -> Vec<Value> {
         self.query(json!({"kind":"interruptedSends"}))
     }
@@ -52,8 +65,8 @@ impl Chat {
 }
 
 impl Model {
-    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
-        let output = self.0.with(|ctx| {
+    pub(crate) fn query_raw(&self, request: &str) -> Result<String, String> {
+        self.0.with(|ctx| {
             let module: Object = ctx
                 .globals()
                 .get("Blabbrr")
@@ -62,11 +75,17 @@ impl Model {
                 .get("query")
                 .map_err(|e: rquickjs::Error| e.to_string())?;
             function
-                .call::<_, String>((request.to_string(),))
+                .call::<_, String>((request,))
                 .catch(&ctx)
                 .map_err(|e| e.to_string())
-        });
-        match output.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+        })
+    }
+
+    fn query<T: DeserializeOwned + Default>(&self, request: Value) -> T {
+        match self
+            .query_raw(&request.to_string())
+            .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        {
             Ok(v) => v,
             Err(reason) => {
                 eprintln!("Presentation error: {reason}");
@@ -1684,7 +1703,7 @@ impl Default for GateProblem {
     fn default() -> Self {
         Self {
             field: GateField::Username,
-            reason: "That did not work. Try again.".into(),
+            reason: layout::ACTION_FAILED.into(),
         }
     }
 }

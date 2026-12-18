@@ -1,4 +1,4 @@
-import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomBadge, sidebarFor, waiting, type NetworkSection } from "@/core/presentation"
+import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomBadge, roomMenu, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
 import type { Buffer, NetworkId } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
@@ -27,11 +27,22 @@ function sidebar({ link, active, networks, buffers, preferences }: State) {
   }
 }
 
+const swipeLabels = { read: "Read", mute: "Mute", unmute: "Unmute", pin: "Pin", unpin: "Unpin" } satisfies Partial<Record<RoomCommand, string>>
+type Swipe = keyof typeof swipeLabels
+
+function swipes(state: State, room: Buffer) {
+  const network = state.networks.find((entry) => entry.id === room.network)
+  const commands = network ? roomMenu(room, network, state.preferences).groups.flat().map((entry) => entry.command) : []
+  const offered = (wanted: readonly Swipe[]) => wanted.filter((command) => commands.includes(command)).map((command) => ({ command, label: swipeLabels[command] }))
+  return { leading: offered(["read"]), trailing: offered(["mute", "unmute", "pin", "unpin"]) }
+}
+
 function channel(state: State, room: Buffer) {
   const { id, network, name, kind, newest, readUpTo, unread, mentions, pinned, muted, closed, previews } = room
   return {
     id, network, name, kind, newest, historyVersion: room.historyVersion, readUpTo, unread, mentions, pinned, muted, closed, previews,
     badge: roomBadge(room), behind: behind(room), waiting: waiting(room), previewsShown: canLoadPreviews(state, room),
+    swipes: swipes(state, room),
   }
 }
 
@@ -50,7 +61,8 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
   if (!previous || buffers.length !== previous.buffers.length ||
       preferences.linkPreviews !== previous.preferences.linkPreviews ||
       state.savedPreferences.linkPreviews !== previous.savedPreferences.linkPreviews ||
-      state.pendingPreviews !== previous.pendingPreviews) return full()
+      state.pendingPreviews !== previous.pendingPreviews ||
+      (networks !== previous.networks && networks.some((network, index) => network.muted !== previous.networks[index]?.muted))) return full()
 
   let regroup = newDay || state.link !== previous.link || networks !== previous.networks || active !== previous.active ||
     preferences.gatherMuted !== previous.preferences.gatherMuted

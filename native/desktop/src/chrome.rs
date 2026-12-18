@@ -241,7 +241,8 @@ pub fn sidebar(s: &Window, jump: bool) -> El {
     let rem = s.rem();
     let inset = layout::SIDEINSET * rem;
     let count = s.chat.sidebar.mentions;
-    let mut mentions = tool(rem, "mentions", "Mentions", &AT, None).on_press(Window::mentions);
+    let mut mentions =
+        tool(rem, "mentions", layout::TOOL_MENTIONS, &AT, None).on_press(Window::mentions);
     if count > 0 {
         mentions = mentions.child(sidebar_badge(
             &blabbrr_core::Badge {
@@ -274,7 +275,7 @@ pub fn sidebar(s: &Window, jump: bool) -> El {
                     tool(
                         rem,
                         "search",
-                        "Search history",
+                        layout::TOOL_SEARCH,
                         &FIND,
                         Some(layout::SEARCH_KEY),
                     )
@@ -306,7 +307,7 @@ pub fn sidebar(s: &Window, jump: bool) -> El {
             ))
             .gap(0.25 * rem)
             .child(
-                tool(rem, "add-network", "Add a network", &PLUS, None)
+                tool(rem, "add-network", layout::TOOL_ADD, &PLUS, None)
                     .py(layout::TOOLPAD * rem + 1.)
                     .w(0.)
                     .grow(1.)
@@ -315,11 +316,11 @@ pub fn sidebar(s: &Window, jump: bool) -> El {
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Add, tx)),
             )
             .child(
-                icon_button(rem, "appearance", "Change the theme", &PALETTE)
+                icon_button(rem, "appearance", layout::TOOL_THEMES, &PALETTE)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
             )
             .child(
-                icon_button(rem, "settings", "Settings", &GEAR)
+                icon_button(rem, "settings", layout::TOOL_SETTINGS, &GEAR)
                     .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Settings, tx)),
             ),
     )
@@ -452,7 +453,7 @@ fn header_actions(head: El, rem: f32, mentions: u64) -> El {
         pings = pings.child(dot(rem));
     }
     head.child(
-        icon_button(rem, "find", "Search history", &FIND)
+        icon_button(rem, "find", layout::TOOL_SEARCH, &FIND)
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Search, tx)),
     )
     .child(pings)
@@ -483,8 +484,8 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
         let line = size * layout::LINEHEIGHT;
         let field = text_input(&s.people_filter, TextStyle::new(size, 400.).lh(line))
             .key("people-filter")
-            .label(format!("Find someone in {name}"))
-            .placeholder("Find someone", dim())
+            .label(format!("{} in {name}", layout::PEOPLE_FIND))
+            .placeholder(layout::PEOPLE_FIND, dim())
             .single_line()
             .color(foreground())
             .grow(1.)

@@ -4,6 +4,8 @@
 
 Before committing or pushing an ordinary change, run the checks that cover what changed. For example, run the affected Go packages, Vitest files, Rust tests or a local browser scenario with `make browser SCENARIO=menus`. Include both renderers when changing shared behavior. Skip tests for changes limited to documentation, agent instructions or skills.
 
+The `native/mobile` crate is the bridge for the phone clients, which live in a separate repository and are outside the parity gate. After changing it, run the `blabbrr-mobile` Rust tests.
+
 Run full `make parity` locally before a release. During development, run it in the background for broad client or test harness changes. Report any failures and investigate them. Ordinary commits and pushes do not have to wait for full parity. Keep timing checks on an otherwise idle machine.
 
 ## Module design
