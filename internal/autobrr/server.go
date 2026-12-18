@@ -215,11 +215,14 @@ func (c *client) register() (string, error) {
 		}
 		switch cmd.name {
 		case "CAP":
-			sub, _, _ := strings.Cut(cmd.arg, " ")
+			sub, args, _ := strings.Cut(cmd.arg, " ")
 			switch sub {
 			case "LS":
 				caps = true
 				err = c.send(":blabbrr CAP * LS :")
+			case "REQ":
+				requested := strings.TrimPrefix(strings.TrimLeft(args, " "), ":")
+				err = c.send(":blabbrr CAP * NAK :" + requested)
 			case "END":
 				caps = false
 			default:

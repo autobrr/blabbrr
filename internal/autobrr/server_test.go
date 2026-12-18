@@ -127,7 +127,7 @@ type peer struct {
 	close func()
 }
 
-func (f fixture) connect(t testing.TB, password string) peer {
+func (f fixture) dial(t testing.TB) peer {
 	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(f.cert)
@@ -141,7 +141,12 @@ func (f fixture) connect(t testing.TB, password string) peer {
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	p := peer{Conn: conn, read: bufio.NewReader(conn), close: closePeer}
+	return peer{Conn: conn, read: bufio.NewReader(conn), close: closePeer}
+}
+
+func (f fixture) connect(t testing.TB, password string) peer {
+	t.Helper()
+	p := f.dial(t)
 	p.send(t, "PASS "+password, "NICK observer", "USER observer s e observer")
 	return p
 }
@@ -173,6 +178,30 @@ func (p peer) closed(t testing.TB) {
 	if len(line) != 0 || err == nil || (errors.As(err, &ne) && ne.Timeout()) {
 		t.Fatalf("expected a closed connection, got %q (%v)", line, err)
 	}
+}
+
+func TestAutobrrReceivesAnnouncementsAfterHistoryIsRefused(t *testing.T) {
+	f := start(t)
+	p := f.dial(t)
+	p.send(t, "PASS "+f.password, "CAP LS 302", "CAP REQ draft/chathistory", "NICK observer", "USER observer s e observer")
+	p.expect(t, ":blabbrr CAP * LS :\r\n", ":blabbrr CAP * NAK :draft/chathistory\r\n")
+	p.send(t, "CAP END")
+	p.expect(t, " 001 observer ", " 005 ", " 376 ")
+	p.send(t, "JOIN #feed")
+	p.expect(t, " JOIN #feed", " 353 ", " 366 ")
+	f.server.Say("Bot[", "#feed", "live")
+	p.expect(t, " PRIVMSG #feed :live\r\n")
+}
+
+func TestAutobrrRefusesCapabilityListsUntilCapEnd(t *testing.T) {
+	f := start(t)
+	p := f.dial(t)
+	p.send(t, "PASS "+f.password, "CAP LS 302", "NICK observer", "USER observer s e observer")
+	p.expect(t, ":blabbrr CAP * LS :\r\n")
+	p.send(t, "CAP REQ :server-time draft/chathistory", "CAP REQ :", "CAP REQ")
+	p.expect(t, ":blabbrr CAP * NAK :server-time draft/chathistory\r\n", ":blabbrr CAP * NAK :\r\n", ":blabbrr CAP * NAK :\r\n")
+	p.send(t, "CAP END")
+	p.expect(t, " 001 observer ")
 }
 
 func TestAutobrrReceivesOnlyNewAuthorizedAnnouncementsOverTLS(t *testing.T) {
