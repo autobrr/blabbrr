@@ -10,9 +10,13 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Seek},
-    sync::{Arc, Weak, mpsc},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[derive(serde::Deserialize)]
 pub(crate) enum UploadHeader {
@@ -120,7 +124,7 @@ pub(crate) struct Connection {
     timer: mpsc::Sender<Option<u64>>,
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
-    store: Option<Arc<dyn SessionStore>>,
+    store: Option<Arc<SessionWriter>>,
     held: HashMap<String, Held>,
     transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
     uploader: reqwest::Client,
@@ -152,18 +156,41 @@ pub(super) enum SessionChange {
     Clear,
 }
 
-impl SessionChange {
-    fn commit(&self, jar: &Jar, api: &str, store: &dyn SessionStore) -> bool {
-        match self {
-            Self::Clear => store.save(api, None),
-            Self::Save => {
-                let url = Url::parse(&format!("{api}/events")).expect("validated URL");
-                jar.cookies(&url)
-                    .as_ref()
-                    .and_then(|header| header.to_str().ok())
-                    .is_some_and(|cookie| store.save(api, Some(cookie)))
-            }
+struct SessionWriter {
+    store: Arc<dyn SessionStore>,
+    writing: Mutex<()>,
+    closed: AtomicBool,
+}
+
+impl SessionWriter {
+    fn new(store: Arc<dyn SessionStore>) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            writing: Mutex::new(()),
+            closed: AtomicBool::new(false),
+        })
+    }
+
+    fn clear(self: Arc<Self>, api: String) -> mpsc::Receiver<bool> {
+        self.closed.store(true, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _writer = self.writing.lock().unwrap();
+            let _ = tx.send(self.store.save(&api, None));
+        });
+        rx
+    }
+
+    fn save(&self, api: &str, jar: &Jar) -> bool {
+        let _writer = self.writing.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            return true;
         }
+        let url = Url::parse(&format!("{api}/events")).expect("validated URL");
+        jar.cookies(&url)
+            .as_ref()
+            .and_then(|header| header.to_str().ok())
+            .is_some_and(|cookie| self.store.save(api, Some(cookie)))
     }
 }
 
@@ -180,7 +207,7 @@ impl Chat {
         store: Option<Arc<dyn SessionStore>>,
     ) -> Option<()> {
         let remember = store.is_some();
-        self.connection.as_mut()?.store = store;
+        self.connection.as_mut()?.store = store.map(SessionWriter::new);
         self.apply(json!({"op":"authenticate", "login":{
             "code":code, "verifier":verifier, "rememberMe":remember
         }}))?;
@@ -201,7 +228,7 @@ impl Chat {
         self.check_gate(username, password, again)?;
         let remember = store.is_some();
         if let Some(connection) = self.connection.as_mut() {
-            connection.store = store;
+            connection.store = store.map(SessionWriter::new);
         }
         self.apply(json!({"op":"authenticate", "login":{
             "username":username, "password":password, "rememberMe":remember
@@ -261,7 +288,7 @@ impl Connection {
             api: api.clone(),
             notify,
             jar: jar.clone(),
-            store: login.store.clone(),
+            store: login.store.clone().map(SessionWriter::new),
             timer,
             stream: None,
             held: HashMap::new(),
@@ -478,6 +505,7 @@ impl Connection {
                     );
                     return;
                 }
+                let timeout = Duration::from_millis(timeout_ms);
                 let mut req = self
                     .client
                     .request(
@@ -485,7 +513,7 @@ impl Connection {
                         self.url(&path),
                     )
                     .header("X-Requested-With", "blabbrr")
-                    .timeout(Duration::from_millis(timeout_ms));
+                    .timeout(timeout);
                 if let Some(body) = body {
                     req = req.json(&body)
                 }
@@ -493,6 +521,12 @@ impl Connection {
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
+                let removal = match &pending {
+                    Some((SessionChange::Clear, store, api, _)) => {
+                        Some((Instant::now(), store.clone().clear(api.clone())))
+                    }
+                    _ => None,
+                };
                 thread::spawn(move || {
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
@@ -504,10 +538,18 @@ impl Connection {
                         }
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
+                    let removed = removal.is_none_or(|(started, rx)| {
+                        rx.recv_timeout(timeout.saturating_sub(started.elapsed())) == Ok(true)
+                    });
                     let Some(send) = target.upgrade() else { return };
-                    if let Some((change, store, api, jar)) = pending
+                    if !removed {
+                        send(Event::Notice(
+                            "Couldn’t remove the saved session from the system keyring.".into(),
+                        ));
+                    }
+                    if let Some((SessionChange::Save, store, api, jar)) = pending
                         && (200..300).contains(&status)
-                        && !change.commit(&jar, &api, &*store)
+                        && !store.save(&api, &jar)
                     {
                         send(Event::Notice("Couldn’t update the system keyring.".into()));
                     }

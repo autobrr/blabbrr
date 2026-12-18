@@ -141,6 +141,7 @@ let pings: PingEditor
 let storage: ReturnType<typeof createStorageEditor>
 let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
+let signingOut = false
 let site = ""
 let last: {
   state: SessionState
@@ -217,7 +218,7 @@ const api = createApi({
   site: () => site,
   exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
-    effects.push({ kind: "http", id, method, path, body, file, size, mediaType, provider, session: change, timeoutMs })
+    effects.push({ kind: "http", id, method, path, body, file, size, mediaType, provider, session: change, timeoutMs: change === "clear" ? 2_000 : timeoutMs })
     onCancel?.(() => {
       outstanding.delete(id)
       reject(new Error("cancelled"))
@@ -280,7 +281,19 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
     const handlers = {
       ...api,
       ...session,
-      signOut: api.signOut,
+      signOut: async (): Promise<undefined> => {
+        signingOut = true
+        session.stop()
+        outstanding.clear()
+        try {
+          await api.signOut()
+        } catch (error) {
+          const reason = error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout")
+            ? "We couldn’t reach the server"
+            : "The server didn’t confirm sign-out"
+          throw new Error(`Signed out on this device. ${reason}, so your session there may stay active until it expires.`, { cause: error })
+        }
+      },
       saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
       setUploadDefault: version => session.submitForm(session.setUploadDefault(version)),
       removeDestination: version => session.submitForm(session.removeDestination(version)),
@@ -361,6 +374,7 @@ export function response(id: number, status: number, body: string) {
 }
 
 export function input(raw: string) {
+  if (signingOut) return
   const event = JSON.parse(raw) as Input
   switch (event.op) {
     case "start": {
@@ -609,7 +623,7 @@ export function drain() {
     } : undefined,
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
     effects: effects.splice(0), notifications: notifications.splice(0), opened,
-    delay: Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
+    delay: !signingOut && Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
     transcript: transcript(timeline, preferences.statusMessages, members, me, room),
     ...roomChanges(state, previous, day !== last?.day),
