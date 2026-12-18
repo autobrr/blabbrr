@@ -204,6 +204,28 @@ func TestAutobrrRefusesCapabilityListsUntilCapEnd(t *testing.T) {
 	p.expect(t, " 001 observer ")
 }
 
+func TestAutobrrKeepsRegistrationOpenAtTheNAKFrameLimit(t *testing.T) {
+	f := start(t)
+	for _, tc := range []struct {
+		size int
+		want string
+	}{
+		{490, strings.Repeat("a", 490)},
+		{491, ""},
+		{501, ""},
+		{502, ""},
+	} {
+		t.Run(fmt.Sprintf("%d bytes", tc.size), func(t *testing.T) {
+			p := f.dial(t)
+			request := "CAP REQ " + strings.Repeat("a", tc.size)
+			p.send(t, "PASS "+f.password, "CAP LS 302", request, "NICK observer", "USER observer s e observer")
+			p.expect(t, ":blabbrr CAP * LS :\r\n", ":blabbrr CAP * NAK :"+tc.want+"\r\n")
+			p.send(t, "CAP END")
+			p.expect(t, " 001 observer ")
+		})
+	}
+}
+
 func TestAutobrrReceivesOnlyNewAuthorizedAnnouncementsOverTLS(t *testing.T) {
 	f := start(t)
 	var sent atomic.Int64
