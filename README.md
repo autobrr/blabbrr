@@ -211,6 +211,8 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
+See [Phone notifications](docs/push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
+
 ### Send an IRC command
 
 Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
