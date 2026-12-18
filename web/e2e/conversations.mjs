@@ -102,6 +102,8 @@ async function operatorSignIn() {
   await options.click()
   await page.getByRole("menuitem", { name: "Open server messages" }).click()
   await page.locator(".stage-title h1", { hasText: "Simnet" }).waitFor()
+  // The closing menu returns focus to its button, which would blur the composer.
+  await page.getByRole("menu").waitFor({ state: "detached" })
   await composer.fill("/wHo")
   await choices.waitFor()
   const commands = await choices.locator(".mention-nick").allTextContents()
