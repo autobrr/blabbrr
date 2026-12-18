@@ -60,6 +60,12 @@ Rune can keep running after you close its window. Under **Settings → Interface
 
 Quitting stays the default. Closing still quits when you are signed out or when the desktop shows no tray icon, as GNOME does without an extension. If the tray disappears while the window is hidden, the window comes back.
 
+### Unread chat on the desktop icon
+
+Rune now marks its tray icon while chat waits in rooms you have not muted. A pale dot means unread messages and a red dot means mentions or private messages. The tooltip says how many mentions are waiting.
+
+The taskbar button, or the Dock icon on macOS, shows the number of mentions. On Linux this needs blabbrr's desktop entry installed and a task manager or dock that shows launcher counts, such as KDE Plasma or Dash to Dock.
+
 ### Messages sent through soju
 
 On networks without IRC message tags, blabbrr now confirms your message as soon as soju echoes it and saves it once. Earlier duplicates stay in your history.

@@ -1321,6 +1321,12 @@ impl Sidebar {
         }
     }
 
+    /// Whether a room that is not muted has unread messages. Each such room counts toward
+    /// one of the three group totals.
+    pub fn has_unread(&self) -> bool {
+        self.pinned_badge.is_some() || self.direct_badge.is_some() || self.networks_badge.is_some()
+    }
+
     pub fn section(&self, id: u64) -> Option<&NetworkSection> {
         self.following
             .iter()
