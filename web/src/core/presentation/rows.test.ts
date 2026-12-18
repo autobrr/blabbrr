@@ -54,7 +54,7 @@ describe("channel references in messages", () => {
 
   it("previews the first five distinct web links in the visible quote and keeps every inline link", () => {
     const urls = ["one", "two", "three", "four", "five", "six"].map(name => "https://example.test/" + name)
-    const body = "> #room " + [urls[0], urls[0] + ",", ...urls.slice(1)].join(" ")
+    const body = "> #room https://example.test/one, " + urls.join(" ")
     const reply = { to: 1, nick: "ash", snippet: "https://earlier.test/", certainty: "quoted" as const, body }
     const shown = messageBody(line(2, { text: reply.snippet + " " + body, reply }), true, noNicks)
     expect(shown.quote).toBe(true)

@@ -2,6 +2,7 @@ use super::*;
 use blabbrr_core::{Picture, PreviewCommand};
 use menus::Overlay;
 use rune::Pixels;
+use std::collections::HashSet;
 
 #[derive(Clone)]
 pub enum Undo {
@@ -24,7 +25,7 @@ impl std::fmt::Display for CardId {
 #[derive(Default)]
 pub struct Media {
     photos: HashMap<Picture, Option<Pixels>>,
-    inflight: usize,
+    inflight: HashSet<Picture>,
     cards: HashMap<(u64, String), Value>,
     requests: HashMap<u64, (u64, String)>,
 }
@@ -122,20 +123,21 @@ impl Window {
     }
 
     fn fetch_photo(&mut self, key: Picture) {
-        if self.media.photos.contains_key(&key) || self.media.inflight >= 3 {
+        if self.media.photos.contains_key(&key) || self.media.inflight.len() >= 3 {
             return;
         }
         let Some(handle) = self.handle.clone() else {
             return;
         };
         let session = self.session;
-        self.media.inflight += 1;
-        self.media.photos.insert(key.clone(), None);
+        if !self.media.inflight.insert(key.clone()) {
+            return;
+        }
         self.chat.picture(key.clone(), move |bytes| {
             let photo = bytes.and_then(decode);
             handle.update(move |s, _| {
                 if s.session == session {
-                    s.media.inflight -= 1;
+                    s.media.inflight.remove(&key);
                     s.media.photos.insert(key, photo);
                     s.version += 1;
                     s.load_media();
@@ -169,7 +171,7 @@ impl Window {
                 }
             }
         }
-        let mut visible = Vec::new();
+        let mut visible = HashSet::new();
         let mut requests = Vec::new();
         if self.allowed_previews() {
             for index in self.paging.visible.clone() {
@@ -190,7 +192,7 @@ impl Window {
                         self.media.requests.insert(self.ticket, key.clone());
                         requests.push((self.ticket, Call::Preview(m.buffer, url.clone())));
                     }
-                    visible.push(key);
+                    visible.insert(key);
                 }
             }
         }
@@ -201,7 +203,8 @@ impl Window {
             self.media.cards.retain(|k, _| visible.contains(k))
         }
         if self.media.photos.len() > 50 {
-            self.media.photos.retain(|k, _| needed.contains(k))
+            let keep: HashSet<_> = needed.iter().collect();
+            self.media.photos.retain(|k, _| keep.contains(k))
         }
         for key in needed {
             self.fetch_photo(key)
@@ -430,33 +433,27 @@ impl Window {
             }
         };
         Some(
-            row()
-                .w_full()
-                .pt(0.15 * rem)
-                .pb(0.15 * rem)
-                .child(
-                    row()
-                        .hover_group_pointer()
-                        .on_secondary_press(move |s: &mut Window, point, _| {
-                            s.open_preview_menu(room, id, &site, Some(point))
-                        })
-                        .shrink()
-                        .child(press(
-                            card.key(format!("card-{id}"))
-                                .focus_ring(2., 2., ring())
-                                .on_key_preview(|_: &mut Window, ev, tx| {
-                                    link_space("timeline", ev, tx)
-                                })
-                                .on_hover_change(move |s: &mut Window, over, _| {
-                                    s.hover_link(source, over.then_some(0))
-                                })
-                                .cursor(Cursor::Pointer)
-                                .role("link")
-                                .label(link.clone())
-                                .focusable(true),
-                        ))
-                        .child(button),
-                ),
+            row().w_full().py(0.15 * rem).child(
+                row()
+                    .hover_group_pointer()
+                    .on_secondary_press(move |s: &mut Window, point, _| {
+                        s.open_preview_menu(room, id, &site, Some(point))
+                    })
+                    .shrink()
+                    .child(press(
+                        card.key(format!("card-{id}"))
+                            .focus_ring(2., 2., ring())
+                            .on_key_preview(|_: &mut Window, ev, tx| link_space("timeline", ev, tx))
+                            .on_hover_change(move |s: &mut Window, over, _| {
+                                s.hover_link(source, over.then_some(0))
+                            })
+                            .cursor(Cursor::Pointer)
+                            .role("link")
+                            .label(link.clone())
+                            .focusable(true),
+                    ))
+                    .child(button),
+            ),
         )
     }
     pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {

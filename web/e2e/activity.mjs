@@ -1020,12 +1020,26 @@ async function messagePreviews(url) {
       await menu.waitFor({ state: "detached" })
       await button.and(page.locator(":focus")).waitFor()
     }
+    const viewers = []
+    for (const index of [1, 3]) {
+      const card = cards.nth(index)
+      await card.press("Enter")
+      const viewer = page.getByRole("dialog", { name: /from pic\.test$/ })
+      await viewer.waitFor()
+      const picture = viewer.locator(".image-viewer-picture")
+      await picture.evaluate(node => node.decode())
+      assert.equal(await picture.getAttribute("src"), await card.locator("img").getAttribute("src"))
+      viewers.push(await viewer.getAttribute("aria-label"))
+      await page.keyboard.press("Escape")
+      await viewer.waitFor({ state: "detached" })
+      await card.and(page.locator(":focus")).waitFor()
+    }
     await row.locator(".link-preview-menu").nth(2).press("Enter")
     await page.getByRole("menuitem", { name: actions[2] }).click()
     await check([article, firstPhoto, secondPhoto])
     await page.getByRole("button", { name: "Undo", exact: true }).click()
     await check(previewList)
-    return { views, links: previewList, actions }
+    return { views, links: previewList, actions, viewers }
   } finally {
     await browser.close()
   }

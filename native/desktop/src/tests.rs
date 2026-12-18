@@ -9825,6 +9825,22 @@ fn message_previews() {
         settled(&mut rt);
         assert_focused(&rt, &trigger);
     }
+    for (i, index) in [1, 4].into_iter().enumerate() {
+        let key = format!("card-84-{index}");
+        rt.update(|_, tx| tx.focus(&key, true));
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+        let viewer = rt.state.viewer.as_ref().unwrap();
+        assert_eq!(viewer.info.label, web["viewers"][i]);
+        assert_eq!(viewer.link, expected[1 + 2 * i]);
+        rt.key(Key::Escape.into());
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        assert!(rt.state.viewer.is_none());
+        assert_focused(&rt, &key);
+    }
     click(&mut rt, "preview-84-3-trigger");
     click(&mut rt, "preview-action-Site");
     wait_until(&mut rt, |rt| rt.find("card-84-3").is_none());

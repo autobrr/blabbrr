@@ -425,7 +425,10 @@ impl Window {
 mod tests {
     use super::*;
 
-    const CARD: media::CardId = media::CardId { message: 9, link: 1 };
+    const CARD: media::CardId = media::CardId {
+        message: 9,
+        link: 1,
+    };
     const LINK: &str = "https://example.org/harbor.png";
 
     fn item(command: &str, label: &str) -> Value {
