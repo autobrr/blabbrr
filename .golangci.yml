@@ -424,7 +424,7 @@ linters:
         linters:
           - forbidigo
         text: Unguarded skips the dialer
-      - path: ^internal/bouncer/|^cmd/blabbrr/demo\.go$|^internal/history/.*_test\.go$
+      - path: ^internal/bouncer/|^cmd/blabbrr/demo\.go$|^internal/history/.*_test\.go$|^internal/ircserver/.*_test\.go$
         linters:
           - forbidigo
         text: only the bouncer writes history

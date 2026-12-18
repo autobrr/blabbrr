@@ -115,7 +115,8 @@ func (b *Bouncer) History(ctx context.Context, network domain.NetworkID, query H
 		if err == nil && len(earlier) < limit {
 			later, err = pick(from.past(base), limit-len(earlier), false)
 		}
-		page.Messages = append(earlier, later...)
+		earlier = append(earlier, later...)
+		page.Messages = earlier
 	case HistoryBetween:
 		var to point
 		to, err = b.locate(ctx, buffer.ID, query.To)
