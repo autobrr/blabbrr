@@ -51,8 +51,16 @@ EOF
         ditto "$(dirname "$binary")/blabbrr.app" "$work/disk/blabbrr.app"
         ln -s /Applications "$work/disk/Applications"
         image="$output/blabbrr-macos-arm64.dmg"
-        hdiutil create -volname blabbrr -srcfolder "$work/disk" -format UDZO -ov "$image"
-        hdiutil attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
+        disk() {
+            local delay
+            for delay in 2 5 10 20; do
+                hdiutil "$@" && return
+                sleep "$delay"
+            done
+            hdiutil "$@"
+        }
+        disk create -volname blabbrr -srcfolder "$work/disk" -format UDZO -ov "$image"
+        disk attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
         trap 'hdiutil detach "$work/mount"' EXIT
         app="$work/mount/blabbrr.app"
         codesign --verify --strict "$app"
