@@ -33,7 +33,7 @@ Each user's data sits in its own folder, `data/users/<id>/`, with its own `blabb
 - `./blabbrr list-users` lists the users with their role and sign-in method.
 - `./blabbrr reset-password --username NAME` sets a new password, signs out that user's devices and revokes their autobrr grants. `change-password` is the same command.
 - `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first. If the folder cannot be removed, blabbrr retries at its next start. No later user gets a deleted user's folder.
-- `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. blabbrr stores them now, and a later release adds the IRC listener that accepts them.
+- `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. See [Use your own IRC client](#use-your-own-irc-client).
 
 Commands that work on one user's data, such as `storage`, `encryption`, `autobrr` and the importers, take `--user NAME` when the server has more than one user. The importers call it `--into-user`, because their own `--user` picks the user in the source.
 
@@ -83,6 +83,21 @@ blabbrr leaves your soju installation and other networks alone. A failed attempt
 Before choosing **Trust this certificate** on a failed connection or during **Move to direct IRC**, verify the SHA-256 fingerprint of the server's leaf certificate separately with the server admin. You can also enter space-separated fingerprints next to the TLS checkbox in **Add a network** or manage them in **Edit network**, using uppercase or lowercase hex with optional colons.
 
 With fingerprints saved for a network, blabbrr accepts only the listed certificates and rejects all others, ignoring issuer, expiration and hostname. Remove the last fingerprint to restore normal TLS verification.
+
+### Use your own IRC client
+
+IRC clients such as irssi, WeeChat, HexChat or Halloy can share your chat with the web and desktop clients. Start blabbrr with a TLS listener for them. It is off by default and separate from the autobrr listener.
+
+```sh
+./blabbrr serve --irc-listen 0.0.0.0:6697 \
+  --irc-cert /path/to/cert.pem --irc-key /path/to/key.pem
+```
+
+In the client, connect to that address with TLS and sign in with SASL PLAIN, or with a server password where SASL is missing. Use your blabbrr username and either your password or an IRC token from `./blabbrr irc-token create --name DEVICE`. An IRC token keeps working after a password change and can be revoked on its own.
+
+Each connection follows one network. With one network, sign in as `USERNAME`. With more than one, sign in as `USERNAME/NETWORK`, such as `silt/Libera`. With SASL put that in the SASL username. With a server password put it in the client's username setting.
+
+The client sees your channels, topics and members when it connects. Messages it sends go to the network, into your history and to every other client. Raw commands such as `WHOIS` or `LIST` answer only the client that sent them. `QUIT` disconnects only that client, and blabbrr stays on the network. While no client is attached to a network, auto away can mark you away there. The client does not get history from before it connected, or other people's away, account and host changes.
 
 ### Send live announcements to autobrr
 

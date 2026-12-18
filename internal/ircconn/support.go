@@ -206,3 +206,8 @@ func (s *Session) forgetModes(channel string) {
 	defer s.mu.Unlock()
 	delete(s.modes, domain.Fold(channel))
 }
+
+// Channels returns the channels the current connection has joined, sorted.
+func (s *Session) Channels() []string {
+	return s.roster.Channels()
+}

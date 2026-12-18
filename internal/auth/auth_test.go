@@ -878,14 +878,17 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}) {
 		t.Fatalf("the laptop token was not marked used: %+v %v", listed, err)
 	}
+	if holder, err := accounts.SignInIRC(ctx, "silt", owner.Password); err != nil || holder.UserID != silt.UserID {
+		t.Fatalf("signing in with the password gave %+v %v", holder, err)
+	}
 	changed := laptopSecret[:len(laptopSecret)-1] + "x"
 	if changed == laptopSecret {
 		changed = laptopSecret[:len(laptopSecret)-1] + "y"
 	}
 	for name, attempt := range map[string][2]string{
-		"another user":   {"ivy", laptopSecret},
-		"a password":     {"silt", owner.Password},
-		"a changed char": {"silt", changed},
+		"another user":       {"ivy", laptopSecret},
+		"another's password": {"silt", "ivy's password"},
+		"a changed char":     {"silt", changed},
 	} {
 		forgive(accounts)
 		if _, err := accounts.SignInIRC(ctx, attempt[0], attempt[1]); !errors.Is(err, ErrRefused) {
@@ -910,6 +913,30 @@ func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
 	}
 	if _, err := accounts.SignInIRC(ctx, "silt", phoneSecret); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a disabled user's token gave %v, want ErrRefused", err)
+	}
+	forgive(accounts)
+	if _, err := accounts.SignInIRC(ctx, "silt", owner.Password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a disabled user's password gave %v, want ErrRefused", err)
+	}
+}
+
+func TestIRCClientsSignInWithAPasswordOnlyWhereThePolicyAllowsIt(t *testing.T) {
+	store := openControl(t)
+	accounts := New(store, Options{})
+	ctx := t.Context()
+	if _, err := accounts.AddUser(ctx, owner, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := accounts.IssueIRCToken(ctx, "silt", "weechat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := New(store, Options{DisableBuiltInLogin: true})
+	if _, err := locked.SignInIRC(ctx, "silt", owner.Password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the password signed in with built-in sign-in off: %v", err)
+	}
+	if _, err := locked.SignInIRC(ctx, "silt", token); err != nil {
+		t.Fatalf("an IRC token stopped working with built-in sign-in off: %v", err)
 	}
 }
 
@@ -1174,5 +1201,102 @@ func TestAUsernameCannotContainASlash(t *testing.T) {
 	holder, _, err := provisioned.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://login.example.test", Subject: "users/42"})
 	if err != nil || strings.Contains(holder.Username, "/") {
 		t.Fatalf("a subject with a slash became %+v %v, want a username without one", holder, err)
+	}
+}
+
+func TestConnectedIRCClientsLoseAccessWithTheirCredential(t *testing.T) {
+	store := openControl(t)
+	accounts := New(store, Options{})
+	ctx := t.Context()
+	if _, err := accounts.AddUser(ctx, owner, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	_, laptopSecret, err := accounts.IssueIRCToken(ctx, "silt", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phoneSecret, err := accounts.IssueIRCToken(ctx, "silt", "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(secret string) IRCGrant {
+		t.Helper()
+		grant, err := accounts.SignInIRC(ctx, "silt", secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := accounts.CheckIRC(ctx, grant); err != nil {
+			t.Fatalf("a fresh sign-in failed its check: %v", err)
+		}
+		return grant
+	}
+	laptop, phone, password := signIn(laptopSecret), signIn(phoneSecret), signIn(owner.Password)
+	if laptop.TokenID == "" || password.TokenID != "" {
+		t.Fatalf("the grants name tokens %q and %q", laptop.TokenID, password.TokenID)
+	}
+	signalled := func(what string, signal <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-signal:
+		default:
+			t.Fatalf("%s did not signal the IRC connections", what)
+		}
+	}
+
+	signal := accounts.IRCAccessChanged()
+	if err := accounts.RevokeIRCToken(ctx, "silt", laptop.TokenID); err != nil {
+		t.Fatal(err)
+	}
+	signalled("revoking a token", signal)
+	if err := accounts.CheckIRC(ctx, laptop); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a revoked token passed its check: %v", err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("revoking the laptop failed the phone: %v", err)
+	}
+
+	signal = accounts.IRCAccessChanged()
+	if _, err := accounts.ResetPassword(ctx, "silt", "a brand new password"); err != nil {
+		t.Fatal(err)
+	}
+	signalled("a password reset", signal)
+	if err := accounts.CheckIRC(ctx, password); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the old password passed its check: %v", err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("a password reset failed an IRC token: %v", err)
+	}
+	fresh := signIn("a brand new password")
+	if err := New(store, Options{DisableBuiltInLogin: true}).CheckIRC(ctx, fresh); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a password passed its check with built-in sign-in off: %v", err)
+	}
+
+	signal = accounts.IRCAccessChanged()
+	if err := accounts.SetDisabled(ctx, "silt", true); err != nil {
+		t.Fatal(err)
+	}
+	signalled("disabling the user", signal)
+	for name, grant := range map[string]IRCGrant{"token": phone, "password": fresh} {
+		if err := accounts.CheckIRC(ctx, grant); !errors.Is(err, ErrRefused) {
+			t.Errorf("a disabled user's %s passed its check: %v", name, err)
+		}
+	}
+	if err := accounts.SetDisabled(ctx, "silt", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.CheckIRC(ctx, phone); err != nil {
+		t.Fatalf("enabling the user again failed the phone: %v", err)
+	}
+
+	if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Admin); err != nil {
+		t.Fatal(err)
+	}
+	signal = accounts.IRCAccessChanged()
+	if _, err := accounts.DeleteUser(ctx, "silt"); err != nil {
+		t.Fatal(err)
+	}
+	signalled("deleting the user", signal)
+	if err := accounts.CheckIRC(ctx, phone); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a deleted user's token passed its check: %v", err)
 	}
 }

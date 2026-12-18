@@ -36,8 +36,8 @@ func TestModerationRunsOnTheServerAndComesBackAsPlainAnswers(t *testing.T) {
 		return slices.ContainsFunc(session.Members(channel), func(member domain.Member) bool { return member.Nick == nick })
 	}
 	sink.waitFor(t, "op in #mod and voice in #help", func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, Host: "silt.sim"}) &&
-			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, Host: "silt.sim"}) && present("#mod", "loud")
+		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@"}) &&
+			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+"}) && present("#mod", "loud")
 	})
 	if got := session.Powers("#help"); !slices.Equal(got, []moderation.Kind{moderation.Topic, moderation.Invite}) {
 		t.Fatalf("with voice in #help you may %v, want only the topic and invites", got)
@@ -98,7 +98,7 @@ func TestModerationRunsOnTheServerAndComesBackAsPlainAnswers(t *testing.T) {
 		t.Fatalf("giving pal op: %v", err)
 	}
 	sink.waitFor(t, "pal as op", func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "pal", Role: domain.RoleOp, Host: "pal.sim"})
+		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "pal", Role: domain.RoleOp, User: "pal", Host: "pal.sim", Prefix: "@"})
 	})
 	if err := moderate("#mod", moderation.Action{Kind: moderation.Op, Nick: "pal"}); err != nil {
 		t.Fatalf("giving op again should do nothing, got %v", err)
@@ -140,8 +140,8 @@ func TestChannelSettingsAreReadAndChangedOnTheServer(t *testing.T) {
 	server.Join("pal", "#mod")
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#mod"}, {Name: "#help"}}})
 	opped := func([]ircconn.Line, []ircconn.Status) bool {
-		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, Host: "silt.sim"}) &&
-			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, Host: "silt.sim"})
+		return slices.Contains(session.Members("#mod"), domain.Member{Nick: "silt", Role: domain.RoleOp, User: "silt", Host: "silt.sim", Prefix: "@"}) &&
+			slices.Contains(session.Members("#help"), domain.Member{Nick: "silt", Role: domain.RoleVoice, User: "silt", Host: "silt.sim", Prefix: "+"})
 	}
 	sink.waitFor(t, "op in #mod and voice in #help", opped)
 	read := func(channel string) moderation.Settings {

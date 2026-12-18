@@ -42,6 +42,12 @@ A password that one external IRC client uses to reach a blabbrr user's chat. It 
 
 _Avoid_ app password
 
+**External IRC client**
+
+An IRC program, such as irssi or WeeChat, that signs in to blabbrr's IRC listener with an IRC token or the user's password and follows one of that user's networks alongside the web and desktop clients.
+
+_Avoid_ downstream (except in code that also speaks to the network upstream)
+
 ### Files and uploads
 
 **Built-in file hosting**

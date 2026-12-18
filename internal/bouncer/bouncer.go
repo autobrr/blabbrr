@@ -282,17 +282,24 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 }
 
 func (b *Bouncer) Members(ctx context.Context, buffer domain.BufferID) ([]domain.Member, error) {
+	members, _, err := b.Roster(ctx, buffer)
+	return members, err
+}
+
+// Roster returns the members of a channel and whether they are the full list
+// the server sent after the join, rather than only who joined since.
+func (b *Bouncer) Roster(ctx context.Context, buffer domain.BufferID) ([]domain.Member, bool, error) {
 	loaded, err := b.reader.BufferMeta(ctx, buffer)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	running, known := b.networks[loaded.Network]
 	if !known || loaded.Kind != domain.BufferChannel || running.session == nil {
-		return []domain.Member{}, nil
+		return []domain.Member{}, false, nil
 	}
-	return running.session.Members(loaded.Name), nil
+	return running.session.Members(loaded.Name), running.session.MembersListed(loaded.Name), nil
 }
 
 func (b *Bouncer) Bookmark(ctx context.Context, id domain.MessageID, saved bool) error {

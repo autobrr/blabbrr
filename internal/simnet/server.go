@@ -105,6 +105,9 @@ type Server struct {
 	heard    func(Heard)
 	holding  bool
 	held     []func()
+	// holdingNames keeps member lists in heldNames until ReleaseNames.
+	holdingNames bool
+	heldNames    []func()
 }
 
 type channel struct {
@@ -351,6 +354,26 @@ func (s *Server) HoldAnswers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.holding = true
+}
+
+// HoldNames keeps back the member list a joining client gets until
+// ReleaseNames, as a slow network does.
+func (s *Server) HoldNames() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingNames = true
+}
+
+// ReleaseNames sends the member lists held back since HoldNames, as they
+// stand now.
+func (s *Server) ReleaseNames() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingNames = false
+	for _, names := range s.heldNames {
+		names()
+	}
+	s.heldNames = nil
 }
 
 func (s *Server) ReleaseAnswers() {
@@ -903,6 +926,18 @@ func (s *Server) joinLocked(c *client, name, key string) {
 	if ch.topic != "" {
 		s.topicReplyLocked(c, ch)
 	}
+	if s.holdingNames {
+		s.heldNames = append(s.heldNames, func() {
+			if _, connected := s.clients[c]; connected {
+				s.namesLocked(c, ch)
+			}
+		})
+		return
+	}
+	s.namesLocked(c, ch)
+}
+
+func (s *Server) namesLocked(c *client, ch *channel) {
 	names := make([]string, 0, len(ch.members))
 	for folded, member := range ch.members {
 		prefix := ch.roles[folded]

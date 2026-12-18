@@ -1,6 +1,9 @@
 package ircconn
 
 import (
+	"cmp"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -157,4 +160,80 @@ func hexColour(digits string) (string, bool) {
 func sameLook(a, b domain.Span) bool {
 	a.Text, b.Text = "", ""
 	return a == b
+}
+
+// Formatted turns plain text and the spans Styled read from it back into IRC
+// formatting codes, so a downstream IRC client sees the colours and emphasis
+// the sender used. Text without spans comes back as it is.
+func Formatted(text string, spans []domain.Span) string {
+	if len(spans) == 0 {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text) + 8*len(spans))
+	var now look
+	for _, span := range spans {
+		next := look{fg: span.Fg, bg: span.Bg, bold: span.Bold, italic: span.Italic, underline: span.Underline, strike: span.Strike, mono: span.Mono, reverse: span.Reverse}
+		if now.fg != next.fg || now.bg != next.bg {
+			if next.fg == "" && next.bg == "" {
+				// Only a reset clears a colour without a code that the
+				// next digit could extend.
+				out.WriteByte(codeReset)
+				now = look{}
+			} else {
+				writeColour(&out, next.fg, next.bg)
+				if span.Text != "" && strings.IndexByte("0123456789,", span.Text[0]) >= 0 {
+					// Keep a leading digit or comma out of the colour code.
+					out.WriteString(string([]byte{codeBold, codeBold}))
+				}
+			}
+		}
+		for _, toggle := range []struct {
+			was, is bool
+			code    byte
+		}{
+			{now.bold, next.bold, codeBold}, {now.italic, next.italic, codeItalic}, {now.underline, next.underline, codeUnderline},
+			{now.strike, next.strike, codeStrike}, {now.mono, next.mono, codeMono}, {now.reverse, next.reverse, codeReverse},
+		} {
+			if toggle.was != toggle.is {
+				out.WriteByte(toggle.code)
+			}
+		}
+		now = next
+		out.WriteString(span.Text)
+	}
+	if now != (look{}) {
+		out.WriteByte(codeReset)
+	}
+	return out.String()
+}
+
+func writeColour(out *strings.Builder, fg, bg string) {
+	fgCode, fgPalette := colourCode(fg)
+	bgCode, bgPalette := colourCode(bg)
+	if fgPalette && bgPalette {
+		out.WriteByte(codeColour)
+		out.WriteString(fgCode)
+		if bg != "" {
+			out.WriteString("," + bgCode)
+		}
+		return
+	}
+	out.WriteByte(codeHexColour)
+	out.WriteString(strings.TrimPrefix(cmp.Or(fg, "#ffffff"), "#"))
+	if bg != "" && !bgPalette {
+		out.WriteString("," + strings.TrimPrefix(bg, "#"))
+	}
+}
+
+// colourCode returns the two-digit palette code of a colour, if it has one.
+// Code 99 is the default colour.
+func colourCode(colour string) (string, bool) {
+	if colour == "" {
+		return "99", true
+	}
+	if index := slices.Index(palette[:], colour); index >= 0 {
+		return fmt.Sprintf("%02d", index), true
+	}
+	return "", false
 }
