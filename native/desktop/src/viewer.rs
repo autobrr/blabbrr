@@ -8,6 +8,7 @@ use rune::{ClipboardImage, ClipboardOffer, Drag, FileDialogOptions, Pixels};
 use rune_kit_core::{ImageZoom, Menu, MenuEntry, MenuItem, Placement, image_zoom::KEY};
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MENU: &str = "viewer-more";
 
@@ -17,6 +18,7 @@ pub struct Viewer {
     pub(super) site: String,
     pub(super) link: String,
     pub(super) token: String,
+    opening: u64,
     pub(super) info: ImageViewer,
     bytes: Option<Arc<[u8]>>,
     photo: Option<Pixels>,
@@ -68,6 +70,11 @@ fn as_png(bytes: &[u8]) -> Option<ClipboardImage> {
     ClipboardImage::from_png(png)
 }
 
+/// Whether the viewer opening that started a load is still the open one.
+fn current(openings: &AtomicU64, opening: u64) -> bool {
+    openings.load(Ordering::SeqCst) == opening
+}
+
 impl Window {
     pub(super) fn open_viewer(&mut self, room: u64, id: u64, url: &str, tx: &mut Tx) {
         let Some(card) = self.media.card_data(room, url) else {
@@ -82,6 +89,7 @@ impl Window {
             return;
         };
         let token = token.to_owned();
+        let opening = self.viewer_openings.fetch_add(1, Ordering::SeqCst) + 1;
         self.overlay = None;
         self.viewer = Some(Viewer {
             id,
@@ -89,6 +97,7 @@ impl Window {
             site: site.to_owned(),
             link: link.to_owned(),
             token: token.clone(),
+            opening,
             info,
             bytes: None,
             photo: None,
@@ -101,25 +110,28 @@ impl Window {
             return;
         };
         let session = self.session;
-        self.chat
-            .picture(Picture::Preview(token.clone()), move |bytes| {
-                let photo = bytes.as_deref().and_then(full_size);
-                let bytes: Option<Arc<[u8]>> = bytes.map(Into::into);
-                handle.update(move |s, _| {
-                    if s.session != session {
-                        return;
+        let openings = Arc::clone(&self.viewer_openings);
+        self.chat.picture(Picture::Preview(token), move |bytes| {
+            if !current(&openings, opening) {
+                return;
+            }
+            let photo = bytes.as_deref().and_then(full_size);
+            let bytes: Option<Arc<[u8]>> = bytes.map(Into::into);
+            handle.update(move |s, _| {
+                if s.session != session {
+                    return;
+                }
+                if let Some(viewer) = &mut s.viewer
+                    && viewer.opening == opening
+                {
+                    viewer.bytes = bytes;
+                    if photo.is_some() {
+                        viewer.photo = photo;
                     }
-                    if let Some(viewer) = &mut s.viewer
-                        && viewer.token == token
-                    {
-                        viewer.bytes = bytes;
-                        if photo.is_some() {
-                            viewer.photo = photo;
-                        }
-                        s.version += 1;
-                    }
-                });
+                    s.version += 1;
+                }
             });
+        });
     }
 
     pub(super) fn close_viewer(&mut self) {
@@ -127,6 +139,7 @@ impl Window {
             self.overlay = None;
         }
         if self.viewer.take().is_some() {
+            self.viewer_openings.fetch_add(1, Ordering::SeqCst);
             self.version += 1;
         }
     }
@@ -474,6 +487,22 @@ mod tests {
         assert!(rt.state.viewer.is_some());
         rt.update(|s, _| s.load_media());
         assert!(rt.state.viewer.is_none());
+    }
+
+    #[test]
+    fn a_load_from_an_earlier_opening_is_no_longer_wanted() {
+        let mut rt = opened();
+        let first = rt.state.viewer.as_ref().unwrap().opening;
+        let openings = Arc::clone(&rt.state.viewer_openings);
+        assert!(current(&openings, first));
+        rt.update(|s, tx| {
+            s.close_viewer();
+            s.open_viewer(3, 9, LINK, tx);
+        });
+        let second = rt.state.viewer.as_ref().unwrap().opening;
+        assert!(!current(&openings, first) && current(&openings, second));
+        rt.update(|s, _| s.close_viewer());
+        assert!(!current(&openings, second));
     }
 
     #[test]

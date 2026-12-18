@@ -108,6 +108,8 @@ struct Window {
     screen: Screen,
     overlay: Option<menus::Overlay>,
     viewer: Option<viewer::Viewer>,
+    /// Counts viewer openings and closings, so a full-size load can tell it is no longer wanted.
+    viewer_openings: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ticket: u64,
     settings: Value,
     folded: std::collections::HashSet<u64>,

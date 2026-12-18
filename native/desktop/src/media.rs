@@ -371,8 +371,17 @@ impl Window {
         let press = move |card: El| {
             let link = opened;
             if viewable {
-                card.on_middle_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.open_viewer(room, id, &url, tx))
+                let middle = link.clone();
+                card.on_middle_press(move |s: &mut Window, tx: &mut Tx| {
+                    open_web_link(s, &middle, tx)
+                })
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    if tx.mods().is_empty() {
+                        s.open_viewer(room, id, &url, tx)
+                    } else {
+                        open_web_link(s, &link, tx)
+                    }
+                })
             } else {
                 card.pointer_buttons([rune::PointerButton::Middle])
                     .on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))

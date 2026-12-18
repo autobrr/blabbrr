@@ -112,8 +112,10 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
     const [bx, by, bw, bh] = frame.body
     return at[0] >= bx && at[0] <= bx + bw && at[1] >= by && at[1] <= by + bh
   }
+  const outside = (target: EventTarget) =>
+    !(target instanceof Element) || !(frameRef.current?.contains(target) ?? false)
   const inTools = (target: EventTarget) =>
-    !(target instanceof Element) || !(frameRef.current?.contains(target) ?? false) || target.closest(".image-viewer-tools") !== null
+    outside(target) || (target instanceof Element && target.closest(".image-viewer-tools") !== null)
 
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || inTools(event.target)) return
@@ -156,7 +158,7 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
 
   const keys = (event: React.KeyboardEvent) => {
     const modified = event.ctrlKey || event.metaKey
-    if (event.altKey || inTools(event.target)) return
+    if (event.altKey || outside(event.target)) return
     if (event.key === "0" && (modified || !event.shiftKey)) {
       setView(fitView)
     } else if (modified && (event.key === "=" || event.key === "+")) {
@@ -169,18 +171,21 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
     event.preventDefault()
   }
 
-  const copyImage = () => {
-    const png = pngOf(pictureRef.current)
-    navigator.clipboard
-      .write([new ClipboardItem({ "image/png": png })])
-      .then(() => toast(viewer.notices.image))
-      .catch(() => toast.error(viewer.notices.imageFailed))
+  const copyImage = async () => {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": pngOf(pictureRef.current) })])
+      toast(viewer.notices.image)
+    } catch {
+      toast.error(viewer.notices.imageFailed)
+    }
   }
-  const copyLink = () => {
-    navigator.clipboard
-      .writeText(link)
-      .then(() => toast(viewer.notices.link))
-      .catch(() => toast.error(viewer.notices.linkFailed))
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      toast(viewer.notices.link)
+    } catch {
+      toast.error(viewer.notices.linkFailed)
+    }
   }
   const download = () => {
     const anchor = document.createElement("a")
@@ -194,8 +199,8 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
     download,
     browser: () => window.open(link, "_blank", "noopener,noreferrer"),
     close: onClose,
-    image: copyImage,
-    link: copyLink,
+    image: () => void copyImage(),
+    link: () => void copyLink(),
   }
 
   const tool = ({ command, label }: Viewer["tools"][number]) => {
@@ -254,7 +259,7 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
   const CloseIcon = viewerIcons.close
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPortal>
+      <DialogPortal container={document.body}>
         <DialogOverlay style={scrim} />
         <DialogFrame
           ref={frameRef}
