@@ -71,6 +71,7 @@ import {
   appendMention,
   appendSearchFilter,
   insertMention,
+  composerPaste,
   insertLink,
   uploadDialog, destinationChange, destinationPanel,
   composerPanel,
@@ -275,6 +276,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       ...session,
       signOut: api.signOut,
       saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
+      setUploadDefault: version => session.submitForm(session.setUploadDefault(version)),
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: (room, command) => session.submitForm(session.command(room, command)),
@@ -637,6 +639,7 @@ type QueryInput =
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
   | { kind: "composer"; text: string; prefix: string | null }
+  | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
   | { kind: "networkEditor"; name: string; settings: NetworkSettings | null; draft: networkEditor.Draft; saving: boolean }
@@ -696,6 +699,7 @@ function answer(request: QueryInput) {
       form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
     }
   }
+  if (request.kind === "composerPaste") return composerPaste(request).kind === "upload"
   if (request.kind === "attachLink") {
     const next = insertLink(request.text, request.caret ?? request.text.length, request.link)
     return { text: next.text, before: next.text.slice(0, next.caret) }
@@ -743,7 +747,7 @@ function answer(request: QueryInput) {
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
     const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
-    return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
+    return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
   if (request.kind === "appearance") {

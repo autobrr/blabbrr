@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
 
 import { run } from "../../native/fixtures.mjs"
-import { baseUrl, openPage, writeHeaders } from "./browser.mjs"
+import { baseUrl, openPage, openSettings, writeHeaders } from "./browser.mjs"
 import { file, tls } from "./upload-host.mjs"
 
 const marker = "synthetic149secret"
@@ -80,11 +80,22 @@ async function chromium() {
   const radio = name => page.getByRole("radio", { name, exact: true })
   const panel = page.locator('[data-panel="settings"]')
   const draft = page.locator(".composer textarea")
+  const row = name => panel.getByRole("article", { name, exact: true })
+  const setDefault = async name => {
+    await row(name).getByRole("button", { name: "Set as default" }).click()
+    await row(name).getByText("Default", { exact: true }).waitFor()
+    await panel.locator('button[aria-label="Close"]').click()
+  }
+  const choosePhotos = async () => {
+    const photos = page.getByRole("button", { name: /^Photos / })
+    await photos.getByText(base + "travel/", { exact: true }).waitFor()
+    await photos.click()
+  }
   const attach = async (...files) => {
     await page.locator(".composer input[type=file]").first().setInputFiles(files.map(text => ({
-      name: text === "active" ? "active.html" : text + ".txt", mimeType: text === "active" ? "text/html" : "text/plain", buffer: Buffer.from(text),
+      name: text + ".txt", mimeType: "text/plain", buffer: Buffer.from(text),
     })))
-    await page.getByRole("button", { name: /^Photos ·/ }).click()
+    await choosePhotos()
   }
   try {
     await page.locator(".room").filter({ hasText: "#lounge" }).first().click()
@@ -122,8 +133,7 @@ async function chromium() {
     await button("Add a destination").click()
     for (const [id, value] of Object.entries({ name: "Other", uploadBase: base, readBase, apiKey: "other-key" })) await page.locator("#destination-" + id).fill(value)
     await button("Save").click()
-    await panel.getByRole("article", { name: "Other" }).waitFor()
-    await panel.locator('button[aria-label="Close"]').click()
+    await setDefault("Other")
     await attach("decline")
     await page.getByText(base + "travel/", { exact: true }).waitFor()
     await button("Cancel").tap()
@@ -155,14 +165,26 @@ async function chromium() {
     const buffer = Buffer.concat([Buffer.from(photo, "base64"), Buffer.from("SYNTH_GPS"), Buffer.alloc(1 << 20)])
     writeFileSync(file("location.png"), buffer)
     await page.locator(".composer input[type=file]").first().setInputFiles({ name: "location.png", mimeType: "image/png", buffer })
-    await page.getByRole("button", { name: /^Photos ·/ }).click()
+    await choosePhotos()
     await button("Optimized").tap()
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.trim().endsWith(".webp"))
-    await attach("web", "lost", "redirect", "cors", "active", "second")
+    await openSettings(page, "uploads")
+    await row("Other").getByText("Default", { exact: true }).waitFor()
+    await setDefault("Photos")
+    await draft.evaluate(node => {
+      const data = new DataTransfer()
+      for (const text of ["web", "lost", "redirect", "cors", "active", "second"]) {
+        const active = text === "active"
+        data.items.add(new File([text], text + (active ? ".html" : ".txt"), { type: active ? "text/html" : "text/plain" }))
+      }
+      node.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true }))
+    })
     await button("Choose again").waitFor()
     assert.match(await page.locator(".composer").innerText(), /lost.txt.*may be public/)
     assert.deepEqual((await draft.inputValue()).trim().split(/\s+/), [links.get("web-photo"), links.get("web"), links.get("active"), links.get("second")])
     assert.deepEqual(received, ["cancel", "denied", "web-photo", "web", "lost", "redirect", "cors", "active", "second"])
+    const saved = await (await context.request.get(collection.href)).json()
+    assert.equal(saved.default, version.id)
     assert.ok(!/synthetic149|X-Amz-/.test(JSON.stringify(await context.storageState({ indexedDB: true }))))
   } finally {
     await browser.close()

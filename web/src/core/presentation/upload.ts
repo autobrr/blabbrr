@@ -1,7 +1,8 @@
 import type { ImageMode, OptimizedImage, UploadProgress } from "@/protocol"
 
 import { uploadService } from "../uploads"
-import { imageFormats } from "./controls"
+
+import { imageFormats } from "./controls.ts"
 
 export const attachment = {
   label: "Attach a file",
@@ -27,16 +28,19 @@ export function nextImage(mode: ImageMode) {
 
 export function uploadDialog(progress: UploadProgress | null, menu = false) {
   if (menu) return {
-    routes: [] as string[], original: null, id: 0, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
+    routes: [], original: null, id: 0, title: "Attach files", action: "Choose files", cancel: "Cancel", choices: modes, details: [],
     warning: "Choose files from your device or pick a mode for images in your next paste or drop in this chat.",
   }
   if (!progress || !("prompt" in progress) || !progress.prompt) return null
   const prompt = progress.prompt
-  const actions = { routes: [] as string[], original: null, id: prompt.id, cancel: "Cancel", choices: [] }
+  const actions = { routes: [], original: null, id: prompt.id, cancel: "Cancel", choices: [] }
   if (prompt.kind === "route") return {
     ...actions, title: "Choose an upload destination", action: "",
-    warning: "Where should these files go?", details: [],
-    routes: prompt.names,
+    warning: [
+      prompt.missing ? "Your default destination is unavailable. Choose where to upload this batch." : "This choice applies to this batch only.",
+      prompt.choices.some(choice => choice.address) && "Each service sets limits and expiry.",
+    ].filter(Boolean).join(" "), details: [],
+    routes: prompt.choices,
   }
   if (prompt.kind === "external") return {
     ...actions, title: "Upload to this service?", action: "Allow uploads",

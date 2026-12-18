@@ -17,6 +17,13 @@ func TestGofileKeylessGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := d.SetDefault(ctx, ivy, saved.Version); err != nil {
+		t.Fatalf("set default before first upload: %v", err)
+	}
+	list, err := d.List(ctx, ash)
+	if err != nil || list.Default != saved.Version.ID {
+		t.Fatalf("default missing on other device: %v", err)
+	}
 	grant, err := d.Grant(ctx, ash, saved.Version, prepared)
 	if err != nil || grant != (UploadGrant{Endpoint: guestHost}) {
 		t.Fatalf("first grant: %v", err)
@@ -49,6 +56,9 @@ func TestGofileGuestWinnerAndReset(t *testing.T) {
 	}
 	v := saved.Version
 	excluded := store.UploadDestinations(accounts.AllowsSession, UploadPolicy{"zipline": {}})
+	if err := excluded.SetDefault(ctx, ivy, v); !errors.Is(err, ErrUploadRefused) {
+		t.Fatalf("disabled Gofile default: %v", err)
+	}
 	if _, err := excluded.SaveGuest(ctx, ivy, v, uploadMarker); !errors.Is(err, ErrUploadRefused) {
 		t.Fatalf("policy changed: %v", err)
 	}

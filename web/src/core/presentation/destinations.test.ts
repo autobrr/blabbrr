@@ -16,13 +16,33 @@ it("offers only enabled upload services and resolves Zipline's optional public a
   expect(destinationPanel({ services: ["other"], destinations: [] })).toBeNull()
 })
 
+it("offers only ready defaults and keeps excluded destinations for removal", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  const saved = {
+    version: { id: "p", configuration: "one", credential: "two" },
+    service: "zipline", name: "Photos", credential: "saved" as const, allowed: true,
+    uploadBase: "https://up.test/", readBase: "https://public.test/",
+  }
+  const list = { services: ["zipline"], destinations: [saved] }
+  expect(destinationPanel(list, local)?.rows[0]?.target).toBeUndefined()
+  const ready = destinationPanel({ ...list, default: "" }, local)
+  expect(ready?.hint).toContain("asks each time")
+  expect(ready?.rows.map(row => row.target?.id)).toEqual(["built-in", "p"])
+  const missing = destinationPanel({ ...list, default: "p", services: [] }, local)
+  expect(missing?.hint).toContain("unavailable")
+  expect(missing?.rows[1]).toMatchObject({ selected: true, editable: false, target: undefined, status: "Zipline · Disabled by server" })
+  const full = destinationPanel({ ...list, default: "built-in" }, { status: "full", limit: 0 })
+  expect(full?.rows[0]?.status).toBe("Storage full")
+  expect(full?.hint).toContain("unavailable")
+})
+
 it("replaces S3 credentials together and requires separate setup after a move", () => {
   const panel = destinationPanel({ services: ["s3"], destinations: [] })
   const initial = panel!.forms[0]!.initial
   const draft = { ...initial, name: "Photos", uploadBase: "https://put.test/", readBase: "https://read.test/", bucket: "photos", region: "auto", accessKeyId: "id", apiKey: "secret", sessionToken: "token" }
   expect(destinationChange(draft)).toMatchObject({ addressing: "path", bucket: "photos", region: "auto", accessKeyId: "id", apiKey: "secret", sessionToken: "token" })
   const saved = { service: "s3", version: { id: "p", configuration: "a", credential: "b" }, name: draft.name, uploadBase: draft.uploadBase, readBase: draft.readBase, bucket: draft.bucket, region: draft.region, addressing: "path", allowed: true, credential: "saved" as const }
-  const edit = destinationPanel({ services: ["s3"], destinations: [saved] })!.rows[0]!.draft
+  const edit = destinationPanel({ services: ["s3"], destinations: [saved] })!.rows[0]!.draft!
   expect(destinationChange(edit).apiKey).toBeUndefined()
   expect(destinationChange({ ...edit, clear: true }).apiKey).toBe("")
   expect(() => destinationChange({ ...edit, sessionToken: "new" })).toThrow()

@@ -728,7 +728,8 @@ async function measureSettings(width) {
     })
     const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
-    const controls = Array.from(node.querySelectorAll(".setting"), (group, i) => {
+    // upload-default.mjs compares destination cards and their actions separately from preferences.
+    const controls = Array.from(node.querySelectorAll(".setting:not([aria-label=Destinations])"), (group, i) => {
       if (!pings || i === 0) box("setting-" + i, group)
       box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
       box("setting-title-" + i, group.querySelector("h3"))
@@ -767,7 +768,7 @@ async function measureSettings(width) {
       profile = { fields, change: save.textContent, logout: logout.textContent }
     }
     box("status-example", node.querySelector(".status-example"))
-    const networks = Array.from(node.querySelectorAll(".network-card"), (card) => {
+    const networks = Array.from(node.querySelectorAll(".network-settings .network-card"), (card) => {
       const i = card.dataset.network
       box("network-card-" + i, card)
       box("network-name-" + i, card.querySelector("h3"))

@@ -84,6 +84,19 @@ impl Chat {
         self.composer_cache.take();
         self.query(json!({"kind":"recall","text":text,"direction":if previous { -1 } else { 1 }}))
     }
+    pub fn uploads_paste(&self, text: &str, paths: &[std::path::PathBuf], image: bool) -> bool {
+        let mut files: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                json!({"name":name,"path":path.to_string_lossy()})
+            })
+            .collect();
+        if image {
+            files.push(json!({"name": ""}));
+        }
+        self.query(json!({"kind":"composerPaste","text":text,"files":files}))
+    }
     pub fn mention_start(&self, text: &str, pos: usize) -> Option<usize> {
         self.query(
             json!({"kind":"mentionStart", "text":text, "caret":text[..pos].encode_utf16().count()}),
@@ -1667,6 +1680,8 @@ impl Chat {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationPanel {
+    pub set_default: String,
+    pub selected: String,
     pub forms: Vec<DestinationForm>,
     pub service_label: String,
     pub new_title: String,
@@ -1709,7 +1724,11 @@ pub struct DestinationField {
 }
 #[derive(Deserialize)]
 pub struct DestinationRow {
+    pub name: String,
+    pub selected: bool,
+    pub target: Option<Value>,
     pub editable: bool,
+    #[serde(default)]
     pub draft: Value,
     pub status: String,
 }

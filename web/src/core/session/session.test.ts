@@ -32,7 +32,7 @@ type Rig = {
   choices: Array<{ buffer: number; choice: PreviewChoice } & Deferred<unknown>>
   orders: Array<{ order: readonly number[] } & Deferred<number[]>>
   settings: Array<{ change: PreferencesChange } & Deferred<Preferences>>
-  uploads: Array<{ file: Attachment; aborted: boolean } & Deferred<Uploaded>>
+  uploads: Array<{ file: Attachment; destination?: string; aborted: boolean } & Deferred<Uploaded>>
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
   pendingRenewal: () => Promise<unknown> | undefined
@@ -97,11 +97,12 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     saveLogging: () => Promise.reject(new Error("No logging choices")),
     setChannelType: () => Promise.reject(new Error("No channel selected")),
     saveDestination: () => Promise.reject(Error("No destination")),
+    setUploadDefault: () => Promise.resolve(undefined),
     removeDestination: () => Promise.resolve(undefined),
     saveMentionWords: (words) => Promise.resolve([...words]),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
-    upload: (file, onCancel) => new Promise<Uploaded>((resolve, reject) => {
-      const transfer = { file, resolve, reject, aborted: false }
+    upload: (file, onCancel, _hosting, external) => new Promise<Uploaded>((resolve, reject) => {
+      const transfer = { file, destination: external?.destination.version.id, resolve, reject, aborted: false }
       onCancel?.(() => { transfer.aborted = true })
       uploads.push(transfer)
     }),
@@ -2453,6 +2454,99 @@ describe("uploads", () => {
   }
   const collection = (...destinations: typeof photos[]) => ({ services: ["chibisafe"], destinations })
 
+  it("pins the default at paste time and asks for a one-off paperclip destination", async () => {
+    const built = await connect()
+    const { session } = built
+    const choose = (id: string) => built.emit({ type: "destinations", list: { ...collection(photos), default: id } })
+    choose("p")
+    const first = session.attach(1, [file("first"), file("second")], () => {})
+    const next = session.attach(1, [file("queued")], () => {})
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "external", name: "Photos" })
+    choose("built-in")
+    session.answerUpload(1, prompt(built).id, true)
+    for (const [index, name] of ["first", "second", "queued"].entries()) {
+      expect(built.uploads[index]).toMatchObject({ file: { name }, destination: photos.version.id })
+      built.uploads[index]!.resolve(link(name))
+      await built.flush()
+    }
+    await Promise.all([first, next])
+    const picked = session.attach(1, [file("picked")], () => {}, undefined, true)
+    expect(prompt(built).kind).toBe("route")
+    session.answerUpload(1, prompt(built).id, 1)
+    await built.flush()
+    built.uploads[3]!.resolve(link("picked"))
+    await picked
+    const last = session.attach(1, [file("last")], () => {})
+    await built.flush()
+    expect(prompt(built).kind).toBe("destination")
+    session.answerUpload(1, prompt(built).id, false)
+    await last
+    expect(built.sends).toEqual([])
+  })
+
+  it("asks on every paste after the default is lost, even with one approved alternative", async () => {
+    const built = await started([], { uploads: { ...collection(), default: "p" } })
+    for (const list of [collection(), collection({ ...photos, allowed: false })]) {
+      built.emit({ type: "destinations", list: { ...list, default: "p" } })
+      const done = built.session.attach(1, [file("one")], () => {})
+      const index = built.uploads.length
+      await built.flush()
+      expect(prompt(built)).toMatchObject({ kind: "route", missing: true })
+      expect(built.uploads).toHaveLength(index)
+      built.session.answerUpload(1, prompt(built).id, 0)
+      await built.flush()
+      built.uploads[index]!.resolve(link("one"))
+      await done
+    }
+    expect(built.session.getState().destinations.default).toBe("p")
+  })
+
+  it("asks on a fresh session with built-in hosting disabled and only one approved service", async () => {
+    const built = await started([], { uploads: { ...collection(photos), default: "built-in" } }, {
+      me: () => Promise.resolve({ username: "silt", uploadLimit: 0, localHosting: { status: "disabled", limit: 0 } }),
+    })
+    const done = built.session.attach(1, [file("one")], () => {})
+    await built.flush()
+    expect(prompt(built)).toMatchObject({ kind: "route", missing: true, choices: [{ name: "Photos" }] })
+    expect(built.uploads).toHaveLength(0)
+    await built.session.setUploadDefault(photos.version)
+    expect(prompt(built)).toMatchObject({ kind: "route", missing: false, choices: [{ selected: "Default" }] })
+    built.emit({ type: "destinations", list: { ...collection(photos), default: "lost" } })
+    expect(prompt(built)).toMatchObject({ kind: "route", missing: true, choices: [{ selected: undefined }] })
+    built.session.answerUpload(1, prompt(built).id, false)
+    await done
+    expect(built.uploads).toHaveLength(0)
+  })
+
+  it("waits for the new session’s destination list after sign-in expires", async () => {
+    const reply = Promise.withResolvers<undefined>()
+    const built = await started([], { uploads: { ...collection(photos), default: "p" } }, { setUploadDefault: () => reply.promise })
+    const write = built.session.setUploadDefault(photos.version)
+    const done = built.session.attach(1, [file("first")], () => {})
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("unauthorized", "expired", 401))
+    await done
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    reply.resolve(undefined)
+    await write
+    expect(built.session.getState().destinations).toEqual({ services: [], destinations: [] })
+    const early = built.session.attach(1, [file("second")], () => {})
+    await built.flush()
+    expect(built.uploads).toHaveLength(1)
+    await early
+  })
+
+  it("keeps a newer synced choice when a default write answers late", async () => {
+    const reply = Promise.withResolvers<undefined>()
+    const built = await started([], { uploads: { ...collection(photos), default: "" } }, { setUploadDefault: () => reply.promise })
+    const write = built.session.setUploadDefault(photos.version)
+    built.emit({ type: "destinations", list: { ...collection(photos), default: "built-in" } })
+    reply.resolve(undefined)
+    await write
+    expect(built.session.getState().destinations.default).toBe("built-in")
+  })
+
   it("withdraws Zipline when a capability refresh disables it and leaves the draft alone", async () => {
     const built = await connect()
     const zip = { ...photos, service: "zipline" }
@@ -2522,7 +2616,7 @@ describe("uploads", () => {
     const attach = (name: string) => built.session.attach(1, [file(name)], url => links.push(url))
     built.emit({ type: "destinations", list: collection(photos) })
     const done = attach("external")
-    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting", "Photos · https://photos.test/"] })
+    expect(prompt(built)).toMatchObject({ kind: "route", choices: [{ name: "Built-in hosting" }, { name: "Photos", address: "https://photos.test/" }] })
     built.session.answerUpload(1, prompt(built).id, 1)
     await built.flush()
     expect(prompt(built)).toMatchObject({ kind: "external", uploadBase: photos.uploadBase, readBase: photos.readBase })
@@ -2629,7 +2723,7 @@ describe("uploads", () => {
     built.emit({ type: "destinations", list: collection() })
     const retry = built.session.attach(1, [file("one")], () => undefined, failure.attempt)
     await built.flush()
-    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting"] })
+    expect(prompt(built)).toMatchObject({ kind: "route", choices: [{ name: "Built-in hosting" }] })
     built.session.answerUpload(1, prompt(built).id, false)
     await retry
     expect(built.uploads).toHaveLength(1)
@@ -2783,7 +2877,7 @@ describe("uploads", () => {
     expect(failure.failure).toBe("prepare")
     built.emit({ type: "destinations", list: collection() })
     const retry = built.session.attach(1, [image], () => undefined, failure.attempt)
-    expect(prompt(built)).toMatchObject({ kind: "route", names: ["Built-in hosting"] })
+    expect(prompt(built)).toMatchObject({ kind: "route", choices: [{ name: "Built-in hosting" }] })
     built.session.answerUpload(1, prompt(built).id, false)
     await retry
     expect(built.uploads).toHaveLength(0)

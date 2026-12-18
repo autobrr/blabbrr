@@ -31,6 +31,7 @@ export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
 
 export const calls = {
   saveDestination: ["SaveDestination", "Value"],
+  setUploadDefault: ["SetUploadDefault", "Value"],
   removeDestination: ["RemoveDestination", "Value"],
   openConversation: ["OpenConversation", "u64", "String"],
   me: ["CheckSession"],

@@ -136,6 +136,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.me)
 				if server.destinations != nil {
+					bounded.Put("/upload-default", server.setUploadDefault)
 					bounded.Get("/upload-destinations", server.listDestinations)
 					bounded.Post("/upload-destinations", server.saveDestination)
 					bounded.Put("/upload-destinations/{destination}", server.saveDestination)

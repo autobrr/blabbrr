@@ -5,7 +5,7 @@ import { browserJobs } from "./browser-jobs.mjs"
 import { run } from "./fixtures.mjs"
 import { withProvider } from "./oidc.mjs"
 
-const paired = ["activity", "client-parity", "conversations", "destinations", "direct", "gate", "gofile", "s3", "storage", "zipline"]
+const paired = ["activity", "client-parity", "conversations", "destinations", "direct", "gate", "gofile", "storage", "s3", "upload-default", "zipline"]
 const helpers = ["browser", "notices", "preview-cards", "push", "upload-host", "visitor"]
 const external = ["real-server"]
 // Chat also measures the time from Enter to the first painted message.
