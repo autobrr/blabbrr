@@ -142,6 +142,7 @@ func New(parts Parts, config Config) http.Handler {
 					bounded.Put("/upload-destinations/{destination}", server.saveDestination)
 					bounded.Delete("/upload-destinations/{destination}", server.removeDestination)
 					bounded.Post("/upload-destinations/{destination}/grant", server.grantUpload)
+					bounded.Post("/upload-destinations/{destination}/guest", server.saveGuest)
 				}
 				bounded.Put("/auth/password", server.changePassword)
 				bounded.Get("/buffers/{buffer}/messages", server.page)

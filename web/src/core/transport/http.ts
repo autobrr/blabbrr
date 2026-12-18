@@ -213,7 +213,7 @@ export type Api = {
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
   readonly removeDestination: (version: UploadVersion) => Promise<undefined>
-  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, hosting?: { readBase: string; configuration?: string }, external?: { destination: Destination; current(): boolean }) => Promise<Uploaded>
+  readonly upload: (file: Attachment, onCancel?: (abort: () => void) => void, hosting?: { readBase: string; configuration?: string }, external?: { destination: Destination; current(phase: "dispatch" | "result"): boolean }) => Promise<Uploaded & { notice?: string }>
 }
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
@@ -270,7 +270,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
           method, signal,
           ...("disposition" in provider
             ? { body: options.file as Blob, headers: { "Content-Type": options.mediaType ?? "application/octet-stream", "Content-Disposition": provider.disposition } }
-            : { body: form, headers: { [provider.header]: provider.key } }),
+            : { body: form, headers: provider.header ? { [provider.header]: provider.key } : {} }),
           credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
         })
       } else response = await request(`${root}${path}`, {
@@ -469,7 +469,7 @@ export function createApi(options: ApiOptions = {}): Api {
           throw new ApiError("rejected", "the upload link expired. Choose the file again")
         }
         const transfer = host.request(grant, name, external.destination)
-        if (!transfer || !sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current()) {
+        if (!transfer || !sameVersion(version, grant.version) || grant.uploadBase !== uploadBase || grant.readBase !== readBase || !external.current("dispatch")) {
           throw new ApiError("rejected", "upload settings changed. Choose the file again")
         }
         const { status, payload } = await exchange("disposition" in transfer.provider ? "PUT" : "POST", transfer.url, {
@@ -477,16 +477,38 @@ export function createApi(options: ApiOptions = {}): Api {
         }, timeoutMs).catch(() => {
           throw new ApiError("malformed", "The service didn’t confirm the upload.")
         })
+        const linked = transfer.link(status, payload)
+        if (!linked.ok && linked.reason === "refused") throw new ApiError("rejected", linked.message)
         if (status === 401 || status === 403) throw new ApiError("rejected", host.authError)
         if (status === 413) throw new ApiError("rejected", host.sizeError)
         if (status === 400 || status === 415) throw new ApiError("rejected", host.fileError)
-        const linked = transfer.link(status, payload)
         if (!linked.ok) {
           throw linked.reason === "publicUrlMismatch"
             ? new ApiError("publicUrlMismatch", "Zipline returned a link outside the Public file URL.")
             : new ApiError("malformed", "The service didn’t confirm the upload.")
         }
-        return { url: linked.url, size, name }
+        if (service === "gofile" && !external.current("result")) throw new ApiError("malformed", "Upload settings changed.")
+        const saved = { url: linked.url, size, name }
+        if (linked.guest) {
+          const notice = "Could not save the Gofile guest account. Your file uploaded and the link was kept."
+          if (!linked.guest.token) return { ...saved, notice }
+          try {
+            checkTransport("saving the guest account")
+            await request("POST", `/api/upload-destinations/${version.id}/guest`, nothing, {
+              sensitive: true, onCancel, body: { version, token: linked.guest.token },
+            })
+          } catch (error) {
+            if (error instanceof ApiError && [401, 403, 409].includes(error.status)) {
+              throw new ApiError("malformed", "Upload settings changed.", error.status)
+            }
+            if (!external.current("result")) throw new ApiError("malformed", "Upload settings changed.")
+            return { ...saved, notice: error instanceof ApiError && !error.status
+              ? "Your link is ready, but blabbrr couldn’t confirm whether the guest account was saved."
+              : notice }
+          }
+          if (!external.current("result")) throw new ApiError("malformed", "Upload settings changed.")
+        }
+        return saved
       }
       const readBase = hosting?.readBase
       const query = new URLSearchParams({ name, readBase: readBase ?? "unverified", configuration: hosting?.configuration ?? "unverified" })

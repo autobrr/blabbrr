@@ -65,6 +65,14 @@ func (d *UploadDestinations) Grant(ctx context.Context, session string, v histor
 	return d.saved.Grant(ctx, session, v, file)
 }
 
+func (d *UploadDestinations) SaveGuest(ctx context.Context, session string, v history.UploadVersion, token string) error {
+	saved, err := d.saved.SaveGuest(ctx, session, v, token)
+	if saved {
+		d.changes.Publish(domain.UploadDestinationsChanged{})
+	}
+	return err
+}
+
 func (d *UploadDestinations) SetDefault(ctx context.Context, session string, v history.UploadVersion) error {
 	if err := d.saved.SetDefault(ctx, session, v); err != nil {
 		return err

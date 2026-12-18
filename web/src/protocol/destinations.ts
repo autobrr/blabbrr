@@ -2,9 +2,17 @@ import { z } from "zod"
 
 const version = z.object({ id: z.string().regex(/^[\w-]+$/), configuration: z.string().min(1), credential: z.string().min(1) })
 const endpoint = z.object({ version, uploadBase: z.string(), readBase: z.string() })
+export const gofileUpload = "https://upload.gofile.io/"
+export const gofileRead = "https://gofile.io/d/"
+export const guestToken = z.string().regex(/^[!-~]+$/)
+export const gofileResult = z.object({
+  status: z.literal("ok"),
+  data: z.object({ downloadPage: z.string(), parentFolderCode: z.string().regex(/^[a-zA-Z0-9]{8}$/), guestToken: z.unknown().optional() }),
+})
 export const uploadGrant = z.union([
   endpoint.extend({ service: z.literal("s3"), putUrl: z.string(), expiresIn: z.number().int().positive(), disposition: z.string().regex(/^(?:inline|attachment); [ -~]+$/) }),
   endpoint.extend({ service: z.literal("chibisafe").default("chibisafe"), apiKey: z.string().min(1) }),
+  endpoint.extend({ service: z.literal("gofile"), uploadBase: z.literal(gofileUpload), readBase: z.literal(gofileRead), token: guestToken.optional() }),
   endpoint.extend({ service: z.literal("zipline"), token: z.string().regex(/^[!-~]+$/) }),
 ])
 export type UploadGrant = z.infer<typeof uploadGrant>

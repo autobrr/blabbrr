@@ -13,7 +13,7 @@ basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,cRLSign
 [host]
 basicConstraints=critical,CA:FALSE
-subjectAltName=IP:127.0.0.1
+subjectAltName=IP:127.0.0.1,DNS:upload.gofile.io
 extendedKeyUsage=serverAuth
 `)
 const request = ["req", "-config", "tls.cnf", "-new", "-nodes", "-newkey", "rsa:2048"]

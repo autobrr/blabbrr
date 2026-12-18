@@ -1660,7 +1660,12 @@ export function createSession(options: SessionOptions): Session {
     saveLogging: change => api.saveLogging(change),
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
-    saveDestination: api.saveDestination,
+    saveDestination: async change => {
+      if (!change.version && change.service === "gofile" && state.destinations.destinations.some(d => d.service === "gofile")) {
+        throw Error("You already have a Gofile destination. Edit it to rename it or reset the guest account.")
+      }
+      return api.saveDestination(change)
+    },
     async setUploadDefault(version) {
       const { destinations } = state
       await api.setUploadDefault(version)

@@ -301,11 +301,13 @@ export function createUploads(
       try {
         const saved = await api.upload(file, abort => { item.abort = abort }, route.local?.status === "enabled" ? route.local : undefined, route.external && {
           destination: route.external,
-          current: () => queue.items[0] === item && state().localHosting.status !== "checking" && available(route, state()) && (confirmed || approved(route, false)),
+          current: phase => queue.items[0] === item && available(route, state()) &&
+            (phase === "result" || (state().localHosting.status !== "checking" && (confirmed || approved(route, false)))),
         })
         if (queue.items[0] !== item) return
         if (item.retry !== undefined && item.retry === queue.failures[0]?.progress.attempt) queue.failures.shift()
         item.attached(saved.url)
+        if (saved.notice) patch({ notice: saved.notice })
       } catch (error) {
         if (queue.items[0] !== item) return
         if (route.local && error instanceof ApiError && error.failure === "destinationChanged") {

@@ -504,7 +504,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             <AlertDialogDescription>{upload.warning}</AlertDialogDescription>
             {upload.details.map(({ label, value }) => (
               <div key={label} className="flex gap-3 text-sm">
-                <p className="shrink-0 font-medium">{label}</p>
+                <p className={upload.details.length === 3 ? "w-28 shrink-0 font-medium" : "shrink-0 font-medium"}>{label}</p>
                 <p className="min-w-0 flex-1 text-muted-foreground" dir="ltr">{value}</p>
               </div>
             ))}

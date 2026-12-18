@@ -58,11 +58,12 @@ export function Destinations() {
 function Choices({ label, value, options, disabled, choose }: {
   label: string; value: string; options: { id: string; label: string }[]; disabled: boolean; choose: (id: string) => void
 }) {
+  const compact = options.length >= 4
   return (
-    <ToggleGroup type="single" variant="outline" className="w-full" aria-label={label}
+    <ToggleGroup type="single" variant="outline" className={compact ? "w-full max-sm:grid max-sm:grid-cols-2 max-sm:gap-y-1" : "w-full"} aria-label={label}
       value={value} disabled={disabled} onValueChange={id => { if (id) choose(id) }}>
       {options.map(({ id, label }) => (
-        <ToggleGroupItem key={id} value={id} className="min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6">
+        <ToggleGroupItem key={id} value={id} className={`min-h-9 min-w-0 flex-1 gap-2 px-3 data-[state=on]:pr-0 data-[state=on]:pl-6 ${compact ? "max-sm:even:rounded-r-md! max-sm:odd:rounded-l-md! max-sm:odd:border-l!" : ""}`}>
           {label}
           {id === value && <Check className="text-primary" aria-hidden />}
         </ToggleGroupItem>
@@ -93,12 +94,15 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
     }}>
       {"remove" in action && <p className="text-sm wrap-anywhere">{panel.confirm} <strong>{action.remove.name}</strong></p>}
       {draft && service && <>
-        {!draft.saved && panel.forms.length > 1 && <Choices
-          label={panel.serviceLabel} value={service.id} options={panel.forms} disabled={busy} choose={id => {
-            const next = panel.forms.find(item => item.id === id)
-            if (next) setDraft({ ...next.initial, name: draft.name })
-          }}
-        />}
+        {!draft.saved && (panel.forms.length > 1 || service.note) && <div className="form-field">
+          {panel.forms.length > 1 && <Choices
+            label={panel.serviceLabel} value={service.id} options={panel.forms} disabled={busy} choose={id => {
+              const next = panel.forms.find(item => item.id === id)
+              if (next) setDraft({ ...next.initial, name: draft.name })
+            }}
+          />}
+          {service.note && <small>{service.note}</small>}
+        </div>}
         {service.fields.map(field => {
           const { id, label } = field
           if (field.choices) return <div key={id} className="form-field">
@@ -128,6 +132,13 @@ function Editor({ action, panel, close }: { action: Action; panel: NonNullable<R
             </div>
           )
         })}
+        {service.resetHint && draft.saved && draft.saved.credential !== "none" && <div className="form-field">
+          <Label>
+            <Checkbox checked={draft.clear} disabled={busy} onCheckedChange={value => setDraft({ ...draft, clear: value === true })} />
+            {service.clear}
+          </Label>
+          <small>{service.resetHint}</small>
+        </div>}
       </>}
       <footer className="sheet-foot mt-1 px-0 pb-3">
         {work.kind === "refused" && <p className="form-error" role="alert" data-shown="">{work.reason}</p>}

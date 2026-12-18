@@ -28,7 +28,7 @@ pub(crate) enum ProviderUpload {
         disposition: String,
     },
     Multipart {
-        header: UploadHeader,
+        header: Option<UploadHeader>,
         key: String,
         name: String,
     },
@@ -213,6 +213,14 @@ impl Chat {
 
 #[cfg(feature = "test-clock")]
 impl Chat {
+    pub fn trust_gofile_fixture(&mut self, pem: &[u8], port: u16) {
+        self.connection.as_mut().unwrap().uploader = upload_client()
+            .resolve("upload.gofile.io", ([127, 0, 0, 1], port).into())
+            .add_root_certificate(reqwest::Certificate::from_pem(pem).unwrap())
+            .build()
+            .unwrap();
+    }
+
     pub fn trust_upload_fixture(&mut self, pem: &[u8]) {
         self.connection.as_mut().unwrap().uploader = upload_client()
             .add_root_certificate(reqwest::Certificate::from_pem(pem).unwrap())
@@ -528,11 +536,12 @@ impl Connection {
                 None,
             ),
             Some(ProviderUpload::Multipart { header, key, name }) => {
-                let header = match header {
-                    UploadHeader::ApiKey => "X-API-Key",
-                    UploadHeader::Authorization => "Authorization",
+                let request = self.uploader.post(path);
+                let request = match header {
+                    Some(UploadHeader::ApiKey) => request.header("X-API-Key", key),
+                    Some(UploadHeader::Authorization) => request.header("Authorization", key),
+                    None => request,
                 };
-                let request = self.uploader.post(path).header(header, key);
                 (request, Some((name, media_type)))
             }
             None => {
