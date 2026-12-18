@@ -45,6 +45,9 @@ pub enum Overlay {
         draft: ModerationDraft,
         restore_header: bool,
     },
+    Viewer {
+        details: bool,
+    },
 }
 
 fn menu(key: String) -> Menu {
@@ -226,6 +229,13 @@ impl Window {
             }
             Some(Overlay::Network { id, context }) => {
                 self.network_menu(menu(format!("manage-{id}")), *id, context.as_ref())
+            }
+            Some(Overlay::Viewer { details }) => {
+                let menu = menu(viewer::MENU.to_owned()).on_close(|s: &mut Window| {
+                    s.overlay = None;
+                    s.version += 1;
+                });
+                self.viewer_menu(menu, *details)
             }
         };
         let rem = self.rem();

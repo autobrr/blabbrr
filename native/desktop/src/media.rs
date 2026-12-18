@@ -9,10 +9,10 @@ pub enum Undo {
     Room(u64, String),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CardId {
-    message: u64,
-    link: usize,
+    pub(super) message: u64,
+    pub(super) link: usize,
 }
 
 impl std::fmt::Display for CardId {
@@ -28,6 +28,15 @@ pub struct Media {
     cards: HashMap<(u64, String), Value>,
     requests: HashMap<u64, (u64, String)>,
 }
+impl Media {
+    pub(super) fn card_data(&self, room: u64, url: &str) -> Option<&Value> {
+        self.cards.get(&(room, url.to_owned()))
+    }
+    pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
+        self.photos.get(key)?.as_ref()
+    }
+}
+
 pub(super) fn bunny(size: f32) -> El {
     static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
         decode(include_bytes!("../../../web/public/bunny.png").to_vec())
@@ -137,7 +146,7 @@ impl Window {
     fn allowed_previews(&self) -> bool {
         self.chat.channel().is_some_and(|c| c.previews_shown)
     }
-    fn show_card(&self, site: &str) -> bool {
+    pub(super) fn show_card(&self, site: &str) -> bool {
         self.allowed_previews()
             && !items(&self.chat.preferences["neverPreview"])
                 .iter()
@@ -145,6 +154,7 @@ impl Window {
     }
 
     pub fn load_media(&mut self) {
+        self.reconcile_viewer();
         if let Some(Overlay::Preview { room, site, .. }) = &self.overlay
             && (self.chat.active != Some(*room) || !self.show_card(site))
         {
@@ -244,7 +254,7 @@ impl Window {
     }
 
     fn card(&self, id: CardId, room: u64, url: &str, size: f32) -> Option<El> {
-        let v = self.media.cards.get(&(room, url.to_owned()))?;
+        let v = self.media.card_data(room, url)?;
         let site = v["site"].as_str()?;
         if !self.show_card(site) {
             return None;
@@ -354,6 +364,7 @@ impl Window {
             card = card.child(words);
         }
         let link = v["link"].as_str()?.to_owned();
+        let viewable = picture && v["viewer"].is_object();
         let key = format!("preview-{id}");
         let open = matches!(self.overlay, Some(Overlay::Preview { id: target, point: None, .. }) if target == id);
         let site = site.to_owned();
@@ -398,32 +409,54 @@ impl Window {
         let button = rune_kit_core::headless::Menu::new(key)
             .open(open)
             .wire_trigger(button);
+        let (url, opened) = (url.to_owned(), link.clone());
+        let press = move |card: El| {
+            let link = opened;
+            if viewable {
+                let middle = link.clone();
+                card.on_middle_press(move |s: &mut Window, tx: &mut Tx| {
+                    open_web_link(s, &middle, tx)
+                })
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    if tx.mods().is_empty() {
+                        s.open_viewer(room, id, &url, tx)
+                    } else {
+                        open_web_link(s, &link, tx)
+                    }
+                })
+            } else {
+                card.pointer_buttons([rune::PointerButton::Middle])
+                    .on_press(move |s: &mut Window, tx: &mut Tx| open_web_link(s, &link, tx))
+            }
+        };
         Some(
-            row().w_full().py(0.15 * rem).child(
-                row()
-                    .hover_group_pointer()
-                    .on_secondary_press(move |s: &mut Window, point, _| {
-                        s.open_preview_menu(room, id, &site, Some(point))
-                    })
-                    .shrink()
-                    .child(
-                        card.key(format!("card-{id}"))
-                            .focus_ring(2., 2., ring())
-                            .on_key_preview(|_: &mut Window, ev, tx| link_space("timeline", ev, tx))
-                            .on_hover_change(move |s: &mut Window, over, _| {
-                                s.hover_link(source, over.then_some(0))
-                            })
-                            .cursor(Cursor::Pointer)
-                            .role("link")
-                            .label(link.clone())
-                            .pointer_buttons([rune::PointerButton::Middle])
-                            .focusable(true)
-                            .on_press(move |s: &mut Window, tx: &mut Tx| {
-                                open_web_link(s, &link, tx)
-                            }),
-                    )
-                    .child(button),
-            ),
+            row()
+                .w_full()
+                .pt(0.15 * rem)
+                .pb(0.15 * rem)
+                .child(
+                    row()
+                        .hover_group_pointer()
+                        .on_secondary_press(move |s: &mut Window, point, _| {
+                            s.open_preview_menu(room, id, &site, Some(point))
+                        })
+                        .shrink()
+                        .child(press(
+                            card.key(format!("card-{id}"))
+                                .focus_ring(2., 2., ring())
+                                .on_key_preview(|_: &mut Window, ev, tx| {
+                                    link_space("timeline", ev, tx)
+                                })
+                                .on_hover_change(move |s: &mut Window, over, _| {
+                                    s.hover_link(source, over.then_some(0))
+                                })
+                                .cursor(Cursor::Pointer)
+                                .role("link")
+                                .label(link.clone())
+                                .focusable(true),
+                        ))
+                        .child(button),
+                ),
         )
     }
     pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {

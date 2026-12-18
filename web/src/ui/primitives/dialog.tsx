@@ -142,10 +142,15 @@ function DialogDescription({
   )
 }
 
+function DialogFrame({ ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  return <DialogPrimitive.Content data-slot="dialog-content" {...props} />
+}
+
 export {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogFrame,
   DialogDescription,
   DialogFooter,
   DialogHeader,

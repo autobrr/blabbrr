@@ -5,7 +5,9 @@ import type { BufferId, LinkPreview as Preview } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, previewIcons, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
-import { canLoadPreviews, hiddenSite, previewMenuLabel, previewOptions, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
+import { canLoadPreviews, hiddenSite, imageViewer, previewMenuLabel, previewOptions, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
+
+import { ImageViewer } from "../viewer"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
@@ -67,16 +69,20 @@ function Fetched({ buffer, link }: Props) {
 function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview: Preview }) {
   const session = useSession()
   const [broken, setBroken] = useState(false)
+  const [viewing, setViewing] = useState(false)
+  const cardRef = useRef<HTMLAnchorElement>(null)
   const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   if (!chat) return null
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
+  const viewer = look === "picture" ? imageViewer(preview) : undefined
+  const source = preview.picture === undefined ? "" : `api/previews/${preview.picture.token}`
   const picture =
     preview.picture === undefined || look === "words" ? null : (
       <img
         className="link-preview-picture"
-        src={`api/previews/${preview.picture.token}`}
+        src={source}
         alt=""
         width={shape.width}
         height={shape.height}
@@ -107,7 +113,18 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
   return (
     <div className="link-preview" data-look={look} style={size}>
       <ActionMenu actions={actions}>
-        <a className="link-preview-card" href={preview.link} target="_blank" rel="noreferrer noopener">
+        <a
+          ref={cardRef}
+          className="link-preview-card"
+          href={preview.link}
+          target="_blank"
+          rel="noreferrer noopener"
+          onClick={(event) => {
+            if (viewer === undefined || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            event.preventDefault()
+            setViewing(true)
+          }}
+        >
           {look !== "thumb" && picture}
           {look !== "picture" && (
             <span className="link-preview-words">
@@ -120,6 +137,7 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
         </a>
       </ActionMenu>
       <ActionMenuButton actions={actions} label={previewMenuLabel(preview.site)} className="link-preview-menu" />
+      {viewing && viewer !== undefined && <ImageViewer viewer={viewer} link={preview.link} source={source} onClose={() => setViewing(false)} returnFocus={() => cardRef.current?.focus()} />}
     </div>
   )
 }
