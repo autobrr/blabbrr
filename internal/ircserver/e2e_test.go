@@ -951,11 +951,12 @@ func TestEndToEndIRCClientsAndTheWebClientShareOneUser(t *testing.T) {
 	// Chat history reads across sealed blocks.
 	{
 		s.network.SignIn("zeph", "zeph")
+		base := domain.UnixMilli(time.Now().UTC().Add(-20 * time.Second).UnixMilli())
 		var stored []domain.Message
 		for n := 1; n <= 8; n++ {
 			// Long, repetitive lines, so the block is smaller than the rows.
 			text := fmt.Sprintf("line %d %s", n, strings.Repeat("and the river keeps running ", 6))
-			s.network.Say("zeph", "#lounge", text)
+			s.network.SayTagged("zeph", "#lounge", text, map[string]string{"time": formatTime(base + domain.UnixMilli(n)*1000)})
 			stored = append(stored, ada.stored(t, text))
 		}
 		// Blocks end at fixed ID spans, so sealing up to line 4 may take
@@ -984,8 +985,9 @@ func TestEndToEndIRCClientsAndTheWebClientShareOneUser(t *testing.T) {
 	}
 
 	// Read markers move between IRC and the web client.
+	readAt := domain.UnixMilli(time.Now().UTC().UnixMilli())
 	{
-		s.network.Say("zeph", "#lounge", "read me")
+		s.network.SayTagged("zeph", "#lounge", "read me", map[string]string{"time": formatTime(readAt)})
 		line, _ := modern.expect("the line to read", func(message ircmsg.Message) bool { return last(message) == "read me" })
 		message := web.message("read me")
 		modern.send("MARKREAD #lounge timestamp=" + tagOf(line, "time"))
@@ -1001,7 +1003,7 @@ func TestEndToEndIRCClientsAndTheWebClientShareOneUser(t *testing.T) {
 		}
 		legacy.quiet("the legacy client has no read markers", func(message ircmsg.Message) bool { return message.Command == "MARKREAD" })
 
-		s.network.Say("zeph", "#lounge", "read me on the web")
+		s.network.SayTagged("zeph", "#lounge", "read me on the web", map[string]string{"time": formatTime(readAt + 1000)})
 		newer := web.message("read me on the web")
 		modern.expect("the newer line", func(message ircmsg.Message) bool { return last(message) == "read me on the web" })
 		ada.web.expect("the web client reads", http.MethodPut, "api/buffers/"+strconv.FormatInt(int64(lounge.ID), 10)+"/read", fmt.Sprintf(`{"upTo":%d}`, newer.ID), http.StatusOK)
@@ -1012,13 +1014,13 @@ func TestEndToEndIRCClientsAndTheWebClientShareOneUser(t *testing.T) {
 
 	// A read in IRC holds back the notification.
 	{
-		s.network.Say("zeph", "#lounge", "ada: are you there?")
+		s.network.SayTagged("zeph", "#lounge", "ada: are you there?", map[string]string{"time": formatTime(readAt + 2000)})
 		line, _ := modern.expect("the mention", func(message ircmsg.Message) bool { return last(message) == "ada: are you there?" })
 		modern.send("MARKREAD #lounge timestamp=" + tagOf(line, "time"))
 		modern.expectCommand("MARKREAD")
 		web.none("notification", nil, 3*pushHold)
 
-		s.network.Say("zeph", "#lounge", "ada: still there?")
+		s.network.SayTagged("zeph", "#lounge", "ada: still there?", map[string]string{"time": formatTime(readAt + 3000)})
 		web.next("notification", contains("still there?"))
 	}
 }
