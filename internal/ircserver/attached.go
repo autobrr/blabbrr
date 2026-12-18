@@ -444,21 +444,15 @@ func markerLine(target string, at domain.UnixMilli) ircmsg.Message {
 // stayAuthorized checks the credential a client signed in with whenever
 // access may have changed, and at least every recheck interval, and drops
 // the client once it stops working. Attached and unbound clients alike run
-// it.
+// it. It checks once as it starts, since a change made while the client was
+// welcomed and caught up came before it listened for one.
 func stayAuthorized(c *client, accounts *auth.Accounts, grant auth.IRCGrant) {
 	tick := time.NewTicker(c.limits.recheck)
 	defer tick.Stop()
-	changed := accounts.IRCAccessChanged()
 	for {
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-changed:
-		case <-tick.C:
-		}
 		// Take the next signal before checking, so a change during the check
 		// is not missed.
-		changed = accounts.IRCAccessChanged()
+		changed := accounts.IRCAccessChanged()
 		err := accounts.CheckIRC(c.ctx, grant)
 		switch {
 		case errors.Is(err, auth.ErrRefused):
@@ -468,6 +462,12 @@ func stayAuthorized(c *client, accounts *auth.Accounts, grant auth.IRCGrant) {
 			return
 		case err != nil && c.ctx.Err() == nil:
 			c.log.Warn().Err(err).Msg("could not check an IRC client's sign-in")
+		}
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-changed:
+		case <-tick.C:
 		}
 	}
 }
