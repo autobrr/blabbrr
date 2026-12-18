@@ -8,7 +8,7 @@ use blabbrr_core::{
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{Arc, Condvar, Mutex, mpsc},
     thread,
 };
 
@@ -31,6 +31,69 @@ impl SessionStore for Keychain {
     }
 }
 
+struct Gate {
+    host: Box<dyn Host>,
+    calls: Mutex<Calls>,
+    idle: Condvar,
+}
+
+#[derive(Default)]
+struct Calls {
+    closed: bool,
+    running: usize,
+}
+
+impl Gate {
+    fn new(host: impl Host) -> Self {
+        Self {
+            host: Box::new(host),
+            calls: Mutex::default(),
+            idle: Condvar::new(),
+        }
+    }
+
+    fn call<T>(&self, call: impl FnOnce(&dyn Host) -> T) -> Option<T> {
+        {
+            let mut calls = self.calls.lock().unwrap();
+            if calls.closed {
+                return None;
+            }
+            calls.running += 1;
+        }
+        let result = call(&*self.host);
+        self.calls.lock().unwrap().running -= 1;
+        self.idle.notify_all();
+        Some(result)
+    }
+
+    fn close(&self) {
+        let mut calls = self.calls.lock().unwrap();
+        calls.closed = true;
+        while calls.running > 0 {
+            calls = self.idle.wait(calls).unwrap();
+        }
+    }
+}
+
+impl Host for Gate {
+    fn update(&self, json: &str) {
+        self.call(|host| host.update(json));
+    }
+    fn event(&self, json: &str) {
+        self.call(|host| host.event(json));
+    }
+    fn picture(&self, id: u64, bytes: Option<&[u8]>) {
+        self.call(|host| host.picture(id, bytes));
+    }
+    fn load_session(&self, api: &str) -> Option<String> {
+        self.call(|host| host.load_session(api)).flatten()
+    }
+    fn save_session(&self, api: &str, cookie: Option<&str>) -> bool {
+        self.call(|host| host.save_session(api, cookie))
+            .unwrap_or(false)
+    }
+}
+
 const POINTS_PER_REM: f32 = 16.0;
 
 enum Job {
@@ -43,15 +106,18 @@ enum Job {
 
 pub struct Client {
     jobs: mpsc::Sender<Job>,
+    host: Arc<Gate>,
 }
 
 impl Client {
     pub fn start(host: impl Host, data: PathBuf) -> Self {
         let (jobs, inbox) = mpsc::channel();
         let sender = jobs.clone();
+        let gate = Arc::new(Gate::new(host));
+        let shared = gate.clone();
         thread::spawn(move || {
             let mut worker = Worker {
-                host: Arc::new(host),
+                host: shared,
                 jobs: sender,
                 chat: Chat::default(),
                 session: 0,
@@ -74,7 +140,7 @@ impl Client {
                 }
             }
         });
-        Self { jobs }
+        Self { jobs, host: gate }
     }
 
     pub fn send(&self, command: Value) {
@@ -97,6 +163,7 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.jobs.send(Job::Stop);
+        self.host.close();
     }
 }
 
@@ -185,7 +252,10 @@ impl Worker {
                 self.chat = chat;
                 self.emit(json!({"kind":"connected","server":server}));
             }
-            Err(reason) => self.emit(json!({"kind":"refused","reason":reason})),
+            Err(reason) => {
+                self.chat = Chat::default();
+                self.emit(json!({"kind":"refused","reason":reason}))
+            }
         }
     }
 
@@ -507,6 +577,60 @@ mod tests {
             client.ask(json!({"kind":"messageLink","query":""})),
             Value::Null
         );
+
+        client.send(json!({"op":"connect","server":closed_port()}));
+        host.wait("event", |event| event["kind"] == "connected");
+        client.send(json!({"op":"connect","server":"ftp://example.test"}));
+        assert_eq!(
+            client.ask(json!({"kind":"messageLink","query":""})),
+            Value::Null
+        );
+        assert_eq!(events(&host, "refused").len(), 2);
+    }
+
+    #[test]
+    fn stopping_waits_for_a_running_callback_and_silences_the_rest() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        #[derive(Clone, Default)]
+        struct Slow {
+            calls: Arc<AtomicUsize>,
+            stopped: Arc<AtomicBool>,
+            late: Arc<AtomicUsize>,
+        }
+        impl Host for Slow {
+            fn update(&self, _: &str) {}
+            fn event(&self, _: &str) {}
+            fn picture(&self, _: u64, _: Option<&[u8]>) {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(20));
+                if self.stopped.load(Ordering::SeqCst) {
+                    self.late.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            fn load_session(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save_session(&self, _: &str, _: Option<&str>) -> bool {
+                true
+            }
+        }
+
+        let host = Slow::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        for id in 0..10 {
+            client.send(json!({"op":"picture","id":id}));
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while host.calls.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < until, "no picture arrived in time");
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(client);
+        host.stopped.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(host.late.load(Ordering::SeqCst), 0);
+        assert!(host.calls.load(Ordering::SeqCst) < 10);
     }
 
     fn provider_server() -> (String, Arc<Mutex<Vec<Value>>>) {

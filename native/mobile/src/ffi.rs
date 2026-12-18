@@ -127,7 +127,8 @@ pub unsafe extern "C" fn blabbrr_release(text: *mut c_char) {
 }
 
 /// # Safety
-/// `client` must come from `blabbrr_start` and not have been stopped.
+/// `client` must come from `blabbrr_start` and not have been stopped, and the call must not come
+/// from inside a host callback, because it waits for running callbacks to return.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn blabbrr_stop(client: *mut Client) {
     if !client.is_null() {
