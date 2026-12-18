@@ -77,6 +77,9 @@ jobs:
       - name: Check Rust formatting
         if: runner.os == 'Linux'
         run: cargo fmt --manifest-path native/Cargo.toml --all --check
+      - name: Check web types and lint
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        run: make lint-web
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: native
