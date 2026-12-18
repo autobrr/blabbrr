@@ -37,6 +37,9 @@ type relayRun struct {
 	events    chan domain.Event
 	notifier  *push.Notifier
 	signedOut atomic.Bool
+	quiet     atomic.Bool
+	buffers   rooms
+	waitRelay <-chan struct{}
 	requests  []delivery
 	times     []time.Time
 	results   []int
@@ -52,8 +55,9 @@ func relay(t *testing.T, answers ...int) *relayRun {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	r.stop = cancel
-	buffers := rooms{1: {ID: 1, Name: "#lounge", Kind: domain.BufferChannel}}
-	n, err := push.New(ctx, r.memory, buffers, zerolog.Nop(), push.Options{
+	r.buffers = rooms{1: {ID: 1, Name: "#lounge", Kind: domain.BufferChannel}}
+	n, err := push.New(ctx, r.memory, r, zerolog.Nop(), push.Options{
+		DoNotDisturb: r.quiet.Load,
 		CheckSession: func(context.Context, string) (bool, error) { return !r.signedOut.Load(), nil },
 		Client:       &http.Client{Transport: transportFunc(r.reply)},
 	})
@@ -70,8 +74,21 @@ func relay(t *testing.T, answers ...int) *relayRun {
 	return r
 }
 
+func (r *relayRun) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buffers.BufferMeta(ctx, id)
+}
+
 func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
 	defer request.Body.Close()
+	if request.URL.Host == "push.blabbrr.com" && r.waitRelay != nil {
+		select {
+		case <-r.waitRelay:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	body, err := io.ReadAll(request.Body)
@@ -131,6 +148,7 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 		{"oversize", 413, "", 1}, {"limit", 429, "", 1}, {"other error", 500, "", 1},
 		{"signed out", 503, "session", 1}, {"unregistered", 502, "drop", 1}, {"new device", 0, "rotate", 1},
 		{"newer mention", 502, "replace", 2},
+		{"read", 502, "read", 1}, {"muted", 502, "mute", 1}, {"do not disturb", 502, "dnd", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -156,6 +174,18 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+				case "read", "mute":
+					r.mu.Lock()
+					buffer := r.buffers[1]
+					if tc.change == "read" {
+						buffer.ReadUpTo = 1
+					} else {
+						buffer.Muted = true
+					}
+					r.buffers[1] = buffer
+					r.mu.Unlock()
+				case "dnd":
+					r.quiet.Store(true)
 				case "replace":
 					r.mu.Lock()
 					r.results = []int{201}
@@ -178,6 +208,53 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAnOldPushFailureCannotRemoveAReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := relay(t, http.StatusGone)
+		defer r.stop()
+		gate := make(chan struct{})
+		r.waitRelay = gate
+		r.send(t, newPhone(t), "zeph", "first")
+		if err := r.notifier.Forget(t.Context(), relayAddress, "signed in"); err != nil {
+			t.Fatal(err)
+		}
+		replacement := newPhone(t).device(relayAddress)
+		if err := r.notifier.Register(t.Context(), replacement); err != nil {
+			t.Fatal(err)
+		}
+		close(gate)
+		synctest.Wait()
+		if len(r.requests) != 1 || !slices.Equal(r.devices, []domain.PushDevice{replacement}) {
+			t.Fatal("a late 410 must only retire the device that received it")
+		}
+	})
+}
+
+func TestAnUnresponsiveRelayLeavesNewBrowserAndDesktopAlertsAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := relay(t, 201, 201)
+		defer r.stop()
+		r.waitRelay = make(chan struct{})
+		desktop, closeDesktop := r.notifier.Listen()
+		defer closeDesktop()
+		browser := newPhone(t)
+		if err := r.notifier.Register(t.Context(), browser.device("https://browser.invalid/send")); err != nil {
+			t.Fatal(err)
+		}
+		r.send(t, newPhone(t), "zeph", "first")
+		r.mention(t, 2, "zeph", "second")
+		if len(r.requests) != 2 || len(desktop) != 2 {
+			t.Fatal("the phone relay held up another client")
+		}
+		for i, request := range r.requests {
+			expected := domain.MessageID(i + 1)
+			if request.path != "/send" || browser.read(t, request.body).Message != expected || (<-desktop).Message != expected {
+				t.Fatal("the browser and desktop should both receive each message in order")
+			}
+		}
+	})
 }
 
 func TestPushBoundsTheRecordEvenForEscapedText(t *testing.T) {

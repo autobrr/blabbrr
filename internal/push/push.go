@@ -20,6 +20,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 )
 
 const (
@@ -71,13 +72,14 @@ type Note struct {
 }
 
 type Notifier struct {
-	listeners sync.Map
-	store     Store
-	buffers   Buffers
-	log       zerolog.Logger
-	keys      domain.PushKeys
-	options   Options
-	queue     chan domain.Message
+	registrations guard.Mutex
+	listeners     sync.Map
+	store         Store
+	buffers       Buffers
+	log           zerolog.Logger
+	keys          domain.PushKeys
+	options       Options
+	queue         chan domain.Message
 }
 
 type held struct {
@@ -176,11 +178,23 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 			}
 		}
 	}
+	n.registrations.Lock()
+	defer n.registrations.Unlock()
 	return n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), deviceLimit)
 }
 
 func (n *Notifier) Forget(ctx context.Context, endpoint, sessionID string) error {
 	return n.store.DropPushDevice(ctx, endpoint, sessionID)
+}
+
+func (n *Notifier) forgetGone(ctx context.Context, previous domain.PushDevice) error {
+	n.registrations.Lock()
+	defer n.registrations.Unlock()
+	devices, err := n.store.PushDevices(ctx)
+	if err != nil || !slices.Contains(devices, previous) {
+		return err
+	}
+	return n.Forget(ctx, previous.Endpoint, previous.SessionID)
 }
 
 func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {

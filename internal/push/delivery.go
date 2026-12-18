@@ -61,30 +61,36 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 			n.log.Warn().Msg("too many notifications are waiting for a push service")
 		}
 	}
+	phone := strings.EqualFold(hostOf(job.device.Endpoint), relayHost)
+	retry := func() {
+		defer finish()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retryDelay):
+		}
+		if !current() || n.quiet() {
+			return
+		}
+		check, cancel := context.WithTimeout(ctx, n.options.Timeout)
+		defer cancel()
+		buffer, err := n.buffers.BufferMeta(check, job.note.Buffer)
+		if err == nil && !buffer.Closed && !buffer.Muted && buffer.ReadUpTo < job.note.Message && current() {
+			n.send(ctx, job)
+		}
+	}
 	attempt := func() {
 		if !current() || !n.send(ctx, job) {
 			finish()
 			return
 		}
-		background(func() {
-			defer finish()
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(retryDelay):
-			}
-			if !current() || n.quiet() {
-				return
-			}
-			check, cancel := context.WithTimeout(ctx, n.options.Timeout)
-			defer cancel()
-			buffer, err := n.buffers.BufferMeta(check, job.note.Buffer)
-			if err == nil && !buffer.Closed && !buffer.Muted && buffer.ReadUpTo < job.note.Message && current() {
-				n.send(ctx, job)
-			}
-		})
+		if phone {
+			retry()
+		} else {
+			background(retry)
+		}
 	}
-	if hostOf(job.device.Endpoint) == relayHost {
+	if phone {
 		background(attempt)
 	} else {
 		first.Go(attempt)
@@ -161,7 +167,7 @@ func (n *Notifier) send(ctx context.Context, job *delivery) bool {
 	answer, _ := io.ReadAll(io.LimitReader(response.Body, reasonBytes))
 	switch response.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
-		if err := n.store.DropPushDevice(ctx, device.Endpoint, device.SessionID); err != nil {
+		if err := n.forgetGone(ctx, device); err != nil {
 			n.log.Error().Err(err).Msg("could not forget a device that is gone")
 		}
 	case http.StatusBadGateway, http.StatusServiceUnavailable:
