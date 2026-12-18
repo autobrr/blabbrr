@@ -320,7 +320,10 @@ func TestOnlyUnlabeledRawCommandsWaitForTheAnswerBeforeThem(t *testing.T) {
 				if err != nil {
 					t.Error(err)
 				}
-				sent <- done
+				select {
+				case sent <- done:
+				case <-t.Context().Done():
+				}
 			}()
 			var secondDone <-chan struct{}
 			select {
