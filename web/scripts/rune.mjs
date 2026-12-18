@@ -65,8 +65,8 @@ await writeFile(resolve(process.argv[2], "../questions.rs"), [
 
 const { paletteIcons } = await import("../src/ui/palette/icons.ts")
 const paletteNames = Object.keys(paletteIcons).map((key) => key[0].toUpperCase() + key.slice(1))
-const { nickIcons, networkIcons, previewIcons, roomIcons, relayIcon } = await import("../src/ui/kit/commandIcons.ts")
-const commandSets = { Nick: nickIcons, Network: networkIcons, Room: roomIcons, Preview: previewIcons }
+const { nickIcons, networkIcons, previewIcons, roomIcons, relayIcon, viewerIcons } = await import("../src/ui/kit/commandIcons.ts")
+const commandSets = { Nick: nickIcons, Network: networkIcons, Room: roomIcons, Preview: previewIcons, Viewer: viewerIcons }
 const commandNames = (icons) => Object.keys(icons).map((key) => key[0].toUpperCase() + key.slice(1))
 const { quietTitle, temporaryMuteTitle } = await import("../src/core/presentation/quiet.ts")
 const { closePrivateChat } = await import("../src/core/presentation/command.ts")

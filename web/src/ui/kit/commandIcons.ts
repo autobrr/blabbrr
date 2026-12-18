@@ -1,6 +1,6 @@
-import { UserRoundSearch, UserRoundMinus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
+import { Download, Ellipsis, ExternalLink, Image as ImageIcon, Info, Link, ZoomIn, ZoomOut, UserRoundSearch, UserRoundMinus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
 
-import type { NickCommand, NetworkCommand, PreviewCommand, RoomCommand } from "@/core/presentation"
+import type { NickCommand, NetworkCommand, PreviewCommand, RoomCommand, ViewerCommand } from "@/core/presentation"
 
 export function relayIcon(enable: boolean) {
   return enable ? Waypoints : Unlink
@@ -13,6 +13,10 @@ export const networkIcons: Record<NetworkCommand, LucideIcon> = {
 
 export const previewIcons: Record<PreviewCommand, LucideIcon> = {
   site: Globe, room: EyeOff,
+}
+
+export const viewerIcons: Record<ViewerCommand, LucideIcon> = {
+  zoom: ZoomIn, fit: ZoomOut, download: Download, browser: ExternalLink, more: Ellipsis, close: X, image: ImageIcon, link: Link, details: Info,
 }
 
 export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, message: MessageSquare, search: Search, whois: UserRoundSearch, ignore: UserRoundMinus }

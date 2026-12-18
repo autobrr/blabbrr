@@ -65,6 +65,8 @@ type Picture struct {
 	Token  string `json:"token"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	Type   string `json:"type"`
+	Bytes  int    `json:"bytes"`
 }
 
 type Preview struct {
@@ -332,7 +334,7 @@ func (p *Previewer) keep(address string, data []byte, sites []string) (Picture, 
 	p.sources.put(token, source{address: address, sites: sites})
 	p.pictures.put(token, picture)
 	p.mu.Unlock()
-	return Picture{Token: token, Width: config.Width, Height: config.Height}, picture, nil
+	return Picture{Token: token, Width: config.Width, Height: config.Height, Type: kind, Bytes: len(data)}, picture, nil
 }
 
 func check(link string) (*url.URL, string, error) {

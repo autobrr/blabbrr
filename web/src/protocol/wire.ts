@@ -213,7 +213,13 @@ export const linkPreview = z.object({
   title: z.string().optional(),
   description: z.string().optional(),
   picture: z
-    .object({ token: z.string().min(1), width: z.number().int().positive(), height: z.number().int().positive() })
+    .object({
+      token: z.string().min(1),
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+      type: z.string().min(1).optional().catch(undefined),
+      bytes: z.number().int().positive().optional().catch(undefined),
+    })
     .optional()
     .catch(undefined),
 })
