@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
 )
@@ -25,6 +26,12 @@ const (
 	maxPasswordBytes  = 1024
 	maxUsernameLength = 64
 	failuresPerMinute = 5
+
+	// FirstUserMeta names the tenant id that the first user takes. The
+	// single-user migration sets it, so the user created after an upgrade
+	// owns the history that was already there.
+	FirstUserMeta  = "first_user_id"
+	ircTokenPrefix = "blabbrr_irc_" //nolint:gosec // G101: the marker in front of every generated IRC token, not a credential
 )
 
 var (
@@ -34,18 +41,9 @@ var (
 	ErrRefused       = errors.New("auth: wrong username or password")
 	ErrWrongPassword = errors.New("auth: the current password is wrong")
 	ErrThrottled     = errors.New("auth: too many failed attempts, try again in a minute")
+	ErrNoUser        = errors.New("auth: no such user")
+	ErrUserExists    = errors.New("auth: a user with that name already exists")
 )
-
-type Store interface {
-	RetainSessions(ctx context.Context, keep func(domain.SignInMethod, domain.SignInIdentity) bool) error
-	CreateSession(ctx context.Context, token, id, stamp string, method domain.SignInMethod, identity domain.SignInIdentity, data []byte, expiry time.Time) error
-	BindSession(ctx context.Context, token, id, stamp string) error
-	SignInSession(ctx context.Context, id string) (domain.SignInSession, bool, error)
-	RevokeSession(ctx context.Context, id string, identify func(string) string) error
-	Account(ctx context.Context) (domain.Account, bool, error)
-	CreateAccount(ctx context.Context, account domain.Account) (bool, error)
-	ReplacePassword(ctx context.Context, fromStamp, hash, stamp string) (bool, error)
-}
 
 type Credentials struct {
 	Username string
@@ -54,9 +52,16 @@ type Credentials struct {
 
 type Pass string
 
+// Holder is the signed-in user.
 type Holder struct {
 	HasPassword bool
 	Username    string
+	UserID      string
+	Role        control.Role
+}
+
+func holderOf(user control.User) Holder {
+	return Holder{HasPassword: user.HasPassword(), Username: user.Username, UserID: user.ID, Role: user.Role}
 }
 
 type Session struct {
@@ -98,26 +103,40 @@ func (p OIDCPolicy) admits(identity domain.SignInIdentity) bool {
 	return p.email == "" || foldASCIIEmail(identity.VerifiedEmail) == p.email
 }
 
+// pinned reports whether the policy admits one person only.
+func (p OIDCPolicy) pinned() bool { return p.subject != "" || p.email != "" }
+
 type Options struct {
 	DisableBuiltInLogin, AutoRedirect bool
 	OIDC                              OIDCPolicy
-	Now                               func() time.Time
+	// OIDCAutoProvision creates a user for each admitted identity that no
+	// user is linked to yet.
+	OIDCAutoProvision bool
+	Now               func() time.Time
+	// SessionEnded runs after a session is removed, so the user's tenant can
+	// drop the push devices bound to it.
+	SessionEnded func(context.Context, control.EndedSession)
+	// PasswordChanged runs after a user's password changes, so the user's
+	// tenant can revoke the access that the old password granted.
+	PasswordChanged func(context.Context, string)
 }
 
 type Accounts struct {
 	options  Options
-	store    Store
+	store    control.ControlStore
 	now      func() time.Time
 	mu       guard.Mutex
 	failures *rate.Limiter
+	decoy    string
 }
 
-func New(store Store, options Options) *Accounts {
+func New(store control.ControlStore, options Options) *Accounts {
 	now := options.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Accounts{store: store, options: options, now: now, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
+	decoy, _ := hashPassword(rand.Text())
+	return &Accounts{store: store, options: options, now: now, decoy: decoy, failures: rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)}
 }
 
 func (a *Accounts) passwordAllowed(hasPassword bool) bool {
@@ -128,19 +147,42 @@ func (a *Accounts) allows(method domain.SignInMethod, id domain.SignInIdentity, 
 	return (method == domain.Password && a.passwordAllowed(hasPassword)) || (method == domain.OIDC && a.options.OIDC.admits(id))
 }
 
+func (a *Accounts) ended(ctx context.Context, sessions ...control.EndedSession) {
+	if a.options.SessionEnded == nil {
+		return
+	}
+	for _, session := range sessions {
+		a.options.SessionEnded(ctx, session)
+	}
+}
+
+// ApplyPolicy creates the passwordless owner that OpenID Connect signs in to
+// and ends the sessions that the current settings no longer admit.
 func (a *Accounts) ApplyPolicy(ctx context.Context) error {
 	if a.options.OIDC.issuer != "" {
-		if _, err := a.store.CreateAccount(ctx, domain.Account{Username: "blabbrr", PasswordHash: domain.NoLocalPassword, Stamp: rand.Text()}); err != nil {
+		users, err := a.store.Users(ctx)
+		if err != nil {
 			return err
 		}
+		if len(users) == 0 {
+			if _, err := a.createFirst(ctx, control.User{Username: "blabbrr", PasswordHash: domain.NoLocalPassword}); err != nil && !errors.Is(err, ErrSetUp) {
+				return err
+			}
+		}
 	}
-	account, found, err := a.store.Account(ctx)
+	return a.EndIneligible(ctx)
+}
+
+// EndIneligible ends expired sessions and those the current settings refuse.
+func (a *Accounts) EndIneligible(ctx context.Context) error {
+	expired, err := a.store.EndExpired(ctx, a.now())
+	a.ended(ctx, expired...)
 	if err != nil {
 		return err
 	}
-	return a.store.RetainSessions(ctx, func(method domain.SignInMethod, id domain.SignInIdentity) bool {
-		return found && a.allows(method, id, account.HasPassword())
-	})
+	refused, err := a.store.EndSessions(ctx, func(session control.Session) bool { return !a.AllowsSession(session) })
+	a.ended(ctx, refused...)
+	return err
 }
 
 type SignInMode string
@@ -168,25 +210,56 @@ func (a *Accounts) Mode(hasPassword bool) SignInMode {
 
 func (a *Accounts) AutoRedirect() bool { return a.options.AutoRedirect }
 
+// SignInMode describes the sign-in page: setup before the first user, and
+// otherwise the methods that at least one user can use.
 func (a *Accounts) SignInMode(ctx context.Context) (SignInMode, error) {
-	account, found, err := a.store.Account(ctx)
+	users, err := a.store.Users(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !found && a.options.OIDC.issuer == "" && !a.options.DisableBuiltInLogin {
+	if len(users) == 0 && a.options.OIDC.issuer == "" && !a.options.DisableBuiltInLogin {
 		return Setup, nil
 	}
-	return a.Mode(account.HasPassword()), nil
+	passwords := false
+	for _, user := range users {
+		passwords = passwords || (user.HasPassword() && !user.Disabled)
+	}
+	return a.Mode(passwords), nil
 }
 
+// Ready reports whether any user exists.
 func (a *Accounts) Ready(ctx context.Context) (bool, error) {
-	_, found, err := a.store.Account(ctx)
+	users, err := a.store.Users(ctx)
 	if err != nil {
 		return false, fmt.Errorf("auth: %w", err)
 	}
-	return found, nil
+	return len(users) > 0, nil
 }
 
+// createFirst creates the first user, an admin, unless a user exists. Call it
+// with a.mu held or before the server starts.
+func (a *Accounts) createFirst(ctx context.Context, user control.User) (control.User, error) {
+	if ready, err := a.Ready(ctx); err != nil || ready {
+		return control.User{}, cmp.Or(err, ErrSetUp)
+	}
+	id, err := a.store.Meta(ctx, FirstUserMeta)
+	if errors.Is(err, control.ErrNotFound) {
+		id, err = control.NewID(), nil
+	}
+	if err != nil {
+		return control.User{}, err
+	}
+	user.ID, user.Role, user.Stamp, user.Created = id, control.Admin, rand.Text(), a.now()
+	if err := a.store.CreateUser(ctx, user); err != nil {
+		if errors.Is(err, control.ErrExists) {
+			return control.User{}, ErrSetUp
+		}
+		return control.User{}, err
+	}
+	return user, nil
+}
+
+// Create sets up the first user from the web client.
 func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass, error) {
 	if a.options.OIDC.issuer != "" || a.options.DisableBuiltInLogin {
 		return Holder{}, "", ErrSetUp
@@ -207,12 +280,50 @@ func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass,
 	if err != nil {
 		return Holder{}, "", err
 	}
-	stamp := rand.Text()
-	created, err := a.store.CreateAccount(ctx, domain.Account{Username: username, PasswordHash: hash, Stamp: stamp})
-	if err != nil || !created {
-		return Holder{}, "", cmp.Or(err, ErrSetUp)
+	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash})
+	if err != nil {
+		return Holder{}, "", err
 	}
-	return Holder{Username: username, HasPassword: true}, Pass(stamp), nil
+	return holderOf(user), Pass(user.Stamp), nil
+}
+
+// AddUser creates a user with a password. The first user is always an admin.
+// With a sign-in provider the first user comes from startup instead, so the
+// provider's owner cannot be claimed before blabbrr runs.
+func (a *Accounts) AddUser(ctx context.Context, given Credentials, role control.Role) (Holder, error) {
+	if !role.Valid() {
+		return Holder{}, fmt.Errorf("%w: unknown role %q", ErrInvalid, role)
+	}
+	username, err := checkUsername(given.Username)
+	if err != nil {
+		return Holder{}, err
+	}
+	if err := checkPassword(given.Password); err != nil {
+		return Holder{}, err
+	}
+	hash, err := hashPassword(given.Password)
+	if err != nil {
+		return Holder{}, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.options.OIDC.issuer != "" || a.options.DisableBuiltInLogin {
+		if ready, err := a.Ready(ctx); err != nil || !ready {
+			return Holder{}, cmp.Or(err, ErrSetUp)
+		}
+	}
+	user, err := a.createFirst(ctx, control.User{Username: username, PasswordHash: hash})
+	if !errors.Is(err, ErrSetUp) {
+		return holderOf(user), err
+	}
+	user = control.User{ID: control.NewID(), Username: username, PasswordHash: hash, Stamp: rand.Text(), Role: role, Created: a.now()}
+	if err := a.store.CreateUser(ctx, user); err != nil {
+		if errors.Is(err, control.ErrExists) {
+			return Holder{}, ErrUserExists
+		}
+		return Holder{}, err
+	}
+	return holderOf(user), nil
 }
 
 func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass, error) {
@@ -221,23 +332,27 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (Holder, Pass,
 	if err := a.throttled(); err != nil {
 		return Holder{}, "", err
 	}
-	account, err := a.account(ctx)
+	if ready, err := a.Ready(ctx); err != nil || !ready {
+		return Holder{}, "", cmp.Or(err, ErrNoAccount)
+	}
+	user, err := a.store.UserByName(ctx, strings.TrimSpace(given.Username))
+	found := err == nil
+	if err != nil && !errors.Is(err, control.ErrNotFound) {
+		return Holder{}, "", fmt.Errorf("auth: %w", err)
+	}
+	hash := user.PasswordHash
+	if !found || !user.HasPassword() {
+		hash = a.decoy
+	}
+	matched, err := matches(given.Password, hash)
 	if err != nil {
 		return Holder{}, "", err
 	}
-	if !a.passwordAllowed(account.HasPassword()) {
-		return Holder{}, "", ErrRefused
-	}
-	matched, err := matches(given.Password, account)
-	if err != nil {
-		return Holder{}, "", err
-	}
-	sameName := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given.Username)), []byte(account.Username)) == 1
-	if !matched || !sameName {
+	if !found || !matched || user.Disabled || !a.passwordAllowed(user.HasPassword()) {
 		a.failed()
 		return Holder{}, "", ErrRefused
 	}
-	return Holder{Username: account.Username, HasPassword: true}, Pass(account.Stamp), nil
+	return holderOf(user), Pass(user.Stamp), nil
 }
 
 func (a *Accounts) SessionDeadline() time.Time {
@@ -249,29 +364,150 @@ func SessionID(token string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (a *Accounts) StartSession(ctx context.Context, token string, pass Pass, data []byte, expiry time.Time) error {
-	if token == "" || pass == "" || a.options.DisableBuiltInLogin {
+func (a *Accounts) startSession(ctx context.Context, session control.NewSession) error {
+	if session.Token == "" || session.Stamp == "" || session.User == "" {
 		return ErrRefused
 	}
-	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.Password, domain.SignInIdentity{}, data, expiry)
+	user, err := a.store.User(ctx, session.User)
+	if errors.Is(err, control.ErrNotFound) || (err == nil && (user.Disabled || !sameStamp(Pass(session.Stamp), user.Stamp))) {
+		return ErrRefused
+	}
+	if err != nil {
+		return err
+	}
+	session.ID = SessionID(session.Token)
+	return a.store.SaveSession(ctx, session)
 }
 
+// StartSession saves a password session for user.
+func (a *Accounts) StartSession(ctx context.Context, token, user string, pass Pass, data []byte, expiry time.Time) error {
+	if a.options.DisableBuiltInLogin {
+		return ErrRefused
+	}
+	return a.startSession(ctx, control.NewSession{Token: token, User: user, Stamp: string(pass), Method: domain.Password, Data: data, Expiry: expiry})
+}
+
+// SignInOIDC finds the user an admitted provider identity signs in to.
 func (a *Accounts) SignInOIDC(ctx context.Context, identity domain.SignInIdentity) (Holder, Pass, error) {
 	if !a.options.OIDC.admits(identity) {
 		return Holder{}, "", ErrRefused
 	}
-	account, err := a.account(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	user, err := a.identityUser(ctx, identity)
 	if err != nil {
 		return Holder{}, "", err
 	}
-	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, Pass(account.Stamp), nil
+	if user.Disabled {
+		return Holder{}, "", ErrRefused
+	}
+	return holderOf(user), Pass(user.Stamp), nil
 }
 
-func (a *Accounts) StartOIDCSession(ctx context.Context, token string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {
-	if token == "" || pass == "" || !a.options.OIDC.admits(identity) {
+// identityUser resolves a provider identity. A linked identity keeps its
+// user. An unlinked one signs in to the owner when the policy admits one
+// person, and to the only user while the server has one, unless
+// auto-provisioning gives it a new user instead. The passwordless owner made
+// at startup goes to the first identity either way.
+func (a *Accounts) identityUser(ctx context.Context, identity domain.SignInIdentity) (control.User, error) {
+	id, err := a.store.IdentityUser(ctx, identity.Issuer, identity.Subject)
+	if err == nil {
+		user, err := a.store.User(ctx, id)
+		return user, mapMissing(err)
+	}
+	if !errors.Is(err, control.ErrNotFound) {
+		return control.User{}, err
+	}
+	users, err := a.store.Users(ctx)
+	if err != nil {
+		return control.User{}, err
+	}
+	var target control.User
+	switch {
+	case len(users) > 0 && a.options.OIDC.pinned():
+		target = oldestAdmin(users)
+	case len(users) == 1 && !a.options.OIDCAutoProvision:
+		target = users[0]
+	case len(users) == 1 && !users[0].HasPassword():
+		linked, err := a.store.Identities(ctx, users[0].ID)
+		if err != nil {
+			return control.User{}, err
+		}
+		if len(linked) > 0 {
+			return a.provisioned(ctx, identity, false)
+		}
+		target = users[0]
+	case a.options.OIDCAutoProvision:
+		return a.provisioned(ctx, identity, len(users) == 0)
+	default:
+		return control.User{}, ErrRefused
+	}
+	return target, a.link(ctx, identity, target)
+}
+
+func (a *Accounts) provisioned(ctx context.Context, identity domain.SignInIdentity, first bool) (control.User, error) {
+	user, err := a.provision(ctx, identity, first)
+	if err != nil {
+		return control.User{}, err
+	}
+	return user, a.link(ctx, identity, user)
+}
+
+func (a *Accounts) link(ctx context.Context, identity domain.SignInIdentity, user control.User) error {
+	return a.store.LinkIdentity(ctx, control.Identity{Issuer: identity.Issuer, Subject: identity.Subject, User: user.ID, Created: a.now()})
+}
+
+func oldestAdmin(users []control.User) control.User {
+	for _, user := range users {
+		if user.Role == control.Admin && !user.Disabled {
+			return user
+		}
+	}
+	return users[0]
+}
+
+func (a *Accounts) provision(ctx context.Context, identity domain.SignInIdentity, first bool) (control.User, error) {
+	base := cmp.Or(identity.VerifiedEmail, "oidc-"+identity.Subject)
+	if utf8.RuneCountInString(base) > maxUsernameLength-4 {
+		base = string([]rune(base)[:maxUsernameLength-4])
+	}
+	role := control.Member
+	if first {
+		role = control.Admin
+	}
+	for attempt := range 100 {
+		name := base
+		if attempt > 0 {
+			name = fmt.Sprintf("%s-%d", base, attempt+1)
+		}
+		user := control.User{ID: control.NewID(), Username: name, PasswordHash: domain.NoLocalPassword, Stamp: rand.Text(), Role: role, Created: a.now()}
+		if first {
+			if id, err := a.store.Meta(ctx, FirstUserMeta); err == nil {
+				user.ID = id
+			}
+		}
+		err := a.store.CreateUser(ctx, user)
+		if errors.Is(err, control.ErrExists) {
+			continue
+		}
+		return user, err
+	}
+	return control.User{}, fmt.Errorf("%w: no free username for %q", ErrInvalid, base)
+}
+
+// StartOIDCSession saves a provider session for user.
+func (a *Accounts) StartOIDCSession(ctx context.Context, token, user string, pass Pass, identity domain.SignInIdentity, data []byte, expiry time.Time) error {
+	if !a.options.OIDC.admits(identity) {
 		return ErrRefused
 	}
-	return a.store.CreateSession(ctx, token, SessionID(token), string(pass), domain.OIDC, identity, data, expiry)
+	linked, err := a.store.IdentityUser(ctx, identity.Issuer, identity.Subject)
+	if errors.Is(err, control.ErrNotFound) || (err == nil && linked != user) {
+		return ErrRefused
+	}
+	if err != nil {
+		return err
+	}
+	return a.startSession(ctx, control.NewSession{Token: token, User: user, Stamp: string(pass), Method: domain.OIDC, Identity: identity, Data: data, Expiry: expiry})
 }
 
 func (a *Accounts) Resume(ctx context.Context, token string, pass Pass) (Session, error) {
@@ -279,54 +515,78 @@ func (a *Accounts) Resume(ctx context.Context, token string, pass Pass) (Session
 		return Session{}, ErrRefused
 	}
 	id := SessionID(token)
-	session, found, err := a.store.SignInSession(ctx, id)
+	session, err := a.store.Session(ctx, id)
+	if errors.Is(err, control.ErrNotFound) {
+		return Session{}, ErrRefused
+	}
 	if err != nil {
 		return Session{}, err
 	}
-	if !found {
-		// Logins issued before migration 029 carry their stamp only in the saved session data.
-		if err := a.store.BindSession(ctx, token, id, string(pass)); err != nil {
-			return Session{}, err
-		}
-		session, found, err = a.store.SignInSession(ctx, id)
-		if err != nil {
-			return Session{}, err
-		}
-	}
-	if !found || !sameStamp(pass, session.Stamp) {
+	if !sameStamp(pass, session.Stamp) {
 		return Session{}, ErrRefused
 	}
-	return a.eligible(ctx, id, session)
+	return a.eligible(ctx, session)
 }
 
 func (a *Accounts) CheckSession(ctx context.Context, id string) (Session, error) {
-	session, found, err := a.store.SignInSession(ctx, id)
-	if err != nil || !found {
-		return Session{}, cmp.Or(err, ErrRefused)
+	session, err := a.store.Session(ctx, id)
+	if errors.Is(err, control.ErrNotFound) {
+		return Session{}, ErrRefused
 	}
-	return a.eligible(ctx, id, session)
+	if err != nil {
+		return Session{}, err
+	}
+	return a.eligible(ctx, session)
 }
 
-func (a *Accounts) AllowsSession(session domain.SignInSession) bool {
-	return a.allows(session.Method, session.Identity, session.HasPassword) &&
-		sameStamp(Pass(session.Stamp), session.AccountStamp) && a.now().UnixMilli() < int64(session.Expires)
+// SessionOf reports whether session id is eligible and belongs to user.
+func (a *Accounts) SessionOf(ctx context.Context, user, id string) (bool, error) {
+	session, err := a.CheckSession(ctx, id)
+	if errors.Is(err, ErrRefused) {
+		return false, nil
+	}
+	return err == nil && session.UserID == user, err
 }
 
-func (a *Accounts) eligible(ctx context.Context, id string, session domain.SignInSession) (Session, error) {
+func (a *Accounts) AllowsSession(session control.Session) bool {
+	return !session.User.Disabled && a.allows(session.Method, session.Identity, session.User.HasPassword()) &&
+		sameStamp(Pass(session.Stamp), session.User.Stamp) && a.now().Before(session.Expiry)
+}
+
+func (a *Accounts) eligible(ctx context.Context, session control.Session) (Session, error) {
 	if !a.AllowsSession(session) {
-		if err := a.RevokeSession(ctx, id); err != nil {
+		if err := a.RevokeSession(ctx, session.ID); err != nil {
 			return Session{}, err
 		}
 		return Session{}, ErrRefused
 	}
-	return Session{Holder: Holder{Username: session.Username, HasPassword: session.HasPassword}, SessionID: id, Method: session.Method}, nil
+	return Session{Holder: holderOf(session.User), SessionID: session.ID, Method: session.Method}, nil
 }
 
+// RevokeSession ends one session and lets its tenant drop what it bound to it.
 func (a *Accounts) RevokeSession(ctx context.Context, id string) error {
-	return a.store.RevokeSession(ctx, id, SessionID)
+	ended, err := a.store.EndSession(ctx, id)
+	if errors.Is(err, control.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a.ended(ctx, ended)
+	return nil
 }
 
-func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next string) (Pass, error) {
+func (a *Accounts) endUserSessions(ctx context.Context, user string, keep string) error {
+	ended, err := a.store.EndSessions(ctx, func(session control.Session) bool {
+		return session.User.ID == user && session.ID != keep
+	})
+	a.ended(ctx, ended...)
+	return err
+}
+
+// ChangePassword replaces the signed-in user's password and ends their other
+// sessions. The session named by current stays for the caller to renew.
+func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pass, current, next string) (Pass, error) {
 	if err := checkPassword(next); err != nil {
 		return "", err
 	}
@@ -335,14 +595,14 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 	if err := a.throttled(); err != nil {
 		return "", err
 	}
-	account, err := a.account(ctx)
+	user, err := a.user(ctx, session.UserID)
 	if err != nil {
 		return "", err
 	}
-	if !a.passwordAllowed(account.HasPassword()) || !sameStamp(pass, account.Stamp) {
+	if !a.passwordAllowed(user.HasPassword()) || !sameStamp(pass, user.Stamp) {
 		return "", ErrRefused
 	}
-	matched, err := matches(current, account)
+	matched, err := matches(current, user.PasswordHash)
 	if err != nil {
 		return "", err
 	}
@@ -350,63 +610,207 @@ func (a *Accounts) ChangePassword(ctx context.Context, pass Pass, current, next 
 		a.failed()
 		return "", ErrWrongPassword
 	}
-	return a.replace(ctx, account, next)
+	stamp, err := a.replace(ctx, user, next)
+	if err != nil {
+		return "", err
+	}
+	return stamp, a.endUserSessions(ctx, user.ID, session.SessionID)
 }
 
-func (a *Accounts) Holder(ctx context.Context) (Holder, error) {
-	account, err := a.account(ctx)
-	return Holder{Username: account.Username, HasPassword: account.HasPassword()}, err
+func (a *Accounts) Holder(ctx context.Context, id string) (Holder, error) {
+	user, err := a.user(ctx, id)
+	return holderOf(user), err
 }
 
-func (a *Accounts) ResetPassword(ctx context.Context, username, next string) error {
+// Users lists every user.
+func (a *Accounts) Users(ctx context.Context) ([]control.User, error) {
+	return a.store.Users(ctx)
+}
+
+// Find looks a user up by name.
+func (a *Accounts) Find(ctx context.Context, username string) (control.User, error) {
+	user, err := a.store.UserByName(ctx, strings.TrimSpace(username))
+	return user, mapMissing(err)
+}
+
+// ResetPassword sets a user's password without the current one and ends
+// every session of that user.
+func (a *Accounts) ResetPassword(ctx context.Context, username, next string) (Holder, error) {
 	if err := checkPassword(next); err != nil {
-		return err
+		return Holder{}, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	account, err := a.account(ctx)
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return Holder{}, err
+	}
+	if _, err = a.replace(ctx, user, next); err != nil {
+		return Holder{}, err
+	}
+	holder := holderOf(user)
+	holder.HasPassword = true
+	return holder, a.endUserSessions(ctx, user.ID, "")
+}
+
+// DeleteUser removes a user, their sessions, identities and IRC tokens. The
+// caller removes the user's tenant.
+func (a *Accounts) DeleteUser(ctx context.Context, username string) (control.User, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return control.User{}, err
+	}
+	ended, err := a.store.DeleteUser(ctx, user.ID)
+	a.ended(ctx, ended...)
+	return user, mapMissing(err)
+}
+
+// SetRole changes what a user may manage.
+func (a *Accounts) SetRole(ctx context.Context, username string, role control.Role) error {
+	user, err := a.Find(ctx, username)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(username) != account.Username {
-		return fmt.Errorf("%w: the account is not called %q", ErrRefused, username)
-	}
-	_, err = a.replace(ctx, account, next)
-	return err
+	return mapMissing(a.store.SetRole(ctx, user.ID, role))
 }
 
-func (a *Accounts) replace(ctx context.Context, account domain.Account, next string) (Pass, error) {
+// SetDisabled stops or restores a user's access. Disabling ends their sessions.
+func (a *Accounts) SetDisabled(ctx context.Context, username string, disabled bool) error {
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return err
+	}
+	if err := a.store.SetDisabled(ctx, user.ID, disabled); err != nil {
+		return mapMissing(err)
+	}
+	if disabled {
+		return a.endUserSessions(ctx, user.ID, "")
+	}
+	return nil
+}
+
+func (a *Accounts) replace(ctx context.Context, user control.User, next string) (Pass, error) {
 	hash, err := hashPassword(next)
 	if err != nil {
 		return "", err
 	}
 	stamp := rand.Text()
-	replaced, err := a.store.ReplacePassword(ctx, account.Stamp, hash, stamp)
+	replaced, err := a.store.ReplacePassword(ctx, user.ID, user.Stamp, hash, stamp)
 	if err != nil {
 		return "", fmt.Errorf("auth: %w", err)
 	}
 	if !replaced {
 		return "", ErrRefused
 	}
+	if a.options.PasswordChanged != nil {
+		a.options.PasswordChanged(ctx, user.ID)
+	}
 	return Pass(stamp), nil
 }
 
-func (a *Accounts) account(ctx context.Context) (domain.Account, error) {
-	account, found, err := a.store.Account(ctx)
+func (a *Accounts) user(ctx context.Context, id string) (control.User, error) {
+	user, err := a.store.User(ctx, id)
 	switch {
+	case errors.Is(err, control.ErrNotFound):
+		return control.User{}, ErrNoAccount
 	case err != nil:
-		return domain.Account{}, fmt.Errorf("auth: %w", err)
-	case !found:
-		return domain.Account{}, ErrNoAccount
+		return control.User{}, fmt.Errorf("auth: %w", err)
 	}
-	return account, nil
+	return user, nil
 }
 
-func matches(password string, account domain.Account) (bool, error) {
+func mapMissing(err error) error {
+	if errors.Is(err, control.ErrNotFound) {
+		return ErrNoUser
+	}
+	return err
+}
+
+// IssueIRCToken creates a password for one external IRC client of a user and
+// returns it once.
+func (a *Accounts) IssueIRCToken(ctx context.Context, username, name string) (control.IRCToken, string, error) {
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return control.IRCToken{}, "", err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) || utf8.RuneCountInString(name) > maxUsernameLength {
+		return control.IRCToken{}, "", fmt.Errorf("%w: name the device with up to %d characters", ErrInvalid, maxUsernameLength)
+	}
+	secret := ircTokenPrefix + strings.ToLower(rand.Text())
+	token := control.IRCToken{ID: control.NewID(), User: user.ID, Name: name, Created: a.now()}
+	if err := a.store.SaveIRCToken(ctx, token, ircTokenHash(secret)); err != nil {
+		return control.IRCToken{}, "", err
+	}
+	return token, secret, nil
+}
+
+// IRCTokens lists a user's IRC client passwords without their secrets.
+func (a *Accounts) IRCTokens(ctx context.Context, username string) ([]control.IRCToken, error) {
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	return a.store.IRCTokens(ctx, user.ID)
+}
+
+// RevokeIRCToken stops one IRC client password from working.
+func (a *Accounts) RevokeIRCToken(ctx context.Context, username, id string) error {
+	user, err := a.Find(ctx, username)
+	if err != nil {
+		return err
+	}
+	if err := a.store.RevokeIRCToken(ctx, user.ID, id); errors.Is(err, control.ErrNotFound) {
+		return fmt.Errorf("%w: %s has no IRC token %q", ErrNoUser, user.Username, id)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// SignInIRC checks the username and IRC token an external client sends.
+func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (Holder, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.throttled(); err != nil {
+		return Holder{}, err
+	}
+	refuse := func() (Holder, error) {
+		a.failed()
+		return Holder{}, ErrRefused
+	}
+	if !strings.HasPrefix(secret, ircTokenPrefix) {
+		return refuse()
+	}
+	token, err := a.store.UseIRCToken(ctx, ircTokenHash(secret), a.now())
+	if errors.Is(err, control.ErrNotFound) {
+		return refuse()
+	}
+	if err != nil {
+		return Holder{}, err
+	}
+	user, err := a.store.User(ctx, token.User)
+	if err != nil || user.Disabled || subtle.ConstantTimeCompare([]byte(user.Username), []byte(strings.TrimSpace(username))) != 1 {
+		if err != nil && !errors.Is(err, control.ErrNotFound) {
+			return Holder{}, err
+		}
+		return refuse()
+	}
+	return holderOf(user), nil
+}
+
+func ircTokenHash(secret string) string {
+	digest := sha256.Sum256([]byte("irc-token:" + secret))
+	return hex.EncodeToString(digest[:])
+}
+
+func matches(password, hash string) (bool, error) {
 	if len(password) > maxPasswordBytes {
 		return false, nil
 	}
-	return passwordMatches(password, account.PasswordHash)
+	return passwordMatches(password, hash)
 }
 
 func (a *Accounts) throttled() error {

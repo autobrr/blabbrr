@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -17,8 +16,10 @@ type UploadDestinations struct {
 	changes  *hub.Hub
 }
 
-func NewUploadDestinations(store *history.Store, accounts *auth.Accounts, policy history.UploadPolicy) *UploadDestinations {
-	return &UploadDestinations{services: slices.Sorted(maps.Keys(policy)), saved: store.UploadDestinations(accounts.AllowsSession, policy), changes: hub.New()}
+// NewUploadDestinations serves the upload destinations of one user's store to
+// the sessions that checkSession admits.
+func NewUploadDestinations(store *history.Store, checkSession func(context.Context, string) (bool, error), policy history.UploadPolicy) *UploadDestinations {
+	return &UploadDestinations{services: slices.Sorted(maps.Keys(policy)), saved: store.UploadDestinations(checkSession, policy), changes: hub.New()}
 }
 
 func (d *UploadDestinations) Services() []string { return slices.Clone(d.services) }

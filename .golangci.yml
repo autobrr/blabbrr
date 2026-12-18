@@ -73,7 +73,6 @@ linters:
             - $gostd
             - github.com/s0up4200/blabbrr/internal/domain
             - github.com/s0up4200/blabbrr/internal/encryption
-            - github.com/autobrr/autobrr/pkg/sqlite3store
             - github.com/klauspost/compress/zstd
             - modernc.org/sqlite
           deny:
@@ -154,18 +153,29 @@ linters:
             - github.com/s0up4200/blabbrr/internal/domain
           deny:
             - { pkg: github.com/autobrr/autobrr, desc: "presets reads presets.json and no autobrr code; the generator in internal/presets/gen reads autobrr's tracker definitions from the module folder and writes that file" }
-        auth-imports-only-domain-guard-and-its-crypto:
+        auth-imports-only-domain-guard-control-and-its-crypto:
           list-mode: strict
           files: ["**/internal/auth/**", "!$test"]
           allow:
             - $gostd
+            - github.com/s0up4200/blabbrr/internal/control
             - github.com/s0up4200/blabbrr/internal/domain
             - github.com/s0up4200/blabbrr/internal/guard
             - golang.org/x/crypto/argon2
             - golang.org/x/time/rate
           deny:
-            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "auth reads and writes the account through auth.Store, which main fills with the history store, so that the account rules run in a test with any store" }
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "auth reads and writes users through control.ControlStore, which main fills with auth.db, so that the account rules run in a test with any store; chat history lives in each user's tenant" }
             - { pkg: github.com/s0up4200/blabbrr/internal/api, desc: "auth knows nothing of HTTP or cookies; api keeps the auth.Pass in the session and asks auth.Accounts.Resume on each request" }
+        control-imports-only-domain-and-sqlite:
+          list-mode: strict
+          files: ["**/internal/control/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/domain
+            - modernc.org/sqlite
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "the control plane holds users and sign-ins and never reads chat; each user's history opens in their tenant" }
+            - { pkg: github.com/alexedwards/scs/v2, desc: "control serves the session rows through control.LoginStore; api wraps it in the session manager" }
         only-oidc-communicates-with-the-provider:
           files: [$all, "!**/internal/oidc/**"]
           deny:
@@ -197,7 +207,7 @@ linters:
         autobrr-is-linked-only-as-the-login-store:
           files: [$all, "!**/internal/history/**"]
           deny:
-            - { pkg: github.com/autobrr/autobrr, desc: "blabbrr links one autobrr package, pkg/sqlite3store, and only history imports it; take the store from history.Store.Logins. autobrr's IRC code is internal to autobrr and cannot be imported: blabbrr speaks IRC through ircconn" }
+            - { pkg: github.com/autobrr/autobrr, desc: "blabbrr links one autobrr package, pkg/sqlite3store, and only history's tests import it to build a database from before the control plane; take the login store from control.ControlStore.Logins. autobrr's IRC code is internal to autobrr and cannot be imported: blabbrr speaks IRC through ircconn" }
         push-imports-only-domain-and-the-push-library:
           list-mode: strict
           files: ["**/internal/push/**", "!$test"]
@@ -214,10 +224,10 @@ linters:
           deny:
             - { pkg: github.com/SherClockHolmes/webpush-go, desc: "only push signs and encrypts a notification; add a device with Notifier.Register and let Notifier.Run send" }
         sql-stays-behind-history:
-          files: [$all, "!**/internal/history/**", "!**/internal/lounge/**", "!**/internal/backlog/**"]
+          files: [$all, "!**/internal/history/**", "!**/internal/lounge/**", "!**/internal/backlog/**", "!**/internal/control/**", "!**/internal/tenant/migrate_test.go"]
           deny:
-            - { pkg: database/sql, desc: "use history.Reader and the bouncer for saved chat. Only the offline readers query external archives" }
-            - { pkg: modernc.org/sqlite, desc: "only history opens SQLite; history.Open sets WAL, the single writer and the read-only reader pool" }
+            - { pkg: database/sql, desc: "use history.Reader and the bouncer for saved chat, and control.ControlStore for users. Only the offline readers query external archives" }
+            - { pkg: modernc.org/sqlite, desc: "only history and control open SQLite; history.Open sets WAL, the single writer and the read-only reader pool" }
         offline-archive-readers:
           list-mode: strict
           files: ["**/internal/backlog/**", "!$test"]
@@ -374,6 +384,10 @@ linters:
           - forbidigo
         text: take the context of the caller
       - path: ^internal/history/store\.go$
+        linters:
+          - forbidigo
+        text: history\.Open is the one place that opens the database
+      - path: ^internal/control/sqlite\.go$|^internal/tenant/migrate_test\.go$
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database

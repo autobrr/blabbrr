@@ -2,15 +2,60 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 )
+
+// openAccounts opens the users of the data folder until the test ends.
+func openAccounts(t *testing.T, data string, options auth.Options) *auth.Accounts {
+	t.Helper()
+	store, err := control.OpenSQLite(t.Context(), filepath.Join(data, control.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return auth.New(store, options)
+}
+
+// ownDir is the folder of the data folder's only user, or of the first user
+// to sign up.
+func ownDir(t *testing.T, data string) string {
+	t.Helper()
+	store, err := control.OpenSQLite(t.Context(), filepath.Join(data, control.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := tenantOf(t.Context(), store, "")
+	if err = errors.Join(err, store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return tenant.Dir(data, id)
+}
+
+// userDatabase is the history database of username, ready to open.
+func userDatabase(t *testing.T, data, username string) string {
+	t.Helper()
+	user, err := openAccounts(t, data, auth.Options{}).Find(t.Context(), username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(tenant.Dir(data, user.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return tenant.Database(data, user.ID)
+}
 
 func runBlabbrr(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
@@ -24,16 +69,13 @@ func runBlabbrr(t *testing.T, stdin string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func TestTheAccountCommandsCreateTheOneAccountAndResetItsPassword(t *testing.T) {
+func TestTheUserCommandsAddUsersResetTheirPasswordsAndDeleteThem(t *testing.T) {
 	data := t.TempDir()
-	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err != nil || !strings.Contains(out, `"silt"`) {
-		t.Fatalf("create-user said %q %v", out, err)
-	}
-	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "intruder", "--password", "correct horse"); err == nil || !strings.Contains(err.Error(), "only one") {
-		t.Fatalf("a second create-user said %q %v, want a refusal", out, err)
+	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err != nil || !strings.Contains(out, `admin "silt"`) {
+		t.Fatalf("create-user said %q %v, want the first user as an admin", out, err)
 	}
 	if _, err := runBlabbrr(t, "someone\nanother password\n", "change-password", "--data-dir", data); err == nil {
-		t.Fatal("change-password for a name that is not the account's went through")
+		t.Fatal("change-password for a name that is not a user went through")
 	}
 	if out, err := runBlabbrr(t, "silt\nanother password\n", "change-password", "--data-dir", data); err != nil {
 		t.Fatalf("change-password with typed answers said %q %v", out, err)
@@ -41,18 +83,35 @@ func TestTheAccountCommandsCreateTheOneAccountAndResetItsPassword(t *testing.T) 
 	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--username", "silt", "--new-password", "short"); err == nil {
 		t.Fatal("change-password took a password shorter than 8 characters")
 	}
-	store, err := history.Open(t.Context(), filepath.Join(data, "blabbrr.db"))
-	if err != nil {
-		t.Fatal(err)
+	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "ivy", "--password", "ivy's password"); err != nil || !strings.Contains(out, `user "ivy"`) {
+		t.Fatalf("a second create-user said %q %v, want a plain user", out, err)
 	}
-	defer func() {
-		if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
-			t.Error(err)
-		}
-	}()
-	accounts := auth.New(store, auth.Options{})
+	if out, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("a repeated username said %q %v, want a refusal", out, err)
+	}
+	if _, err := runBlabbrr(t, "", "change-password", "--data-dir", data, "--new-password", "a third password"); err == nil || !strings.Contains(err.Error(), "--username") {
+		t.Fatalf("change-password without a name on a server with two users gave %v, want it to ask for --username", err)
+	}
+	out, err := runBlabbrr(t, "", "list-users", "--data-dir", data)
+	if err != nil || !strings.Contains(out, "silt") || !strings.Contains(out, "ivy") {
+		t.Fatalf("list-users said %q %v", out, err)
+	}
+	accounts := openAccounts(t, data, auth.Options{})
 	if _, _, err := accounts.SignIn(t.Context(), auth.Credentials{Username: "silt", Password: "another password"}); err != nil {
 		t.Fatalf("the new password does not sign in: %v", err)
+	}
+	ivy := userDatabase(t, data, "ivy")
+	if _, err := runBlabbrr(t, "", "delete-user", "--data-dir", data, "ivy"); err == nil {
+		t.Fatal("delete-user went through without --yes")
+	}
+	if _, err := runBlabbrr(t, "", "delete-user", "--data-dir", data, "ivy", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(ivy)); !os.IsNotExist(err) {
+		t.Fatalf("the deleted user's folder is still there: %v", err)
+	}
+	if _, err := accounts.Find(t.Context(), "ivy"); !errors.Is(err, auth.ErrNoUser) {
+		t.Fatalf("the deleted user is still found: %v", err)
 	}
 }
 
@@ -171,7 +230,7 @@ func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
 	ctx := t.Context()
 	open := func() *history.Store {
 		t.Helper()
-		store, err := history.Open(ctx, filepath.Join(data, databaseName))
+		store, err := history.Open(ctx, userDatabase(t, data, "blabbrr"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,9 +256,6 @@ func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
 	start()
 	t.Setenv("BLABBRR__OIDC_ENABLED", "false")
 	start()
-	if _, err := runBlabbrr(t, "", "create-user", "--username", "visitor", "--password", "wrong person"); err == nil {
-		t.Fatal("removing OIDC reopened setup")
-	}
 	out, err := runBlabbrr(t, "a local password\n", "change-password")
 	if err != nil || !strings.Contains(out, `"blabbrr"`) {
 		t.Fatalf("recovery without a username: %q, %v", out, err)
@@ -209,7 +265,7 @@ func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
 	}
 	store = open()
 	defer store.Close(ctx)
-	accounts := auth.New(store, auth.Options{})
+	accounts := openAccounts(t, data, auth.Options{})
 	if _, _, err := accounts.SignIn(ctx, auth.Credentials{Username: "blabbrr", Password: "another password"}); err != nil {
 		t.Fatal(err)
 	}

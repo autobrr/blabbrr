@@ -74,6 +74,13 @@ func (m *memory) RenewPushSession(_ context.Context, previous, current string) e
 	return nil
 }
 
+func (m *memory) DropSessionPushDevices(_ context.Context, sessionID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.devices = slices.DeleteFunc(m.devices, func(device domain.PushDevice) bool { return device.SessionID == sessionID })
+	return nil
+}
+
 func (m *memory) DropPushDevice(_ context.Context, endpoint, sessionID string) error {
 	m.mu.Lock()
 	m.devices = slices.DeleteFunc(m.devices, func(device domain.PushDevice) bool {
@@ -658,5 +665,50 @@ func TestADeviceNeedsAnHTTPSAddressAndRealKeys(t *testing.T) {
 	}
 	if err := started.notifier.Register(t.Context(), good); err != nil {
 		t.Fatalf("a good device was refused: %v", err)
+	}
+}
+
+func TestAnEndedSessionLosesItsDevicesAndCannotRegisterAgain(t *testing.T) {
+	ctx := t.Context()
+	store := &memory{dropped: make(chan string, 8), listed: make(chan struct{}, 8)}
+	var mu guard.Mutex
+	live := map[string]bool{"phone": true, "laptop": true}
+	check := func(_ context.Context, id string) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return live[id], nil
+	}
+	notifier, err := push.New(ctx, store, rooms{}, zerolog.Nop(), push.Options{CheckSession: check})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := newPhone(t)
+	for _, session := range []string{"phone", "laptop"} {
+		device := owner.device("https://push.test/" + session)
+		device.SessionID = session
+		if err := notifier.Register(ctx, device); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := notifier.ForgetSession(ctx, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if devices, _ := store.PushDevices(ctx); len(devices) != 1 || devices[0].SessionID != "laptop" {
+		t.Fatalf("after the phone signed out the devices are %+v, want only the laptop", devices)
+	}
+
+	mu.Lock()
+	live["laptop"] = false
+	mu.Unlock()
+	if err := notifier.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if devices, _ := store.PushDevices(ctx); len(devices) != 0 {
+		t.Fatalf("pruning kept %+v, whose session ended while the server was stopped", devices)
+	}
+	device := owner.device("https://push.test/laptop")
+	device.SessionID = "laptop"
+	if err := notifier.Register(ctx, device); !errors.Is(err, push.ErrSession) {
+		t.Fatalf("registering from an ended session gave %v, want ErrSession", err)
 	}
 }

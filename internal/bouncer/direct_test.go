@@ -18,7 +18,6 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -287,9 +286,6 @@ func TestLateSojuLookupKeepsTheMovedNetworkDirect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	s := startChat(t)
-	if _, _, err := auth.New(s.bouncer.store, auth.Options{}).Create(ctx, auth.Credentials{Username: "tester", Password: "fixture-only"}); err != nil {
-		t.Fatal(err)
-	}
 	var hold atomic.Bool
 	started, resume := make(chan struct{}), make(chan struct{})
 	proxy, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{

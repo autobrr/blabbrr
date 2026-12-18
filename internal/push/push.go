@@ -36,13 +36,18 @@ const (
 	reasonBytes    = 512
 )
 
-var ErrInvalid = errors.New("push: invalid device")
+var (
+	ErrInvalid = errors.New("push: invalid device")
+	// ErrSession reports a device registration from a session that ended.
+	ErrSession = errors.New("push: the session ended")
+)
 
 type Store interface {
 	KeepPushKeys(ctx context.Context, candidate domain.PushKeys) (domain.PushKeys, error)
 	PushDevices(ctx context.Context) ([]domain.PushDevice, error)
 	SavePushDevice(ctx context.Context, device domain.PushDevice, added domain.UnixMilli, keep int) error
 	DropPushDevice(ctx context.Context, endpoint, sessionID string) error
+	DropSessionPushDevices(ctx context.Context, sessionID string) error
 	RenewPushSession(ctx context.Context, previous, current string) error
 }
 
@@ -156,6 +161,9 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	if err := check(device); err != nil {
 		return err
 	}
+	if eligible, err := n.options.CheckSession(ctx, device.SessionID); err != nil || !eligible {
+		return cmp.Or(err, ErrSession)
+	}
 	devices, err := n.store.PushDevices(ctx)
 	if err != nil {
 		return err
@@ -182,6 +190,34 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 
 func (n *Notifier) Forget(ctx context.Context, endpoint, sessionID string) error {
 	return n.store.DropPushDevice(ctx, endpoint, sessionID)
+}
+
+// ForgetSession drops the devices bound to a session that ended.
+func (n *Notifier) ForgetSession(ctx context.Context, sessionID string) error {
+	return n.store.DropSessionPushDevices(ctx, sessionID)
+}
+
+// Prune drops the devices whose sessions ended while the server was stopped.
+func (n *Notifier) Prune(ctx context.Context) error {
+	devices, err := n.store.PushDevices(ctx)
+	if err != nil {
+		return err
+	}
+	for _, device := range devices {
+		if device.SessionID == "" {
+			continue
+		}
+		eligible, err := n.options.CheckSession(ctx, device.SessionID)
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			if err := n.store.DropSessionPushDevices(ctx, device.SessionID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {

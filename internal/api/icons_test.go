@@ -44,7 +44,7 @@ func TestANetworkIconIsAPictureTheBrowserKeepsUntilItChanges(t *testing.T) {
 		stop()
 		<-stopped
 	})
-	raw := New(newParts(t, store, chat, fstest.MapFS{}), Config{})
+	raw := newParts(t, store, chat, fstest.MapFS{}).serve(Config{})
 	handler := signedIn{next: raw, cookie: setUp(t, raw, "/")}
 
 	_, watching, err := chat.Watch(ctx)

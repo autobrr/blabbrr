@@ -35,7 +35,10 @@ func TestBudgetFlagsAndEnvironment(t *testing.T) {
 
 func TestHistoryStartsEvenWhenTheUploadFolderCannotOpen(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "uploads")
+	path := filepath.Join(ownDir(t, dir), "uploads")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("leave me alone"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +82,7 @@ func TestHostingRequiresOptInAndPositiveLimit(t *testing.T) {
 		if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "missing port") {
 			t.Fatalf("want to reach listener, got %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "uploads")); (err == nil) != test.open || err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(ownDir(t, dir), "uploads")); (err == nil) != test.open || err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%+v: uploads folder: %v", test, err)
 		}
 	}

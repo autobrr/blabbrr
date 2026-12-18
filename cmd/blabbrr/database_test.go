@@ -85,7 +85,7 @@ func TestServerRenamesHistoryWithCommittedWritesAfterCrash(t *testing.T) {
 		if err != nil || len(networks) != 1 || networks[0].Config.Name != "from WAL" {
 			t.Fatalf("expected the committed network after startup: %d networks, %v", len(networks), err)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "blabbrr.db")); err != nil {
+		if _, err := os.Stat(filepath.Join(ownDir(t, dir), "blabbrr.db")); err != nil {
 			t.Fatal(err)
 		}
 		for _, suffix := range []string{"", "-shm", "-wal"} {

@@ -20,6 +20,7 @@ type oidcSettings struct {
 	provider                            oidc.Config
 	secretFile, subject, email          string
 	enabled, disableLogin, autoRedirect string
+	autoProvision                       string
 }
 
 func oidcFlags(flags *pflag.FlagSet) {
@@ -33,6 +34,7 @@ func oidcFlags(flags *pflag.FlagSet) {
 	flags.String("oidc-allowed-email", "", "restrict sign-in to this verified email address")
 	flags.Bool("oidc-disable-built-in-login", false, "require OpenID Connect even when a password exists")
 	flags.Bool("oidc-auto-redirect", false, "request automatic OpenID Connect sign-in on the web")
+	flags.Bool("oidc-auto-provision", false, "give each admitted provider identity its own new user the first time it signs in")
 }
 
 func loadOIDC(config *viper.Viper) oidcSettings {
@@ -43,12 +45,13 @@ func loadOIDC(config *viper.Viper) oidcSettings {
 			ClientSecret: config.GetString("oidc-client-secret"),
 			RedirectURL:  config.GetString("oidc-redirect-url"),
 		},
-		secretFile:   config.GetString("oidc-client-secret-file"),
-		subject:      config.GetString("oidc-allowed-subject"),
-		email:        config.GetString("oidc-allowed-email"),
-		enabled:      config.GetString("oidc-enabled"),
-		disableLogin: config.GetString("oidc-disable-built-in-login"),
-		autoRedirect: config.GetString("oidc-auto-redirect"),
+		secretFile:    config.GetString("oidc-client-secret-file"),
+		subject:       config.GetString("oidc-allowed-subject"),
+		email:         config.GetString("oidc-allowed-email"),
+		enabled:       config.GetString("oidc-enabled"),
+		disableLogin:  config.GetString("oidc-disable-built-in-login"),
+		autoRedirect:  config.GetString("oidc-auto-redirect"),
+		autoProvision: config.GetString("oidc-auto-provision"),
 	}
 }
 
@@ -62,6 +65,7 @@ func (s oidcSettings) loginFlags() (bool, auth.Options, error) {
 		{"oidc-enabled", s.enabled, &enabled},
 		{"oidc-disable-built-in-login", s.disableLogin, &options.DisableBuiltInLogin},
 		{"oidc-auto-redirect", s.autoRedirect, &options.AutoRedirect},
+		{"oidc-auto-provision", s.autoProvision, &options.OIDCAutoProvision},
 	} {
 		if flag.value == "" {
 			continue
@@ -91,8 +95,8 @@ func (s oidcSettings) configure(base api.Base, public api.Public, log zerolog.Lo
 		s.provider.ClientSecret = strings.TrimRight(string(data), "\r\n")
 	}
 	if !enabled {
-		if options.DisableBuiltInLogin || options.AutoRedirect {
-			return nil, options, errors.New("disabling password sign-in or requesting automatic redirect requires oidc-enabled")
+		if options.DisableBuiltInLogin || options.AutoRedirect || options.OIDCAutoProvision {
+			return nil, options, errors.New("disabling password sign-in, requesting automatic redirect or provisioning users requires oidc-enabled")
 		}
 		return nil, options, nil
 	}
@@ -107,8 +111,8 @@ func (s oidcSettings) configure(base api.Base, public api.Public, log zerolog.Lo
 	if err != nil {
 		return nil, options, err
 	}
-	if s.subject == "" && s.email == "" {
-		log.Warn().Msg("Everyone the provider admits to this client can read the same private chats and use the same IRC connections.")
+	if s.subject == "" && s.email == "" && !options.OIDCAutoProvision {
+		log.Warn().Msg("Provider identities that no user is linked to can only sign in while the server has a single user. Set --oidc-auto-provision to give each person their own user.")
 	}
 	return provider, options, nil
 }

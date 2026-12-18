@@ -9,29 +9,36 @@ import (
 	"io"
 	"os"
 	"strings"
+	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 )
 
 func createUserCommand(load func() settings) *cobra.Command {
 	var username, password string
+	var admin bool
 	command := &cobra.Command{
 		Use:   "create-user",
-		Short: "Create the account that signs in to the web client, without starting the server",
+		Short: "Create a user that signs in to the web client, without starting the server",
+		Long: `Creates a user with a password. Each user has their own networks, history,
+settings and notifications. The first user is always an admin.`,
 		RunE: func(command *cobra.Command, _ []string) error {
 			config := load()
 			enabled, _, err := config.OIDC.loginFlags()
 			if err != nil {
 				return err
 			}
-			if enabled {
-				return errors.New("create-user cannot run while OpenID Connect is enabled. Start the server to create the account without a password")
-			}
-			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts) error {
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, _ control.ControlStore) error {
+				if ready, err := accounts.Ready(ctx); err != nil || (enabled && !ready) {
+					return cmp.Or(err, errors.New("create-user cannot create the first user while OpenID Connect is enabled. Start the server to create the owner without a password"))
+				}
 				prompt := newPrompt(command)
 				name, err := prompt.line(username, "Username: ")
 				if err != nil {
@@ -41,77 +48,283 @@ func createUserCommand(load func() settings) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				holder, _, err := accounts.Create(ctx, auth.Credentials{Username: name, Password: secret})
+				role := control.Member
+				if admin {
+					role = control.Admin
+				}
+				holder, err := accounts.AddUser(ctx, auth.Credentials{Username: name, Password: secret}, role)
+				if errors.Is(err, auth.ErrUserExists) {
+					return fmt.Errorf("a user called %q already exists; change their password with reset-password", strings.TrimSpace(name))
+				}
 				if errors.Is(err, auth.ErrSetUp) {
-					return errors.New("an account already exists, and blabbrr has only one; change its password with change-password")
+					return errors.New("start blabbrr once first, so the sign-in provider's owner sets up this server")
 				}
 				if err != nil {
 					return err
 				}
-				command.Printf("Created the account %q.\n", holder.Username)
+				command.Printf("Created the %s %q.\n", roleName(holder.Role), holder.Username)
 				return nil
 			})
 		},
 	}
-	command.Flags().StringVar(&username, "username", "", "username for the new account (asked for when left out)")
-	command.Flags().StringVar(&password, "password", "", "password for the new account (asked for when left out)")
+	command.Flags().StringVar(&username, "username", "", "username for the new user (asked for when left out)")
+	command.Flags().StringVar(&password, "password", "", "password for the new user (asked for when left out)")
+	command.Flags().BoolVar(&admin, "admin", false, "let the user manage the server")
 	return command
 }
 
-func changePasswordCommand(load func() settings) *cobra.Command {
+func roleName(role control.Role) string {
+	if role == control.Admin {
+		return "admin"
+	}
+	return "user"
+}
+
+func listUsersCommand(load func() settings) *cobra.Command {
+	return &cobra.Command{
+		Use:   "list-users",
+		Short: "List the users of this server",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			return withAccounts(command.Context(), load(), func(ctx context.Context, accounts *auth.Accounts, _ control.ControlStore) error {
+				users, err := accounts.Users(ctx)
+				if err != nil {
+					return err
+				}
+				if len(users) == 0 {
+					command.Println("There are no users yet. Create one with blabbrr create-user or in the web client.")
+					return nil
+				}
+				table := tabwriter.NewWriter(command.OutOrStdout(), 0, 0, 2, ' ', 0)
+				fmt.Fprintln(table, "USERNAME\tROLE\tSIGN-IN\tSTATE\tCREATED\tID")
+				for _, user := range users {
+					signIn, state := "password", "active"
+					if !user.HasPassword() {
+						signIn = "provider"
+					}
+					if user.Disabled {
+						state = "disabled"
+					}
+					fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", user.Username, roleName(user.Role), signIn, state, user.Created.Local().Format(time.DateOnly), user.ID)
+				}
+				return table.Flush()
+			})
+		},
+	}
+}
+
+func deleteUserCommand(load func() settings) *cobra.Command {
+	var confirm bool
+	command := &cobra.Command{
+		Use:   "delete-user USERNAME",
+		Short: "Delete a user with their networks, history, uploads and sign-ins",
+		Long: `Deletes a user, their sign-ins, linked provider identities and IRC tokens, and
+removes their folder with the networks, history, settings and uploads in it.
+Stop blabbrr first. This cannot be undone, so back up the user's folder under
+users/ first if you may need it again.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			if !confirm {
+				return errors.New("deleting a user removes their history for good; pass --yes to confirm")
+			}
+			config := load()
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, _ control.ControlStore) error {
+				user, err := accounts.DeleteUser(ctx, args[0])
+				if errors.Is(err, auth.ErrNoUser) {
+					return fmt.Errorf("there is no user called %q", args[0])
+				}
+				if err != nil {
+					return err
+				}
+				if err := os.RemoveAll(tenant.Dir(config.DataDir, user.ID)); err != nil {
+					return fmt.Errorf("deleted %q, but could not remove their folder: %w", user.Username, err)
+				}
+				command.Printf("Deleted %q and their history.\n", user.Username)
+				return nil
+			})
+		},
+	}
+	command.Flags().BoolVar(&confirm, "yes", false, "confirm that the user's history goes away for good")
+	return command
+}
+
+func resetPasswordCommand(load func() settings) *cobra.Command {
 	var username, password string
 	command := &cobra.Command{
-		Use:   "change-password",
-		Short: "Set a new password for the account and sign out every device",
+		Use:     "reset-password",
+		Aliases: []string{"change-password"},
+		Short:   "Set a new password for a user and sign out their devices",
 		RunE: func(command *cobra.Command, _ []string) error {
-			return withAccounts(command.Context(), load(), func(ctx context.Context, accounts *auth.Accounts) error {
-				holder, err := accounts.Holder(ctx)
-				if errors.Is(err, auth.ErrNoAccount) {
-					return errors.New("there is no account yet. Start blabbrr to set it up")
-				}
+			config := load()
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, _ control.ControlStore) error {
+				users, err := accounts.Users(ctx)
 				if err != nil {
 					return err
 				}
 				prompt := newPrompt(command)
-				name := username
-				if name == "" && password == "" && holder.HasPassword {
-					name, err = prompt.line("", fmt.Sprintf("Username [%s]: ", holder.Username))
-					if err != nil {
-						return err
+				name := strings.TrimSpace(username)
+				switch {
+				case len(users) == 0:
+					return errors.New("there is no user yet. Start blabbrr to set one up, or run blabbrr create-user")
+				case name == "" && len(users) > 1:
+					return errors.New("this server has several users, name one with --username")
+				case name == "":
+					name = users[0].Username
+					if password == "" && users[0].HasPassword() {
+						answer, err := prompt.line("", fmt.Sprintf("Username [%s]: ", name))
+						if err != nil {
+							return err
+						}
+						if answer = strings.TrimSpace(answer); answer != "" {
+							name = answer
+						}
 					}
 				}
-				name = cmp.Or(name, holder.Username)
 				secret, err := prompt.secret(password, "New password: ")
 				if err != nil {
 					return err
 				}
-				if err := accounts.ResetPassword(ctx, name, secret); err != nil {
+				holder, err := accounts.ResetPassword(ctx, name, secret)
+				if errors.Is(err, auth.ErrNoUser) {
+					return fmt.Errorf("%w: there is no user called %q", auth.ErrRefused, name)
+				}
+				if err != nil {
 					return err
 				}
-				command.Printf("Changed the password of %q. Every device has to sign in again.\n", strings.TrimSpace(name))
+				if err := revokeAutobrr(ctx, config, holder.UserID); err != nil {
+					return err
+				}
+				command.Printf("Changed the password of %q. Every device of theirs has to sign in again.\n", holder.Username)
 				return nil
 			})
 		},
 	}
-	command.Flags().StringVar(&username, "username", "", "optional check that the account matches this username")
+	command.Flags().StringVar(&username, "username", "", "the user whose password changes; may be left out when the server has one user")
 	command.Flags().StringVar(&password, "new-password", "", "the new password (asked for when left out)")
 	return command
 }
 
-func withAccounts(ctx context.Context, config settings, use func(context.Context, *auth.Accounts) error) error {
-	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
-		return fmt.Errorf("create data folder: %w", err)
+// revokeAutobrr ends a user's autobrr grants after their password changes.
+func revokeAutobrr(ctx context.Context, config settings, user string) error {
+	path := tenant.Database(config.DataDir, user)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	db, err := findDatabase(config.DataDir)
+	store, err := history.OpenWith(ctx, path, history.Options{KeyFile: config.KeyFile})
+	if err != nil {
+		return fmt.Errorf("revoke the user's autobrr access: %w", err)
+	}
+	return errors.Join(store.RevokeAllAutobrr(ctx), store.Close(context.WithoutCancel(ctx)))
+}
+
+func ircTokenCommand(load func() settings) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "irc-token",
+		Short: "Manage the passwords that external IRC clients sign in with",
+		Long: `Manages one password per external IRC client, so that each client can be
+revoked on its own. blabbrr keeps only a hash of each password. No IRC listener
+accepts them yet; a later release adds it.`,
+	}
+	var name string
+	create := &cobra.Command{
+		Use:   "create",
+		Short: "Create a password for one IRC client and print it once",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			config := load()
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, store control.ControlStore) error {
+				username, err := commandUser(ctx, store, config.User)
+				if err != nil {
+					return err
+				}
+				token, secret, err := accounts.IssueIRCToken(ctx, username, name)
+				if err != nil {
+					return err
+				}
+				command.PrintErrf("Created IRC token %s for %q on %q. It is shown only once:\n", token.ID, token.Name, username)
+				_, err = fmt.Fprintln(command.OutOrStdout(), secret)
+				return err
+			})
+		},
+	}
+	create.Flags().StringVar(&name, "name", "", "the device or client the password is for")
+	_ = create.MarkFlagRequired("name")
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List a user's IRC client passwords",
+		Args:  cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			config := load()
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, store control.ControlStore) error {
+				username, err := commandUser(ctx, store, config.User)
+				if err != nil {
+					return err
+				}
+				tokens, err := accounts.IRCTokens(ctx, username)
+				if err != nil {
+					return err
+				}
+				table := tabwriter.NewWriter(command.OutOrStdout(), 0, 0, 2, ' ', 0)
+				fmt.Fprintln(table, "ID\tNAME\tCREATED\tLAST USED")
+				for _, token := range tokens {
+					used := "never"
+					if !token.LastUsed.IsZero() {
+						used = token.LastUsed.Local().Format(time.DateTime)
+					}
+					fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", token.ID, token.Name, token.Created.Local().Format(time.DateOnly), used)
+				}
+				return table.Flush()
+			})
+		},
+	}
+	revoke := &cobra.Command{
+		Use:   "revoke ID",
+		Short: "Stop one IRC client password from working",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			config := load()
+			return withAccounts(command.Context(), config, func(ctx context.Context, accounts *auth.Accounts, store control.ControlStore) error {
+				username, err := commandUser(ctx, store, config.User)
+				if err != nil {
+					return err
+				}
+				if err := accounts.RevokeIRCToken(ctx, username, args[0]); err != nil {
+					return err
+				}
+				command.Printf("Revoked IRC token %s of %q.\n", args[0], username)
+				return nil
+			})
+		},
+	}
+	root.AddCommand(create, list, revoke)
+	return root
+}
+
+// commandUser names the user a command works on: --user, or the only user.
+func commandUser(ctx context.Context, store control.ControlStore, username string) (string, error) {
+	if username != "" {
+		return username, nil
+	}
+	users, err := store.Users(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(users) != 1 {
+		return "", errors.New("choose a user with --user")
+	}
+	return users[0].Username, nil
+}
+
+func withAccounts(ctx context.Context, config settings, use func(context.Context, *auth.Accounts, control.ControlStore) error) error {
+	store, _, err := openControl(ctx, config)
 	if err != nil {
 		return err
 	}
-	defer db.close()
-	store, err := history.OpenWith(ctx, db.path, history.Options{KeyFile: config.KeyFile})
+	_, options, err := config.OIDC.loginFlags()
 	if err != nil {
-		return err
+		return errors.Join(err, store.Close())
 	}
-	return errors.Join(use(ctx, auth.New(store, auth.Options{})), store.Close(context.WithoutCancel(ctx)))
+	return errors.Join(use(ctx, auth.New(store, options), store), store.Close())
 }
 
 type prompt struct {

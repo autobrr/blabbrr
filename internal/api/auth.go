@@ -10,17 +10,47 @@ import (
 	"github.com/alexedwards/scs/v2"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-const passKey = "pass"
+const (
+	passKey = "pass"
+	userKey = "user"
+)
 
-type sessionKey struct{}
+type (
+	sessionKey struct{}
+	viewKey    struct{}
+)
 
+// loginStore binds each saved login to its user through auth, which refuses
+// a login that does not match the user's current password.
 type loginStore struct {
-	scs.CtxStore
+	control.LoginStore
 	codec    scs.Codec
 	accounts *auth.Accounts
+}
+
+var errNoContext = errors.New("api: the login store needs the request context")
+
+// The session manager calls the context variants; these satisfy scs.Store.
+func (loginStore) Find(string) ([]byte, bool, error)      { return nil, false, errNoContext }
+func (loginStore) Commit(string, []byte, time.Time) error { return errNoContext }
+func (loginStore) Delete(string) error                    { return errNoContext }
+
+// RebindLogin binds the data of a login saved before several users to user,
+// so that renewing it finds its user, and returns the password stamp in it.
+func RebindLogin(data []byte, user string) ([]byte, string, error) {
+	var codec scs.GobCodec
+	deadline, values, err := codec.Decode(data)
+	if err != nil {
+		return nil, "", err
+	}
+	values[userKey] = user
+	stamp, _ := values[passKey].(string)
+	data, err = codec.Encode(deadline, values)
+	return data, stamp, err
 }
 
 func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
@@ -29,10 +59,11 @@ func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, ex
 		return err
 	}
 	pass, _ := values[passKey].(string)
+	user, _ := values[userKey].(string)
 	if identity, ok := ctx.Value(identityKey{}).(domain.SignInIdentity); ok {
-		return s.accounts.StartOIDCSession(ctx, token, auth.Pass(pass), identity, data, expiry)
+		return s.accounts.StartOIDCSession(ctx, token, user, auth.Pass(pass), identity, data, expiry)
 	}
-	return s.accounts.StartSession(ctx, token, auth.Pass(pass), data, expiry)
+	return s.accounts.StartSession(ctx, token, user, auth.Pass(pass), data, expiry)
 }
 
 type credentialsBody struct {
@@ -61,12 +92,13 @@ type holderReply struct {
 	signInReply
 	Method       domain.SignInMethod `json:"method"`
 	Username     string              `json:"username"`
+	Role         control.Role        `json:"role"`
 	LocalHosting localHosting        `json:"localHosting"`
 	UploadLimit  int64               `json:"uploadLimit"`
 }
 
 func (s *Server) holder(holder auth.Holder, method domain.SignInMethod) holderReply {
-	result := holderReply{Username: holder.Username, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
+	result := holderReply{Username: holder.Username, Role: holder.Role, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
 	result.LocalHosting = s.hosting()
 	result.UploadLimit = result.LocalHosting.Limit
 	return result
@@ -119,25 +151,62 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder auth.Holder, pass auth.Pass, remember bool, status int) {
-	if !s.holdPass(w, r, pass) {
+	view, err := s.as(r.Context(), holder.UserID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !s.holdPass(w, r, holder.UserID, pass) {
 		return
 	}
 	s.sessions.RememberMe(r.Context(), remember)
-	respond(w, status, s.holder(holder, domain.Password))
+	respond(w, status, view.holder(holder, domain.Password))
 }
 
-func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, pass auth.Pass) bool {
+func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass) bool {
 	ctx := r.Context()
 	if err := s.sessions.RenewToken(ctx); err != nil {
 		s.fail(w, errors.Join(err, s.sessions.Destroy(ctx)))
 		return false
 	}
 	s.sessions.SetDeadline(ctx, s.accounts.SessionDeadline())
+	s.sessions.Put(ctx, userKey, user)
 	s.sessions.Put(ctx, passKey, string(pass))
 	return true
 }
 
+// as returns the server as the tenant of user sees it, starting the tenant
+// if it is not running yet.
+func (s *Server) as(ctx context.Context, user string) (*Server, error) {
+	runtime, err := s.tenants.Create(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{
+		site: s.site, destinations: runtime.Destinations, disk: runtime.Storage, chat: runtime.Chat,
+		history: runtime.History(), notifier: runtime.Notifier, uploads: runtime.Uploads,
+	}, nil
+}
+
+// scoped serves a signed-in request with the tenant of its user.
+func (s *Server) scoped(handle func(*Server, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		view, ok := r.Context().Value(viewKey{}).(*Server)
+		if !ok {
+			respondError(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		handle(view, w, r)
+	}
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if token := s.sessions.Token(r.Context()); token != "" {
+		if err := s.accounts.RevokeSession(r.Context(), auth.SessionID(token)); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	if err := s.sessions.Destroy(r.Context()); err != nil {
 		s.fail(w, err)
 		return
@@ -165,14 +234,14 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pushMu.Lock()
 	defer s.pushMu.Unlock()
-	pass, err := s.accounts.ChangePassword(r.Context(), s.pass(r.Context()), body.CurrentPassword, body.NewPassword)
+	session := sessionOf(r.Context())
+	pass, err := s.accounts.ChangePassword(r.Context(), session, s.pass(r.Context()), body.CurrentPassword, body.NewPassword)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.log.Info().Msg("password changed, every other sign-in ended")
-	if s.holdPass(w, r, pass) {
-		session := sessionOf(r.Context())
+	s.log.Info().Str("username", session.Username).Msg("password changed, every other sign-in ended")
+	if s.holdPass(w, r, session.UserID, pass) {
 		// Writing the response commits the replacement session through scs.
 		respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 		s.notifier.RenewSession(context.WithoutCancel(r.Context()), session.SessionID, auth.SessionID(s.sessions.Token(r.Context())))
@@ -201,7 +270,13 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			s.fail(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionKey{}, session)))
+		view, err := s.as(ctx, session.UserID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		ctx = context.WithValue(ctx, sessionKey{}, session)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, viewKey{}, view)))
 	})
 }
 

@@ -11,38 +11,85 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/time/rate"
+
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
-	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/guard"
 )
 
-func openAccounts(t *testing.T) (*Accounts, *history.Store, *time.Time) {
+type ended struct {
+	mu       guard.Mutex
+	sessions []control.EndedSession
+	changed  []string
+}
+
+func (e *ended) ids() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var ids []string
+	for _, session := range e.sessions {
+		ids = append(ids, session.User+"/"+session.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func openControl(t *testing.T) *control.SQLite {
 	t.Helper()
-	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "auth.db"))
+	store, err := control.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
+		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
+	return store
+}
+
+func openAccounts(t *testing.T) (*Accounts, *control.SQLite, *time.Time) {
+	t.Helper()
+	store := openControl(t)
 	clock := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	return New(store, Options{Now: func() time.Time { return clock }}), store, &clock
 }
 
-var owner = Credentials{Username: "silt", Password: "correct horse"}
-
-func resumePassword(t *testing.T, accounts *Accounts, store *history.Store, pass Pass) (Session, error) {
+func watched(t *testing.T, store control.ControlStore, options Options) (*Accounts, *ended) {
 	t.Helper()
-	token := rand.Text()
-	if err := store.Logins().CommitCtx(t.Context(), token, []byte("password sign-in"), accounts.SessionDeadline()); err != nil {
-		t.Fatal(err)
+	seen := &ended{}
+	options.SessionEnded = func(_ context.Context, session control.EndedSession) {
+		seen.mu.Lock()
+		defer seen.mu.Unlock()
+		seen.sessions = append(seen.sessions, session)
 	}
-	return accounts.Resume(t.Context(), token, pass)
+	options.PasswordChanged = func(_ context.Context, user string) {
+		seen.mu.Lock()
+		defer seen.mu.Unlock()
+		seen.changed = append(seen.changed, user)
+	}
+	return New(store, options), seen
 }
 
-func TestTheFirstAccountSignsInAndNoSecondOneCanBeMade(t *testing.T) {
-	accounts, store, _ := openAccounts(t)
+var owner = Credentials{Username: "silt", Password: "correct horse"}
+
+func startPassword(t *testing.T, accounts *Accounts, holder Holder, pass Pass) string {
+	t.Helper()
+	token := rand.Text()
+	if err := accounts.StartSession(t.Context(), token, holder.UserID, pass, []byte("password sign-in"), accounts.SessionDeadline()); err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func resumePassword(t *testing.T, accounts *Accounts, holder Holder, pass Pass) (Session, error) {
+	t.Helper()
+	return accounts.Resume(t.Context(), startPassword(t, accounts, holder, pass), pass)
+}
+
+func TestTheFirstAccountSignsInAndSetupCannotMakeASecondOne(t *testing.T) {
+	accounts, _, _ := openAccounts(t)
 	ctx := t.Context()
 	if ready, err := accounts.Ready(ctx); err != nil || ready {
 		t.Fatalf("a new database says ready=%v err=%v, want no account yet", ready, err)
@@ -51,56 +98,42 @@ func TestTheFirstAccountSignsInAndNoSecondOneCanBeMade(t *testing.T) {
 		t.Fatalf("signing in before the account exists gave %v, want ErrNoAccount", err)
 	}
 	holder, created, err := accounts.Create(ctx, Credentials{Username: "  silt ", Password: owner.Password})
-	if err != nil || holder.Username != "silt" {
-		t.Fatalf("creating the account gave %+v %v, want silt with the spaces trimmed", holder, err)
+	if err != nil || holder.Username != "silt" || holder.Role != control.Admin || holder.UserID == "" {
+		t.Fatalf("creating the account gave %+v %v, want the admin silt with the spaces trimmed", holder, err)
 	}
 	if _, _, err := accounts.Create(ctx, Credentials{Username: "intruder", Password: "another password"}); !errors.Is(err, ErrSetUp) {
-		t.Fatalf("a second account gave %v, want ErrSetUp", err)
+		t.Fatalf("a second account through setup gave %v, want ErrSetUp", err)
 	}
-	_, signedIn, err := accounts.SignIn(ctx, owner)
-	if err != nil || signedIn != created {
-		t.Fatalf("signing in gave %q %v, want the pass that creating it gave", signedIn, err)
+	signedInAs, signedIn, err := accounts.SignIn(ctx, owner)
+	if err != nil || signedIn != created || signedInAs != holder {
+		t.Fatalf("signing in gave %+v %q %v, want the holder and pass that creating it gave", signedInAs, signedIn, err)
 	}
-	if holder, err := resumePassword(t, accounts, store, signedIn); err != nil || holder.Username != "silt" {
-		t.Fatalf("checking the pass gave %+v %v", holder, err)
+	if session, err := resumePassword(t, accounts, holder, signedIn); err != nil || session.Username != "silt" || session.UserID != holder.UserID {
+		t.Fatalf("checking the pass gave %+v %v", session, err)
 	}
 	for _, wrong := range []Credentials{
 		{Username: "silt", Password: "correct horsf"},
 		{Username: "Silt", Password: owner.Password},
 		{Username: "", Password: owner.Password},
+		{Username: "nobody", Password: owner.Password},
 		{Username: "silt", Password: strings.Repeat("x", maxPasswordBytes+1)},
 	} {
+		forgive(accounts)
 		if _, _, err := accounts.SignIn(ctx, wrong); !errors.Is(err, ErrRefused) {
 			t.Errorf("signing in as %q with a %d byte password gave %v, want ErrRefused", wrong.Username, len(wrong.Password), err)
 		}
 	}
+	forgive(accounts)
 	for _, pass := range []Pass{"", "not the stamp", signedIn + "x"} {
-		if _, err := resumePassword(t, accounts, store, pass); !errors.Is(err, ErrRefused) {
+		if _, err := accounts.Resume(ctx, rand.Text(), pass); !errors.Is(err, ErrRefused) {
 			t.Errorf("checking the pass %q gave %v, want ErrRefused", pass, err)
 		}
 	}
 }
 
-type staleReads struct{ *history.Store }
-
-func (staleReads) Account(context.Context) (domain.Account, bool, error) {
-	return domain.Account{}, false, nil
-}
-
-func TestAnAccountThatAnotherProcessMadeFirstIsKept(t *testing.T) {
-	accounts, store, _ := openAccounts(t)
-	ctx := t.Context()
-	if _, _, err := accounts.Create(ctx, owner); err != nil {
-		t.Fatal(err)
-	}
-	late := New(staleReads{store}, Options{})
-	if _, _, err := late.Create(ctx, Credentials{Username: "intruder", Password: "another password"}); !errors.Is(err, ErrSetUp) {
-		t.Fatalf("a process that missed the new account and made its own gave %v, want ErrSetUp", err)
-	}
-	kept, found, err := store.Account(ctx)
-	if err != nil || !found || kept.Username != owner.Username {
-		t.Fatalf("the store kept %q (found %v, err %v), want %q", kept.Username, found, err, owner.Username)
-	}
+// forgive clears the failed attempts, so a test can try many wrong ones.
+func forgive(accounts *Accounts) {
+	accounts.failures = rate.NewLimiter(rate.Every(time.Minute/failuresPerMinute), failuresPerMinute)
 }
 
 func TestOnlyOneOfManyAccountsMadeAtOnceIsKept(t *testing.T) {
@@ -124,16 +157,98 @@ func TestOnlyOneOfManyAccountsMadeAtOnceIsKept(t *testing.T) {
 	close(start)
 	group.Wait()
 	winners := slices.DeleteFunc(made, func(name string) bool { return name == "" })
-	kept, found, err := store.Account(ctx)
-	if err != nil || !found || len(winners) != 1 || kept.Username != winners[0] {
-		t.Fatalf("%d callers won %v and the store kept %q (found %v, err %v), want one winner that the store kept", callers, winners, kept.Username, found, err)
+	users, err := store.Users(ctx)
+	if err != nil || len(winners) != 1 || len(users) != 1 || users[0].Username != winners[0] {
+		t.Fatalf("%d callers won %v and the store kept %+v (err %v), want one winner that the store kept", callers, winners, users, err)
+	}
+}
+
+func TestUsersSignInToTheirOwnAccountAndSessions(t *testing.T) {
+	store := openControl(t)
+	accounts, seen := watched(t, store, Options{})
+	ctx := t.Context()
+	admin, err := accounts.AddUser(ctx, owner, control.Member)
+	if err != nil || admin.Role != control.Admin {
+		t.Fatalf("the first user is %+v %v, want an admin whatever the role asked for", admin, err)
+	}
+	ivy, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Member)
+	if err != nil || ivy.Role != control.Member || ivy.UserID == admin.UserID {
+		t.Fatalf("the second user is %+v %v", ivy, err)
+	}
+	if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "another password"}, control.Member); !errors.Is(err, ErrUserExists) {
+		t.Fatalf("a second ivy gave %v, want ErrUserExists", err)
+	}
+	if mode, err := accounts.SignInMode(ctx); err != nil || mode != PasswordOnly {
+		t.Fatalf("with two password users the mode is %q %v", mode, err)
+	}
+
+	_, siltPass, err := accounts.SignIn(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedIvy, ivyPass, err := accounts.SignIn(ctx, Credentials{Username: "ivy", Password: "ivy's password"})
+	if err != nil || signedIvy.UserID != ivy.UserID {
+		t.Fatalf("ivy signed in as %+v %v", signedIvy, err)
+	}
+	if _, _, err := accounts.SignIn(ctx, Credentials{Username: "ivy", Password: owner.Password}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("ivy with silt's password gave %v, want ErrRefused", err)
+	}
+	if err := accounts.StartSession(ctx, rand.Text(), ivy.UserID, siltPass, []byte("crossed"), accounts.SessionDeadline()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a session for ivy with silt's pass gave %v, want ErrRefused", err)
+	}
+	siltSession, err := resumePassword(t, accounts, admin, siltPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ivySession, err := resumePassword(t, accounts, ivy, ivyPass)
+	if err != nil || ivySession.UserID != ivy.UserID {
+		t.Fatalf("ivy's session is %+v %v", ivySession, err)
+	}
+	if mine, err := accounts.SessionOf(ctx, ivy.UserID, ivySession.SessionID); err != nil || !mine {
+		t.Fatalf("ivy's session is not hers: %v %v", mine, err)
+	}
+	if mine, err := accounts.SessionOf(ctx, ivy.UserID, siltSession.SessionID); err != nil || mine {
+		t.Fatalf("silt's session counts as ivy's: %v %v", mine, err)
+	}
+
+	if err := accounts.SetDisabled(ctx, "ivy", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.CheckSession(ctx, ivySession.SessionID); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a disabled user's session gave %v, want ErrRefused", err)
+	}
+	if _, _, err := accounts.SignIn(ctx, Credentials{Username: "ivy", Password: "ivy's password"}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a disabled user signing in gave %v, want ErrRefused", err)
+	}
+	if _, err := accounts.CheckSession(ctx, siltSession.SessionID); err != nil {
+		t.Fatalf("disabling ivy ended silt's session: %v", err)
+	}
+	if got := seen.ids(); !slices.Equal(got, []string{ivy.UserID + "/" + ivySession.SessionID}) {
+		t.Fatalf("disabling ivy ended %v, want only her session", got)
+	}
+	if err := accounts.SetDisabled(ctx, "ivy", false); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := accounts.DeleteUser(ctx, "silt")
+	if err != nil || deleted.ID != admin.UserID {
+		t.Fatalf("deleting silt gave %+v %v", deleted, err)
+	}
+	if _, err := accounts.CheckSession(ctx, siltSession.SessionID); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a deleted user's session gave %v, want ErrRefused", err)
+	}
+	if got := seen.ids(); len(got) != 2 || !slices.Contains(got, admin.UserID+"/"+siltSession.SessionID) {
+		t.Fatalf("deleting silt ended %v, want his session too", got)
+	}
+	if _, err := accounts.DeleteUser(ctx, "silt"); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("deleting silt again gave %v, want ErrNoUser", err)
 	}
 }
 
 func TestFailedSignInsSlowDownEvenTheRightPassword(t *testing.T) {
 	accounts, _, clock := openAccounts(t)
 	ctx := t.Context()
-	if _, _, err := accounts.Create(ctx, owner); err != nil {
+	holder, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for range failuresPerMinute {
@@ -144,7 +259,7 @@ func TestFailedSignInsSlowDownEvenTheRightPassword(t *testing.T) {
 	if _, _, err := accounts.SignIn(ctx, owner); !errors.Is(err, ErrThrottled) {
 		t.Fatalf("the right password after %d wrong guesses gave %v, want ErrThrottled", failuresPerMinute, err)
 	}
-	if _, err := accounts.ChangePassword(ctx, "", owner.Password, "a new password"); !errors.Is(err, ErrThrottled) {
+	if _, err := accounts.ChangePassword(ctx, Session{Holder: holder}, pass, owner.Password, "a new password"); !errors.Is(err, ErrThrottled) {
 		t.Fatalf("changing the password while slowed down gave %v, want ErrThrottled", err)
 	}
 	*clock = clock.Add(time.Minute / failuresPerMinute)
@@ -159,33 +274,44 @@ func TestFailedSignInsSlowDownEvenTheRightPassword(t *testing.T) {
 }
 
 func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
-	accounts, store, _ := openAccounts(t)
+	store := openControl(t)
+	accounts, seen := watched(t, store, Options{})
 	ctx := t.Context()
-	_, here, err := accounts.Create(ctx, owner)
+	holder, here, err := accounts.Create(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.ChangePassword(ctx, here, "not my password", "a new password"); !errors.Is(err, ErrWrongPassword) {
+	session, err := resumePassword(t, accounts, holder, here)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.ChangePassword(ctx, session, here, "not my password", "a new password"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("a wrong current password gave %v, want ErrWrongPassword", err)
 	}
-	if _, err := accounts.ChangePassword(ctx, here, owner.Password, "short"); !errors.Is(err, ErrInvalid) {
+	if _, err := accounts.ChangePassword(ctx, session, here, owner.Password, "short"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a short new password gave %v, want ErrInvalid", err)
 	}
-	if _, err := accounts.ChangePassword(ctx, "a pass from before", owner.Password, "a new password"); !errors.Is(err, ErrRefused) {
+	if _, err := accounts.ChangePassword(ctx, session, "a pass from before", owner.Password, "a new password"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a stale pass gave %v, want ErrRefused", err)
 	}
-	previous, err := resumePassword(t, accounts, store, here)
+	other, err := resumePassword(t, accounts, holder, here)
 	if err != nil {
 		t.Fatalf("the pass stopped working after the refused changes: %v", err)
 	}
-	renewed, err := accounts.ChangePassword(ctx, here, owner.Password, "a new password")
+	renewed, err := accounts.ChangePassword(ctx, session, here, owner.Password, "a new password")
 	if err != nil || renewed == here {
 		t.Fatalf("changing the password gave %q %v, want a new pass", renewed, err)
 	}
-	if _, err := accounts.CheckSession(ctx, previous.SessionID); !errors.Is(err, ErrRefused) {
-		t.Fatalf("the old pass gave %v after the change, want ErrRefused", err)
+	if got := seen.ids(); !slices.Equal(got, []string{holder.UserID + "/" + other.SessionID}) {
+		t.Fatalf("the change ended %v, want only the other device, leaving this one to renew", got)
 	}
-	current, err := resumePassword(t, accounts, store, renewed)
+	if !slices.Equal(seen.changed, []string{holder.UserID}) {
+		t.Fatalf("the change reported %v, want the user", seen.changed)
+	}
+	if _, err := accounts.CheckSession(ctx, other.SessionID); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the other device gave %v after the change, want ErrRefused", err)
+	}
+	current, err := resumePassword(t, accounts, holder, renewed)
 	if err != nil {
 		t.Fatalf("the new pass gave %v", err)
 	}
@@ -195,10 +321,10 @@ func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
 	if _, _, err := accounts.SignIn(ctx, Credentials{Username: "silt", Password: "a new password"}); err != nil {
 		t.Fatalf("the new password gave %v", err)
 	}
-	if err := accounts.ResetPassword(ctx, "someone", "a third password"); !errors.Is(err, ErrRefused) {
-		t.Fatalf("resetting another name gave %v, want ErrRefused", err)
+	if _, err := accounts.ResetPassword(ctx, "someone", "a third password"); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("resetting another name gave %v, want ErrNoUser", err)
 	}
-	if err := accounts.ResetPassword(ctx, "silt", "a third password"); err != nil {
+	if _, err := accounts.ResetPassword(ctx, "silt", "a third password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := accounts.CheckSession(ctx, current.SessionID); !errors.Is(err, ErrRefused) {
@@ -218,6 +344,9 @@ func TestAnAccountNeedsAUsableNameAndALongEnoughPassword(t *testing.T) {
 	} {
 		if _, _, err := accounts.Create(t.Context(), bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("creating %q with a %d byte password gave %v, want ErrInvalid", bad.Username, len(bad.Password), err)
+		}
+		if _, err := accounts.AddUser(t.Context(), bad, control.Member); !errors.Is(err, ErrInvalid) {
+			t.Errorf("adding %q with a %d byte password gave %v, want ErrInvalid", bad.Username, len(bad.Password), err)
 		}
 	}
 	eightCharacters := "åäö€😀ok!"
@@ -256,27 +385,25 @@ func TestAStoredHashIsReadOnlyWhenItsCostIsSane(t *testing.T) {
 }
 
 func TestConcurrentRequestsKeepOneSessionAndCannotRestoreItAfterRevocation(t *testing.T) {
-	accounts, store, _ := openAccounts(t)
+	store := openControl(t)
+	accounts, seen := watched(t, store, Options{})
 	ctx := t.Context()
-	_, pass, err := accounts.Create(ctx, owner)
+	holder, pass, err := accounts.Create(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := rand.Text()
-	if err := store.Logins().CommitCtx(ctx, token, []byte("device"), accounts.SessionDeadline()); err != nil {
-		t.Fatal(err)
-	}
+	token := startPassword(t, accounts, holder, pass)
 	var sessions [8]Session
 	start := make(chan struct{})
 	var group sync.WaitGroup
 	for i := range sessions {
 		group.Go(func() {
 			<-start
-			holder, err := accounts.Resume(ctx, token, pass)
+			session, err := accounts.Resume(ctx, token, pass)
 			if err != nil {
 				t.Error(err)
 			}
-			sessions[i] = holder
+			sessions[i] = session
 		})
 	}
 	close(start)
@@ -293,6 +420,9 @@ func TestConcurrentRequestsKeepOneSessionAndCannotRestoreItAfterRevocation(t *te
 	if err := accounts.RevokeSession(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	if got := seen.ids(); !slices.Equal(got, []string{holder.UserID + "/" + id}) {
+		t.Fatalf("revoking reported %v, want the session so its push devices go", got)
+	}
 	if _, found, err := store.Logins().FindCtx(ctx, token); err != nil || found {
 		t.Fatalf("revoked session still in the login store: found=%v err=%v", found, err)
 	}
@@ -302,25 +432,37 @@ func TestConcurrentRequestsKeepOneSessionAndCannotRestoreItAfterRevocation(t *te
 	if _, err := accounts.CheckSession(ctx, id); !errors.Is(err, ErrRefused) {
 		t.Fatalf("checking after revocation gave %v", err)
 	}
+	if err := accounts.RevokeSession(ctx, id); err != nil || len(seen.ids()) != 1 {
+		t.Fatalf("revoking twice gave %v and reported %v", err, seen.ids())
+	}
 }
 
 func TestStartingASessionStoresTheLoginAndItsIdentityTogether(t *testing.T) {
 	accounts, store, _ := openAccounts(t)
 	ctx := t.Context()
-	_, pass, err := accounts.Create(ctx, owner)
+	holder, pass, err := accounts.Create(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	token := rand.Text()
 	deadline := accounts.SessionDeadline()
-	if err := accounts.StartSession(ctx, token, "", []byte("empty"), deadline); !errors.Is(err, ErrRefused) {
-		t.Fatalf("starting a session without a pass gave %v", err)
+	for name, start := range map[string]func() error{
+		"no pass":    func() error { return accounts.StartSession(ctx, token, holder.UserID, "", []byte("empty"), deadline) },
+		"no user":    func() error { return accounts.StartSession(ctx, token, "", pass, []byte("empty"), deadline) },
+		"wrong user": func() error { return accounts.StartSession(ctx, token, "someone", pass, []byte("empty"), deadline) },
+	} {
+		if err := start(); !errors.Is(err, ErrRefused) {
+			t.Fatalf("starting a session with %s gave %v", name, err)
+		}
 	}
 	if _, found, err := store.Logins().FindCtx(ctx, token); err != nil || found {
 		t.Fatalf("refused login persisted: found=%v err=%v", found, err)
 	}
-	if err := accounts.StartSession(ctx, token, pass, []byte("device"), deadline); err != nil {
+	if err := accounts.StartSession(ctx, token, holder.UserID, pass, []byte("device"), deadline); err != nil {
 		t.Fatal(err)
+	}
+	if data, found, err := store.Logins().FindCtx(ctx, token); err != nil || !found || string(data) != "device" {
+		t.Fatalf("the login store has %q %v %v", data, found, err)
 	}
 	if _, err := accounts.CheckSession(ctx, SessionID(token)); err != nil {
 		t.Fatalf("checking the session before its first request: %v", err)
@@ -333,102 +475,149 @@ func TestStartingASessionStoresTheLoginAndItsIdentityTogether(t *testing.T) {
 	}
 }
 
-func TestSignInIdentitiesShareOneAccountAndKeepIndependentSessions(t *testing.T) {
-	accounts, store, now := openAccounts(t)
-	ctx := t.Context()
-	if _, _, err := accounts.Create(ctx, owner); err != nil {
-		t.Fatal(err)
-	}
+func TestProviderIdentitiesLinkToTheirOwnUsers(t *testing.T) {
 	const issuer = "https://login.example.test"
-	if _, err := NewOIDCPolicy(issuer, "Case", "owner@example.test"); err == nil {
-		t.Fatal("accepted both restrictions")
-	}
-	withPolicy := func(subject, email string) *Accounts {
+	ada := domain.SignInIdentity{Issuer: issuer, Subject: "Ada", VerifiedEmail: "ada@example.test"}
+	bryn := domain.SignInIdentity{Issuer: issuer, Subject: "Bryn", VerifiedEmail: "bryn@example.test"}
+	policy := func(t *testing.T, subject, email string) OIDCPolicy {
 		t.Helper()
-		policy, err := NewOIDCPolicy(issuer, subject, email)
+		p, err := NewOIDCPolicy(issuer, subject, email)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return New(store, Options{Now: func() time.Time { return *now }, OIDC: policy})
+		return p
 	}
-	all := withPolicy("", "")
-	signIn := func(identity domain.SignInIdentity) string {
-		t.Helper()
-		_, pass, err := all.SignInOIDC(ctx, identity)
+
+	t.Run("the only user takes every identity until a second user exists", func(t *testing.T) {
+		store := openControl(t)
+		accounts := New(store, Options{OIDC: policy(t, "", "")})
+		ctx := t.Context()
+		silt, _, err := accounts.Create(ctx, owner)
+		if !errors.Is(err, ErrSetUp) {
+			t.Fatalf("setup with OIDC on gave %v, want ErrSetUp", err)
+		}
+		if _, err := accounts.AddUser(ctx, owner, control.Admin); !errors.Is(err, ErrSetUp) {
+			t.Fatalf("adding the first user with OIDC on gave %v, want ErrSetUp so startup creates the owner", err)
+		}
+		silt, err = New(store, Options{}).AddUser(ctx, owner, control.Admin)
 		if err != nil {
 			t.Fatal(err)
+		}
+		holder, pass, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || holder.UserID != silt.UserID {
+			t.Fatalf("ada signed in as %+v %v, want the only user", holder, err)
+		}
+		if shared, _, err := accounts.SignInOIDC(ctx, bryn); err != nil || shared.UserID != silt.UserID {
+			t.Fatalf("bryn on a single-user server gave %+v %v, want the only user as before several users", shared, err)
+		}
+		if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Member); err != nil {
+			t.Fatal(err)
+		}
+		cade := domain.SignInIdentity{Issuer: issuer, Subject: "Cade"}
+		if _, _, err := accounts.SignInOIDC(ctx, cade); !errors.Is(err, ErrRefused) {
+			t.Fatalf("an unlinked identity with two users gave %v, want ErrRefused", err)
+		}
+		if again, _, err := accounts.SignInOIDC(ctx, ada); err != nil || again.UserID != silt.UserID {
+			t.Fatalf("ada again gave %+v %v", again, err)
 		}
 		token := rand.Text()
-		if err := all.StartOIDCSession(ctx, token, pass, identity, []byte("device"), all.SessionDeadline()); err != nil {
+		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, cade, []byte("device"), accounts.SessionDeadline()); !errors.Is(err, ErrRefused) {
+			t.Fatalf("a session for an unlinked identity gave %v, want ErrRefused", err)
+		}
+		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, ada, []byte("device"), accounts.SessionDeadline()); err != nil {
 			t.Fatal(err)
 		}
-		session, err := all.Resume(ctx, token, pass)
-		if err != nil || session.Username != owner.Username || session.Method != domain.OIDC {
-			t.Fatalf("resume: %v, %v", session, err)
+		session, err := accounts.Resume(ctx, token, pass)
+		if err != nil || session.UserID != silt.UserID || session.Method != domain.OIDC {
+			t.Fatalf("resume: %+v %v", session, err)
 		}
-		return session.SessionID
-	}
-	first := signIn(domain.SignInIdentity{Issuer: issuer, Subject: "Case", VerifiedEmail: "owner@example.test"})
-	second := signIn(domain.SignInIdentity{Issuer: issuer, Subject: "case"})
-	one := withPolicy("Case", "")
-	if _, err := one.CheckSession(ctx, second); !errors.Is(err, ErrRefused) {
-		t.Fatalf("different case: %v", err)
-	}
-	if _, err := all.CheckSession(ctx, second); !errors.Is(err, ErrRefused) {
-		t.Fatalf("revoked session: %v", err)
-	}
-	if _, err := one.CheckSession(ctx, first); err != nil {
-		t.Fatal(err)
-	}
-	email := withPolicy("", "OWNER@example.test")
-	if _, err := email.CheckSession(ctx, first); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := email.SignInOIDC(ctx, domain.SignInIdentity{Issuer: issuer, Subject: "owner@example.test"}); !errors.Is(err, ErrRefused) {
-		t.Fatalf("subject as email: %v", err)
-	}
-	if _, _, err := one.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://other.example.test", Subject: "Case"}); !errors.Is(err, ErrRefused) {
-		t.Fatalf("wrong issuer: %v", err)
-	}
-	*now = all.SessionDeadline()
-	if _, err := all.CheckSession(ctx, first); !errors.Is(err, ErrRefused) {
-		t.Fatalf("expired session: %v", err)
-	}
-	if _, _, err := accounts.SignIn(ctx, owner); err != nil {
-		t.Fatal(err)
-	}
+	})
+
+	t.Run("auto provisioning gives each identity a user", func(t *testing.T) {
+		store := openControl(t)
+		accounts := New(store, Options{OIDC: policy(t, "", ""), OIDCAutoProvision: true})
+		ctx := t.Context()
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		first, _, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || first.Username != "blabbrr" || first.Role != control.Admin {
+			t.Fatalf("ada got %+v %v, want the passwordless owner made at startup", first, err)
+		}
+		second, _, err := accounts.SignInOIDC(ctx, bryn)
+		if err != nil || second.UserID == first.UserID || second.Username != "bryn@example.test" || second.Role != control.Member || second.HasPassword {
+			t.Fatalf("bryn got %+v %v, want a new passwordless member named by the verified email", second, err)
+		}
+		if again, _, err := accounts.SignInOIDC(ctx, bryn); err != nil || again.UserID != second.UserID {
+			t.Fatalf("bryn again got %+v %v", again, err)
+		}
+		users, err := store.Users(ctx)
+		if err != nil || len(users) != 2 {
+			t.Fatalf("the server has %+v %v, want the startup owner and bryn", users, err)
+		}
+	})
+
+	t.Run("a pinned policy signs in to the owner", func(t *testing.T) {
+		store := openControl(t)
+		accounts := New(store, Options{OIDC: policy(t, "", "ADA@example.test")})
+		ctx := t.Context()
+		if err := accounts.ApplyPolicy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Member); err != nil {
+			t.Fatal(err)
+		}
+		holder, _, err := accounts.SignInOIDC(ctx, ada)
+		if err != nil || holder.Username != "blabbrr" || holder.Role != control.Admin {
+			t.Fatalf("ada signed in as %+v %v, want the owner made at startup", holder, err)
+		}
+		if _, _, err := accounts.SignInOIDC(ctx, bryn); !errors.Is(err, ErrRefused) {
+			t.Fatalf("bryn outside the policy gave %v", err)
+		}
+		if _, _, err := accounts.SignInOIDC(ctx, domain.SignInIdentity{Issuer: "https://other.example.test", Subject: "Ada", VerifiedEmail: "ada@example.test"}); !errors.Is(err, ErrRefused) {
+			t.Fatalf("wrong issuer: %v", err)
+		}
+	})
 }
 
 func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
-	accounts, store, now := openAccounts(t)
+	store := openControl(t)
+	clock := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	now := &clock
 	ctx := t.Context()
-	_, pass, err := accounts.Create(ctx, owner)
-	if err != nil {
-		t.Fatal(err)
-	}
 	const issuer = "https://login.example.test"
+	var reported []control.EndedSession
 	start := func(issuer, email string, disable bool) *Accounts {
 		t.Helper()
 		policy, err := NewOIDCPolicy(issuer, "", email)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := New(store, Options{OIDC: policy, DisableBuiltInLogin: disable, Now: func() time.Time { return *now }})
+		a := New(store, Options{OIDC: policy, DisableBuiltInLogin: disable, Now: func() time.Time { return *now },
+			SessionEnded: func(_ context.Context, session control.EndedSession) { reported = append(reported, session) }})
 		if err := a.ApplyPolicy(ctx); err != nil {
 			t.Fatal(err)
 		}
 		return a
 	}
 	all := start(issuer, "", false)
-	if err := all.StartSession(ctx, "password", pass, []byte("device"), all.SessionDeadline()); err != nil {
+	holder, err := all.AddUser(ctx, owner, control.Admin)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Logins().CommitCtx(ctx, "legacy", []byte("device"), all.SessionDeadline()); err != nil {
+	_, pass, err := all.SignIn(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := all.StartSession(ctx, "password", holder.UserID, pass, []byte("device"), all.SessionDeadline()); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Ada", "Bryn"} {
 		id := domain.SignInIdentity{Issuer: issuer, Subject: name, VerifiedEmail: name + "@example.test"}
-		if err := all.StartOIDCSession(ctx, name, pass, id, []byte("device"), all.SessionDeadline()); err != nil {
+		if err := store.LinkIdentity(ctx, control.Identity{Issuer: issuer, Subject: name, User: holder.UserID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := all.StartOIDCSession(ctx, name, holder.UserID, pass, id, []byte("device"), all.SessionDeadline()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -436,11 +625,14 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 	if _, _, err := limited.SignIn(ctx, owner); !errors.Is(err, ErrRefused) {
 		t.Fatalf("disabled login: %v", err)
 	}
-	if _, err := limited.ChangePassword(ctx, pass, owner.Password, "new password"); !errors.Is(err, ErrRefused) {
+	if _, err := limited.ChangePassword(ctx, Session{Holder: holder}, pass, owner.Password, "new password"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("disabled change: %v", err)
 	}
+	if len(reported) != 2 {
+		t.Fatalf("the narrower policy ended %+v, want bryn and the password session", reported)
+	}
 	all = start(issuer, "", false)
-	for _, token := range []string{"Bryn", "password", "legacy"} {
+	for _, token := range []string{"Bryn", "password"} {
 		if _, err := all.Resume(ctx, token, pass); !errors.Is(err, ErrRefused) {
 			t.Errorf("idle %s returned: %v", token, err)
 		}
@@ -448,10 +640,12 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 	if _, err := all.CheckSession(ctx, SessionID("Ada")); err != nil {
 		t.Fatal(err)
 	}
-	start("https://replacement.example.test", "", false)
-	all = start(issuer, "", false)
-	if _, err := all.CheckSession(ctx, SessionID("Ada")); !errors.Is(err, ErrRefused) {
-		t.Fatal("restoring an issuer restored an ended sign-in")
+	*now = all.SessionDeadline().Add(time.Second)
+	if err := all.EndIneligible(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(reported) != 3 || reported[2].ID != SessionID("Ada") {
+		t.Fatalf("expiry ended %+v, want ada's session reported last", reported)
 	}
 }
 
@@ -473,16 +667,19 @@ func TestOIDCStartupCreatesOneAccountWithoutAPassword(t *testing.T) {
 		}
 	}
 	start(local, Setup)
+	if err := store.SetMeta(ctx, FirstUserMeta, "upgraded"); err != nil {
+		t.Fatal(err)
+	}
 	oidc := New(store, Options{OIDC: policy})
 	start(oidc, OIDCOnly)
 	if ready, err := oidc.Ready(ctx); err != nil || !ready {
 		t.Fatalf("no account before the first visit: %v", err)
 	}
 	holder, pass, err := oidc.SignInOIDC(ctx, id)
-	if err != nil || holder.HasPassword || holder.Username != "blabbrr" {
-		t.Fatalf("passwordless sign-in: %v, %v", holder, err)
+	if err != nil || holder.HasPassword || holder.Username != "blabbrr" || holder.UserID != "upgraded" {
+		t.Fatalf("passwordless sign-in: %+v, %v, want the owner in the tenant kept for the first user", holder, err)
 	}
-	if err := oidc.StartOIDCSession(ctx, "device", pass, id, []byte("device"), oidc.SessionDeadline()); err != nil {
+	if err := oidc.StartOIDCSession(ctx, "device", holder.UserID, pass, id, []byte("device"), oidc.SessionDeadline()); err != nil {
 		t.Fatal(err)
 	}
 	start(oidc, OIDCOnly)
@@ -500,5 +697,70 @@ func TestOIDCStartupCreatesOneAccountWithoutAPassword(t *testing.T) {
 	start(oidc, OIDCOnly)
 	if _, err := oidc.Resume(ctx, "device", pass); !errors.Is(err, ErrRefused) {
 		t.Fatalf("provider removal did not end session: %v", err)
+	}
+}
+
+func TestIRCTokensSignInOneUserAndCanBeRevokedPerDevice(t *testing.T) {
+	accounts, store, _ := openAccounts(t)
+	ctx := t.Context()
+	silt, err := accounts.AddUser(ctx, owner, control.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.AddUser(ctx, Credentials{Username: "ivy", Password: "ivy's password"}, control.Member); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := accounts.IssueIRCToken(ctx, "silt", " "); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an unnamed token gave %v, want ErrInvalid", err)
+	}
+	laptop, laptopSecret, err := accounts.IssueIRCToken(ctx, "silt", "laptop weechat")
+	if err != nil || laptop.User != silt.UserID || !strings.HasPrefix(laptopSecret, ircTokenPrefix) {
+		t.Fatalf("issuing gave %+v %q %v", laptop, laptopSecret, err)
+	}
+	_, phoneSecret, err := accounts.IssueIRCToken(ctx, "silt", "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := store.IRCTokens(ctx, silt.UserID)
+	if err != nil || len(tokens) != 2 {
+		t.Fatalf("silt has %+v %v, want two tokens", tokens, err)
+	}
+	holder, err := accounts.SignInIRC(ctx, "silt", laptopSecret)
+	if err != nil || holder.UserID != silt.UserID {
+		t.Fatalf("signing in with the laptop token gave %+v %v", holder, err)
+	}
+	if listed, err := accounts.IRCTokens(ctx, "silt"); err != nil || !slices.ContainsFunc(listed, func(token control.IRCToken) bool {
+		return token.ID == laptop.ID && !token.LastUsed.IsZero()
+	}) {
+		t.Fatalf("the laptop token was not marked used: %+v %v", listed, err)
+	}
+	for name, attempt := range map[string][2]string{
+		"another user":   {"ivy", laptopSecret},
+		"a password":     {"silt", owner.Password},
+		"a changed char": {"silt", laptopSecret[:len(laptopSecret)-1] + "x"},
+	} {
+		forgive(accounts)
+		if _, err := accounts.SignInIRC(ctx, attempt[0], attempt[1]); !errors.Is(err, ErrRefused) {
+			t.Errorf("signing in with %s gave %v, want ErrRefused", name, err)
+		}
+	}
+	forgive(accounts)
+	if err := accounts.RevokeIRCToken(ctx, "ivy", laptop.ID); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("ivy revoking silt's token gave %v", err)
+	}
+	if err := accounts.RevokeIRCToken(ctx, "silt", laptop.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.SignInIRC(ctx, "silt", laptopSecret); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a revoked token gave %v, want ErrRefused", err)
+	}
+	if _, err := accounts.SignInIRC(ctx, "silt", phoneSecret); err != nil {
+		t.Fatalf("revoking the laptop stopped the phone: %v", err)
+	}
+	if err := accounts.SetDisabled(ctx, "silt", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.SignInIRC(ctx, "silt", phoneSecret); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a disabled user's token gave %v, want ErrRefused", err)
 	}
 }

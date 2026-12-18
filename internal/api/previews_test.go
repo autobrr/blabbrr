@@ -65,7 +65,7 @@ func TestALinkPreviewAndItsPictureComeThroughTheChatTheyWerePostedIn(t *testing.
 		stop()
 		<-stopped
 	})
-	raw := New(newParts(t, store, chat, fstest.MapFS{}), Config{})
+	raw := newParts(t, store, chat, fstest.MapFS{}).serve(Config{})
 	handler := signedIn{next: raw, cookie: setUp(t, raw, "/")}
 	network, err := chat.AddNetwork(ctx, domain.NetworkConfig{Name: "net", Address: "127.0.0.1:1", Nick: "me", Disabled: true, Channels: []domain.ChannelConfig{{Name: "#news"}}})
 	if err != nil {
