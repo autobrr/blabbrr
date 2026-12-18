@@ -19,6 +19,7 @@ var imageEdges = []int{1024, 2048, 4096}
 var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, domain.StatusHidden}
 
 var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.NetworkClickFold}
+var gifPlayback = []domain.GIFPlayback{domain.GIFAutomatic, domain.GIFHoverOrTap}
 
 const maxHiddenSites = 500
 
@@ -26,6 +27,7 @@ func Default() domain.Preferences {
 	return domain.Preferences{
 		ImageMode: domain.ImageOptimized, ImageFormat: domain.ImageWebP, ImageQuality: 85, ImageEdge: 2048,
 		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true, Emoticons: true,
+		GIFPlayback: domain.GIFAutomatic,
 	}
 }
 
@@ -46,6 +48,7 @@ func Decode(document []byte) domain.Preferences {
 		Emoticons         *bool            `json:"emoticons"`
 		EmojiTone         int              `json:"emojiTone"`
 		LinkPreviews      bool             `json:"linkPreviews"`
+		GIFPlayback       any              `json:"gifPlayback"`
 		NeverPreview      []string         `json:"neverPreview"`
 	}
 	if len(document) == 0 || json.Unmarshal(document, &loose) != nil {
@@ -86,6 +89,10 @@ func Decode(document []byte) domain.Preferences {
 		decoded.EmojiTone = loose.EmojiTone
 	}
 	decoded.LinkPreviews = loose.LinkPreviews
+	playback, _ := loose.GIFPlayback.(string)
+	if mode := domain.GIFPlayback(playback); slices.Contains(gifPlayback, mode) {
+		decoded.GIFPlayback = mode
+	}
 	for _, site := range loose.NeverPreview {
 		decoded.NeverPreview = hide(decoded.NeverPreview, site)
 	}
@@ -161,6 +168,12 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 	}
 	if change.LinkPreviews != nil {
 		next.LinkPreviews = *change.LinkPreviews
+	}
+	if value := change.GIFPlayback; value != nil {
+		if !slices.Contains(gifPlayback, *value) {
+			return current, errors.New("choose automatic GIF playback or play on hover or tap")
+		}
+		next.GIFPlayback = *value
 	}
 	if change.NeverPreview != nil {
 		if len(*change.NeverPreview) > maxHiddenSites {

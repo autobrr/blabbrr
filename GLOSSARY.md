@@ -56,6 +56,16 @@ A transfer from a device directly to another service that hosts the file and pro
 
 Authorization for one prepared transfer to a specific destination version. An upload service may require a reusable token.
 
+**Link preview**
+
+A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.
+
+**GIF**
+
+A moving picture in a link preview, whether the file is an animated GIF, an animated WebP or an APNG. Settings and controls call all three GIFs.
+
+_Avoid_ animation, video
+
 **Emoji shortcode**
 
 A colon-delimited name for a Unicode emoji, such as `:grimacing:` for 😬.

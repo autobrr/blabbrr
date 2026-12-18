@@ -3839,6 +3839,67 @@
     border-radius: var(--radius-md);
   }
 
+  .link-preview-picture > :is(img, canvas) {
+    inline-size: 100%;
+    block-size: 100%;
+    border-radius: inherit;
+    object-fit: contain;
+  }
+
+  .link-preview[data-look="thumb"] .link-preview-picture > :is(img, canvas) {
+    object-fit: cover;
+  }
+
+  .gif-control {
+    position: absolute;
+    inset-block-start: var(--gif-inset);
+    inset-inline-start: var(--gif-inset);
+    display: grid;
+    place-items: center;
+    inline-size: var(--gif-button);
+    block-size: var(--gif-button);
+    border-radius: 50%;
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--background) 90%, transparent);
+  }
+
+  .gif-control svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+  }
+
+  .link-preview[data-look="wide"] .gif-control {
+    inset-block-start: calc(0.6rem + var(--gif-inset));
+    inset-inline-start: calc(3px + 0.75rem + var(--gif-inset));
+  }
+
+  .link-preview[data-look="thumb"] .gif-control {
+    inset-block-start: calc(0.5rem + var(--gif-inset));
+    inset-inline-start: calc(100% - 2.25rem - 4.5rem + var(--gif-inset));
+  }
+
+  .gif-control:hover {
+    background: var(--background);
+  }
+
+  .gif-control:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) and (width >= 40rem) {
+    .link-preview:not(:hover, :focus-within) .gif-control[data-press="pause"] {
+      opacity: 0;
+    }
+  }
+
+  @media (hover: none), (width < 40rem) {
+    .gif-control {
+      inline-size: var(--gif-touch);
+      block-size: var(--gif-touch);
+    }
+  }
+
   .link-preview-menu {
     position: absolute;
     inset-block-start: var(--preview-inset);

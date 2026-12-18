@@ -61,7 +61,12 @@ describe("shapeOf", () => {
     site: "example.com",
     kind: "page",
     title: "A",
-    picture: picture === undefined ? undefined : { token: "t", ...picture },
+    picture: picture === undefined ? undefined : { token: "t", animated: false, ...picture },
+  })
+
+  it("leaves room for playback and the menu on a tiny GIF", () => {
+    const preview: LinkPreview = { ...page(), kind: "image", picture: { token: "tiny", width: 40, height: 30, animated: true } }
+    expect(shapeOf(preview)).toEqual({ look: "picture", width: 96, height: 60 })
   })
 
   it("puts a wide picture above the words, a small one beside them, and a link to a picture on its own", () => {

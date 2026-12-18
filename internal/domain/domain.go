@@ -266,6 +266,13 @@ const (
 	NetworkClickFold     NetworkClick = "fold"
 )
 
+type GIFPlayback string
+
+const (
+	GIFAutomatic  GIFPlayback = "automatic"
+	GIFHoverOrTap GIFPlayback = "hover-or-tap"
+)
+
 type ImageMode string
 
 const (
@@ -295,6 +302,7 @@ type Preferences struct {
 	Emoticons         bool         `json:"emoticons"`
 	EmojiTone         int          `json:"emojiTone"`
 	LinkPreviews      bool         `json:"linkPreviews"`
+	GIFPlayback       GIFPlayback  `json:"gifPlayback"`
 	NeverPreview      []string     `json:"neverPreview"`
 }
 
@@ -315,6 +323,7 @@ type PreferencesChange struct {
 	Emoticons         *bool         `json:"emoticons,omitzero"`
 	EmojiTone         *int          `json:"emojiTone,omitzero"`
 	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
+	GIFPlayback       *GIFPlayback  `json:"gifPlayback,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
 }
 

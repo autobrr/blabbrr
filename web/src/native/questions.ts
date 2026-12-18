@@ -36,6 +36,7 @@ export const questions = {
   searchPanel: { text: "String", place: "String", status: "Value" },
   search: { text: "String", place: "String", move: "i64" },
   site: { site: "String", hide: "bool" },
+  gif: { id: "u64", link: "String", reducedMotion: "bool", inView: "bool", shown: "bool", hovered: "bool", toggle: "bool" },
   previewOptions: { id: "u64", site: "String" },
   anchor: { id: "u64" },
   conversation: { id: "u64", privateChat: "bool", name: "String", key: "String", saving: "bool" },

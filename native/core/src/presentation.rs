@@ -1131,6 +1131,28 @@ pub struct RoomPreview {
     pub notice: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum GifState {
+    Playing {
+        label: String,
+    },
+    Still {
+        label: String,
+    },
+    #[default]
+    Paused,
+}
+
+pub struct GifInput {
+    pub id: u64,
+    pub link: String,
+    pub reduced_motion: bool,
+    pub in_view: bool,
+    pub shown: bool,
+    pub hovered: bool,
+}
+
 #[derive(Deserialize)]
 pub struct RoomMute {
     pub label: String,
@@ -1205,6 +1227,13 @@ impl Chat {
     }
     pub fn preview_site(&self, site: &str, hide: bool) -> Call {
         Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))
+    }
+    pub fn gif(&self, input: &GifInput, toggle: bool) -> GifState {
+        self.query(json!({
+            "kind":"gif", "id":input.id, "link":input.link, "toggle":toggle,
+            "reducedMotion":input.reduced_motion, "inView":input.in_view,
+            "shown":input.shown, "hovered":input.hovered,
+        }))
     }
     pub fn preview_options(&self, room: u64, site: &str) -> Option<PreviewOptions> {
         self.query(json!({"kind":"previewOptions","id":room,"site":site}))

@@ -6,6 +6,7 @@ mod background;
 mod conversations;
 mod direct;
 mod emoji;
+mod gifs;
 mod provider;
 mod sidebar;
 mod storage;

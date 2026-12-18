@@ -12,6 +12,10 @@ pub(super) struct Paging {
 }
 
 impl Paging {
+    pub(super) fn matches_rows(&self, chat: &Chat) -> bool {
+        self.first == chat.lines.first().map(|line| line.id) && self.version == chat.row_version()
+    }
+
     pub fn scroll(&mut self, chat: &mut Chat, older: bool) -> bool {
         self.older = older;
         self.remaining = 8;
@@ -38,12 +42,9 @@ impl Paging {
     }
 
     fn observe(&mut self, chat: &mut Chat, visible: std::ops::Range<usize>) -> bool {
-        let first = chat.lines.first().map(|line| line.id);
-        let moved = self.first == first
-            && self.version == chat.row_version()
-            && visible.start != self.visible.start;
+        let moved = self.matches_rows(chat) && visible.start != self.visible.start;
         let older = visible.start < self.visible.start;
-        self.first = first;
+        self.first = chat.lines.first().map(|line| line.id);
         self.version = chat.row_version();
         self.visible = visible;
         if chat.lines.is_empty() {
@@ -168,7 +169,7 @@ fn item(chat: &Chat, index: usize) -> Item<'_> {
     Item::Pending(&chat.pending[i])
 }
 
-pub(super) fn content(s: &Window, compact: bool) -> El {
+pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
     let history = &s.chat.history;
     let count = s.chat.rows.len()
         + s.chat.pending.len()
@@ -212,8 +213,8 @@ pub(super) fn content(s: &Window, compact: bool) -> El {
             },
             move |s: &Window, i| match item(&s.chat, i) {
                 Item::Edge(side, edge) => edge_view(edge, side, s.rem()).no_scroll_anchor(),
-                Item::Message(0) => s.render_row(0, compact).no_scroll_anchor(),
-                Item::Message(index) => s.render_row(index, compact),
+                Item::Message(0) => s.render_row(0, compact, device).no_scroll_anchor(),
+                Item::Message(index) => s.render_row(index, compact, device),
                 Item::Pending(p) => pending::view(s, p, compact),
             },
         )

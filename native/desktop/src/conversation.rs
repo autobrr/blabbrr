@@ -12,7 +12,7 @@ pub(super) fn body_ink(m: &Message, quote: bool) -> Color {
 }
 
 impl Window {
-    pub fn render_row(&self, i: usize, compact: bool) -> El {
+    pub fn render_row(&self, i: usize, compact: bool, device: media::Device) -> El {
         let item = &self.chat.rows[i];
         let first = item.first;
         let m = &self.chat.lines[first];
@@ -30,6 +30,8 @@ impl Window {
             (!item.links.is_empty()).then(|| {
                 (
                     self.version,
+                    self.hidden,
+                    device,
                     self.chat.channel().is_some_and(|c| c.previews_shown),
                 )
             }),
@@ -47,11 +49,17 @@ impl Window {
             let r = self.dividers(r, item, m);
             r.child(match &item.activity {
                 Some(activity) => self.activity(m, activity, compact),
-                None => line(self, m, item, compact),
+                None => line(self, m, item, compact, device),
             })
         })
     }
-    pub fn message_text(&self, m: &Message, item: &blabbrr_core::Row, size: f32) -> El {
+    pub fn message_text(
+        &self,
+        m: &Message,
+        item: &blabbrr_core::Row,
+        size: f32,
+        device: media::Device,
+    ) -> El {
         let mut content = col();
         if let Some(reply) = item.actions.as_ref().and_then(|a| a.context.as_ref()) {
             let room = m.buffer;
@@ -108,7 +116,7 @@ impl Window {
             .key(format!("text-{}", m.id));
         content
             .child(text)
-            .children(self.cards(m, &item.previews, size))
+            .children(self.cards(m, &item.previews, size, device))
     }
     pub fn clear_reply(&mut self) {
         if self.reply.take().is_some() {
