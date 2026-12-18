@@ -8,7 +8,7 @@ const photo = (link: string, picture: Partial<NonNullable<LinkPreview["picture"]
   link,
   site: new URL(link).hostname,
   kind: "image",
-  picture: { token: "t", width: 800, height: 500, type: "image/png", bytes: 11_520, ...picture },
+  picture: { token: "t", width: 800, height: 500, animated: false, type: "image/png", bytes: 11_520, ...picture },
 })
 
 describe("pictureName", () => {
@@ -18,6 +18,7 @@ describe("pictureName", () => {
   })
 
   it("adds the extension of the type the server read when the name has none", () => {
+    expect(pictureName("https://example.org/circle.apng", "image/png")).toBe("circle.apng")
     expect(pictureName("https://example.org/i/12345", "image/webp")).toBe("12345.webp")
     expect(pictureName("https://example.org/render.php", "image/gif")).toBe("render.php.gif")
     expect(pictureName("https://example.org/", "image/jpeg")).toBe("image.jpg")

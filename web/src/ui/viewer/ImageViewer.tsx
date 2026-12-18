@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "../primitives"
+import { FirstFrame } from "./FirstFrame"
 import { centred, fitView, hitsImage, imageRect, measure, panBy, toggle, wheelFactor, zoomAt, type Frame, type Size, type View } from "./zoom"
 
 type Props = {
@@ -103,6 +104,7 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
 
   const zoomed = view.scale > 1
   const [x, y, w, h] = imageRect(view, frame)
+  const pictureStyle = { left: x, top: y, width: w, height: h }
 
   const local = (event: { clientX: number; clientY: number }): Size => {
     const box = frameRef.current?.getBoundingClientRect()
@@ -295,14 +297,12 @@ export function ImageViewer({ viewer, link, source, onClose, returnFocus }: Prop
           }}
         >
           <DialogTitle className="visually-hidden">{viewer.label}</DialogTitle>
-          <img
-            ref={pictureRef}
-            className="image-viewer-picture"
-            src={source}
-            alt=""
-            draggable={false}
-            style={{ left: x, top: y, width: w, height: h }}
-          />
+          {viewer.animated ? (
+            <FirstFrame source={source} originalRef={pictureRef} width={viewer.width} height={viewer.height}
+              className="image-viewer-picture" style={pictureStyle} />
+          ) : (
+            <img ref={pictureRef} src={source} alt="" draggable={false} className="image-viewer-picture" style={pictureStyle} />
+          )}
           <div className="image-viewer-tools" role="toolbar" aria-label={viewer.label}>
             <div className="image-viewer-group">{viewer.tools.map(tool)}</div>
             <div className="image-viewer-group">

@@ -1,8 +1,20 @@
 use super::*;
 use blabbrr_core::{Picture, PreviewCommand};
 use menus::Overlay;
+use preview_picture::{Photo, Player};
 use rune::Pixels;
 use std::collections::HashSet;
+
+mod preview_picture;
+
+const MAX_SIDE: u32 = 8192;
+const MAX_ALLOC: u64 = 64 << 20;
+
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub(super) struct Device {
+    pub(super) reduced_motion: bool,
+    pub(super) touch: bool,
+}
 
 #[derive(Clone)]
 pub enum Undo {
@@ -10,7 +22,7 @@ pub enum Undo {
     Room(u64, String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) struct CardId {
     pub(super) message: u64,
     pub(super) link: usize,
@@ -24,7 +36,9 @@ impl std::fmt::Display for CardId {
 
 #[derive(Default)]
 pub struct Media {
-    photos: HashMap<Picture, Option<Pixels>>,
+    photos: HashMap<Picture, Option<Photo>>,
+    players: HashMap<CardId, Player>,
+    hovered: Option<CardId>,
     inflight: HashSet<Picture>,
     cards: HashMap<(u64, String), Value>,
     requests: HashMap<u64, (u64, String)>,
@@ -34,7 +48,7 @@ impl Media {
         self.cards.get(&(room, url.to_owned()))
     }
     pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
-        self.photos.get(key)?.as_ref()
+        Some(&self.photos.get(key)?.as_ref()?.poster)
     }
 }
 
@@ -53,9 +67,9 @@ fn decode(bytes: Vec<u8>) -> Option<Pixels> {
         .with_guessed_format()
         .ok()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 << 20);
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     let photo = reader.decode().ok()?.thumbnail(560, 360).into_rgba8();
     Some(Pixels::from_rgba(
@@ -122,7 +136,7 @@ impl Window {
         self.version += 1;
     }
 
-    fn fetch_photo(&mut self, key: Picture) {
+    fn fetch_photo(&mut self, key: Picture, animated: bool) {
         if self.media.photos.contains_key(&key) || self.media.inflight.len() >= 3 {
             return;
         }
@@ -134,7 +148,7 @@ impl Window {
             return;
         }
         self.chat.picture(key.clone(), move |bytes| {
-            let photo = bytes.and_then(decode);
+            let photo = bytes.and_then(|data| Photo::decode(data, animated));
             handle.update(move |s, _| {
                 if s.session == session {
                     s.media.inflight.remove(&key);
@@ -167,11 +181,12 @@ impl Window {
         if self.chat.preferences["networkIcons"] != false {
             for n in &self.chat.networks {
                 if !n.icon.is_empty() {
-                    needed.push(Picture::Icon(n.id, n.icon.clone()))
+                    needed.push((Picture::Icon(n.id, n.icon.clone()), false))
                 }
             }
         }
         let mut visible = HashSet::new();
+        let mut gifs = HashSet::new();
         let mut requests = Vec::new();
         if self.allowed_previews() {
             for index in self.paging.visible.clone() {
@@ -179,11 +194,20 @@ impl Window {
                     continue;
                 };
                 let m = &self.chat.lines[item.first];
-                for url in &item.previews {
+                for (link, url) in item.previews.iter().enumerate() {
                     let key = (m.buffer, url.to_owned());
                     if let Some(v) = self.media.cards.get(&key) {
-                        if let Some(token) = v["picture"]["token"].as_str() {
-                            needed.push(Picture::Preview(token.into()))
+                        if let Some(token) = v["picture"]["token"].as_str()
+                            && v["site"].as_str().is_some_and(|site| self.show_card(site))
+                        {
+                            let animated = v["picture"]["animated"] == true;
+                            if animated {
+                                gifs.insert(CardId {
+                                    message: m.id,
+                                    link,
+                                });
+                            }
+                            needed.push((Picture::Preview(token.into()), animated))
                         }
                     } else if self.media.requests.len() < 3
                         && !self.media.requests.values().any(|k| *k == key)
@@ -196,6 +220,8 @@ impl Window {
                 }
             }
         }
+        self.media.players.retain(|id, _| gifs.contains(id));
+        self.media.hovered = self.media.hovered.filter(|id| gifs.contains(id));
         for (ticket, request) in requests {
             self.chat.request(ticket, request);
         }
@@ -203,11 +229,11 @@ impl Window {
             self.media.cards.retain(|k, _| visible.contains(k))
         }
         if self.media.photos.len() > 50 {
-            let keep: HashSet<_> = needed.iter().collect();
+            let keep: HashSet<_> = needed.iter().map(|(key, _)| key).collect();
             self.media.photos.retain(|k, _| keep.contains(k))
         }
-        for key in needed {
-            self.fetch_photo(key)
+        for (key, animated) in needed {
+            self.fetch_photo(key, animated)
         }
     }
     pub fn media_response(&mut self, id: u64) -> Option<(u64, String)> {
@@ -235,6 +261,7 @@ impl Window {
         m: &Message,
         links: &[String],
         size: f32,
+        device: Device,
     ) -> impl Iterator<Item = El> {
         links
             .iter()
@@ -244,7 +271,7 @@ impl Window {
                     message: m.id,
                     link,
                 };
-                self.card(id, m.buffer, url, size)
+                self.card(id, m.buffer, url, size, device)
             })
             .enumerate()
             .map(|(i, card)| {
@@ -256,7 +283,7 @@ impl Window {
             })
     }
 
-    fn card(&self, id: CardId, room: u64, url: &str, size: f32) -> Option<El> {
+    fn card(&self, id: CardId, room: u64, url: &str, size: f32, device: Device) -> Option<El> {
         let v = self.media.card_data(room, url)?;
         let site = v["site"].as_str()?;
         if !self.show_card(site) {
@@ -337,6 +364,7 @@ impl Window {
                         .pin(Some(0.), Some(0.), None, Some(0.)),
                 );
         }
+        let mut playback = None;
         if let Some(photo) = photo {
             let width = shape["width"].as_f64()? as f32;
             let height = shape["height"].as_f64()? as f32;
@@ -345,17 +373,13 @@ impl Window {
             } else {
                 el().w(width).max_w_frac(1.).aspect_ratio(width / height)
             };
-            let image = image
-                .key(format!("card-image-{id}"))
-                .radius(if picture { radius_md(rem) } else { 0.25 * rem })
-                .pixels_fit(
-                    photo,
-                    if thumb {
-                        rune::SurfaceFit::Fill
-                    } else {
-                        rune::SurfaceFit::Fit
-                    },
-                );
+            let image = image.key(format!("card-image-{id}")).radius(if picture {
+                radius_md(rem)
+            } else {
+                0.25 * rem
+            });
+            let (image, control) = self.preview_picture(id, url, photo, look, image, device);
+            playback = control;
             card = if picture {
                 card.child(image)
             } else if wide {
@@ -452,16 +476,13 @@ impl Window {
                             .label(link.clone())
                             .focusable(true),
                     ))
+                    .children(playback)
                     .child(button),
             ),
         )
     }
     pub fn icon(&self, n: &blabbrr_core::Network) -> Option<El> {
-        let p = self
-            .media
-            .photos
-            .get(&Picture::Icon(n.id, n.icon.clone()))?
-            .as_ref()?;
+        let p = self.media.photo(&Picture::Icon(n.id, n.icon.clone()))?;
         Some(
             el().size(self.rem(), self.rem())
                 .pixels_fit(p, rune::SurfaceFit::Fit),

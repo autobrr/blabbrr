@@ -24,7 +24,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, wouldTrim, type Draft, type Fetch, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, wouldTrim, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -191,6 +191,7 @@ export type Session = {
   readonly followChannel: (source: BufferId, channel: string) => void
   readonly retryMembers: () => void
   readonly warm: (buffer: BufferId) => void
+  readonly pressGif: (buffer: BufferId, id: MessageId, link: string, press: GifPress) => void
   readonly near: (buffer: BufferId, edge: "older" | "newer", near: boolean) => void
   readonly pageOnce: (buffer: BufferId, edge: "older" | "newer") => void
   readonly follow: (buffer: BufferId, following: boolean) => void
@@ -1387,6 +1388,7 @@ export function createSession(options: SessionOptions): Session {
     },
     retryMembers: () => roster.retry(),
     warm,
+    pressGif: (buffer, id, link, press) => dispatch(buffer, { type: "gif", id, link, press }),
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
     pageOnce(buffer, edge) {
       const timeline = state.timelines.get(buffer)

@@ -70,6 +70,29 @@ func TestAnUnknownValueIsRefusedAndLeavesTheOldOne(t *testing.T) {
 	}
 }
 
+func TestGIFPlaybackDefaultsToAutomaticAndSavesWithoutEnablingPreviews(t *testing.T) {
+	start := prefs.Default()
+	if start.GIFPlayback != domain.GIFAutomatic {
+		t.Fatalf("GIFs start at %q", start.GIFPlayback)
+	}
+	for _, raw := range []string{`{"linkPreviews":true}`, `{"linkPreviews":true,"gifPlayback":"sometimes"}`, `{"linkPreviews":true,"gifPlayback":false}`} {
+		if got := prefs.Decode([]byte(raw)); got.GIFPlayback != domain.GIFAutomatic || !got.LinkPreviews {
+			t.Errorf("%s decoded as %+v", raw, got)
+		}
+	}
+	changed, err := prefs.Apply(start, domain.PreferencesChange{GIFPlayback: new(domain.GIFHoverOrTap)})
+	if err != nil || changed.GIFPlayback != domain.GIFHoverOrTap || changed.Revision != 1 || changed.LinkPreviews {
+		t.Fatalf("changing GIFs gave %+v, %v", changed, err)
+	}
+	document, err := prefs.Encode(changed)
+	if err != nil || differs(prefs.Decode(document), changed) {
+		t.Fatalf("saving GIFs gave %s, %v", document, err)
+	}
+	if kept, err := prefs.Apply(changed, domain.PreferencesChange{GIFPlayback: new(domain.GIFPlayback("sometimes"))}); err == nil || differs(kept, changed) {
+		t.Fatalf("unknown playback gave %+v, %v", kept, err)
+	}
+}
+
 func TestAStoredDocumentIsReadBackAndBadPartsFallBackToTheDefault(t *testing.T) {
 	saved, err := prefs.Apply(prefs.Default(), status(domain.StatusEach))
 	if err != nil {

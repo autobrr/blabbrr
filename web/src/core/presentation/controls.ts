@@ -21,6 +21,11 @@ const definitions = {
     hint: "With previews on, the blabbrr server opens each link to show its title and picture. It never opens your networks’ own sites or links with a passkey, and announce channels stay plain.",
     choices: { false: "Plain links", true: "Show previews" },
   },
+  gifPlayback: {
+    section: "chat", title: "GIFs",
+    hint: "This applies to all your devices. On devices with Reduce Motion, GIFs stay still until you hover or press play.",
+    choices: { automatic: "Play automatically", "hover-or-tap": "Play on hover or tap" },
+  },
   emoticons: {
     section: "chat", title: "Emoticons",
     hint: "Turn text faces like :D into emoji as you type. Shortcodes like :smile: work either way.",

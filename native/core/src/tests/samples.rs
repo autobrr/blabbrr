@@ -272,6 +272,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"searchPanel","text":"hello","place":"mentions","status":{"failed":true,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),
         json!({"kind":"search","text":"hello","place":"here","move":0}),
         json!({"kind":"site","site":"example.org","hide":true}),
+        json!({"kind":"gif","id":12,"link":"https://example.org/circle.gif","reducedMotion":false,"inView":true,"shown":true,"hovered":false,"toggle":false}),
         json!({"kind":"previewOptions","id":2,"site":"example.org"}),
         json!({"kind":"previewOptions","id":3,"site":"example.org"}),
         json!({"kind":"anchor","id":12}),

@@ -10,11 +10,12 @@ import { controlsFor } from "../src/core/presentation/controls.ts"
 import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, savePreference } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
+import { measureGifs } from "./preview-cards.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
 const midnight = new Date(2024, 0, 1).getTime()
@@ -1040,6 +1041,72 @@ async function messagePreviews(url) {
     await page.getByRole("button", { name: "Undo", exact: true }).click()
     await check(previewList)
     return { views, links: previewList, actions, viewers }
+  } finally {
+    await browser.close()
+  }
+}
+
+const gifLinks = ["https://sky.test/circle.gif", "https://sky.test/circle.webp", "https://sky.test/circle.apng", firstPhoto, "https://journal.test/sky"]
+const wideGif = "https://gallery.test/circle"
+
+function gifStream(channel) {
+  const preferences = { ...defaultPreferences, revision: 1, linkPreviews: false }
+  const stream = controlledStream([{ ...channel, preferences }])
+  const changes = [
+    { linkPreviews: true },
+    { gifPlayback: "hover-or-tap" },
+    { neverPreview: ["journal.test"] },
+    { neverPreview: [], gifPlayback: "automatic" },
+    { linkPreviews: false },
+  ]
+  const files = new Map([
+    ["gif", ["circle.gif", "image/gif", 180, 88]],
+    ["webp", ["circle.webp", "image/webp", 450, 220]],
+    ["apng", ["circle.apng", "image/png", 180, 88]],
+    ["png", ["bunny.png", "image/png", 128, 128]],
+  ])
+  const pictures = new Map([...gifLinks, wideGif].map((link, index) => [link, ["gif", "webp", "apng", "png", "gif", "webp"][index]]))
+  const fetched = new Set()
+  const respond = (path, res) => {
+    if (path === "/api/buffers/3/preview") {
+      assert(preferences.linkPreviews, "Plain links requested a card")
+      const link = new URL(res.req.url, "http://fixture").searchParams.get("link")
+      const token = pictures.get(link)
+      assert(token, link)
+      const [, type, width, height] = files.get(token)
+      const page = link === wideGif || link === gifLinks[4]
+      res.end(JSON.stringify({
+        link, site: new URL(link).hostname, kind: page ? "page" : "image", title: page ? "A trip across the sky" : undefined,
+        picture: { token, width, height, type, animated: token !== "png" },
+      }))
+    } else if (path.startsWith("/api/previews/")) {
+      assert(preferences.linkPreviews, "Plain links requested a picture")
+      const token = path.split("/").at(-1)
+      const [file, type] = files.get(token)
+      fetched.add(token)
+      const directory = token === "png" ? "../public/" : "../../internal/previews/testdata/"
+      res.setHeader("Content-Type", type)
+      res.end(readFileSync(new URL(directory + file, import.meta.url)))
+    } else if (path === "/advance") {
+      const change = changes.shift()
+      assert(change)
+      Object.assign(preferences, change, { revision: preferences.revision + 1 })
+      stream.emit("preferences", preferences)
+      res.writeHead(204)
+      res.end()
+    } else return stream(path, res)
+    return true
+  }
+  return Object.assign(respond, { verify() {
+    assert.equal(changes.length, 0)
+    assert.deepEqual(fetched, new Set(files.keys()))
+  } })
+}
+
+async function gifPlayback(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]', "meridian", { reducedMotion: "no-preference", viewport: { width: 1280, height: 1320 } })
+  try {
+    return await measureGifs(page, gifLinks, () => page.request.post(url + "/advance"), switchTheme)
   } finally {
     await browser.close()
   }
@@ -2261,21 +2328,6 @@ async function pickerKeys(page) {
 
 function pixelCross(page, clip) {
   return readPixels(page, clip, "cross")
-}
-
-async function readPixels(page, clip, mode) {
-  const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
-  return page.evaluate(async ({ encoded, mode }) => {
-    const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
-    const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
-    const context = canvas.getContext("2d")
-    context.drawImage(bitmap, 0, 0)
-    if (mode === "all") return [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]
-    const horizontal = context.getImageData(0, Math.floor(bitmap.height / 2), bitmap.width, 1)
-    const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
-    return [...horizontal.data, ...vertical.data]
-  }, { encoded: image.toString("base64"), mode })
 }
 
 async function accentPixels(page, selected, first) {
@@ -4784,6 +4836,12 @@ try {
     ...messages.slice(0, -2),
     { ...messages.at(-2), text: "https://empty.test/page " + journal },
     { ...messages.at(-1), text: sharedLinks.join(" ") },
+  ])
+  await run("gifs::playback", gifPlayback, () => gifStream(channel), [
+    ...messages.slice(0, -3),
+    { ...messages.at(-3), text: wideGif },
+    { ...messages.at(-2), text: gifLinks[0] },
+    { ...messages.at(-1), text: gifLinks.join(" ") },
   ])
   await run("preview_bounds", previewBounds, () => previewStream(linked), previewMessages)
   await run("activate_links", activateLinks, [linked], messages.map(m => m.id === 84 ? { ...m, text: previewLink } : m))
