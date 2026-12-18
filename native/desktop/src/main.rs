@@ -159,7 +159,7 @@ impl Window {
                         .into_iter()
                         .chain(warning)
                         .collect::<Vec<_>>()
-                        .join(" ");
+                        .join("\n\n");
                     if notice.is_empty() {
                         self.sign_out();
                     } else {
