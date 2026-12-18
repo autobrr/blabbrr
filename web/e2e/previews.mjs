@@ -60,7 +60,7 @@ const roomMenu = async (page, name, item) => {
 }
 
 const asked = []
-const { browser, page, problems } = await openPage({ width: 1100, height: 850 })
+const { browser, page, problems } = await openPage({ width: 1100, height: 850 }, { permissions: ["clipboard-read", "clipboard-write"] })
 page.on("request", (request) => {
   const url = new URL(request.url())
   if (url.pathname.endsWith("/preview")) {
@@ -122,6 +122,98 @@ check(
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/previews-cards.png` })
 }
+
+const viewer = page.getByRole("dialog", { name: "harbor.png from example.org" })
+const photoLink = photoCard.locator("a.link-preview-card")
+const picture = viewer.locator(".image-viewer-picture")
+const shown = () => picture.evaluate((node) => {
+  const box = node.getBoundingClientRect()
+  return [box.x, box.y, box.width, box.height].map(Math.round).join()
+})
+const tool = (name) => viewer.getByRole("toolbar").getByRole("button", { name, exact: true })
+await photoCard.scrollIntoViewIfNeeded()
+await photoLink.click()
+check(await until(page, () => viewer.isVisible()), "clicking a picture opens it over the chat")
+const tools = await viewer.getByRole("toolbar").getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))
+check(tools.join("|") === "Zoom in|Download|Open in browser|More|Close", "the viewer offers zoom, download, the browser, more and close", tools.join("|"))
+await picture.evaluate((node) => node.decode())
+check(await shown() === "150,175,800,500", "a picture smaller than the window shows at its own size in the middle", await shown())
+await tool("Zoom in").click()
+check(await until(page, async () => (await shown()) === "-250,-75,1600,1000"), "Zoom in doubles a picture already at its own size", await shown())
+check(await tool("Zoom out").isVisible(), "the zoom button then zooms back out")
+await page.mouse.move(550, 425)
+await page.mouse.down()
+await page.mouse.move(450, 375, { steps: 4 })
+await page.mouse.up()
+check(await shown() === "-350,-125,1600,1000", "dragging pans a zoomed picture", await shown())
+check(await viewer.isVisible(), "a drag that ends on the backdrop leaves the viewer open")
+await page.keyboard.press("Escape")
+check(await until(page, async () => (await shown()) === "150,175,800,500") && (await viewer.isVisible()), "the first Escape fits a zoomed picture", await shown())
+await picture.dblclick({ position: { x: 600, y: 250 } })
+check(await until(page, async () => (await shown()) === "-450,-75,1600,1000"), "a double-click zooms about the pointer", await shown())
+await picture.dblclick()
+check(await until(page, async () => (await shown()) === "150,175,800,500"), "and a second one fits the picture again", await shown())
+await page.keyboard.press("Escape")
+check(await until(page, async () => !(await viewer.isVisible())), "Escape closes the viewer")
+check(await photoLink.evaluate((node) => node === document.activeElement), "focus goes back to the card")
+await photoLink.press("Enter")
+check(await until(page, () => viewer.isVisible()), "Enter on the card opens the viewer")
+
+await tool("More").click()
+const viewerMenu = page.locator("[role='menu'][data-state='open']")
+await viewerMenu.waitFor()
+const moreLabels = await viewerMenu.locator(":scope > [role='menuitem']").allTextContents()
+check(moreLabels.join("|") === "Copy image|Copy link|View details", "More offers the copies and the details", moreLabels.join("|"))
+await viewerMenu.getByRole("menuitem", { name: "View details" }).hover()
+const details = page.locator(".image-viewer-details")
+await details.waitFor()
+const facts = await details.locator("[data-slot='dropdown-menu-label']").allTextContents()
+check(facts[0] === "harbor.png" && /^\d+(\.\d)? (bytes|KB|MB)$/.test(facts[1] ?? "") && facts[2] === "800 × 500", "View details names the file, its size and its dimensions", facts.join("|"))
+await page.keyboard.press("Escape")
+await viewerMenu.waitFor({ state: "detached" })
+check(await viewer.isVisible(), "closing the menu leaves the viewer open")
+
+const copy = async (item, notice) => {
+  await tool("More").click()
+  await viewerMenu.getByRole("menuitem", { name: item }).click()
+  return until(page, async () => (await page.locator("[data-sonner-toast]", { hasText: notice }).count()) > 0)
+}
+check(await copy("Copy link", "Link copied."), "Copy link says so")
+const notice = page.locator("[data-sonner-toast]", { hasText: "Link copied." })
+check(await notice.evaluate((node) => {
+  const toaster = node.closest("[data-sonner-toaster]")
+  const above = Number(getComputedStyle(toaster).zIndex) > Number(getComputedStyle(document.querySelector(".image-viewer")).zIndex)
+  return above && !document.getElementById("root").contains(toaster)
+}), "the notice shows above the viewer")
+check(await page.evaluate(() => navigator.clipboard.readText()) === photo, "Copy link puts the link on the clipboard")
+check(await copy("Copy image", "Image copied."), "Copy image says so")
+const copied = await page.evaluate(async () => {
+  const [entry] = await navigator.clipboard.read()
+  const image = await createImageBitmap(await entry.getType("image/png"))
+  return [image.width, image.height].join()
+})
+check(copied === "800,500", "Copy image puts the picture on the clipboard as a PNG", copied)
+
+const downloading = page.waitForEvent("download")
+await tool("Download").click()
+const saved = await downloading
+check(saved.suggestedFilename() === "harbor.png", "Download saves the picture under its own name", saved.suggestedFilename())
+await page.evaluate(() => {
+  window.opened = []
+  window.open = (...args) => {
+    window.opened.push(args)
+    return null
+  }
+})
+await tool("Open in browser").click()
+const opened = await page.evaluate(() => window.opened)
+check(JSON.stringify(opened) === JSON.stringify([[photo, "_blank", "noopener,noreferrer"]]), "Open in browser opens the link in a new tab", JSON.stringify(opened))
+if (shots !== null) {
+  await page.screenshot({ path: `${shots}/previews-viewer.png` })
+}
+await page.mouse.click(16, 425)
+check(await until(page, async () => !(await viewer.isVisible())), "a click on the backdrop closes the viewer")
+await page.mouse.move(1, 1)
 
 await openRoom(page, "#announce")
 await page.waitForTimeout(1500)

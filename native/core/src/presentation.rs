@@ -1129,6 +1129,31 @@ pub struct PreviewOptions {
     pub before: Option<String>,
 }
 
+/// The labels, commands and details web/src/core/presentation/viewer.ts gives a picture card.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImageViewer {
+    pub label: String,
+    pub file: String,
+    pub width: u32,
+    pub height: u32,
+    pub tools: Vec<CommandItem<ViewerCommand>>,
+    pub zoomed: CommandItem<ViewerCommand>,
+    pub close: CommandItem<ViewerCommand>,
+    pub menu: Vec<Vec<CommandItem<ViewerCommand>>>,
+    pub details: Vec<String>,
+    pub notices: ViewerNotices,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerNotices {
+    pub image: String,
+    pub link: String,
+    pub image_failed: String,
+    pub link_failed: String,
+    pub save_failed: String,
+}
+
 impl Chat {
     pub fn channel_panel(&self, room: u64, drafts: Value) -> Option<ChannelPanel> {
         self.query(json!({"kind":"channelPanel","id":room,"drafts":drafts}))
@@ -1329,7 +1354,7 @@ impl Sidebar {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct CommandItem<C> {
     pub command: C,
     pub label: String,

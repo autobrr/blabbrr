@@ -3,6 +3,7 @@ import "./styles.css"
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { StrictMode } from "react"
+import { createPortal } from "react-dom"
 import { createRoot } from "react-dom/client"
 
 import { createAlerts } from "@/core/alerts"
@@ -86,7 +87,7 @@ if (signIn === null) {
           <ThemeProvider controller={theme}>
             <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
               <AppShell />
-              <AppNotices />
+              {createPortal(<AppNotices />, document.body)}
             </TooltipProvider>
           </ThemeProvider>
         </ServicesProvider>
