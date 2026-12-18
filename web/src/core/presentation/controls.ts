@@ -1,6 +1,6 @@
 import type { Preferences, PreferencesChange } from "@/protocol"
 
-import { imageFormats } from "./upload.ts"
+export const imageFormats = { webp: "WebP", jpeg: "JPEG", png: "PNG" }
 
 type Setting = Exclude<keyof PreferencesChange, "neverPreview" | "doNotDisturbUntil">
 type Control<K extends Setting> = {

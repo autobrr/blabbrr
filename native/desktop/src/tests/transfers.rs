@@ -73,6 +73,20 @@ fn synced_images() {
     assert_eq!(rt.state.chat.preferences, saved);
 }
 
+fn paste_copied_files(rt: &mut Runtime<Window>, text: Option<&str>) {
+    let paths = ["web/e2e/picker-keys.json", "web/e2e/panel-cases.json"]
+        .map(|path| std::fs::canonicalize(path).unwrap());
+    let labels = paths
+        .each_ref()
+        .map(|path| path.to_str().unwrap())
+        .join("\r\n");
+    let content = rune::ClipboardContent::new(text.unwrap_or(&labels)).with_files(paths);
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    assert!(rt.complete_paste(requests[0].id, Some(content)));
+    rt.frame(0.016);
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs drops text and files and switches rooms during a paste"]
 fn composer_transfers() {
@@ -112,6 +126,11 @@ fn composer_transfers() {
     wait_until(&mut rt, |rt| rt.find("text-84").is_some());
     assert_eq!(rt.state.draft.text, "maple draft");
     edit_click(&mut rt, "composer");
+    paste_copied_files(&mut rt, None);
+    wait_for(&mut rt, |s| {
+        s.chat.session_notice.as_deref() == web["refused"].as_str()
+    });
+    assert_eq!(rt.state.draft.text, "maple draft");
     rt.update(|_, tx| tx.request_paste());
     let requests = rt.take_paste_requests();
     let image = std::fs::read("web/public/icon-192.png").unwrap();
@@ -295,6 +314,23 @@ fn composer_uploads() {
     std::fs::write(&clip, b"replaced video").unwrap();
     click(&mut rt, "upload-confirm");
     wait_for(&mut rt, |s| s.draft.text == web["pasted"]);
+
+    replace_input(&mut rt, "composer", "");
+    rt.update(|_, tx| tx.request_paste());
+    let requests = rt.take_paste_requests();
+    let image = std::fs::read("web/public/icon-192.png").unwrap();
+    let content = rune::ClipboardContent::new("image.png")
+        .with_image(rune::ClipboardImage::from_png(image).unwrap());
+    assert!(rt.complete_paste(requests[0].id, Some(content)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.draft.text, "image.png");
+
+    replace_input(&mut rt, "composer", "");
+    paste_copied_files(&mut rt, Some("just some text"));
+    assert_eq!(rt.state.draft.text, "just some text");
+    replace_input(&mut rt, "composer", "Files ");
+    paste_copied_files(&mut rt, None);
+    wait_for(&mut rt, |s| s.draft.text == web["copied"]);
 
     replace_input(&mut rt, "composer", "check");
     rt.drop_files(

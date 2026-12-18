@@ -1375,6 +1375,18 @@ async function styledLines(url) {
   }
 }
 
+async function pasteCopiedFiles(field, text = "picker-keys.json\r\npanel-cases.json\r\n") {
+  const files = ["picker-keys.json", "panel-cases.json"].map(name => ({
+    name, bytes: [...readFileSync(new URL("./" + name, import.meta.url))],
+  }))
+  return field.evaluate((node, { files, text }) => {
+    const data = new DataTransfer()
+    for (const { name, bytes } of files) data.items.add(new File([new Uint8Array(bytes)], name))
+    data.setData("text/plain", text)
+    return node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+  }, { files, text })
+}
+
 async function composerTransfers(url) {
   const { browser, page, context } = await openHistory(url, '[data-row="m84"]')
   try {
@@ -1414,6 +1426,10 @@ async function composerTransfers(url) {
     await room("maple").click()
     await page.locator(".stage-title h1", { hasText: "maple" }).waitFor()
     assert.equal(await field.inputValue(), "maple draft")
+    assert.equal(await pasteCopiedFiles(field), false)
+    const refused = "Uploads are turned off on this server."
+    await page.getByText(refused, { exact: true }).waitFor()
+    assert.equal(await field.inputValue(), "maple draft")
     await field.evaluate(node => {
       const data = new DataTransfer()
       data.items.add(new File(["image"], "image.png", { type: "image/png" }))
@@ -1430,7 +1446,7 @@ async function composerTransfers(url) {
     await room("spruce").click()
     await page.locator(".stage-title h1", { hasText: "spruce" }).waitFor()
     assert.equal(await field.inputValue(), draft)
-    return { draft }
+    return { draft, refused }
   } finally {
     await browser.close()
   }
@@ -3878,6 +3894,10 @@ async function composerUploads(url) {
     await dialog.getByText("clip.mov").waitFor()
     await dialog.getByRole("button", { name: "Original file" }).click()
     const pasted = await reads(photo + link("clip.mov") + " ")
+    await field.fill("Files ")
+    assert.equal(await pasteCopiedFiles(field, "just some text"), true)
+    assert.equal(await pasteCopiedFiles(field), false)
+    const copied = await reads("Files " + link("picker-keys.json") + " " + link("panel-cases.json") + " ")
     await field.fill("")
     await drop(field, ["../src/core/media/display-p3.test.png"])
     await page.waitForFunction(() => document.querySelector(".composer textarea").value.endsWith(".webp "))
@@ -4016,9 +4036,9 @@ async function composerUploads(url) {
     assert.deepEqual(uploads, [
       ...["picker-keys.json", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
       { name: "image.png", size: image.length }, { name: "clip.mov", size: video.buffer.length },
-      ...["calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
+      ...["picker-keys.json", "panel-cases.json", "calendar.json", "panel-cases.json", "calendar.json", "calendar.json", "browser.mjs", "notices.mjs", "panel-cases.json"].map(name => ({ name, size: sizes[name] })),
     ].map(upload => ({ ...upload, type: "application/octet-stream", requestedWith: "blabbrr" })))
-    return { menu, imageModes, destination, original, moved, resumed, changed, control, boxes, picked, dropped, pasted, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
+    return { menu, imageModes, destination, original, moved, resumed, changed, control, boxes, picked, dropped, pasted, copied, large, mixed, failed, failures, retried, pending, stoppedFailures, stoppedPending, warning, note, maple, requests: uploads.splice(0) }
   } finally {
     await browser.close()
   }
