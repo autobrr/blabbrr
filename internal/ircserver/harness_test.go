@@ -198,6 +198,9 @@ type ircClient struct {
 	name   string
 	conn   net.Conn
 	reader *bufio.Reader
+	// leak, when set, fails the test on any line it matches, including the
+	// lines expect and sync read past on the way to the one they want.
+	leak func(ircmsg.Message) bool
 }
 
 func (w *world) dial(t *testing.T, name string) *ircClient {
@@ -232,6 +235,9 @@ func (c *ircClient) next(wait time.Duration) (ircmsg.Message, bool) {
 	message, err := ircmsg.ParseLine(strings.TrimRight(line, "\r\n"))
 	if err != nil {
 		c.t.Fatalf("%s got a line it cannot read: %q: %v", c.name, line, err)
+	}
+	if c.leak != nil && c.leak(message) {
+		c.t.Fatalf("%s got a line meant for someone else: %s", c.name, render([]ircmsg.Message{message}))
 	}
 	return message, true
 }
