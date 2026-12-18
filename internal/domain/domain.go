@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"cmp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -38,6 +40,31 @@ const (
 	KindMode    MessageKind = "mode"
 	KindError   MessageKind = "error"
 )
+
+// Command returns the IRC command a line of this kind arrives as.
+func (k MessageKind) Command() string {
+	switch k {
+	case KindMessage, KindAction:
+		return "PRIVMSG"
+	case KindNotice, KindError:
+		return "NOTICE"
+	case KindJoin:
+		return "JOIN"
+	case KindPart:
+		return "PART"
+	case KindQuit:
+		return "QUIT"
+	case KindKick:
+		return "KICK"
+	case KindNick:
+		return "NICK"
+	case KindTopic:
+		return "TOPIC"
+	case KindMode:
+		return "MODE"
+	}
+	return ""
+}
 
 func (k MessageKind) Conversational() bool {
 	switch k {
@@ -82,6 +109,30 @@ type Message struct {
 	Style      []Span      `json:"style,omitempty"`
 	Role       Role        `json:"role,omitempty"`
 	Via        string      `json:"via,omitempty"`
+	MsgID      string      `json:"-"`
+	Origin     Origin      `json:"-"`
+}
+
+// Origin is the IRC framing of a stored line. The chat view does not show
+// it, but a downstream IRC client needs it to replay the line faithfully.
+type Origin struct {
+	// User is the user@host part of the sender's prefix.
+	User    string
+	Account string
+	// Command is the IRC command the line arrived as. Reads fill in the
+	// command the kind implies when the line was stored without one.
+	Command string
+	// ReplyTo is the msgid named by the +draft/reply tag.
+	ReplyTo string
+}
+
+// Prefix returns the sender as nick!user@host, or the bare nick or server
+// name when the user@host part is unknown.
+func (o Origin) Prefix(nick string) string {
+	if o.User == "" || nick == "" {
+		return nick
+	}
+	return nick + "!" + o.User
 }
 
 func (m Message) Relayed(speaker string, cut int) Message {
@@ -422,7 +473,42 @@ type NetworkConfig struct {
 	LastInviteID   uint64          `json:"lastInviteID,omitzero"`
 	InviteRevision string          `json:"inviteRevision,omitzero"`
 	Disabled       bool            `json:"disabled,omitzero"`
+	AutoAway       *AutoAway       `json:"autoAway,omitempty"`
 	Secrets        NetworkSecrets  `json:"-"`
+}
+
+const (
+	DefaultAutoAwayMessage = "Auto away"
+	DefaultAutoAwayDelay   = time.Minute
+	MaxAutoAwayDelay       = 24 * time.Hour
+	MaxAwayLength          = 300
+)
+
+// AutoAway marks the account away on a network once no client has been
+// attached to it for the delay. A network without its own setting follows
+// the account default.
+type AutoAway struct {
+	Enabled bool   `json:"enabled"`
+	Message string `json:"message,omitempty"`
+	// Delay is the grace period in seconds after the last client detaches.
+	// Zero means DefaultAutoAwayDelay.
+	Delay int `json:"delay,omitzero"`
+}
+
+func (a AutoAway) Text() string {
+	return cmp.Or(strings.TrimSpace(a.Message), DefaultAutoAwayMessage)
+}
+
+func (a AutoAway) Wait() time.Duration {
+	if a.Delay <= 0 {
+		return DefaultAutoAwayDelay
+	}
+	return time.Duration(a.Delay) * time.Second
+}
+
+func (a AutoAway) Valid() bool {
+	return len(a.Message) <= MaxAwayLength && !strings.ContainsAny(a.Message, "\r\n\x00") &&
+		a.Delay >= 0 && time.Duration(a.Delay)*time.Second <= MaxAutoAwayDelay
 }
 
 type SiteIcon struct {

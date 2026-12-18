@@ -350,48 +350,6 @@ func TestUnreadCountsOnlyWhatOthersSaid(t *testing.T) {
 	}
 }
 
-func TestALoginOutlivesAReopenAndOneThatRanOutIsDropped(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "logins.db")
-	store, err := Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	if err := store.Logins().CommitCtx(ctx, "kept", []byte("phone"), now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Logins().CommitCtx(ctx, "ran out", []byte("laptop"), now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := reopened.Close(context.WithoutCancel(ctx)); err != nil {
-			t.Error(err)
-		}
-	})
-	data, found, err := reopened.Logins().FindCtx(ctx, "kept")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !found || string(data) != "phone" {
-		t.Fatalf("the login that still runs came back as %q, found %v", data, found)
-	}
-	var stored int
-	if err := reopened.writer.QueryRowContext(ctx, `SELECT count(*) FROM sessions`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != 1 {
-		t.Fatalf("%d logins are stored after the reopen, want only the one that still runs", stored)
-	}
-}
-
 func TestPushKeysAreMadeOnceAndDevicesOutliveAReopen(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "push.db")

@@ -95,37 +95,36 @@ type UploadLimits struct {
 }
 
 type UploadDestinations struct {
-	store         *Store
-	allowsSession func(domain.SignInSession) bool
-	policy        UploadPolicy
+	store        *Store
+	checkSession func(context.Context, string) (bool, error)
+	policy       UploadPolicy
 }
 
 var ErrUploadRefused = errors.New("upload destination unavailable or changed")
 
-func (s *Store) UploadDestinations(allowsSession func(domain.SignInSession) bool, policy UploadPolicy) *UploadDestinations {
+// UploadDestinations serves the account's upload destinations to the sessions
+// that checkSession admits.
+func (s *Store) UploadDestinations(checkSession func(context.Context, string) (bool, error), policy UploadPolicy) *UploadDestinations {
 	rules := make(UploadPolicy, len(policy))
 	for service, rule := range policy {
 		rule.MediaTypes = slices.Clone(rule.MediaTypes)
 		rules[service] = rule
 	}
-	return &UploadDestinations{store: s, allowsSession: allowsSession, policy: rules}
+	return &UploadDestinations{store: s, checkSession: checkSession, policy: rules}
 }
 
 func (d *UploadDestinations) begin(ctx context.Context, db *sql.DB, session string) (*sql.Tx, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	current, found, err := signInSession(ctx, tx, session)
-	if err != nil {
-		rollback(tx)
-		return nil, err
-	}
-	if session == "" || !found || d.allowsSession == nil || !d.allowsSession(current) {
-		rollback(tx)
+	if session == "" || d.checkSession == nil {
 		return nil, ErrUploadRefused
 	}
-	return tx, nil
+	allowed, err := d.checkSession(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrUploadRefused
+	}
+	return db.BeginTx(ctx, nil)
 }
 
 type uploadRow struct {

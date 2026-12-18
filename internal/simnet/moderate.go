@@ -155,6 +155,7 @@ func (s *Server) inviteLocked(c *client, params []string) {
 	if recipient != nil {
 		s.sendLocked(recipient, c.nick, "INVITE", recipient.nick, ch.name)
 	}
+	s.inviteNotifyLocked(ch, c.nick, params[0])
 }
 
 func (s *Server) modeLocked(c *client, params []string) {

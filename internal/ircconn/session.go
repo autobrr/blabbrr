@@ -137,6 +137,12 @@ type Line struct {
 	Quiet      bool
 	MsgID      string
 	ReplyTo    string
+	// User is the user@host part of the sender's prefix.
+	User string
+	// Account is the sender's services account from the account tag.
+	Account string
+	// Command is the IRC command the line arrived as.
+	Command string
 }
 
 type Status struct {
@@ -167,6 +173,9 @@ type Session struct {
 	limiter        *rate.Limiter
 	cancel         context.CancelFunc
 	done           chan struct{}
+	// unlabeled holds the one unlabeled raw request whose answer is under
+	// way. Its replies carry no label, so a second one would share them.
+	unlabeled chan struct{}
 
 	mu            guard.Mutex
 	transport     net.Conn
@@ -188,6 +197,9 @@ type Session struct {
 	caps          map[string]bool
 	awaited       []*awaited
 	inquiries     []*inquiry
+	relays        []*relay
+	isupport      isupport
+	modes         channelModes
 	ignored       []string
 	away          string
 	listed        time.Time
@@ -199,16 +211,17 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 	ctx, cancel := context.WithCancel(ctx)
 	timing := config.Timing.withDefaults()
 	session := &Session{
-		ctx:      ctx,
-		config:   config,
-		timing:   timing,
-		sink:     sink,
-		limiter:  rate.NewLimiter(rate.Every(timing.SendInterval), 4),
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		channels: slices.Clone(config.Channels),
-		roster:   roster.New(),
-		away:     config.Away,
+		ctx:       ctx,
+		config:    config,
+		timing:    timing,
+		sink:      sink,
+		limiter:   rate.NewLimiter(rate.Every(timing.SendInterval), 4),
+		unlabeled: make(chan struct{}, 1),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		channels:  slices.Clone(config.Channels),
+		roster:    roster.New(),
+		away:      config.Away,
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
@@ -349,7 +362,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		User:          cmp.Or(s.config.Username, s.config.Nick),
 		RealName:      cmp.Or(s.config.Realname, s.config.Nick),
 		Password:      s.config.ServerPassword,
-		RequestCaps:   []string{"cap-notify", "server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", batchCap, echoCap, labelCap},
+		RequestCaps:   []string{"cap-notify", "server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", "account-tag", "away-notify", "setname", "invite-notify", batchCap, echoCap, labelCap},
 		Timeout:       s.timing.Timeout,
 		KeepAlive:     s.timing.KeepAlive,
 		ReconnectFreq: s.timing.ReconnectDelay,
@@ -399,7 +412,9 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("MODE", s.onMode)
 	conn.AddCallback(ircevent.RPL_NAMREPLY, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onSupport)
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
+	conn.AddCallback(ircevent.RPL_CHANNELMODEIS, s.onChannelModes)
 	conn.AddCallback("CHGHOST", s.onRoster)
 	conn.AddCallback("CHGHOST", s.onHostChanged)
 	conn.AddCallback("396", s.onHostChanged)
@@ -568,6 +583,9 @@ func (s *Session) onDisconnected() {
 		s.authTimer = nil
 	}
 	s.dropWaitersLocked()
+	s.dropRelaysLocked()
+	s.isupport = isupport{}
+	s.modes = nil
 	unanswered := s.dropAwaitedLocked()
 	s.mu.Unlock()
 	for _, entry := range unanswered {
@@ -883,6 +901,9 @@ func (s *Session) onPart(message ircmsg.Message) {
 	line := s.lineFrom(message, domain.KindPart, reason)
 	line.Left = s.config.Live && line.Self
 	line.Target = message.Params[0]
+	if line.Self {
+		s.forgetModes(line.Target)
+	}
 	changed := s.track(message)
 	s.sink.Line(line)
 	s.membersChanged(changed)
@@ -900,6 +921,9 @@ func (s *Session) onKick(message ircmsg.Message) {
 	line := s.lineFrom(message, domain.KindKick, text)
 	line.Left = s.isSelf(victim)
 	line.Target = message.Params[0]
+	if line.Left {
+		s.forgetModes(line.Target)
+	}
 	changed := s.track(message)
 	s.sink.Line(line)
 	s.membersChanged(changed)
@@ -958,7 +982,9 @@ func (s *Session) onTopic(message ircmsg.Message) {
 }
 
 func (s *Session) onInvite(message ircmsg.Message) {
-	if len(message.Params) < 2 {
+	// With invite-notify the server also tells channel operators about
+	// invites for other people.
+	if len(message.Params) < 2 || !s.isSelf(message.Params[0]) {
 		return
 	}
 	if channel, ok := s.configured(message.Params[1]); ok {
@@ -972,6 +998,7 @@ func (s *Session) onMode(message ircmsg.Message) {
 		return
 	}
 	if target := message.Params[0]; domain.IsChannelName(target) {
+		s.changeModes(target, message.Params[1], message.Params[2:])
 		line := s.lineFrom(message, domain.KindMode, strings.Join(message.Params[1:], " "))
 		line.Target = target
 		s.sink.Line(line)
@@ -986,7 +1013,7 @@ func (s *Session) onMode(message ircmsg.Message) {
 }
 
 func (s *Session) onTargetError(message ircmsg.Message) {
-	if len(message.Params) < 3 || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
+	if len(message.Params) < 3 || s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
@@ -1029,7 +1056,18 @@ func (s *Session) lineFrom(message ircmsg.Message, kind domain.MessageKind, text
 		}
 	}
 	line.readIDs(message)
+	line.readOrigin(message)
 	return line
+}
+
+func (line *Line) readOrigin(message ircmsg.Message) {
+	line.Command = message.Command
+	if _, user, person := strings.Cut(message.Source, "!"); person {
+		line.User = user
+	}
+	if present, account := message.GetTag("account"); present && account != "*" {
+		line.Account = account
+	}
 }
 
 func (line *Line) readIDs(message ircmsg.Message) {

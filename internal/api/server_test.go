@@ -28,12 +28,15 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/capacity"
+	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/push"
 	"github.com/s0up4200/blabbrr/internal/simnet"
+	"github.com/s0up4200/blabbrr/internal/tenant"
 	"github.com/s0up4200/blabbrr/internal/uploads"
 )
 
@@ -55,6 +58,7 @@ var fastTiming = ircconn.Timing{
 }
 
 type rig struct {
+	parts    *fixture
 	store    *history.Store
 	notifier *push.Notifier
 	handler  http.Handler
@@ -78,10 +82,47 @@ func (s signedIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.next.ServeHTTP(w, r)
 }
 
-func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) Parts {
+// fixture serves one history store and bouncer as the tenant of whoever signs
+// in. Its accounts live in auth.db beside the store, so a test that reopens the
+// store also finds its users again. The tenant fields are read when the first
+// user signs in, so a test can replace them before then.
+type fixture struct {
+	Parts
+	control      control.ControlStore
+	registry     *tenant.Registry
+	store        *history.Store
+	chat         *bouncer.Bouncer
+	Notifier     *push.Notifier
+	Uploads      *uploads.Store
+	Destinations *bouncer.UploadDestinations
+	Storage      *capacity.Budget
+}
+
+func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs.FS) *fixture {
 	t.Helper()
-	accounts := auth.New(store, auth.Options{})
-	notifier, err := push.New(t.Context(), store, store.Reader(), zerolog.Nop(), push.Options{CheckSession: PushEligibility(accounts), Hold: 50 * time.Millisecond, DoNotDisturb: chat.DoNotDisturb})
+	ctx := t.Context()
+	controlStore, err := control.OpenSQLite(ctx, filepath.Join(filepath.Dir(store.KeyFilePath()), control.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := controlStore.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f := &fixture{control: controlStore, store: store, chat: chat}
+	f.registry = tenant.NewRegistry(ctx, t.TempDir(), f.open, zerolog.Nop())
+	t.Cleanup(func() {
+		if err := f.registry.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	f.accounts(auth.Options{})
+	pushOptions := push.Options{CheckSession: f.check, Hold: 50 * time.Millisecond}
+	if chat != nil {
+		pushOptions.DoNotDisturb = chat.DoNotDisturb
+	}
+	f.Notifier, err = push.New(ctx, store, store.Reader(), zerolog.Nop(), pushOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,13 +130,44 @@ func newParts(t *testing.T, store *history.Store, chat *bouncer.Bouncer, site fs
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.Uploads = files
 	t.Cleanup(func() {
 		if err := files.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return Parts{Destinations: bouncer.NewUploadDestinations(store, accounts, nil), Chat: chat, History: store.Reader(), Accounts: accounts, Logins: store.Logins(), Notifier: notifier, Uploads: files, Web: site, Log: zerolog.Nop()}
+	f.Destinations = bouncer.NewUploadDestinations(store, f.check, nil)
+	f.Parts = Parts{Tenants: f.registry, Accounts: f.Accounts, Logins: controlStore.Logins(), ExternalUploads: true, UploadLimit: uploadLimit, Web: site, Log: zerolog.Nop()}
+	return f
 }
+
+// accounts replaces the fixture's accounts with ones that tell its tenants
+// about ended sessions and changed passwords.
+func (f *fixture) accounts(options auth.Options) *auth.Accounts {
+	options.SessionEnded = f.registry.SessionEnded
+	options.PasswordChanged = f.registry.PasswordChanged
+	f.Accounts = auth.New(f.control, options)
+	return f.Accounts
+}
+
+func (f *fixture) check(ctx context.Context, id string) (bool, error) {
+	_, err := f.Accounts.CheckSession(ctx, id)
+	if errors.Is(err, auth.ErrRefused) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (f *fixture) open(_ context.Context, user, dir string) (*tenant.Runtime, error) {
+	return &tenant.Runtime{
+		User: user, Dir: dir, Store: f.store, Chat: f.chat, Notifier: f.Notifier,
+		Destinations: f.Destinations, Uploads: f.Uploads, Storage: f.Storage,
+		Run:   func(ctx context.Context) error { <-ctx.Done(); return nil },
+		Close: func(context.Context) error { return nil },
+	}, nil
+}
+
+func (f *fixture) serve(config Config) http.Handler { return New(f.Parts, config) }
 
 func setUp(t *testing.T, handler http.Handler, base string) *http.Cookie {
 	t.Helper()
@@ -162,8 +234,8 @@ func freshRig(t *testing.T, config Config, network simnet.Options, log zerolog.L
 	}
 	parts := newParts(t, store, chat, site)
 	parts.Log = log
-	raw := New(parts, config)
-	return rig{store: store, notifier: parts.Notifier, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
+	raw := parts.serve(config)
+	return rig{store: store, notifier: parts.Notifier, parts: parts, raw: raw, chat: chat, reader: store.Reader(), irc: irc}
 }
 
 func (r rig) joinLounge(t *testing.T) {
@@ -291,7 +363,7 @@ func TestTheFirstVisitorCreatesTheAccountAndSignsIn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
 	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
-	server := httptest.NewServer(New(newParts(t, store, chat, fstest.MapFS{}), Config{}))
+	server := httptest.NewServer(newParts(t, store, chat, fstest.MapFS{}).serve(Config{}))
 	t.Cleanup(server.Close)
 	visitor := newBrowser(t, server, "/")
 	const search = "api/search?q=hello"
@@ -339,7 +411,8 @@ func TestTheSessionCookieIsLockedDownAndKeptOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(New(newParts(t, store, chat, fstest.MapFS{}), Config{Base: base, SecureCookies: true}))
+	parts := newParts(t, store, chat, fstest.MapFS{})
+	server := httptest.NewServer(parts.serve(Config{Base: base, SecureCookies: true}))
 	t.Cleanup(server.Close)
 	visitor := newBrowser(t, server, "/irc/blabbrr/")
 	cookieOf := func(got answer) *http.Cookie {
@@ -353,7 +426,7 @@ func TestTheSessionCookieIsLockedDownAndKeptOnlyWhenAsked(t *testing.T) {
 		return nil
 	}
 	cookie := cookieOf(visitor.call(http.MethodPost, "api/auth/setup", owner))
-	accounts := auth.New(store, auth.Options{})
+	accounts := parts.Accounts
 	if _, err := accounts.CheckSession(t.Context(), auth.SessionID(cookie.Value)); err != nil {
 		t.Fatalf("no session when the server issued the setup cookie: %v", err)
 	}
@@ -391,9 +464,8 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 		}
 		chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
 		parts := newParts(t, store, chat, fstest.MapFS{})
-		accounts = auth.New(store, auth.Options{Now: func() time.Time { return now.Add(time.Duration(advance.Load())) }})
-		parts.Accounts = accounts
-		handler := New(parts, Config{})
+		accounts = parts.accounts(auth.Options{Now: func() time.Time { return now.Add(time.Duration(advance.Load())) }})
+		handler := parts.serve(Config{})
 		if server == nil {
 			server = httptest.NewServer(handler)
 		} else {
@@ -448,7 +520,7 @@ func TestChangingThePasswordKeepsThisDeviceAndEndsTheOthersAcrossARestart(t *tes
 	start()
 	phone.expect("the phone after another restart", http.MethodGet, search, "", http.StatusOK)
 	laptop.expect("the new password on the laptop", http.MethodPost, "api/auth/login", `{"username":"silt","password":"another password"}`, http.StatusOK)
-	if err := accounts.ResetPassword(t.Context(), "silt", "reset password"); err != nil {
+	if _, err := accounts.ResetPassword(t.Context(), "silt", "reset password"); err != nil {
 		t.Fatal(err)
 	}
 	stop()
@@ -472,7 +544,7 @@ func TestAnOpenStreamEndsSoonAfterThePasswordChanges(t *testing.T) {
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
 	parts := newParts(t, store, chat, fstest.MapFS{})
-	server := httptest.NewServer(New(parts, Config{heartbeat: 20 * time.Millisecond}))
+	server := httptest.NewServer(parts.serve(Config{heartbeat: 20 * time.Millisecond}))
 	t.Cleanup(server.Close)
 	phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
 	phone.expect("creating the account", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
@@ -754,8 +826,8 @@ func TestEndingASessionStopsLiveChatOnOneDevice(t *testing.T) {
 			start := time.Now().UTC().Truncate(time.Second)
 			var clock atomic.Int64
 			parts := newParts(t, started.store, started.chat, fstest.MapFS{})
-			parts.Accounts = auth.New(started.store, auth.Options{Now: func() time.Time { return start.Add(time.Duration(clock.Load())) }})
-			server := httptest.NewServer(New(parts, Config{}))
+			parts.accounts(auth.Options{Now: func() time.Time { return start.Add(time.Duration(clock.Load())) }})
+			server := httptest.NewServer(parts.serve(Config{}))
 			t.Cleanup(server.Close)
 			phone, laptop := newBrowser(t, server, "/"), newBrowser(t, server, "/")
 			open := func(device browser) (stream, string) {

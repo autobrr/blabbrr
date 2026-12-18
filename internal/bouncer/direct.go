@@ -160,8 +160,8 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if old != nil {
 			previous = old
 			b.mu.RLock()
-			config.Name, config.Website, config.Ignored = old.config.Name, old.config.Website, old.config.Ignored
-			away = old.away
+			config.Name, config.Website, config.Ignored, config.AutoAway = old.config.Name, old.config.Website, old.config.Ignored, old.config.AutoAway
+			away = b.upstreamAwayLocked(old)
 			b.mu.RUnlock()
 		}
 		connection := b.connection(config, channelsOf(config), away, trial.support)
@@ -200,10 +200,14 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		case <-b.draining:
 			return zero, ErrStopped
 		}
-		if previous.away != away {
-			if err := session.Away(ctx, previous.away); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
+		b.mu.RLock()
+		latest := b.upstreamAwayLocked(previous)
+		b.mu.RUnlock()
+		if latest != away {
+			if err := session.Away(ctx, latest); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
 				return zero, fmt.Errorf("%w: could not apply the latest away status to the direct connection", ErrInvalid)
 			}
+			away = latest
 		}
 	}
 	return b.moveStep(ctx, func(run context.Context) (domain.NetworkStatus, error) {

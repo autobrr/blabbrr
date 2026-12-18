@@ -38,7 +38,7 @@ func TestStalledBodyReleasesTheUploadBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, _ := uploadServer(t, limit, Config{Storage: b})
+	member, _ := budgetServer(t, limit, b)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		member.ServeHTTP(immediateReadDeadline{w}, r)
 	}))
@@ -71,7 +71,7 @@ func TestBudgetRejectsAnUploadWithoutReadingOrDeletingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, _ := uploadServer(t, 12, Config{Storage: b})
+	member, _ := budgetServer(t, 12, b)
 	put(t, member, "/api/uploads?name=first", "12345")
 	url := "/api/uploads?name=second"
 	response := send(t, member, http.MethodPost, url, strings.NewReader("too long"))
@@ -98,7 +98,7 @@ func TestOverLimitStreamReleasesItsReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, _ := uploadServer(t, 2, Config{Storage: b})
+	member, _ := budgetServer(t, 2, b)
 	for _, body := range []string{"", "abc"} {
 		want := http.StatusRequestEntityTooLarge
 		if body == "" {
@@ -119,7 +119,7 @@ func TestUnavailableUploadCountBlocksUploadsAndKeepsSettingsUsable(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, _ := uploadServer(t, 12, Config{Storage: b})
+	member, _ := budgetServer(t, 12, b)
 	if err := os.WriteFile(path, []byte("not a folder"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestUnavailableUploadStoreKeepsTheAccountAndStorageOpen(t *testing.T) {
 	defer store.Close(context.WithoutCancel(t.Context()))
 	parts := newParts(t, store, bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming}), fstest.MapFS{})
 	parts.Uploads = nil
-	raw := New(parts, Config{})
+	raw := parts.serve(Config{})
 	member := signedIn{next: raw, cookie: setUp(t, raw, "/")}
 	checkHosting(t, member, "/", "unavailable", "", 0)
 	for _, item := range []struct {

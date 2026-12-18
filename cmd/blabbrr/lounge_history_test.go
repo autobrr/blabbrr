@@ -49,7 +49,7 @@ func TestLoungeHistoryAccountsForMissingAndSkippedNetworks(t *testing.T) {
 		}
 	}
 	base := []string{"import-thelounge", "history", "--data-dir", data, "--from", log}
-	before, err := os.ReadFile(filepath.Join(data, "blabbrr.db"))
+	before, err := os.ReadFile(filepath.Join(ownDir(t, data), "blabbrr.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestLoungeHistoryAccountsForMissingAndSkippedNetworks(t *testing.T) {
 	if err != nil || out != report {
 		t.Fatalf("write %v %s", err, out)
 	}
-	if dataAfter, err := os.ReadFile(filepath.Join(data, "blabbrr.db")); err != nil || !bytes.Equal(before, dataAfter) {
+	if dataAfter, err := os.ReadFile(filepath.Join(ownDir(t, data), "blabbrr.db")); err != nil || !bytes.Equal(before, dataAfter) {
 		t.Fatal("original changed")
 	}
 	path := filepath.Join(dest, "blabbrr.db")

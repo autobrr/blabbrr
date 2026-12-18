@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -49,6 +50,15 @@ type Draft struct {
 	Reply     ReplyTarget
 	Speaker   string
 	Cut       int
+	// Origin keeps the IRC framing. Its Command is stored only when it
+	// differs from the one the kind implies.
+	Origin domain.Origin
+}
+
+func (d Draft) origin() domain.Origin {
+	origin := d.Origin
+	origin.Command = cmp.Or(origin.Command, d.Kind.Command())
+	return origin
 }
 
 func (d Draft) author() string {
@@ -350,8 +360,8 @@ type appender struct {
 }
 
 const (
-	messageColumns = "buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received"
-	messageValues  = `?, ?, ?, ?, ` + nameParameter + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0)`
+	messageColumns = "buffer_id, ts, kind, nick, nick_folded, text, flags, msgid, client_tag, reply_to, reply_kind, reply_lead, style, role, speaker, cut, received, userhost, account, command, reply_msgid"
+	messageValues  = `?, ?, ?, ?, ` + nameParameter + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?,0), ?, ?, ?, ?`
 	insertMessage  = "INSERT INTO message_log (" + messageColumns + ") VALUES (" + messageValues + ")"
 	importMessage  = "INSERT INTO message_log (" + messageColumns + ",id) VALUES (" + messageValues + ",?)"
 )
@@ -375,10 +385,14 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		return domain.Message{}, err
 	}
 	speaker, cut := relayedBy(draft)
-	args := [18]any{draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
+	origin := draft.Origin
+	if origin.Command == draft.Kind.Command() {
+		origin.Command = ""
+	}
+	args := [22]any{draft.Buffer, draft.Time, string(draft.Kind), draft.Nick,
 		domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), nullable(draft.ClientTag), replyTo, replyKind, lead, style, nullable(string(draft.Role)),
-		nullable(speaker), cut, a.received, a.assigned}
-	n := 17
+		nullable(speaker), cut, a.received, nullable(origin.User), nullable(origin.Account), nullable(origin.Command), nullable(origin.ReplyTo), a.assigned}
+	n := 21
 	if a.assigned != 0 {
 		if len(a.labels) > 0 {
 			args[2] = a.labels.field(string(draft.Kind))
@@ -414,6 +428,8 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		Reply:     reply,
 		Style:     draft.Style,
 		Role:      draft.Role,
+		MsgID:     draft.MsgID,
+		Origin:    draft.origin(),
 	}.Relayed(speaker, cut), nil
 }
 

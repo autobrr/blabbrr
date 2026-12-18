@@ -174,12 +174,12 @@ func configuredServer(t *testing.T, started rig, subject, email string, required
 		t.Fatal(err)
 	}
 	parts := newParts(t, started.store, started.chat, nil)
-	parts.Accounts = auth.New(started.store, auth.Options{OIDC: policy, DisableBuiltInLogin: required, AutoRedirect: required})
+	parts.accounts(auth.Options{OIDC: policy, DisableBuiltInLogin: required, AutoRedirect: required})
 	if err := parts.Accounts.ApplyPolicy(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	parts.OIDC = provider
-	server.Config.Handler = New(parts, Config{Base: base})
+	server.Config.Handler = parts.serve(Config{Base: base})
 	server.Start()
 	return server, p
 }
