@@ -225,8 +225,12 @@ func (b *Bouncer) away(ctx context.Context, id domain.NetworkID, message string)
 		return "", b.offline(err)
 	}
 	b.mu.Lock()
-	running.away = message
+	running.applied = message
+	changed := b.awayEventLocked(running, awayEvent{kind: awayManual, message: message})
 	b.mu.Unlock()
+	if changed {
+		b.syncAway(running)
+	}
 	switch {
 	case err != nil:
 		return unanswered, nil

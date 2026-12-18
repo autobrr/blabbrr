@@ -206,6 +206,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
+		Origin:    domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo},
 	}, nil
 }
 
