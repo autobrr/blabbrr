@@ -1,31 +1,33 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
-import type { BufferId, LinkPreview as Preview } from "@/protocol"
+import type { BufferId, LinkPreview as Preview, MessageId } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, previewIcons, useLookups, useSession, useSessionState, type Actions } from "../kit"
 import { toast } from "../primitives"
 import { canLoadPreviews, hiddenSite, imageViewer, previewMenuLabel, previewOptions, shapeOf, withoutSite, withSite, type PreviewCommand } from "@/core/presentation"
 
 import { ImageViewer } from "../viewer"
+import { PreviewPicture } from "./PreviewPicture"
 
 const nearMargin = "600px 0px"
 const keptMs = 10 * 60_000
 const forgottenMs = 30 * 60_000
 
-type Props = { readonly buffer: BufferId; readonly links: readonly string[] }
+type Row = { readonly buffer: BufferId; readonly message: MessageId }
+type Props = Row & { readonly links: readonly string[] }
 
-export function LinkPreviews({ buffer, links }: Props) {
+export function LinkPreviews({ buffer, message, links }: Props) {
   const shown = useSessionState((state) =>
     canLoadPreviews(
       state,
       state.buffers.find((entry) => entry.id === buffer),
     ),
   )
-  return shown ? <Nearby buffer={buffer} links={links} /> : null
+  return shown ? <Nearby buffer={buffer} message={message} links={links} /> : null
 }
 
-function Nearby({ buffer, links }: Props) {
+function Nearby({ buffer, message, links }: Props) {
   const spot = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
@@ -45,10 +47,10 @@ function Nearby({ buffer, links }: Props) {
     return () => watch.disconnect()
   }, [near])
   if (!near) return <div ref={spot} className="link-preview-spot" aria-hidden />
-  return links.map(link => <Fetched key={link} buffer={buffer} link={link} />)
+  return links.map(link => <Fetched key={link} buffer={buffer} message={message} link={link} />)
 }
 
-function Fetched({ buffer, link }: { readonly buffer: BufferId; readonly link: string }) {
+function Fetched({ buffer, message, link }: Row & { readonly link: string }) {
   const lookups = useLookups()
   const read = useQuery({
     queryKey: ["link-preview", link],
@@ -60,12 +62,13 @@ function Fetched({ buffer, link }: { readonly buffer: BufferId; readonly link: s
   const preview = read.data
   const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
   if (preview === undefined || hidden) return null
-  return <Card buffer={buffer} preview={preview} />
+  return <Card buffer={buffer} message={message} link={link} preview={preview} />
 }
 
-function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview: Preview }) {
+function Card({ buffer, message, link, preview }: Row & { readonly link: string; readonly preview: Preview }) {
   const session = useSession()
   const [broken, setBroken] = useState(false)
+  const failed = useCallback(() => setBroken(true), [])
   const [viewing, setViewing] = useState(false)
   const cardRef = useRef<HTMLAnchorElement>(null)
   const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
@@ -74,21 +77,6 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
   const viewer = look === "picture" ? imageViewer(preview) : undefined
-  const source = preview.picture === undefined ? "" : `api/previews/${preview.picture.token}`
-  const picture =
-    preview.picture === undefined || look === "words" ? null : (
-      <img
-        className="link-preview-picture"
-        src={source}
-        alt=""
-        width={shape.width}
-        height={shape.height}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onError={() => setBroken(true)}
-      />
-    )
   const menu = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
@@ -107,8 +95,8 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
   )
   const size = { "--preview-width": `${shape.width}px`, "--preview-height": `${shape.height}px` } as CSSProperties
 
-  return (
-    <div className="link-preview" data-look={look} style={size}>
+  const card = (picture: ReactNode, source: string) => (
+    <>
       <ActionMenu actions={actions}>
         <a
           ref={cardRef}
@@ -133,8 +121,16 @@ function Card({ buffer, preview }: { readonly buffer: BufferId; readonly preview
           {look === "thumb" && picture}
         </a>
       </ActionMenu>
-      <ActionMenuButton actions={actions} label={previewMenuLabel(preview.site)} className="link-preview-menu" />
       {viewing && viewer !== undefined && <ImageViewer viewer={viewer} link={preview.link} source={source} onClose={() => setViewing(false)} returnFocus={() => cardRef.current?.focus()} />}
+    </>
+  )
+  return (
+    <div className="link-preview" data-look={look} style={size}>
+      <PreviewPicture buffer={buffer} message={message} link={link} picture={look === "words" ? undefined : preview.picture}
+        width={shape.width} height={shape.height} onError={failed}>
+        {card}
+      </PreviewPicture>
+      <ActionMenuButton actions={actions} label={previewMenuLabel(preview.site)} className="link-preview-menu" />
     </div>
   )
 }

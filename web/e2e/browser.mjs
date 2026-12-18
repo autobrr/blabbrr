@@ -154,6 +154,21 @@ export async function openSettings(page, section = null) {
   return panel
 }
 
+export async function readPixels(page, clip, mode) {
+  const image = await page.screenshot({ clip, animations: "disabled", scale: "css" })
+  return page.evaluate(async ({ encoded, mode }) => {
+    const png = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }))
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext("2d")
+    context.drawImage(bitmap, 0, 0)
+    if (mode === "all") return [...context.getImageData(0, 0, bitmap.width, bitmap.height).data]
+    const horizontal = context.getImageData(0, Math.floor(bitmap.height / 2), bitmap.width, 1)
+    const vertical = context.getImageData(Math.floor(bitmap.width / 2), 0, 1, bitmap.height)
+    return [...horizontal.data, ...vertical.data]
+  }, { encoded: image.toString("base64"), mode })
+}
+
 export function measureTranscriptRows(rows) {
   const probe = document.body.appendChild(document.createElement("span"))
   const lab = (color) => {

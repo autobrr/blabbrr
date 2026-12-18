@@ -55,9 +55,9 @@ export type Shape = { readonly look: "words" | "thumb" | "wide" | "picture"; rea
 const pictureBox = { width: 360, height: 280 }
 const wideBox = { width: 360, height: 200 }
 
-function fitted(width: number, height: number, box: { readonly width: number; readonly height: number }): { width: number; height: number } {
+function fitted({ width, height, animated }: NonNullable<LinkPreview["picture"]>, box: typeof pictureBox) {
   const scale = Math.min(1, box.width / width, box.height / height)
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+  return { width: Math.max(animated ? 96 : 1, Math.round(width * scale)), height: Math.max(animated ? 60 : 1, Math.round(height * scale)) }
 }
 
 export function shapeOf(preview: LinkPreview): Shape {
@@ -66,10 +66,10 @@ export function shapeOf(preview: LinkPreview): Shape {
     return { look: "words", width: 0, height: 0 }
   }
   if (preview.kind === "image") {
-    return { look: "picture", ...fitted(picture.width, picture.height, pictureBox) }
+    return { look: "picture", ...fitted(picture, pictureBox) }
   }
   if (picture.width >= 400 && picture.width / picture.height >= 1.3) {
-    return { look: "wide", ...fitted(picture.width, picture.height, wideBox) }
+    return { look: "wide", ...fitted(picture, wideBox) }
   }
   return { look: "thumb", width: 72, height: 72 }
 }

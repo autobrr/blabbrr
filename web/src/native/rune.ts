@@ -8,6 +8,8 @@ import {
   paletteGroups,
   paneWheel,
   type Pane,
+  gifButton,
+  gifState,
   previewMenuLabel,
   previewOptions,
   completeNick,
@@ -680,6 +682,7 @@ export type QueryInput =
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
   | { kind: "site"; site: string; hide: boolean }
+  | { kind: "gif"; id: number; link: string; reducedMotion: boolean; inView: boolean; shown: boolean; hovered: boolean; toggle: boolean }
   | { kind: "previewOptions"; id: number; site: string }
   | { kind: "anchor"; id: number }
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
@@ -855,6 +858,14 @@ function answer(request: QueryInput) {
     return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
   }
   if (!room) return null
+  if (request.kind === "gif") {
+    const { id, link } = request
+    const press = timelines.get(room.id)?.gifPresses.get(id)?.get(link)
+    const state = gifState({ ...request, choice: preferences.gifPlayback, press })
+    const button = gifButton(state)
+    if (request.toggle && button) session.pressGif(room.id, id, link, button.press)
+    return { state, label: button?.label }
+  }
   if (request.kind === "draftReply") {
     const timeline = timelines.get(room.id)
     const message = timeline && messagesOf(timeline).find((entry) => entry.id === request.id)

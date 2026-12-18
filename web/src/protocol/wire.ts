@@ -185,6 +185,7 @@ export const defaultPreferences = {
   emoticons: true,
   emojiTone: 0,
   linkPreviews: false,
+  gifPlayback: "automatic",
   neverPreview: [],
 } as const
 
@@ -202,6 +203,7 @@ export const preferences = z.object({
   emoticons: z.boolean().catch(false),
   gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
+  gifPlayback: z.enum(["automatic", "hover-or-tap"]).catch(defaultPreferences.gifPlayback),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
 })
 
@@ -215,6 +217,7 @@ export const linkPreview = z.object({
   picture: z
     .object({
       token: z.string().min(1),
+      animated: z.boolean().catch(false),
       width: z.number().int().positive(),
       height: z.number().int().positive(),
       type: z.string().min(1).optional().catch(undefined),

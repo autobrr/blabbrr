@@ -50,6 +50,16 @@ const pingCalls = [{
   message: "Read and change the words that ping you with usePingEditor from ui/mentions. It saves one list at a time and only the newest, so a quick add and remove cannot land out of order.",
 }]
 
+const previewPictures = ["error", ...["Literal[value=/api\\u002Fpreviews/]", "TemplateElement[value.cooked=/api\\u002Fpreviews/]"].map(selector => ({
+  selector,
+  message: "Use ui/previews/PreviewPicture. It asks the shared GIF decision whether the picture may move.",
+}))]
+
+const screenSyntax = [{
+  selector: "JSXAttribute[name.name='type'][value.value='password']",
+  message: "Only the blabbrr account screens in ui/account are password fields. Use SecretInput from kit for a network's secrets, so password managers leave them alone.",
+}, ...keyboardInset]
+
 const impureMessage = "The timeline model is pure, so the same events always give the same timeline. Pass the time or the random value in as a field of the event."
 
 export default defineConfig([
@@ -89,6 +99,7 @@ export default defineConfig([
   {
     files: ["src/**/*.{ts,tsx}"],
     rules: {
+      "no-restricted-syntax": previewPictures,
       "blabbrr/module-graph": ["error", { root: path.join(import.meta.dirname, "src"), alias: "@", modules, testPackages }],
     },
   },
@@ -107,44 +118,38 @@ export default defineConfig([
           message: "Use TextInput or SecretInput from kit. They keep password managers from saving a network's secrets as a blabbrr password, and the iOS key bar away.",
         }],
       }],
-      "no-restricted-syntax": ["error", {
-        selector: "JSXAttribute[name.name='type'][value.value='password']",
-        message: "Only the blabbrr account screens in ui/account are password fields. Use SecretInput from kit for a network's secrets, so password managers leave them alone.",
-      }, ...keyboardInset, ...memberReads, ...pingCalls],
+      "no-restricted-syntax": [...previewPictures, ...screenSyntax, ...memberReads, ...pingCalls],
     },
   },
   {
     files: ["src/ui/**/*.ts"],
     ignores: ["src/ui/members/**", "src/ui/mentions/**", "**/*.test.ts"],
-    rules: { "no-restricted-syntax": ["error", ...memberReads, ...pingCalls] },
+    rules: { "no-restricted-syntax": [...previewPictures, ...memberReads, ...pingCalls] },
   },
   {
     files: ["src/ui/members/**/*.ts"],
     ignores: ["**/*.test.ts"],
-    rules: { "no-restricted-syntax": ["error", ...pingCalls] },
+    rules: { "no-restricted-syntax": [...previewPictures, ...pingCalls] },
   },
   {
     files: ["src/ui/mentions/**/*.ts"],
     ignores: ["**/*.test.ts"],
-    rules: { "no-restricted-syntax": ["error", ...memberReads] },
+    rules: { "no-restricted-syntax": [...previewPictures, ...memberReads] },
   },
   ...[["src/ui/members/**/*.tsx", pingCalls], ["src/ui/mentions/**/*.tsx", memberReads]].map(([files, owned]) => ({
     files: [files],
     rules: {
-      "no-restricted-syntax": ["error", {
-        selector: "JSXAttribute[name.name='type'][value.value='password']",
-        message: "Only the blabbrr account screens in ui/account are password fields. Use SecretInput from kit for a network's secrets, so password managers leave them alone.",
-      }, ...keyboardInset, ...owned],
+      "no-restricted-syntax": [...previewPictures, ...screenSyntax, ...owned],
     },
   })),
   {
     files: ["src/**/*.tsx"],
     ignores: ["src/ui/**/*.tsx"],
-    rules: { "no-restricted-syntax": ["error", ...keyboardInset] },
+    rules: { "no-restricted-syntax": [...previewPictures, ...keyboardInset] },
   },
   {
     files: ["src/ui/kit/**/*.tsx", "src/ui/primitives/**/*.tsx", "src/ui/account/**"],
-    rules: { "no-restricted-syntax": ["error", ...keyboardInset, ...memberReads, ...pingCalls] },
+    rules: { "no-restricted-syntax": [...previewPictures, ...keyboardInset, ...memberReads, ...pingCalls] },
   },
   {
     files: ["src/core/transport/**"],
@@ -175,8 +180,12 @@ export default defineConfig([
         { object: "Date", property: "now", message: impureMessage },
         { object: "Math", property: "random", message: impureMessage },
       ],
-      "no-restricted-syntax": ["error", { selector: "NewExpression[callee.name='Date']", message: impureMessage }],
+      "no-restricted-syntax": [...previewPictures, { selector: "NewExpression[callee.name='Date']", message: impureMessage }],
     },
+  },
+  {
+    files: ["src/ui/previews/PreviewPicture.tsx"],
+    rules: { "no-restricted-syntax": ["error", ...screenSyntax, ...memberReads, ...pingCalls] },
   },
   {
     files: ["src/ui/members/MembersPanel.tsx"],

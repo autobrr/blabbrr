@@ -1,3 +1,5 @@
+import { controlsFor } from "../src/core/presentation/controls.ts"
+import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dismissPanel, openPage, openSettings, savePreference } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
@@ -170,8 +172,14 @@ await sheet.locator(".settings-section[data-section='chat']").waitFor()
 await p.waitForTimeout(400)
 check((await sheet.locator(".settings-nav").count()) === 0, "picking a section shows it on its own")
 check(await p.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Back to Settings"), "the focus moves to the back button")
-const toggles = await sheet.locator("[data-slot='toggle-group-item']").evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().height)))
-check(toggles.length === 13 && toggles.every((height) => height >= 44), "each choice is at least 44 pixels tall on a touch screen", JSON.stringify(toggles))
+const chatChoices = controlsFor(defaultPreferences).filter(control => control.section === "chat").flatMap(control => control.choices)
+const toggles = await sheet.getByRole("radio").evaluateAll(items => items.map(item => ({
+  label: item.textContent,
+  height: Math.round(item.getBoundingClientRect().height),
+})))
+check(toggles.length === chatChoices.length && toggles.every(({ label }, index) => label === chatChoices[index].label),
+  "all Chat choices appear in order on a phone", JSON.stringify(toggles.map(item => item.label)))
+check(toggles.every(({ height }) => height >= 44), "each choice is at least 44 pixels tall on a touch screen", JSON.stringify(toggles.map(item => item.height)))
 const fits = await sheet.evaluate((element) => [...element.querySelectorAll(".settings-section *")].every((each) => each.getBoundingClientRect().right <= window.innerWidth + 0.5))
 check(fits, "the section fits the phone screen")
 if (shots !== null) {

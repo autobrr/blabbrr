@@ -1,0 +1,4 @@
+disallowed-types = [
+    { path = "rune::Image", reason = "Use media::preview_picture so the shared GIF decision controls playback." },
+    { path = "rune::AnimationControl", reason = "Use media::preview_picture so the shared GIF decision controls playback." },
+]
