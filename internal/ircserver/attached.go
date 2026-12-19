@@ -216,21 +216,13 @@ func (a *attached) replay() {
 	// The member lists say how the network knows the person right now. Only
 	// these JOINs use the account and real name, so neither outlives the
 	// connection they came from.
-	var account, realname string
-	for _, joined := range a.down.Channels {
-		for _, member := range joined.Members {
-			if domain.Fold(member.Nick) != domain.Fold(me) {
-				continue
-			}
-			if member.Host != "" {
-				a.setSelfUser(cmp.Or(member.User, "~"+me) + "@" + member.Host)
-			}
-			account, realname = cmp.Or(member.Account, account), cmp.Or(member.Realname, realname)
-		}
+	self := a.down.Self
+	if self.Host != "" {
+		a.setSelfUser(cmp.Or(self.User, "~"+me) + "@" + self.Host)
 	}
 	for _, joined := range a.down.Channels {
 		a.joined[domain.Fold(joined.Name)] = joined.Name
-		a.c.send(a.joinLine(nil, a.selfSource(me), joined.Name, account, cmp.Or(realname, me)))
+		a.c.send(a.joinLine(nil, a.selfSource(me), joined.Name, self.Account, cmp.Or(self.Realname, me)))
 		if !joined.Listed {
 			// The network is still sending the member list.
 			a.pending[joined.Buffer.ID] = time.Now()
@@ -679,6 +671,7 @@ func (a *attached) networkChanged(status domain.NetworkStatus) {
 	a.phase = status.Phase
 	if was.CanSend() && !status.Phase.CanSend() {
 		a.leaveAll()
+		a.setSelfUser("")
 	}
 	switch {
 	case was == status.Phase:
@@ -755,6 +748,9 @@ func (a *attached) message(m domain.Message, buffer domain.Buffer) {
 		}
 	case domain.KindJoin:
 		if m.Self {
+			if m.Origin.User != "" {
+				a.setSelfUser(m.Origin.User)
+			}
 			if a.joined[channel] != "" {
 				return
 			}

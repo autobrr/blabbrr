@@ -48,6 +48,7 @@ type Downstream struct {
 	ISupport []string
 	// Away is the away message the person set themselves, or "".
 	Away     string
+	Self     domain.Member
 	Channels []JoinedChannel
 	// Buffers holds every buffer of the network, open or closed.
 	Buffers []domain.Buffer
@@ -61,13 +62,21 @@ func (d *Downstream) Close() {
 	d.detach()
 }
 
+func exceptPeople(event domain.Event) bool {
+	_, person := event.(domain.PersonChanged)
+	return !person
+}
+
 // OpenDownstream attaches a downstream IRC client to one network. The events
 // start from the same point as the state, so the client misses nothing.
 func (b *Bouncer) OpenDownstream(ctx context.Context, id domain.NetworkID) (*Downstream, error) {
 	if err := b.settled(ctx); err != nil {
 		return nil, err
 	}
-	events := b.hub.Subscribe(subscriberQueue)
+	events := b.hub.SubscribeTo(subscriberQueue, func(event domain.Event) bool {
+		person, changed := event.(domain.PersonChanged)
+		return !changed || person.Network == id
+	})
 	downstream, err := b.downstreamState(ctx, id)
 	if err != nil {
 		events.Close()
@@ -84,7 +93,7 @@ func (b *Bouncer) Follow(ctx context.Context) (*Downstream, error) {
 	if err := b.settled(ctx); err != nil {
 		return nil, err
 	}
-	return &Downstream{Events: b.hub.Subscribe(subscriberQueue), detach: func() {}}, nil
+	return &Downstream{Events: b.hub.SubscribeTo(subscriberQueue, exceptPeople), detach: func() {}}, nil
 }
 
 // NetworkSummary is a network as an IRC client that manages networks sees
@@ -158,7 +167,7 @@ func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Do
 	if session == nil {
 		return downstream, nil
 	}
-	downstream.ISupport = session.ISupport()
+	downstream.ISupport, downstream.Self = session.ISupport(), session.Self()
 	for _, name := range session.Channels() {
 		buffer, found := byName[domain.Fold(name)]
 		if !found {

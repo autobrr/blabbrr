@@ -8,7 +8,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
-func TestPersonChangesAndExtendedJoinsReachSubscribersInOrder(t *testing.T) {
+func TestPersonChangesAndExtendedJoinsReachTheAttachedClientInOrder(t *testing.T) {
 	started := startChat(t)
 	ctx := t.Context()
 	networks, err := started.bouncer.Networks(ctx)
@@ -16,9 +16,25 @@ func TestPersonChangesAndExtendedJoinsReachSubscribersInOrder(t *testing.T) {
 		t.Fatalf("the networks are %+v %v", networks, err)
 	}
 	id := networks[0].ID
+	attached, err := started.bouncer.OpenDownstream(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer attached.Close()
+	client := started
+	client.events = attached.Events
+	second, err := started.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: "second", Address: started.server.Addr(), Nick: "elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := started.bouncer.OpenDownstream(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
 	change := func(what string, kind domain.PersonChangeKind, match func(domain.PersonChange) bool) domain.PersonChange {
 		t.Helper()
-		event := started.waitFor(t, what, func(event domain.Event) bool {
+		event := client.waitFor(t, what, func(event domain.Event) bool {
 			changed, ok := event.(domain.PersonChanged)
 			return ok && changed.Change.Kind == kind && match(changed.Change)
 		})
@@ -35,7 +51,7 @@ func TestPersonChangesAndExtendedJoinsReachSubscribersInOrder(t *testing.T) {
 	started.server.Join("mira", "#lounge")
 	started.server.AwayNotify("mira", "back soon")
 	var join domain.Message
-	away := started.waitFor(t, "mira's away notice", func(event domain.Event) bool {
+	away := client.waitFor(t, "mira's away notice", func(event domain.Event) bool {
 		switch event := event.(type) {
 		case domain.MessageAppended:
 			if event.Message.Kind == domain.KindJoin && event.Message.Nick == "mira" {
@@ -84,13 +100,22 @@ func TestPersonChangesAndExtendedJoinsReachSubscribersInOrder(t *testing.T) {
 	started.server.SetRealname("ivy", "Ivy Green")
 	started.server.SignIn("ivy", "ivyacct")
 	started.server.Join("ivy", "#lounge")
-	skipped := started.waitFor(t, "ivy's unlogged join", func(event domain.Event) bool {
-		unlogged, ok := event.(domain.ActivityUnlogged)
-		return ok && unlogged.Message.Nick == "ivy"
-	}).(domain.ActivityUnlogged).Message
+	ivyJoined := func(from string) func(domain.Event) bool {
+		return func(event domain.Event) bool {
+			if person, changed := event.(domain.PersonChanged); changed {
+				t.Errorf("%s got the person change %+v", from, person)
+			}
+			unlogged, ok := event.(domain.ActivityUnlogged)
+			return ok && unlogged.Message.Nick == "ivy"
+		}
+	}
+	skipped := started.waitFor(t, "ivy's unlogged join", ivyJoined("the web stream")).(domain.ActivityUnlogged).Message
 	if skipped.Origin.Account != "ivyacct" || skipped.Origin.Realname != "Ivy Green" {
 		t.Fatalf("the unlogged JOIN has the origin %+v", skipped.Origin)
 	}
+	elsewhere := started
+	elsewhere.events = other.Events
+	elsewhere.waitFor(t, "ivy's unlogged join on the other client", ivyJoined("a client of another network"))
 
 	// A client that attaches now starts from what the changes left.
 	down, err := started.bouncer.OpenDownstream(ctx, id)
@@ -110,5 +135,8 @@ func TestPersonChangesAndExtendedJoinsReachSubscribersInOrder(t *testing.T) {
 	}
 	if own := members["reader"]; own.Realname != "reader" || own.Host != "reader.sim" {
 		t.Fatalf("the client starts with the person as %+v", own)
+	}
+	if want := (domain.Member{Nick: "reader", User: "reader", Host: "reader.sim", Realname: "reader"}); down.Self != want {
+		t.Fatalf("the client starts knowing the person as %+v, want %+v", down.Self, want)
 	}
 }

@@ -342,6 +342,10 @@ func (s *Session) Members(channel string) []domain.Member {
 	return s.roster.Members(channel)
 }
 
+func (s *Session) Self() domain.Member {
+	return s.roster.Self()
+}
+
 // Joined reports whether the network still has us in a channel. It turns
 // false once the network confirms our PART.
 func (s *Session) Joined(channel string) bool {

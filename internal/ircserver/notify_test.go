@@ -420,3 +420,42 @@ func TestThePersonsOwnJoinGoesOutAsItCame(t *testing.T) {
 		}
 	}
 }
+
+func TestTheClientsOwnPrefixEndsWithTheNetworkConnection(t *testing.T) {
+	lounge := domain.Buffer{ID: 1, Network: 3, Kind: domain.BufferChannel, Name: "#lounge"}
+	a := personClient(t, "extended-join")
+	a.buffers[lounge.ID] = lounge
+	a.phase, a.markers = domain.PhaseReady, make(map[string]*marker)
+	a.event(domain.PersonChanged{Network: 3, Change: domain.PersonChange{Kind: domain.PersonHost, Nick: "reader", User: "reader@reader.sim", Ident: "r", Host: "home.example", Self: true}})
+	command := func(lines []ircmsg.Message, name string) ircmsg.Message {
+		t.Helper()
+		index := slices.IndexFunc(lines, func(line ircmsg.Message) bool { return line.Command == name })
+		if index < 0 {
+			t.Fatalf("no %s in %s", name, render(lines))
+		}
+		return lines[index]
+	}
+
+	a.networkChanged(domain.NetworkStatus{ID: 3, Nick: "reader", Phase: domain.PhaseWaiting})
+	if part := command(queued(t, a.c), "PART"); part.Source != "reader!r@home.example" {
+		t.Fatalf("the PART came from %q", part.Source)
+	}
+
+	a.networkChanged(domain.NetworkStatus{ID: 3, Nick: "reader_", Phase: domain.PhaseJoining})
+	if nick := command(queued(t, a.c), "NICK"); nick.Source != "reader" {
+		t.Fatalf("before the next JOIN the NICK came from %q", nick.Source)
+	}
+
+	join := domain.Message{ID: 9, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "reader_", Self: true, Origin: domain.Origin{User: "reader@elsewhere.example"}}
+	if _, ok := a.render(join, lounge); !ok {
+		t.Fatal("the JOIN did not render")
+	}
+	if got := a.selfSource("reader_"); got != "reader_" {
+		t.Fatalf("rendering history set the prefix to %q", got)
+	}
+	a.message(join, lounge)
+	a.networkChanged(domain.NetworkStatus{ID: 3, Nick: "reader", Phase: domain.PhaseReady})
+	if nick := command(queued(t, a.c), "NICK"); nick.Source != "reader_!reader@elsewhere.example" {
+		t.Fatalf("after the next JOIN the NICK came from %q", nick.Source)
+	}
+}

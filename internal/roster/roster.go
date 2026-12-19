@@ -1,6 +1,8 @@
 package roster
 
 import (
+	"cmp"
+	"maps"
 	"math/bits"
 	"slices"
 	"strings"
@@ -40,6 +42,7 @@ type Roster struct {
 	channels map[string]*channel
 	filling  map[string]map[string]*member
 	asking   map[string]map[string]string
+	me       string
 }
 
 type rank struct {
@@ -198,13 +201,30 @@ func (r *Roster) Shared(nick string) []string {
 	defer r.mu.RUnlock()
 	folded := domain.Fold(nick)
 	var names []string
-	for _, each := range r.channels {
-		if _, present := each.members[folded]; present {
+	for key, each := range r.channels {
+		_, present := each.members[folded]
+		if _, listed := r.filling[key][folded]; present || listed {
 			names = append(names, each.name)
 		}
 	}
 	slices.Sort(names)
 	return names
+}
+
+func (r *Roster) Self() domain.Member {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var known domain.Member
+	for _, key := range slices.Sorted(maps.Keys(r.channels)) {
+		each := r.channels[key].members[r.me]
+		if each == nil {
+			continue
+		}
+		known.Nick = cmp.Or(known.Nick, each.nick)
+		known.User, known.Host = cmp.Or(known.User, each.user), cmp.Or(known.Host, each.host)
+		known.Account, known.Realname = cmp.Or(known.Account, each.account), cmp.Or(known.Realname, each.realname)
+	}
+	return known
 }
 
 // Channels returns the names of the joined channels, sorted.
@@ -260,6 +280,7 @@ func (r *Roster) Reset() []string {
 	clear(r.channels)
 	clear(r.filling)
 	clear(r.asking)
+	r.me = ""
 	return names
 }
 
@@ -334,15 +355,22 @@ func (r *Roster) endNames(name string) []string {
 }
 
 func (r *Roster) join(name string, joining member, me bool) []string {
-	key := domain.Fold(name)
+	key, folded := domain.Fold(name), domain.Fold(joining.nick)
 	found := r.channels[key]
+	if me {
+		r.me = folded
+	}
 	if found == nil || me {
 		found = &channel{name: name, members: make(map[string]*member)}
 		r.channels[key] = found
 		delete(r.filling, key)
 		delete(r.asking, key)
 	}
-	found.members[domain.Fold(joining.nick)] = &joining
+	found.members[folded] = &joining
+	if listing := r.filling[key]; listing != nil && listing[folded] == nil {
+		listed := joining
+		listing[folded] = &listed
+	}
 	return []string{found.name}
 }
 
@@ -411,6 +439,7 @@ func (r *Roster) leave(name, nick string, me bool) []string {
 		delete(r.filling, key)
 		return []string{found.name}
 	}
+	delete(r.filling[key], domain.Fold(nick))
 	if _, present := found.members[domain.Fold(nick)]; !present {
 		return nil
 	}
@@ -421,7 +450,8 @@ func (r *Roster) leave(name, nick string, me bool) []string {
 func (r *Roster) quit(nick string) []string {
 	folded := domain.Fold(nick)
 	var touched []string
-	for _, each := range r.channels {
+	for key, each := range r.channels {
+		delete(r.filling[key], folded)
 		if _, present := each.members[folded]; present {
 			delete(each.members, folded)
 			touched = append(touched, each.name)
@@ -433,8 +463,16 @@ func (r *Roster) quit(nick string) []string {
 
 func (r *Roster) rename(from, to string) []string {
 	folded := domain.Fold(from)
+	if r.me == folded {
+		r.me = domain.Fold(to)
+	}
 	var touched []string
-	for _, each := range r.channels {
+	for key, each := range r.channels {
+		if listed := r.filling[key][folded]; listed != nil {
+			delete(r.filling[key], folded)
+			listed.nick = to
+			r.filling[key][domain.Fold(to)] = listed
+		}
 		found, present := each.members[folded]
 		if !present {
 			continue

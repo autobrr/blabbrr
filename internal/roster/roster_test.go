@@ -292,3 +292,89 @@ func TestTheRosterKeepsRealNamesAndSaysWhichChannelsSomeoneShares(t *testing.T) 
 		t.Fatalf("after leaving #second guest shares %v", got)
 	}
 }
+
+func TestSomeoneInAnUnfinishedMemberListAlreadySharesTheChannel(t *testing.T) {
+	tracked := roster.New()
+	tracked.Apply(event("JOIN", me, "#chat"))
+	tracked.Apply(event("353", "", me, "=", "#chat", "@op guest silt"))
+	tracked.Apply(event("353", "", me, "=", "#elsewhere", "stranger"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("before the list ends guest shares %v, want #chat", got)
+	}
+	if got := tracked.Shared("stranger"); got != nil {
+		t.Fatalf("a list of a channel we are not in shares %v, want nothing", got)
+	}
+	tracked.Apply(event("366", "", me, "#chat", "End"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("after the list ends guest shares %v, want #chat once", got)
+	}
+}
+
+func TestAnUnfinishedMemberListFollowsWhoComesGoesAndRenames(t *testing.T) {
+	tracked := roster.New()
+	tracked.Apply(event("JOIN", me, "#chat"))
+	tracked.Apply(event("353", "", me, "=", "#chat", "@op parts kicked quits renames silt"))
+	tracked.Apply(event("PART", "parts", "#chat"))
+	tracked.Apply(event("KICK", "op", "#chat", "kicked", "out"))
+	tracked.Apply(event("QUIT", "quits", "gone"))
+	tracked.Apply(event("NICK", "renames", "renamed"))
+	tracked.Apply(event("JOIN", "late", "#chat", "lateaccount", "Late Comer"))
+	tracked.Apply(event("JOIN", "op", "#chat"))
+	for _, gone := range []string{"parts", "kicked", "quits", "renames"} {
+		if got := tracked.Shared(gone); got != nil {
+			t.Errorf("before the list ends %s shares %v, want nothing", gone, got)
+		}
+	}
+	tracked.Apply(event("366", "", me, "#chat", "End"))
+	var nicks []string
+	members := make(map[string]domain.Member)
+	for _, each := range tracked.Members("#chat") {
+		nicks = append(nicks, each.Nick)
+		members[each.Nick] = each
+	}
+	if want := []string{"op", "late", "renamed", "silt"}; !slices.Equal(nicks, want) {
+		t.Fatalf("the finished list has %v, want %v", nicks, want)
+	}
+	if late := members["late"]; late.Account != "lateaccount" || late.Realname != "Late Comer" {
+		t.Errorf("someone who joined during the list is kept as %+v", late)
+	}
+	if op := members["op"]; op.Role != domain.RoleOp {
+		t.Errorf("a JOIN heard after the list named them cost op their rank: %+v", op)
+	}
+	for _, gone := range []string{"parts", "kicked", "quits", "renames"} {
+		if got := tracked.Shared(gone); got != nil {
+			t.Errorf("after the list ends %s shares %v, want nothing", gone, got)
+		}
+	}
+}
+
+func TestTheRosterKnowsThePersonFromAllTheirChannelsAtOnce(t *testing.T) {
+	tracked := roster.New()
+	if got := tracked.Self(); got != (domain.Member{}) {
+		t.Fatalf("before any channel the roster knows the person as %+v", got)
+	}
+	tracked.Apply(roster.Event{Command: "JOIN", Nick: me, User: "s", Host: "silt.example", Me: me, Params: []string{"#plain"}})
+	tracked.Apply(event("JOIN", me, "#known", "siltaccount", "Silt Itself"))
+	tracked.Apply(event("JOIN", "guest", "#known", "guestaccount", "A Guest"))
+	want := domain.Member{Nick: me, User: "s", Host: "silt.example", Account: "siltaccount", Realname: "Silt Itself"}
+	if got := tracked.Self(); got != want {
+		t.Fatalf("the roster knows the person as %+v, want %+v", got, want)
+	}
+
+	tracked.Apply(event("ACCOUNT", me, "*"))
+	want.Account = ""
+	if got := tracked.Self(); got != want {
+		t.Fatalf("after signing out the roster knows the person as %+v, want %+v", got, want)
+	}
+
+	tracked.Apply(roster.Event{Command: "NICK", Nick: me, Me: "silt2", Params: []string{"silt2"}})
+	want.Nick = "silt2"
+	if got := tracked.Self(); got != want {
+		t.Fatalf("after a new nick the roster knows the person as %+v, want %+v", got, want)
+	}
+
+	tracked.Reset()
+	if got := tracked.Self(); got != (domain.Member{}) {
+		t.Fatalf("after a reset the roster knows the person as %+v", got)
+	}
+}

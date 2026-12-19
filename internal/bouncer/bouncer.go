@@ -249,7 +249,7 @@ func (b *Bouncer) runs(name string) bool {
 // Client-facing streams should call Attach separately so background
 // watchers do not keep automatic away from activating.
 func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error) {
-	subscription := b.hub.Subscribe(subscriberQueue)
+	subscription := b.hub.SubscribeTo(subscriberQueue, exceptPeople)
 	snapshot, err := b.Snapshot(ctx)
 	if err != nil {
 		subscription.Close()
