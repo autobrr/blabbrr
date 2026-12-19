@@ -41,11 +41,16 @@ type capServer struct {
 	penalty  time.Duration
 	deadline time.Duration
 	password string
+	// single refuses every request line of more than one name.
+	single bool
+	// withheld is a listed name that every request for it is refused.
+	withheld string
 
 	mu      guard.Mutex
 	lines   []string
 	strange int
 	asked   []string
+	acked   []string
 	refused bool
 	// late is a line sent right after the welcome.
 	late     string
@@ -151,8 +156,12 @@ func (c *capServer) serve(conn net.Conn) {
 				c.asked = append(c.asked, names...)
 				c.mu.Unlock()
 				verb := "ACK"
-				if slices.ContainsFunc(names, func(name string) bool { return !c.lists(name) }) {
+				if c.single && len(names) > 1 || slices.ContainsFunc(names, func(name string) bool { return !c.lists(name) || name == c.withheld }) {
 					verb = "NAK"
+				} else {
+					c.mu.Lock()
+					c.acked = append(c.acked, names...)
+					c.mu.Unlock()
 				}
 				send(":irc.example.net CAP * %s :%s", verb, params[len(params)-1])
 			case "END":
@@ -205,6 +214,12 @@ func (c *capServer) requested() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.asked)
+}
+
+func (c *capServer) acknowledged() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Sorted(slices.Values(c.acked))
 }
 
 func (c *capServer) received() []string {
@@ -300,6 +315,32 @@ func TestSessionRequestsEveryListedCapabilityAndSignsInWithSASLBeforeCapEnd(t *t
 		if status.Phase == domain.PhaseAuthenticating {
 			t.Fatalf("the session fell back to NickServ after SASL: %+v", status)
 		}
+	}
+}
+
+func TestSessionAsksForEachCapabilityAloneWhenTheServerRefusesACombinedRequest(t *testing.T) {
+	server := &capServer{listed: requestedToday, password: "disposable", single: true}
+	joinsChannel(t, server.start(t), ircconn.Config{Account: "tester", AccountPassword: "disposable", RequireSASL: true})
+
+	if got, want := server.acknowledged(), slices.Sorted(slices.Values(requestedToday)); !slices.Equal(got, want) {
+		t.Fatalf("acknowledged %q, want %q", got, want)
+	}
+	lines := server.received()
+	signIn := slices.IndexFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "AUTHENTICATE ") && line != "AUTHENTICATE PLAIN"
+	})
+	if end := slices.Index(lines, "CAP END"); signIn < 0 || end < 0 || signIn > end {
+		t.Fatalf("want SASL before CAP END: %q", lines)
+	}
+}
+
+func TestSessionEnablesEveryOtherCapabilityWhenTheServerRefusesOne(t *testing.T) {
+	server := &capServer{listed: requestedToday[:15], withheld: "away-notify"}
+	joinsChannel(t, server.start(t), ircconn.Config{})
+
+	want := slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(requestedToday[:15]), func(name string) bool { return name == "away-notify" })))
+	if got := server.acknowledged(); !slices.Equal(got, want) {
+		t.Fatalf("acknowledged %q, want %q", got, want)
 	}
 }
 
