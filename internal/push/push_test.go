@@ -482,6 +482,29 @@ func TestADesktopAlertsWithoutWaitingForThePhoneHold(t *testing.T) {
 	started.quiet(t)
 }
 
+func TestADesktopThatConnectsDuringTheHoldStillAlerts(t *testing.T) {
+	started := start(t, push.Options{Hold: 400 * time.Millisecond}, nil)
+	started.say(t, mention(7, 1, "zeph", "silt: before the desktop"))
+	for id := range domain.MessageID(cap(started.feed.events) + 1) {
+		started.say(t, domain.MessageAppended{Message: domain.Message{ID: 100 + id, Buffer: 2, Kind: domain.KindMessage, Nick: "zeph", Text: "not for me"}})
+	}
+	desktop, stop := started.notifier.Listen()
+	defer stop()
+	select {
+	case note := <-desktop:
+		if note.Message != 7 {
+			t.Fatalf("desktop alert %+v, want message 7", note)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("a desktop that connected during the hold never alerted")
+	}
+	select {
+	case note := <-desktop:
+		t.Fatalf("desktop alerted twice: %+v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestALineThatIsReadInTimeDoesNotNotify(t *testing.T) {
 	started := start(t, push.Options{Hold: 150 * time.Millisecond}, nil)
 	owner := newPhone(t)
@@ -528,7 +551,7 @@ func TestSeveralMentionsInOneChannelPushOnceWithTheNewest(t *testing.T) {
 			if got.Message != want || got.Buffer != note.Buffer || got.Title != note.Title {
 				t.Fatalf("desktop alert %+v, want message %d in the room the phone heard about (%+v)", got, want, note)
 			}
-		default:
+		case <-time.After(waitLimit):
 			t.Fatalf("desktop missed message %d", want)
 		}
 	}

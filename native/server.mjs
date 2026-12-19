@@ -14,7 +14,8 @@ const required = {
   ],
   push: [
     "TestWithNoDeviceNothingIsSentAndNothingFails",
-    "TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest",
+    "TestSeveralMentionsInOneChannelPushOnceWithTheNewest",
+    "TestADesktopAlertsWithoutWaitingForThePhoneHold",
     "TestALineThatIsReadInTimeDoesNotNotify",
     "TestOnlyALineForMeInAChannelThatIsNotMutedNotifies",
   ],

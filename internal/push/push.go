@@ -94,6 +94,7 @@ type Notifier struct {
 type held struct {
 	message domain.Message
 	due     time.Time
+	alerted bool
 }
 
 func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, options Options) (*Notifier, error) {
@@ -313,14 +314,15 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 				if !event.Message.Highlight || n.quiet() {
 					continue
 				}
-				if n.listening() {
+				alerted := n.listening()
+				if alerted {
 					send(n.alerts, event.Message, n.log)
 				}
 				due := time.Now().Add(n.options.Hold)
 				if earlier, known := waiting[event.Message.Buffer]; known {
 					due = earlier.due
 				}
-				waiting[event.Message.Buffer] = held{message: event.Message, due: due}
+				waiting[event.Message.Buffer] = held{message: event.Message, due: due, alerted: alerted}
 			case domain.PreferencesChanged:
 				if event.Preferences.Quiet(domain.UnixMilli(time.Now().UnixMilli())) {
 					clear(waiting)
@@ -337,16 +339,20 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 				}
 			}
 		case now := <-timer.C:
-			var ready []domain.Message
+			var ready []held
 			for buffer, entry := range waiting {
 				if !entry.due.After(now) {
-					ready = append(ready, entry.message)
+					ready = append(ready, entry)
 					delete(waiting, buffer)
 				}
 			}
-			slices.SortFunc(ready, func(a, b domain.Message) int { return cmp.Compare(a.ID, b.ID) })
-			for _, message := range ready {
-				send(n.queue, message, n.log)
+			slices.SortFunc(ready, func(a, b held) int { return cmp.Compare(a.message.ID, b.message.ID) })
+			listening := n.listening()
+			for _, entry := range ready {
+				if !entry.alerted && listening {
+					send(n.alerts, entry.message, n.log)
+				}
+				send(n.queue, entry.message, n.log)
 			}
 		}
 		rearm(timer, waiting)
