@@ -12,6 +12,10 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 
 In **Edit network**, turn on [Run commands on connect](../README.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
 
+### Delete a conversation
+
+Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](../README.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and every device drops the conversation at once.
+
 ### Invite commands
 
 In **Edit network**, enter the bot’s nick and message without `/msg`, for example `Gate invite`. blabbrr skips saved rows that start with a slash and tells you which row to fix in the server tab.

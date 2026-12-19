@@ -43,7 +43,7 @@ func (s *Store) SaveMentionWords(ctx context.Context, words []string) error {
 
 func (r *Reader) Unflagged(ctx context.Context, limit int) ([]domain.Message, error) {
 	return queryMessages(ctx, r.db,
-		messageSelect+messageFrom+` WHERE `+messageKind+` IN (?, ?, ?) AND m.flags & ? = 0 ORDER BY m.id DESC LIMIT ?`,
+		messageSelect+messageFrom+` WHERE `+messageKind+` IN (?, ?, ?) AND m.flags & ? = 0 AND `+liveRooms+` ORDER BY m.id DESC LIMIT ?`,
 		domain.KindMessage, domain.KindAction, domain.KindNotice, flagSelf|flagHighlight, max(limit, 1))
 }
 

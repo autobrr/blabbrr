@@ -83,6 +83,64 @@ async function measure(name, panel) {
   }
 }
 
+async function deleteRoom(name) {
+  const row = page.locator(".sidebar .room", { hasText: name }).first()
+  const dialog = page.locator('[data-panel="delete-conversation"]')
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true })
+  const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+  const label = "Delete conversation and history…"
+  await row.focus()
+  await page.keyboard.press("Shift+F10")
+  await entries.first().waitFor()
+  const menu = await entries.allTextContents()
+  assert.equal(menu.at(-1), label)
+  await page.keyboard.press("End")
+  await entries.last().and(page.locator(":focus")).waitFor()
+  await page.keyboard.press("Enter")
+  await dialog.waitFor()
+  assert.equal(await dialog.getAttribute("role"), "alertdialog")
+  await confirm.and(page.locator(":enabled")).waitFor()
+  await cancel.and(page.locator(":focus")).waitFor()
+  await page.keyboard.press("Tab")
+  await confirm.and(page.locator(":focus")).waitFor()
+  const widths = {}
+  for (const width of [1280, 640, 639, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await dialog.evaluate(async (node) => {
+      await new Promise(requestAnimationFrame)
+      await Promise.allSettled(node.getAnimations().map((animation) => animation.finished))
+    })
+    widths[width] = await dialog.evaluate((node) => {
+      const boxes = {}
+      const measure = (key, element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        boxes[key] = [x, y, width, height]
+        return element.textContent
+      }
+      measure("delete-conversation", node)
+      const title = measure("alert-title", node.querySelector("[data-slot=alert-dialog-title]"))
+      const warning = measure("alert-warning", node.querySelector("[data-slot=alert-dialog-description]"))
+      const buttons = Array.from(node.querySelectorAll("button"), (button, i) => ({
+        label: measure(["cancel-delete", "confirm-delete"][i], button), disabled: button.disabled,
+      }))
+      return { boxes, title, warning, buttons }
+    })
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({ state: "hidden" })
+  assert.ok(await row.isVisible())
+  await row.click({ button: "right" })
+  await entries.filter({ hasText: label }).click()
+  await confirm.and(page.locator(":enabled")).waitFor()
+  await confirm.click()
+  await row.waitFor({ state: "detached" })
+  await dialog.waitFor({ state: "hidden" })
+  const stored = await page.evaluate(async () => (await (await fetch("/api/storage")).json()).rooms.map((room) => room.name))
+  assert.ok(!stored.includes(name), "Delete the conversation and its history")
+  return { menu, widths }
+}
+
 async function operatorSignIn() {
   const composer = page.locator(".composer textarea")
   const choices = page.getByRole("listbox", { name: "Commands" })
@@ -387,9 +445,10 @@ try {
   assert.equal(await form.getByLabel("Channel key (optional)").inputValue(), "")
   await form.getByRole("button", { name: "Join channel", exact: true }).click()
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "#garden" }).waitFor()
-  await composer.fill("/part")
+  await composer.fill("garden notes")
   await composer.press("Enter")
-  await page.locator(".room", { hasText: "#garden" }).waitFor({ state: "detached" })
+  await page.locator("article.row[data-self]", { hasText: "garden notes" }).waitFor()
+  conversations.deletion = await deleteRoom("#garden")
   await page.click(".room:has-text('#lounge')")
   await page.click(".room:has-text('#help')")
   await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")

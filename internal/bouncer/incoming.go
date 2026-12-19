@@ -78,8 +78,14 @@ func (b *Bouncer) process(ctx context.Context) error {
 				flush()
 				running.live.membership(op.line)
 			}
-			draft, err := b.draft(incoming, running, *op.line, 0, flush)
+			forgotten := running.forgets(op.line)
+			var draft history.Draft
+			var err error
+			if !forgotten {
+				draft, err = b.draft(incoming, running, *op.line, 0, flush)
+			}
 			switch {
+			case forgotten:
 			case err != nil:
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)

@@ -514,6 +514,8 @@ func (a *attached) event(event domain.Event) bool {
 		if changed.Status.ID == a.network.ID {
 			a.networkChanged(changed.Status)
 		}
+	case domain.BufferRemoved:
+		delete(a.buffers, changed.ID)
 	case domain.NetworkRemoved:
 		if changed.ID == a.network.ID {
 			a.c.quit("Closing link: the network was removed from blabbrr")

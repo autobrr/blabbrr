@@ -282,7 +282,7 @@ impl Window {
         self.form.data = data
     }
     pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        if self.password_response(id, &result, tx) {
+        if self.password_response(id, &result, tx) || self.counted(id, &result) {
             return;
         }
         if let Some((&network, _)) = self

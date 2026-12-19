@@ -1126,6 +1126,21 @@ pub struct RoomMenu {
 }
 
 #[derive(Deserialize)]
+pub struct DeletionPrompt {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: DeletionConfirm,
+    pub ready: bool,
+}
+
+#[derive(Deserialize)]
+pub struct DeletionConfirm {
+    pub label: String,
+    pub pending: String,
+}
+
+#[derive(Deserialize)]
 pub struct RoomPreview {
     pub choice: Option<String>,
     pub notice: String,
@@ -1224,6 +1239,9 @@ impl Chat {
     }
     pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
         self.query(json!({"kind":"roomMenu","id":room}))
+    }
+    pub fn deletion(&self, room: u64, messages: Option<u64>) -> Option<DeletionPrompt> {
+        self.query(json!({"kind":"deletion","id":room,"messages":messages}))
     }
     pub fn preview_site(&self, site: &str, hide: bool) -> Call {
         Call::Preferences(self.query(json!({"kind":"site","site":site,"hide":hide})))

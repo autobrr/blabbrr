@@ -63,7 +63,7 @@ func readLogging(ctx context.Context, db queryer) (Logging, error) {
 	rows, err := db.QueryContext(ctx, `
  SELECT event_revision,0,0,coalesce(event_logging,'{}') FROM history_settings
  UNION ALL SELECT 0,id,0,event_logging FROM networks WHERE event_logging IS NOT NULL
- UNION ALL SELECT 0,0,id,event_logging FROM buffers WHERE event_logging IS NOT NULL`)
+ UNION ALL SELECT 0,0,id,event_logging FROM buffers WHERE event_logging IS NOT NULL AND NOT deleting`)
 	if err != nil {
 		return Logging{}, fmt.Errorf("read event logging settings: %w", err)
 	}

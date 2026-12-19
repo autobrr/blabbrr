@@ -20,6 +20,7 @@ mod chrome;
 mod composer;
 mod confirmation;
 mod conversation;
+mod deletion;
 mod drawer;
 mod emoji;
 mod frame;

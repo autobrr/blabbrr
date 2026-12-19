@@ -301,6 +301,12 @@ type NetworkChanged struct{ Status NetworkStatus }
 
 type NetworkRemoved struct{ ID NetworkID }
 
+// BufferRemoved means a conversation and its history were deleted for good.
+type BufferRemoved struct {
+	ID      BufferID
+	Network NetworkID
+}
+
 type BuffersOrdered struct {
 	Buffers []BufferID `json:"buffers"`
 	Pinned  bool       `json:"pinned"`
@@ -428,6 +434,7 @@ func (BufferChanged) event()             {}
 func (ReadChanged) event()               {}
 func (NetworkChanged) event()            {}
 func (NetworkRemoved) event()            {}
+func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
 func (NetworksOrdered) event()           {}
 func (MembersChanged) event()            {}

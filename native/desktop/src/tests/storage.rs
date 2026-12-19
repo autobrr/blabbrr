@@ -189,6 +189,91 @@ fn history_settings() {
     assert_eq!(panel(rt).draft.mode, "inherit");
     event_settings(rt, &web["logging"]);
     past_events(rt, &web["cleanup"]);
+    hidden_conversation(rt, &web["deletion"]);
+}
+
+fn say(rt: &mut Runtime<Window>, text: &str) {
+    click(rt, "composer");
+    rt.key(Key::Text(text.into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+}
+
+fn hidden_conversation(rt: &mut Runtime<Window>, web: &Value) {
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    wait_for(rt, |s| s.screen == Screen::None);
+    say(rt, "/join #archive");
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "#archive")
+    });
+    let id = rt.state.chat.active.unwrap();
+    say(rt, "archived notes");
+    wait_for(rt, |s| {
+        s.chat
+            .lines
+            .iter()
+            .any(|m| m.text == "archived notes" && m.mine)
+    });
+    say(rt, "/part");
+    wait_for(rt, |s| {
+        s.chat.channels.iter().any(|c| c.id == id && c.closed)
+    });
+    open(rt);
+    choose_room(rt, "#archive");
+    let deletion = panel(rt)
+        .scope
+        .unwrap()
+        .deletion
+        .expect("a hidden conversation");
+    assert_eq!(deletion.room, id);
+    assert_eq!(deletion.title, web["title"]);
+    assert_eq!(deletion.help, web["help"]);
+    assert_eq!(deletion.action, web["action"]);
+    named_control(&rt.elements(), "storage-delete", "button", &web["action"]);
+    let counted = |s: &Window| {
+        matches!(
+            s.overlay,
+            Some(menus::Overlay::Delete {
+                messages: Some(_),
+                ..
+            })
+        )
+    };
+    edit_click(rt, "storage-delete");
+    wait_for(rt, counted);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_focused(rt, "cancel-delete");
+    let elements = rt.elements();
+    let text = |key: &str| {
+        elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .and_then(|e| e.text.clone())
+    };
+    assert_eq!(
+        text("alert-title").as_deref(),
+        web["prompt"]["title"].as_str()
+    );
+    assert_eq!(
+        text("alert-warning").as_deref(),
+        web["prompt"]["warning"].as_str()
+    );
+    click(rt, "cancel-delete");
+    assert!(rt.state.overlay.is_none());
+    rt.frame(0.016);
+    assert_focused(rt, "storage-delete");
+    assert!(rt.state.chat.channels.iter().any(|c| c.id == id));
+    edit_click(rt, "storage-delete");
+    wait_for(rt, counted);
+    click(rt, "confirm-delete");
+    wait_until(rt, |rt| {
+        rt.state.overlay.is_none() && panel(rt).saved.as_deref() == Some("Conversation deleted.")
+    });
+    assert!(!rt.state.chat.channels.iter().any(|c| c.id == id));
+    assert!(panel(rt).scope.unwrap().deletion.is_none());
 }
 
 fn event_settings(rt: &mut Runtime<Window>, web: &Value) {

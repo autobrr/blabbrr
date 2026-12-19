@@ -88,6 +88,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setConnected: (target, connected) => Promise.resolve({ ...network, id: target, phase: connected ? "connecting" : "stopped", revision: network.revision + 1 }),
     orderNetworks: (order) => new Promise<number[]>((resolve, reject) => orders.push({ order, resolve, reject })),
     removeNetwork: () => Promise.resolve(undefined),
+    deleteConversation: () => Promise.resolve(undefined),
     setRelay: () => Promise.resolve(undefined),
     moderate: () => Promise.resolve({ confirmed: true }),
     moveSoju: (move) => Promise.resolve({ ...network, id: move.target || 100, nick: move.nick }),
@@ -1472,6 +1473,35 @@ describe("session", () => {
     expect(built.sends).toHaveLength(1)
     built.emit({ type: "networkRemoved", network: 1 })
     expect(built.session.getState().active).toBe(3)
+  })
+
+  it("drops a deleted conversation on every device and opens the server messages of its network", async () => {
+    const other: NetworkStatus = { ...network, id: 2, name: "Other" }
+    const server = buffer(9, { kind: "server", name: "*" })
+    const built = await started([message(1)], { networks: [network, other], buffers: [server, buffer(1), buffer(2), buffer(3, { network: 2 })] })
+    built.session.open(1)
+    built.emit({ type: "bufferRemoved", buffer: 1, network: 1 })
+    let state = built.session.getState()
+    expect(state.buffers.map((entry) => entry.id)).toEqual([9, 2, 3])
+    expect(state.timelines.has(1)).toBe(false)
+    expect(state.active).toBe(9)
+    built.emit({ type: "bufferRemoved", buffer: 1, network: 1 })
+    expect(built.session.getState().buffers.map((entry) => entry.id)).toEqual([9, 2, 3])
+    await built.session.deleteConversation(2)
+    state = built.session.getState()
+    expect(state.buffers.map((entry) => entry.id)).toEqual([9, 3])
+    expect(state.active).toBe(9)
+  })
+
+  it("drops a conversation deleted while the stream was down and opens the server messages of its network", async () => {
+    const server = buffer(9, { kind: "server", name: "*" })
+    const built = await started([message(1)], { buffers: [server, buffer(1), buffer(2)] })
+    built.session.open(1)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [server, buffer(2)], head: 1, preferences: defaultPreferences } })
+    const state = built.session.getState()
+    expect(state.buffers.map((entry) => entry.id)).toEqual([9, 2])
+    expect(state.timelines.has(1)).toBe(false)
+    expect(state.active).toBe(9)
   })
 
   it("shows the network the stream says was removed as gone, with nothing open when it was the last", async () => {

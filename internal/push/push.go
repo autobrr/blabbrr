@@ -317,6 +317,8 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 				if event.Buffer.Muted || event.Buffer.Closed {
 					delete(waiting, event.Buffer.ID)
 				}
+			case domain.BufferRemoved:
+				delete(waiting, event.ID)
 			case domain.ReadChanged:
 				if entry, known := waiting[event.State.Buffer]; known && event.State.ReadUpTo >= entry.message.ID {
 					delete(waiting, event.State.Buffer)

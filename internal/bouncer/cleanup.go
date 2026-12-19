@@ -158,7 +158,9 @@ func (b *Bouncer) cleanEvents(run, ctx context.Context, plan *history.CleanupPla
 				b.cleanup.mu.Lock()
 				b.cleanup.status.Removed += int64(count)
 				b.cleanup.mu.Unlock()
-				b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+				if count != 0 {
+					b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+				}
 			}
 			return time.Since(start), err
 		})

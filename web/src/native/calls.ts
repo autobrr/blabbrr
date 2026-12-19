@@ -54,6 +54,8 @@ export const calls = {
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
   removeNetwork: ["Remove", "u64"],
+  deletionSize: ["DeletionSize", "u64"],
+  deleteConversation: ["DeleteConversation", "u64"],
   sojuNetworks: ["Soju", "SojuLogin"],
   reviewSoju: ["ReviewSoju", "SojuLogin", "String", "String"],
   moveSoju: ["MoveSoju", "DirectDraft"],

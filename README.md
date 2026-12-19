@@ -297,6 +297,8 @@ For example, to keep a month of announcements and all your other conversations, 
 - Messages received before the upgrade and imported messages stay unless you include them. Their dates come from the original history. Your own messages, bookmarks and highlights stay protected, so a conversation can contain more than the chosen count.
 - **Auto** recognises announcement channels by matching the server and channel against autobrr’s tracker definitions. You can override the label with **Chat** or **Announce**. Changing the label preserves the retention rule and access for autobrr.
 
+To delete a conversation and all its history for good, choose **Delete conversation and history…** in its sidebar menu, or select a channel you left or a chat you closed in **Settings → Storage**. blabbrr leaves the channel or closes the chat first and refuses a channel that autobrr reads, and a later join starts a new, empty conversation.
+
 **Choose events** controls what blabbrr saves from now on, including events played back after a reconnect. All event types start enabled. Choose **Save** or **Skip** for joins, parts, quits, nick changes, mode changes, topic changes and kicks. **Inherit** follows the network or the default for that event. A conversation can save joins even when its network skips them.
 
 Existing history stays intact. Skipped events can’t be recovered from blabbrr. Messages, actions, notices and errors still go into history. Use **Settings → Chat** to hide saved events. Offline imports have their own `--skip-events` option.

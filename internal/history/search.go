@@ -319,7 +319,7 @@ func (s search) filterConditions(text string) (where []string, args []any) {
 	args = append(args, filterArgs...)
 	where = append(where, dates...)
 	args = append(args, dateArgs...)
-	return append(where, `m.flags & ? != 0`), append(args, flagConversational)
+	return append(where, liveRooms, `m.flags & ? != 0`), append(args, flagConversational)
 }
 
 func (s search) indexConditions() (where []string, args []any) {

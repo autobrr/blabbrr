@@ -1,0 +1,132 @@
+package bouncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+// DeletionSize counts the messages that deleting a conversation removes.
+func (b *Bouncer) DeletionSize(ctx context.Context, id domain.BufferID) (int64, error) {
+	return b.reader.DeletionSize(ctx, id)
+}
+
+// DeleteConversation leaves an open channel or closes an open private chat,
+// then deletes the conversation and its history for good. Every device drops
+// the conversation at once. Maintain removes the history in the background.
+func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) error {
+	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+		room, err := b.reader.BufferMeta(ctx, id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		running, err := b.running(room.Network)
+		if err != nil {
+			return struct{}{}, err
+		}
+		switch room.Kind {
+		case domain.BufferChannel:
+			granted, err := b.reader.AutobrrChannels(ctx, room.Network)
+			if err != nil {
+				return struct{}{}, err
+			}
+			folded := domain.Fold(room.Name)
+			if slices.ContainsFunc(granted, func(name string) bool { return domain.Fold(name) == folded }) {
+				return struct{}{}, fmt.Errorf("%w: autobrr reads %s. Run blabbrr autobrr revoke first, or grant the network again without this channel", ErrRefused, room.Name)
+			}
+			saved := slices.ContainsFunc(b.configOf(running).Channels, sameChannel(room.Name))
+			if !room.Closed || saved {
+				if err := b.part(ctx, running, room.Name, ""); err != nil {
+					return struct{}{}, err
+				}
+			}
+		case domain.BufferQuery:
+			if !room.Closed {
+				if err := b.close(ctx, running, room); err != nil {
+					return struct{}{}, err
+				}
+			}
+		default:
+			return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, history.ErrDeleteKind)
+		}
+		gone, err := b.store.BeginDeletion(ctx, id)
+		if errors.Is(err, history.ErrDeleteOpen) || errors.Is(err, history.ErrDeleteKind) {
+			return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		for name, cached := range running.buffers {
+			if cached == id {
+				delete(running.buffers, name)
+			}
+		}
+		if room.Kind == domain.BufferChannel {
+			if running.deleted == nil {
+				running.deleted = make(map[string]struct{})
+			}
+			running.deleted[domain.Fold(room.Name)] = struct{}{}
+		}
+		b.hub.Publish(domain.BufferRemoved{ID: id, Network: gone.Network})
+		select {
+		case b.maintenanceWake <- struct{}{}:
+		default:
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// forgets reports whether a line belongs to a channel deleted since blabbrr
+// last joined it. Our own JOIN starts the channel again.
+func (n *network) forgets(line *ircconn.Line) bool {
+	if len(n.deleted) == 0 || !domain.IsChannelName(line.Target) {
+		return false
+	}
+	folded := domain.Fold(line.Target)
+	if _, gone := n.deleted[folded]; !gone {
+		return false
+	}
+	if line.Self && line.Kind == domain.KindJoin {
+		delete(n.deleted, folded)
+		return false
+	}
+	return true
+}
+
+// removeDeleted removes the history of deleted conversations in small
+// batches and yields to chat between them.
+func (b *Bouncer) removeDeleted(ctx context.Context) error {
+	pause := time.NewTimer(0)
+	defer pause.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-pause.C:
+		}
+		if len(b.ops) > 0 || b.store.CheckpointBehind() {
+			pause.Reset(10 * expiryBudget)
+			continue
+		}
+		type step struct {
+			took time.Duration
+			more bool
+		}
+		done, err := perform(ctx, b, func(ctx context.Context) (step, error) {
+			start := time.Now()
+			more, err := b.store.DeleteStep(ctx)
+			return step{took: time.Since(start), more: more}, err
+		})
+		if err != nil || !done.more {
+			return err
+		}
+		pause.Reset(max(expiryBudget, 4*done.took))
+	}
+}

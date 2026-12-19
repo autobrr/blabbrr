@@ -441,37 +441,43 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
-			return struct{}{}, err
-		}
-		config := b.configOf(running)
-		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
-			stored := config.Channels[at].Name
-			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
-				return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
-			}
-			name = stored
-		}
-		config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-		config.Secrets.ForgetChannelKey(name)
-		if err := b.save(ctx, running, config); err != nil {
-			return struct{}{}, err
-		}
-		running.live.leave(name)
-		if session, err := b.sessionOf(id); err == nil {
-			session.Part(name, reason)
-		}
-		buffer, err := b.store.CloseChannel(ctx, id, name)
-		if errors.Is(err, history.ErrNotFound) {
-			return struct{}{}, nil
-		}
-		if err != nil {
-			return struct{}{}, err
-		}
-		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
-		return struct{}{}, nil
+		return struct{}{}, b.part(ctx, running, name, reason)
 	})
 	return err
+}
+
+// part leaves a channel and removes it from the saved channels. Run it on the bouncer queue.
+func (b *Bouncer) part(ctx context.Context, running *network, name, reason string) error {
+	id := running.id
+	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+		return err
+	}
+	config := b.configOf(running)
+	if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+		stored := config.Channels[at].Name
+		if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
+			return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+		}
+		name = stored
+	}
+	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
+	config.Secrets.ForgetChannelKey(name)
+	if err := b.save(ctx, running, config); err != nil {
+		return err
+	}
+	running.live.leave(name)
+	if session, err := b.sessionOf(id); err == nil {
+		session.Part(name, reason)
+	}
+	buffer, err := b.store.CloseChannel(ctx, id, name)
+	if errors.Is(err, history.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+	return nil
 }
 
 func (b *Bouncer) running(id domain.NetworkID) (*network, error) {

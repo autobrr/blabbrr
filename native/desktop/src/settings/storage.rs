@@ -300,6 +300,22 @@ impl Window {
             }
             body = body.child(events);
         }
+        if let Some(deletion) = &scope.deletion {
+            let room = deletion.room;
+            body = body.child(
+                setting(5, &deletion.title, &deletion.help, rem).child(
+                    button_base("storage-delete", &deletion.action, danger(), rem)
+                        .fill(theme::panel())
+                        .hover(hover())
+                        .px(rem + 1.)
+                        .border(1., edge())
+                        .disabled(busy)
+                        .on_press(move |s: &mut Window, tx: &mut Tx| {
+                            s.ask_deletion(room, Some("storage-delete".into()), tx)
+                        }),
+                ),
+            );
+        }
         body
     }
 

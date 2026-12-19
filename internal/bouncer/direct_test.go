@@ -135,7 +135,8 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 		}
 	}
 	slices.Sort(joins)
-	if !slices.Equal(joins, []string{"#locked", "#open"}) || len(review.Targets[0].Channels) != 6 {
+	hiddenLeftover := slices.ContainsFunc(review.Targets[0].Channels, func(ch SojuRoom) bool { return ch.Name == "#closed" })
+	if !slices.Equal(joins, []string{"#locked", "#open"}) || len(review.Targets[0].Channels) != 5 || hiddenLeftover {
 		t.Fatalf("unexpected default joins %+v", review.Targets)
 	}
 	request := reviewedDirect(review)

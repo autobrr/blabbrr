@@ -23,5 +23,5 @@ export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, mes
 
 export const roomIcons: Record<RoomCommand, LucideIcon> = {
   pause: Clock, pin: Pin, unpin: PinOff, up: ArrowUp, down: ArrowDown,
-  read: CheckCheck, mute: BellOff, unmute: Bell, show: Eye, hide: EyeOff, settings: SlidersHorizontal, leave: LogOut, close: X,
+  read: CheckCheck, mute: BellOff, unmute: Bell, show: Eye, hide: EyeOff, settings: SlidersHorizontal, leave: LogOut, close: X, delete: Trash2,
 }

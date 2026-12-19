@@ -126,9 +126,13 @@ type network struct {
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
-	site        string
-	awaySlot    chan struct{}
-	awayState   awayState
+	// deleted holds the folded names of channels deleted since blabbrr last
+	// joined them. Their late lines, such as the echo of our own PART, are
+	// dropped so they cannot start a new conversation.
+	deleted   map[string]struct{}
+	site      string
+	awaySlot  chan struct{}
+	awayState awayState
 	// applied is the away message the server has, as far as blabbrr knows.
 	applied string
 }

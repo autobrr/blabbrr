@@ -134,7 +134,11 @@ func moveRooms(discovered *ircconn.BouncerChannels, buffers []history.SavedChann
 			rooms[i].Join = rooms[i].Join && !buf.Closed
 			continue
 		}
-		rooms = append(rooms, SojuRoom{Name: buf.Name, State: "history", Hidden: buf.Closed})
+		// A conversation hidden in blabbrr that the bouncer does not know is a leftover. Moving leaves it alone.
+		if buf.Closed {
+			continue
+		}
+		rooms = append(rooms, SojuRoom{Name: buf.Name, State: "history"})
 	}
 	return rooms
 }

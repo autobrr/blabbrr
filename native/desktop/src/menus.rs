@@ -48,6 +48,12 @@ pub enum Overlay {
     Viewer {
         details: bool,
     },
+    Delete {
+        room: u64,
+        messages: Option<u64>,
+        count: u64,
+        restore: Option<String>,
+    },
 }
 
 fn menu(key: String) -> Menu {
@@ -105,6 +111,9 @@ impl Window {
             Some(Overlay::Author { id, author, .. }) => {
                 self.author_target(*id).as_ref() != Some(author)
             }
+            Some(Overlay::Delete { room, .. }) => {
+                self.form.busy.is_none() && self.chat.deletion(*room, None).is_none()
+            }
             _ => false,
         };
         if stale {
@@ -142,6 +151,9 @@ impl Window {
             }) => {
                 let prompt = self.chat.moderation_prompt(*room, nick, draft);
                 return frame(root.child(self.confirmation(width, height, prompt)));
+            }
+            Some(Overlay::Delete { room, messages, .. }) => {
+                return frame(root.child(self.deletion_dialog(*room, *messages, width, height)));
             }
             Some(Overlay::Member { room, nick, point }) => {
                 self.member_menu(menu(format!("moderate-{nick}")), *room, nick, *point)

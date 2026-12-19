@@ -34,11 +34,12 @@ type Props = {
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
   readonly onChannelSettings: (buffer: BufferId) => void
+  readonly onDelete: (buffer: BufferId) => void
   readonly onAppearance: () => void
   readonly onSettings: () => void
 }
 
-export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onAppearance, onSettings }: Props) {
+export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
   const session = useSession()
   const networks = useSessionState((state) => state.networks)
   const buffers = useSessionState((state) => state.buffers)
@@ -77,6 +78,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
       onLeave={onLeave}
       onQuiet={onQuiet}
       onChannelSettings={onChannelSettings}
+      onDelete={onDelete}
     />
   )
 
@@ -238,7 +240,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   )
 }
 
-type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettings"> & ReturnType<typeof roomMoves> & {
+type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettings" | "onDelete"> & ReturnType<typeof roomMoves> & {
   readonly buffer: Buffer
   readonly network: NetworkStatus
   readonly grouped: boolean
@@ -247,7 +249,7 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly linkPreviews: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
   const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
   const toggleMute = () => session.mute(mute.target, mute.muted)
@@ -269,6 +271,7 @@ const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, 
     settings: () => onChannelSettings(buffer.id),
     leave: () => onLeave(buffer, "/part"),
     close: () => onLeave(buffer, "/close"),
+    delete: () => onDelete(buffer.id),
   }
   const actions = groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   const badge = roomBadge(buffer)
