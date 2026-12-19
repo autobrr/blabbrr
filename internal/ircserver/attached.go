@@ -63,10 +63,9 @@ type attached struct {
 	// markers holds the read marker state of each folded target.
 	markerMu guard.Mutex
 	markers  map[string]*marker
-	// selfUser is the user@host part of the client's own prefix on the
-	// network connection of the moment, or "" when the network has not said.
-	// The person's own JOIN and host change set it while the client's
-	// commands read it.
+	// selfUser is the user@host part of the client's own prefix, or "" when
+	// the network has not said. A host change of the person's own sets it
+	// while the client's commands read it.
 	selfMu   guard.Mutex
 	selfUser string
 
@@ -214,9 +213,9 @@ func (a *attached) replay() {
 		a.buffers[buffer.ID] = buffer
 	}
 	me := a.c.currentNick()
-	// Self says how the network knows the person right now. Only these JOINs
-	// use the account and real name, so neither outlives the connection they
-	// came from.
+	// The member lists say how the network knows the person right now. Only
+	// these JOINs use the account and real name, so neither outlives the
+	// connection they came from.
 	self := a.down.Self
 	if self.Host != "" {
 		a.setSelfUser(cmp.Or(self.User, "~"+me) + "@" + self.Host)
@@ -672,8 +671,6 @@ func (a *attached) networkChanged(status domain.NetworkStatus) {
 	a.phase = status.Phase
 	if was.CanSend() && !status.Phase.CanSend() {
 		a.leaveAll()
-		// The prefix belonged to the connection that ended. The person's own
-		// JOIN on the next one brings the new prefix.
 		a.setSelfUser("")
 	}
 	switch {

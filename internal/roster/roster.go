@@ -194,9 +194,7 @@ func (r *Roster) Listed(name string) bool {
 	return found != nil && found.listed
 }
 
-// Shared returns the names of the joined channels someone is in, sorted. A
-// member list the server is still sending counts, so a change that arrives
-// in the middle of one still finds its channel.
+// Shared returns the names of the joined channels someone is in, sorted.
 func (r *Roster) Shared(nick string) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -212,10 +210,6 @@ func (r *Roster) Shared(nick string) []string {
 	return names
 }
 
-// Identity returns the user, host, account and real name the joined channels
-// have for someone, all read at the same moment. Each channel keeps its own
-// entry, so one that has not heard a value leaves it to one that has. The
-// nick is empty when no joined channel has them.
 func (r *Roster) Identity(nick string) domain.Member {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

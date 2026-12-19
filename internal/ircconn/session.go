@@ -342,9 +342,6 @@ func (s *Session) Members(channel string) []domain.Member {
 	return s.roster.Members(channel)
 }
 
-// Self returns how the network knows the person: their user, host, account
-// and real name, all read at the same moment. The nick is empty while they
-// are in no channel.
 func (s *Session) Self() domain.Member {
 	return s.roster.Identity(s.conn.CurrentNick())
 }

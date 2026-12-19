@@ -47,10 +47,7 @@ type Downstream struct {
 	// the order the server sent them.
 	ISupport []string
 	// Away is the away message the person set themselves, or "".
-	Away string
-	// Self is how the network knows the person: their user, host, account
-	// and real name, all read at the same moment. The nick is empty while
-	// the network has them in no channel.
+	Away     string
 	Self     domain.Member
 	Channels []JoinedChannel
 	// Buffers holds every buffer of the network, open or closed.
@@ -65,18 +62,13 @@ func (d *Downstream) Close() {
 	d.detach()
 }
 
-// exceptPeople takes every event but the account, away and host changes of
-// people on a network. Only an IRC client attached to that network passes
-// those on, and a busy channel has many, so they stay out of every other
-// subscriber's queue.
 func exceptPeople(event domain.Event) bool {
 	_, person := event.(domain.PersonChanged)
 	return !person
 }
 
 // OpenDownstream attaches a downstream IRC client to one network. The events
-// start from the same point as the state, so the client misses nothing. They
-// include the person changes of that network alone.
+// start from the same point as the state, so the client misses nothing.
 func (b *Bouncer) OpenDownstream(ctx context.Context, id domain.NetworkID) (*Downstream, error) {
 	if err := b.settled(ctx); err != nil {
 		return nil, err

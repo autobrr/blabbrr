@@ -315,7 +315,6 @@ func TestTheRosterSaysWhoSomeoneIsFromAllTheirChannelsAtOnce(t *testing.T) {
 	if got := tracked.Identity(me); got != (domain.Member{}) {
 		t.Fatalf("before any channel the roster knows %+v", got)
 	}
-	// #plain says the user and host, #known the account and real name.
 	tracked.Apply(roster.Event{Command: "JOIN", Nick: me, User: "s", Host: "silt.example", Me: me, Params: []string{"#plain"}})
 	tracked.Apply(event("JOIN", me, "#known", "siltaccount", "Silt Itself"))
 	want := domain.Member{Nick: me, User: "s", Host: "silt.example", Account: "siltaccount", Realname: "Silt Itself"}

@@ -421,8 +421,6 @@ func TestThePersonsOwnJoinGoesOutAsItCame(t *testing.T) {
 	}
 }
 
-// The client's own prefix belongs to one network connection. The next
-// connection brings its own with the person's JOIN.
 func TestTheClientsOwnPrefixEndsWithTheNetworkConnection(t *testing.T) {
 	lounge := domain.Buffer{ID: 1, Network: 3, Kind: domain.BufferChannel, Name: "#lounge"}
 	a := personClient(t, "extended-join")
@@ -438,21 +436,17 @@ func TestTheClientsOwnPrefixEndsWithTheNetworkConnection(t *testing.T) {
 		return lines[index]
 	}
 
-	// The PART that ends the connection still comes from the prefix it had.
 	a.networkChanged(domain.NetworkStatus{ID: 3, Nick: "reader", Phase: domain.PhaseWaiting})
 	if part := command(queued(t, a.c), "PART"); part.Source != "reader!r@home.example" {
 		t.Fatalf("the PART came from %q", part.Source)
 	}
 
-	// Until the network says who the person is now, nothing claims the old
-	// host.
 	a.networkChanged(domain.NetworkStatus{ID: 3, Nick: "reader_", Phase: domain.PhaseJoining})
 	if nick := command(queued(t, a.c), "NICK"); nick.Source != "reader" {
 		t.Fatalf("before the next JOIN the NICK came from %q", nick.Source)
 	}
 
 	join := domain.Message{ID: 9, Buffer: lounge.ID, Kind: domain.KindJoin, Nick: "reader_", Self: true, Origin: domain.Origin{User: "reader@elsewhere.example"}}
-	// History reads the same line and leaves the prefix alone.
 	if _, ok := a.render(join, lounge); !ok {
 		t.Fatal("the JOIN did not render")
 	}

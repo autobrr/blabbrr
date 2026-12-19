@@ -16,8 +16,6 @@ func TestPersonChangesAndExtendedJoinsReachTheAttachedClientInOrder(t *testing.T
 		t.Fatalf("the networks are %+v %v", networks, err)
 	}
 	id := networks[0].ID
-	// Only an IRC client attached to the network hears person changes. A
-	// client of another network and the web stream do not.
 	attached, err := started.bouncer.OpenDownstream(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -102,8 +100,6 @@ func TestPersonChangesAndExtendedJoinsReachTheAttachedClientInOrder(t *testing.T
 	started.server.SetRealname("ivy", "Ivy Green")
 	started.server.SignIn("ivy", "ivyacct")
 	started.server.Join("ivy", "#lounge")
-	// ivy joined after every change above, so a subscriber that reaches the
-	// JOIN has been past them all.
 	ivyJoined := func(from string) func(domain.Event) bool {
 		return func(event domain.Event) bool {
 			if person, changed := event.(domain.PersonChanged); changed {
