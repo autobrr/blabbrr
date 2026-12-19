@@ -37,7 +37,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const ORIGIN: &str = "https://push.blabbrr.com";
+pub const ORIGIN: &str = "https://push.blabbrr.app";
 const CAPACITY: usize = 512;
 const SENDING: usize = CAPACITY * 3 / 4;
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(8);

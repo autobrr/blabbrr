@@ -11,7 +11,7 @@ use reqwest::header::HeaderValue;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const ORIGIN: &str = "https://push.blabbrr.com";
+pub const ORIGIN: &str = "https://push.blabbrr.app";
 
 pub struct Account {
     pub key: String,
