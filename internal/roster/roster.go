@@ -1,6 +1,8 @@
 package roster
 
 import (
+	"cmp"
+	"maps"
 	"math/bits"
 	"slices"
 	"strings"
@@ -192,19 +194,43 @@ func (r *Roster) Listed(name string) bool {
 	return found != nil && found.listed
 }
 
-// Shared returns the names of the joined channels someone is in, sorted.
+// Shared returns the names of the joined channels someone is in, sorted. A
+// member list the server is still sending counts, so a change that arrives
+// in the middle of one still finds its channel.
 func (r *Roster) Shared(nick string) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	folded := domain.Fold(nick)
 	var names []string
-	for _, each := range r.channels {
-		if _, present := each.members[folded]; present {
+	for key, each := range r.channels {
+		_, present := each.members[folded]
+		if _, listed := r.filling[key][folded]; present || listed {
 			names = append(names, each.name)
 		}
 	}
 	slices.Sort(names)
 	return names
+}
+
+// Identity returns the user, host, account and real name the joined channels
+// have for someone, all read at the same moment. Each channel keeps its own
+// entry, so one that has not heard a value leaves it to one that has. The
+// nick is empty when no joined channel has them.
+func (r *Roster) Identity(nick string) domain.Member {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	folded := domain.Fold(nick)
+	var known domain.Member
+	for _, key := range slices.Sorted(maps.Keys(r.channels)) {
+		each := r.channels[key].members[folded]
+		if each == nil {
+			continue
+		}
+		known.Nick = cmp.Or(known.Nick, each.nick)
+		known.User, known.Host = cmp.Or(known.User, each.user), cmp.Or(known.Host, each.host)
+		known.Account, known.Realname = cmp.Or(known.Account, each.account), cmp.Or(known.Realname, each.realname)
+	}
+	return known
 }
 
 // Channels returns the names of the joined channels, sorted.

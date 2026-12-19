@@ -292,3 +292,43 @@ func TestTheRosterKeepsRealNamesAndSaysWhichChannelsSomeoneShares(t *testing.T) 
 		t.Fatalf("after leaving #second guest shares %v", got)
 	}
 }
+
+func TestSomeoneInAnUnfinishedMemberListAlreadySharesTheChannel(t *testing.T) {
+	tracked := roster.New()
+	tracked.Apply(event("JOIN", me, "#chat"))
+	tracked.Apply(event("353", "", me, "=", "#chat", "@op guest silt"))
+	tracked.Apply(event("353", "", me, "=", "#elsewhere", "stranger"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("before the list ends guest shares %v, want #chat", got)
+	}
+	if got := tracked.Shared("stranger"); got != nil {
+		t.Fatalf("a list of a channel we are not in shares %v, want nothing", got)
+	}
+	tracked.Apply(event("366", "", me, "#chat", "End"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("after the list ends guest shares %v, want #chat once", got)
+	}
+}
+
+func TestTheRosterSaysWhoSomeoneIsFromAllTheirChannelsAtOnce(t *testing.T) {
+	tracked := roster.New()
+	if got := tracked.Identity(me); got != (domain.Member{}) {
+		t.Fatalf("before any channel the roster knows %+v", got)
+	}
+	// #plain says the user and host, #known the account and real name.
+	tracked.Apply(roster.Event{Command: "JOIN", Nick: me, User: "s", Host: "silt.example", Me: me, Params: []string{"#plain"}})
+	tracked.Apply(event("JOIN", me, "#known", "siltaccount", "Silt Itself"))
+	want := domain.Member{Nick: me, User: "s", Host: "silt.example", Account: "siltaccount", Realname: "Silt Itself"}
+	if got := tracked.Identity("SILT"); got != want {
+		t.Fatalf("the roster knows %+v, want %+v", got, want)
+	}
+
+	tracked.Apply(event("ACCOUNT", me, "*"))
+	want.Account = ""
+	if got := tracked.Identity(me); got != want {
+		t.Fatalf("after signing out the roster knows %+v, want %+v", got, want)
+	}
+	if got := tracked.Identity("nobody"); got != (domain.Member{}) {
+		t.Fatalf("the roster knows a stranger as %+v", got)
+	}
+}

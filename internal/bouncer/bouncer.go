@@ -247,9 +247,10 @@ func (b *Bouncer) runs(name string) bool {
 
 // Watch subscribes to events without counting as an attached client.
 // Client-facing streams should call Attach separately so background
-// watchers do not keep automatic away from activating.
+// watchers do not keep automatic away from activating. Person changes stay
+// out, see OpenDownstream for those.
 func (b *Bouncer) Watch(ctx context.Context) (Snapshot, *hub.Subscription, error) {
-	subscription := b.hub.Subscribe(subscriberQueue)
+	subscription := b.hub.SubscribeTo(subscriberQueue, exceptPeople)
 	snapshot, err := b.Snapshot(ctx)
 	if err != nil {
 		subscription.Close()

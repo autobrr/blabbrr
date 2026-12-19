@@ -14,6 +14,8 @@ type Subscription struct {
 	hub    *Hub
 	events chan domain.Event
 	lagged chan struct{}
+	// wanted says which events the subscriber takes, or is nil for all.
+	wanted func(domain.Event) bool
 }
 
 func New() *Hub {
@@ -25,6 +27,9 @@ func (h *Hub) Publish(events ...domain.Event) {
 	defer h.mu.Unlock()
 	for _, event := range events {
 		for subscriber := range h.subscribers {
+			if subscriber.wanted != nil && !subscriber.wanted(event) {
+				continue
+			}
 			select {
 			case subscriber.events <- event:
 			default:
@@ -36,10 +41,18 @@ func (h *Hub) Publish(events ...domain.Event) {
 }
 
 func (h *Hub) Subscribe(capacity int) *Subscription {
+	return h.SubscribeTo(capacity, nil)
+}
+
+// SubscribeTo subscribes to the events wanted accepts. The others take no
+// room in the subscriber's queue, so they cannot make it lag. Publish calls
+// wanted while it holds the hub, so wanted must not publish or subscribe.
+func (h *Hub) SubscribeTo(capacity int, wanted func(domain.Event) bool) *Subscription {
 	subscription := &Subscription{
 		hub:    h,
 		events: make(chan domain.Event, max(capacity, 1)),
 		lagged: make(chan struct{}),
+		wanted: wanted,
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -94,3 +94,17 @@ func TestPublishingToNobodyReturns(t *testing.T) {
 		t.Fatalf("a subscriber that asked for no buffer got %v, want room for one event", got)
 	}
 }
+
+func TestUnwantedEventsTakeNoRoomInASubscribersQueue(t *testing.T) {
+	events := New()
+	odd := events.SubscribeTo(2, func(event domain.Event) bool { return event.(domain.MessageAppended).Message.ID%2 == 1 })
+	all := events.Subscribe(8)
+	// Four events would overrun a queue of two. The two it wants fit.
+	events.Publish(appended(1), appended(2), appended(4), appended(3))
+	if got := drain(odd); len(got) != 2 || got[0] != 1 || got[1] != 3 || lagged(odd) {
+		t.Fatalf("the choosy subscriber got %v (dropped=%v), want 1 3 and no lag", got, lagged(odd))
+	}
+	if got := drain(all); len(got) != 4 {
+		t.Fatalf("the other subscriber got %v, want all four events", got)
+	}
+}
