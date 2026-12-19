@@ -529,12 +529,18 @@ func TestMarkReadSyncsWithTheWebClientAndOtherIRCClients(t *testing.T) {
 }
 
 // pushStore keeps no devices, so notifications reach only listeners.
-type pushStore struct{}
+type pushStore struct{ listed chan struct{} }
 
 func (pushStore) KeepPushKeys(_ context.Context, candidate domain.PushKeys) (domain.PushKeys, error) {
 	return candidate, nil
 }
-func (pushStore) PushDevices(context.Context) ([]domain.PushDevice, error) { return nil, nil }
+func (s pushStore) PushDevices(context.Context) ([]domain.PushDevice, error) {
+	select {
+	case s.listed <- struct{}{}:
+	default:
+	}
+	return nil, nil
+}
 func (pushStore) SavePushDevice(context.Context, domain.PushDevice, domain.UnixMilli, int) error {
 	return nil
 }
@@ -543,11 +549,12 @@ func (pushStore) DropSessionPushDevices(context.Context, string) error   { retur
 func (pushStore) RenewPushSession(context.Context, string, string) error { return nil }
 func (pushStore) TrimPushDevices(context.Context, int) error             { return nil }
 
-func TestMarkReadFromAnIRCClientHoldsBackTheNotification(t *testing.T) {
+func TestMarkReadFromAnIRCClientHoldsBackThePhoneButNotTheDesktop(t *testing.T) {
 	w := startWorld(t, testLimits)
 	ctx := t.Context()
 	const hold = 600 * time.Millisecond
-	notifier, err := push.New(ctx, pushStore{}, w.store.Reader(), zerolog.Nop(), push.Options{
+	phone := pushStore{listed: make(chan struct{}, 4)}
+	notifier, err := push.New(ctx, phone, w.store.Reader(), zerolog.Nop(), push.Options{
 		Hold:         hold,
 		CheckSession: func(context.Context, string) (bool, error) { return true, nil },
 	})
@@ -579,25 +586,39 @@ func TestMarkReadFromAnIRCClientHoldsBackTheNotification(t *testing.T) {
 		return line
 	}
 
-	// Read in the IRC client within the hold: no notification.
+	desktop := func(text string) {
+		t.Helper()
+		select {
+		case note := <-notes:
+			if !strings.Contains(note.Body, text) {
+				t.Fatalf("the desktop alert says %+v, want %q", note, text)
+			}
+		case <-time.After(waitLimit):
+			t.Fatalf("the desktop never alerted for %q", text)
+		}
+	}
+
 	read := mention("reader: are you there?")
+	desktop("are you there?")
+	select {
+	case <-phone.listed:
+		t.Fatal("the phone was notified before the hold ended")
+	default:
+	}
 	client.send("MARKREAD #lounge timestamp=" + tagOf(read, "time"))
 	client.expectCommand("MARKREAD")
 	select {
-	case note := <-notes:
-		t.Fatalf("a mention read in an IRC client still notified: %+v", note)
+	case <-phone.listed:
+		t.Fatal("a mention read in an IRC client still reached the phone")
 	case <-time.After(3 * hold):
 	}
 
-	// Left unread: the notification goes out after the hold.
 	mention("reader: still there?")
+	desktop("still there?")
 	select {
-	case note := <-notes:
-		if !strings.Contains(note.Body, "still there?") {
-			t.Fatalf("the notification says %+v", note)
-		}
+	case <-phone.listed:
 	case <-time.After(waitLimit):
-		t.Fatal("an unread mention never notified")
+		t.Fatal("an unread mention never reached the phone")
 	}
 }
 

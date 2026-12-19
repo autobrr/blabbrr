@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
@@ -21,6 +22,7 @@ var wire = jsontext.AllowInvalidUTF8(true)
 const (
 	heartbeatInterval = 15 * time.Second
 	eventWriteTimeout = 10 * time.Second
+	alertLineWait     = time.Second
 	replayLimit       = 2000
 )
 
@@ -149,7 +151,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case note := <-notifications:
-			if writer.write("notification", "", note) != nil || writer.flush() != nil {
+			if writer.alert(r.Context(), note, events) != nil {
 				return
 			}
 		case event := <-events:
@@ -224,6 +226,36 @@ func (w *eventWriter) event(event domain.Event) error {
 		}{event.ID, event.Network})
 	}
 	return nil
+}
+
+func (w *eventWriter) alert(ctx context.Context, note push.Note, events <-chan domain.Event) error {
+	for range len(events) {
+		if err := w.event(<-events); err != nil {
+			return err
+		}
+	}
+	deadline := time.NewTimer(alertLineWait)
+	defer deadline.Stop()
+	for w.lastSent < note.Message {
+		select {
+		case event := <-events:
+			if err := w.event(event); err != nil {
+				return err
+			}
+		case <-deadline.C:
+			return w.notify(note)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return w.notify(note)
+}
+
+func (w *eventWriter) notify(note push.Note) error {
+	if err := w.write("notification", "", note); err != nil {
+		return err
+	}
+	return w.flush()
 }
 
 func (w *eventWriter) message(message domain.Message) error {

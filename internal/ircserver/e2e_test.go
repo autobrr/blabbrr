@@ -1012,10 +1012,10 @@ func TestEndToEndIRCClientsAndTheWebClientShareOneUser(t *testing.T) {
 		}
 	}
 
-	// A read in IRC holds back the notification.
 	{
 		s.network.SayTagged("zeph", "#lounge", "ada: are you there?", map[string]string{"time": formatTime(readAt + 2000)})
 		line, _ := modern.expect("the mention", func(message ircmsg.Message) bool { return last(message) == "ada: are you there?" })
+		web.next("notification", contains("are you there?"))
 		modern.send("MARKREAD #lounge timestamp=" + tagOf(line, "time"))
 		modern.expectCommand("MARKREAD")
 		web.none("notification", nil, 3*pushHold)
