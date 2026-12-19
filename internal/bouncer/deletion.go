@@ -30,6 +30,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		if err != nil {
 			return struct{}{}, err
 		}
+		parted := false
 		switch room.Kind {
 		case domain.BufferChannel:
 			granted, err := b.reader.AutobrrChannels(ctx, room.Network)
@@ -45,6 +46,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 				if err := b.part(ctx, running, room.Name, ""); err != nil {
 					return struct{}{}, err
 				}
+				parted = running.session != nil
 			}
 		case domain.BufferQuery:
 			if !room.Closed {
@@ -67,7 +69,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 				delete(running.buffers, name)
 			}
 		}
-		if room.Kind == domain.BufferChannel {
+		if parted {
 			if running.deleted == nil {
 				running.deleted = make(map[string]struct{})
 			}
@@ -83,8 +85,10 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 	return err
 }
 
-// forgets reports whether a line belongs to a channel deleted since blabbrr
-// last joined it. Our own JOIN starts the channel again.
+// forgets reports whether a line belongs to a channel that blabbrr left to
+// delete it and that the network has not yet confirmed leaving. The echo of
+// our PART, or the error that answers it, ends the wait and is dropped too.
+// Our own JOIN starts the channel again.
 func (n *network) forgets(line *ircconn.Line) bool {
 	if len(n.deleted) == 0 || !domain.IsChannelName(line.Target) {
 		return false
@@ -93,9 +97,12 @@ func (n *network) forgets(line *ircconn.Line) bool {
 	if _, gone := n.deleted[folded]; !gone {
 		return false
 	}
-	if line.Self && line.Kind == domain.KindJoin {
+	switch {
+	case line.Self && line.Kind == domain.KindJoin:
 		delete(n.deleted, folded)
 		return false
+	case line.Self && line.Kind == domain.KindPart, line.Kind == domain.KindError:
+		delete(n.deleted, folded)
 	}
 	return true
 }

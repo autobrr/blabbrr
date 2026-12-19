@@ -516,6 +516,10 @@ impl Window {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
+        } else if matches!(self.overlay, Some(menus::Overlay::Delete { .. })) {
+            self.people_filter.clear();
+            self.screen = Screen::None;
+            tx.instant();
         } else {
             self.show(Screen::None, tx);
         }

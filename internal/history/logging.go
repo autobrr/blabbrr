@@ -127,7 +127,7 @@ func (s *Store) SetLogging(ctx context.Context, c LoggingChange) (Logging, error
 	}
 	switch {
 	case c.Buffer != 0:
-		result, err = tx.ExecContext(ctx, "UPDATE buffers SET event_logging=? WHERE id=?", rule, c.Buffer)
+		result, err = tx.ExecContext(ctx, "UPDATE buffers SET event_logging=? WHERE id=? AND NOT deleting", rule, c.Buffer)
 	case c.Network != 0:
 		result, err = tx.ExecContext(ctx, "UPDATE networks SET event_logging=? WHERE id=?", rule, c.Network)
 	default:

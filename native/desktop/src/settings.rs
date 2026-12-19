@@ -63,6 +63,7 @@ impl Window {
                 content = content.child(title(&panel.heading, rem).pt(rem).px(rem));
             }
             if !self.form.error.is_empty()
+                && self.overlay.is_none()
                 && matches!(self.form.destination, DestinationEditor::Closed)
             {
                 content = content.child(hint(&self.form.error).padding(rem));

@@ -189,3 +189,25 @@ func TestMoveReviewLeavesOutHiddenLeftovers(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestLinesOfADeletedChannelStopAtTheNetworksAnswerToThePart(t *testing.T) {
+	line := func(kind domain.MessageKind, self bool) *ircconn.Line {
+		return &ircconn.Line{Target: "#Lounge", Kind: kind, Nick: "zeph", Self: self}
+	}
+	for _, answer := range []*ircconn.Line{line(domain.KindPart, true), line(domain.KindError, false)} {
+		running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+		if !running.forgets(line(domain.KindMessage, false)) {
+			t.Fatalf("a late message before the %s was kept", answer.Kind)
+		}
+		if !running.forgets(answer) {
+			t.Fatalf("the %s that answers the PART was kept", answer.Kind)
+		}
+		if running.forgets(line(domain.KindError, false)) {
+			t.Fatalf("after the %s, the error of a later join was dropped", answer.Kind)
+		}
+	}
+	running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+	if running.forgets(line(domain.KindJoin, true)) || running.forgets(line(domain.KindMessage, false)) {
+		t.Fatal("a rejoin before the PART echo did not start the channel again")
+	}
+}

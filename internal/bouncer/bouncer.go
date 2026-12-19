@@ -723,6 +723,7 @@ func (b *Bouncer) forgetOnce(ctx context.Context, running *network, ids []string
 func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	if status.Phase != domain.PhaseReady && status.Phase != domain.PhaseJoining {
 		running.live.reset()
+		clear(running.deleted)
 	}
 	b.mu.Lock()
 	running.status.Connection, running.status.Operator = status.Connection, status.Operator

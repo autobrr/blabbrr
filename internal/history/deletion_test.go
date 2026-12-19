@@ -59,7 +59,8 @@ func TestDeletingAConversationRemovesEverythingTiedToIt(t *testing.T) {
 	if _, err := r.store.ChoosePreviews(ctx, r.lounge, domain.PreviewsOff); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.SetLogging(ctx, LoggingChange{Buffer: r.lounge, Rule: EventRule{"join": "skip"}}); err != nil {
+	logging, err := r.store.SetLogging(ctx, LoggingChange{Buffer: r.lounge, Rule: EventRule{"join": "skip"}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := r.store.SetRetention(ctx, RetentionChange{Buffer: r.lounge, Rule: &Retention{Days: 30}}, 0, firstMoment); err != nil {
@@ -90,6 +91,12 @@ func TestDeletingAConversationRemovesEverythingTiedToIt(t *testing.T) {
 	}
 	if _, err := r.store.BeginDeletion(ctx, r.lounge); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted the same conversation twice:", err)
+	}
+	if err := r.store.SetChannelType(ctx, r.lounge, "chat"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("changed the type of a deleted conversation:", err)
+	}
+	if _, err := r.store.SetLogging(ctx, LoggingChange{Revision: logging.Revision, Buffer: r.lounge, Rule: EventRule{"part": "skip"}}); !errors.Is(err, ErrNotFound) {
+		t.Fatal("changed the event logging of a deleted conversation:", err)
 	}
 
 	// Before any history is removed, nothing of the conversation is readable.

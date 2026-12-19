@@ -515,7 +515,7 @@ func (a *attached) event(event domain.Event) bool {
 			a.networkChanged(changed.Status)
 		}
 	case domain.BufferRemoved:
-		delete(a.buffers, changed.ID)
+		a.removed(changed.ID)
 	case domain.NetworkRemoved:
 		if changed.ID == a.network.ID {
 			a.c.quit("Closing link: the network was removed from blabbrr")
@@ -628,6 +628,22 @@ func (a *attached) networkChanged(status domain.NetworkStatus) {
 	case was == domain.PhaseReady && !status.Phase.CanSend():
 		a.c.notice(a.network.Name + " is disconnected. blabbrr reconnects and joins your channels again")
 	}
+}
+
+// removed drops a deleted conversation. The network's echo of the PART
+// never reaches the client, so a channel it is in gets the PART here.
+func (a *attached) removed(id domain.BufferID) {
+	buffer, known := a.buffers[id]
+	delete(a.buffers, id)
+	if !known || buffer.Kind != domain.BufferChannel {
+		return
+	}
+	name := a.joined[domain.Fold(buffer.Name)]
+	if name == "" {
+		return
+	}
+	a.c.send(ircmsg.MakeMessage(nil, a.selfSource(a.c.currentNick()), "PART", name, "Deleted in blabbrr"))
+	a.forget(name, id)
 }
 
 // leaveAll parts the client from every channel when the network connection

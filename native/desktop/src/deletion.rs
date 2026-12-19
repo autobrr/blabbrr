@@ -1,4 +1,5 @@
 use super::*;
+use blabbrr_core::DeletionPrompt;
 use menus::Overlay;
 
 impl Window {
@@ -16,6 +17,7 @@ impl Window {
             messages: None,
             count: self.ticket,
             restore,
+            pressed: None,
         });
         tx.focus_when_shown("cancel-delete", false);
     }
@@ -54,12 +56,14 @@ impl Window {
     fn submit_deletion(&mut self, _: &mut Tx) {
         let Some(Overlay::Delete {
             room,
-            messages: Some(_),
+            messages: Some(messages),
+            ref mut pressed,
             ..
         }) = self.overlay
         else {
             return;
         };
+        *pressed = self.chat.deletion(room, Some(messages));
         self.fetch(Call::DeleteConversation(room), Self::deleted);
     }
 
@@ -79,11 +83,20 @@ impl Window {
         &self,
         room: u64,
         messages: Option<u64>,
+        pressed: Option<&DeletionPrompt>,
         width: f32,
         height: f32,
     ) -> El {
-        let Some(prompt) = self.chat.deletion(room, messages) else {
-            return el();
+        let current;
+        let prompt = match pressed {
+            Some(prompt) => prompt,
+            None => match self.chat.deletion(room, messages) {
+                Some(prompt) => {
+                    current = prompt;
+                    &current
+                }
+                None => return el(),
+            },
         };
         let rem = self.rem();
         let cancel = settings::settings_button("cancel-delete", &prompt.cancel, false, rem)

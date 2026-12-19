@@ -10,18 +10,21 @@ type Props = { readonly room: BufferId | null; readonly onClose: () => void; rea
 
 export function DeleteConversation({ room, onClose, onDeleted }: Props) {
   const focus = dialogFocus()
+  const [busy, setBusy] = useState(false)
   return (
-    <AlertDialog open={room !== null} onOpenChange={(next) => !next && onClose()}>
+    <AlertDialog open={room !== null} onOpenChange={(next) => !next && !busy && onClose()}>
       <AlertDialogContent {...focus} data-panel="delete-conversation">
-        {room !== null && <Confirm key={room} room={room} onClose={onClose} onDeleted={onDeleted} />}
+        {room !== null && <Confirm key={room} room={room} onBusy={setBusy} onClose={onClose} onDeleted={onDeleted} />}
       </AlertDialogContent>
     </AlertDialog>
   )
 }
 
-type Step = { readonly kind: "counting" } | { readonly kind: "asking"; readonly messages: number } | { readonly kind: "working"; readonly messages: number } | { readonly kind: "failed"; readonly messages: number | null; readonly reason: string }
+type Prompt = NonNullable<ReturnType<typeof deletionFor>>
 
-function Confirm({ room, onClose, onDeleted }: { room: BufferId; onClose: () => void; onDeleted?: (() => void) | undefined }) {
+type Step = { readonly kind: "counting" } | { readonly kind: "asking"; readonly messages: number } | { readonly kind: "working"; readonly messages: number; readonly prompt: Prompt } | { readonly kind: "failed"; readonly messages: number | null; readonly reason: string }
+
+function Confirm({ room, onBusy, onClose, onDeleted }: { room: BufferId; onBusy: (busy: boolean) => void; onClose: () => void; onDeleted?: (() => void) | undefined }) {
   const session = useSession()
   const lookups = useLookups()
   const buffers = useSessionState((state) => state.buffers)
@@ -38,14 +41,16 @@ function Confirm({ room, onClose, onDeleted }: { room: BufferId; onClose: () => 
     return () => abort.abort()
   }, [lookups, room])
   const messages = step.kind === "counting" ? null : step.messages
-  const prompt = deletionFor(buffers, networks, room, messages)
+  const prompt = step.kind === "working" ? step.prompt : deletionFor(buffers, networks, room, messages)
+  useEffect(() => onBusy(step.kind === "working"), [onBusy, step.kind])
+  useEffect(() => () => onBusy(false), [onBusy])
   useEffect(() => {
     if (prompt === null && step.kind !== "working") onClose()
   }, [prompt, step.kind, onClose])
   if (prompt === null) return null
 
   const run = async (count: number) => {
-    setStep({ kind: "working", messages: count })
+    setStep({ kind: "working", messages: count, prompt })
     try {
       await session.submitForm(session.deleteConversation(room))
       onDeleted?.()

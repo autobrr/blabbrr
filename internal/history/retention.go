@@ -217,7 +217,7 @@ func (s *Store) SetChannelType(ctx context.Context, buffer domain.BufferID, kind
 	if kind != "auto" && kind != "chat" && kind != "announce" {
 		return ErrRetention
 	}
-	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET channel_type=? WHERE id=? AND kind='channel'`, kind, buffer)
+	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET channel_type=? WHERE id=? AND kind='channel' AND NOT deleting`, kind, buffer)
 	if err != nil {
 		return fmt.Errorf("save channel type: %w", err)
 	}
@@ -273,7 +273,7 @@ func (s *Store) SetRetention(ctx context.Context, change RetentionChange, revisi
 	case change.Resume:
 		return tx.Commit()
 	case change.Buffer != 0:
-		result, err = tx.ExecContext(ctx, `UPDATE buffers SET retention=? WHERE id=?`, value, change.Buffer)
+		result, err = tx.ExecContext(ctx, `UPDATE buffers SET retention=? WHERE id=? AND NOT deleting`, value, change.Buffer)
 	case change.Network != 0:
 		result, err = tx.ExecContext(ctx, `UPDATE networks SET retention=? WHERE id=?`, value, change.Network)
 	default:
