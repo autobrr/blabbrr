@@ -16,6 +16,8 @@ var (
 	ErrDeleteKind = errors.New("only a channel or a private chat can be deleted")
 	// ErrDeleteOpen refuses a conversation that is still open, saved on the network or read by autobrr.
 	ErrDeleteOpen = errors.New("leave or close the conversation before deleting it")
+	// ErrDeleteGranted refuses to drop a channel that autobrr reads from the saved channels.
+	ErrDeleteGranted = errors.New("autobrr reads this channel")
 )
 
 // liveRooms leaves out the messages of conversations that are being deleted.
@@ -77,6 +79,37 @@ func deleting(ctx context.Context, tx *sql.Tx, id domain.BufferID) (bool, error)
 		return false, fmt.Errorf("check the conversation: %w", err)
 	}
 	return gone, nil
+}
+
+// UpdateNetworkUnlessGranted saves a network's settings, unless autobrr reads
+// channel. The grant is read in the same transaction as the save, so a grant
+// issued meanwhile is refused here rather than revoked by the save.
+func (s *Store) UpdateNetworkUnlessGranted(ctx context.Context, network domain.Network, channel string) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin updating network %q: %w", network.Config.Name, err)
+	}
+	defer rollback(tx)
+	if network.ID == 0 {
+		return ErrNotFound
+	}
+	if channel != "" {
+		granted, err := autobrrChannels(ctx, tx, network.ID)
+		if err != nil {
+			return err
+		}
+		folded := domain.Fold(channel)
+		if slices.ContainsFunc(granted, func(name string) bool { return domain.Fold(name) == folded }) {
+			return ErrDeleteGranted
+		}
+	}
+	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network %q: %w", network.Config.Name, err)
+	}
+	return nil
 }
 
 // BeginDeletion takes a hidden conversation out of every list and frees its

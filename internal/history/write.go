@@ -89,21 +89,7 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 }
 
 func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error {
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin updating network %q: %w", network.Config.Name, err)
-	}
-	defer rollback(tx)
-	if network.ID == 0 {
-		return ErrNotFound
-	}
-	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit network %q: %w", network.Config.Name, err)
-	}
-	return nil
+	return s.UpdateNetworkUnlessGranted(ctx, network, "")
 }
 
 func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {

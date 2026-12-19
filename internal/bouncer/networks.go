@@ -441,13 +441,16 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, b.part(ctx, running, name, reason)
+		return struct{}{}, b.part(ctx, running, name, reason, false)
 	})
 	return err
 }
 
 // part leaves a channel and removes it from the saved channels. Run it on the bouncer queue.
-func (b *Bouncer) part(ctx context.Context, running *network, name, reason string) error {
+// part leaves a channel and drops it from the saved channels. With
+// keepGrant it refuses a channel that autobrr reads instead of revoking the
+// grant.
+func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, keepGrant bool) error {
 	id := running.id
 	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
 		return err
@@ -462,7 +465,11 @@ func (b *Bouncer) part(ctx context.Context, running *network, name, reason strin
 	}
 	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
 	config.Secrets.ForgetChannelKey(name)
-	if err := b.save(ctx, running, config); err != nil {
+	guard := ""
+	if keepGrant {
+		guard = name
+	}
+	if err := b.saveUnlessGranted(ctx, running, config, guard); err != nil {
 		return err
 	}
 	running.live.leave(name)
@@ -503,7 +510,13 @@ func (b *Bouncer) statusOf(running *network) domain.NetworkStatus {
 }
 
 func (b *Bouncer) save(ctx context.Context, running *network, config domain.NetworkConfig) error {
-	if err := b.store.UpdateNetwork(ctx, domain.Network{ID: running.id, Config: config}); err != nil {
+	return b.saveUnlessGranted(ctx, running, config, "")
+}
+
+// saveUnlessGranted saves the settings of a network, unless autobrr reads
+// channel at the moment of the save.
+func (b *Bouncer) saveUnlessGranted(ctx context.Context, running *network, config domain.NetworkConfig, channel string) error {
+	if err := b.store.UpdateNetworkUnlessGranted(ctx, domain.Network{ID: running.id, Config: config}, channel); err != nil {
 		return err
 	}
 	b.mu.Lock()

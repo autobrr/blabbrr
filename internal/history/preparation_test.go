@@ -213,7 +213,7 @@ func TestSearchKeepsMessagesWhenOlderServerFinishesIndexing(t *testing.T) {
 	if ready, err := r.store.prepareCompression(ctx); err != nil || ready {
 		t.Fatalf("first batch ready=%v: %v", ready, err)
 	}
-	if _, err := r.store.writer.ExecContext(ctx, `CREATE INDEX messages_archived ON message_log(block_id) WHERE block_id IS NOT NULL;
+	if _, err := r.store.writer.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS messages_archived ON message_log(block_id) WHERE block_id IS NOT NULL;
  CREATE INDEX messages_hot ON message_log(id) WHERE block_id IS NULL;
  CREATE INDEX messages_hot_rooms ON message_log(buffer_id) WHERE block_id IS NULL`); err != nil {
 		t.Fatal(err)

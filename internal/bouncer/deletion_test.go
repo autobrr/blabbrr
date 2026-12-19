@@ -76,6 +76,21 @@ func TestDeletingAnOpenChannelLeavesItAndRemovesItsHistory(t *testing.T) {
 	if took := time.Since(sent); took > time.Second {
 		t.Fatal("the message waited", took)
 	}
+	// While its lines are still on disk, no read by name or id reaches the conversation.
+	room, err := chat.reader.Buffer(ctx, chat.status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	irc, err := chat.bouncer.History(ctx, room.Network, HistoryQuery{Kind: HistoryLatest, Target: "#lounge", Limit: 50, Everything: true})
+	if err != nil || len(irc.Messages) != 0 || irc.Buffer.ID != 0 {
+		t.Fatal("IRC history read the deleted channel:", len(irc.Messages), irc.Buffer.ID, err)
+	}
+	if _, err := chat.bouncer.Members(ctx, chat.lounge); !errors.Is(err, history.ErrNotFound) {
+		t.Fatal("listed the members of the deleted channel:", err)
+	}
+	if _, err := chat.bouncer.ChannelSettings(ctx, chat.lounge); !errors.Is(err, history.ErrNotFound) {
+		t.Fatal("read the settings of the deleted channel:", err)
+	}
 	// Removal yields to chat and to checkpoints, so a busy machine can take a while.
 	poll := time.NewTicker(20 * time.Millisecond)
 	defer poll.Stop()
@@ -215,5 +230,34 @@ func TestLinesOfADeletedChannelStopAtTheNetworksAnswerToThePart(t *testing.T) {
 	running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
 	if running.forgets(line(domain.KindJoin, true)) || running.forgets(line(domain.KindMessage, false)) {
 		t.Fatal("a rejoin before the PART echo did not start the channel again")
+	}
+}
+
+// Leaving and then deleting before the network confirms the PART must not
+// let the late PART bring the channel back.
+func TestDeletingAChannelLeftAMomentAgoIgnoresTheLatePart(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	status, err := chat.reader.Buffer(ctx, chat.status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.server.HoldParts()
+	if err := chat.bouncer.partChannel(ctx, status.Network, "#lounge", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := chat.bouncer.DeleteConversation(ctx, chat.lounge); err != nil {
+		t.Fatal(err)
+	}
+	chat.server.ReleaseParts()
+	waitForMemberToLeave(t, chat.server, "#lounge", "reader")
+	chat.server.Say("Zeph", "reader", "after the part")
+	chat.waitFor(t, "a line after the PART", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "after the part"
+	})
+	buffers, err := chat.reader.Buffers(ctx)
+	if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" }) {
+		t.Fatal("the late PART brought the deleted channel back:", err)
 	}
 }

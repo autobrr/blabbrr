@@ -30,7 +30,9 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		if err != nil {
 			return struct{}{}, err
 		}
-		parted := false
+		// While the network has us in the channel, the answer to a PART is still
+		// to come, whether this delete sends it or an earlier leave did.
+		parted := room.Kind == domain.BufferChannel && running.session != nil && running.session.Joined(room.Name)
 		switch room.Kind {
 		case domain.BufferChannel:
 			granted, err := b.reader.AutobrrChannels(ctx, room.Network)
@@ -39,14 +41,17 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			}
 			folded := domain.Fold(room.Name)
 			if slices.ContainsFunc(granted, func(name string) bool { return domain.Fold(name) == folded }) {
-				return struct{}{}, fmt.Errorf("%w: autobrr reads %s. Run blabbrr autobrr revoke first, or grant the network again without this channel", ErrRefused, room.Name)
+				return struct{}{}, readByAutobrr(room.Name)
 			}
 			saved := slices.ContainsFunc(b.configOf(running).Channels, sameChannel(room.Name))
 			if !room.Closed || saved {
-				if err := b.part(ctx, running, room.Name, ""); err != nil {
+				err := b.part(ctx, running, room.Name, "", true)
+				if errors.Is(err, history.ErrDeleteGranted) {
+					return struct{}{}, readByAutobrr(room.Name)
+				}
+				if err != nil {
 					return struct{}{}, err
 				}
-				parted = running.session != nil
 			}
 		case domain.BufferQuery:
 			if !room.Closed {
@@ -83,6 +88,10 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		return struct{}{}, nil
 	})
 	return err
+}
+
+func readByAutobrr(channel string) error {
+	return fmt.Errorf("%w: autobrr reads %s. Run blabbrr autobrr revoke first, or grant the network again without this channel", ErrRefused, channel)
 }
 
 // forgets reports whether a line belongs to a channel that blabbrr left to

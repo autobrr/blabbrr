@@ -14,7 +14,7 @@ In **Edit network**, turn on [Run commands on connect](../README.md#run-commands
 
 ### Delete a conversation
 
-Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](../README.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and every device drops the conversation at once.
+Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](../README.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.
 
 ### Invite commands
 

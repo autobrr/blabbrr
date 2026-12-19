@@ -11,6 +11,14 @@ type Props = { readonly room: BufferId | null; readonly onClose: () => void; rea
 export function DeleteConversation({ room, onClose, onDeleted }: Props) {
   const focus = dialogFocus()
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!busy) return
+    const hold = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey) event.stopImmediatePropagation()
+    }
+    window.addEventListener("keydown", hold, true)
+    return () => window.removeEventListener("keydown", hold, true)
+  }, [busy])
   return (
     <AlertDialog open={room !== null} onOpenChange={(next) => !next && !busy && onClose()}>
       <AlertDialogContent {...focus} data-panel="delete-conversation">

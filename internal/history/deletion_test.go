@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -116,6 +117,12 @@ func TestDeletingAConversationRemovesEverythingTiedToIt(t *testing.T) {
 		}
 		if _, err := r.reader.BufferMeta(ctx, r.lounge); !errors.Is(err, ErrNotFound) {
 			t.Fatal(stage, err)
+		}
+		if _, err := r.reader.Buffer(ctx, r.lounge); !errors.Is(err, ErrNotFound) {
+			t.Fatal(stage, err)
+		}
+		if _, err := r.reader.BufferNamed(ctx, gone.Network, "#LOUNGE"); !errors.Is(err, ErrNotFound) {
+			t.Fatal(stage, "found the deleted conversation by name:", err)
 		}
 		for _, text := range []string{"lounge secret 001", "lounge secret 650"} {
 			hits := archiveHits(t, r, SearchRequest{Text: text, Limit: 40})
@@ -283,5 +290,51 @@ func TestEventCleanupSkipsADeletedConversation(t *testing.T) {
 	}
 	if steps := r.deleteAll(t); steps == 0 {
 		t.Fatal("left the deletion nothing to do")
+	}
+}
+
+// Removing a compressed block makes SQLite look for messages that still point
+// at it. Without an index that look reads all of message_log while chat waits.
+func TestRemovingABlockLooksUpItsMessagesByIndex(t *testing.T) {
+	r := openRooms(t)
+	var id, parent, unused int
+	var plan string
+	if err := r.store.writer.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN SELECT 1 FROM message_log WHERE block_id=?`, 1).Scan(&id, &parent, &unused, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "messages_archived") {
+		t.Fatal("the block lookup reads", plan)
+	}
+}
+
+// A grant that commits after the deletion first looked must not be revoked
+// by the save that drops the channel: the save itself looks again.
+func TestDroppingAChannelForDeletionKeepsAGrantIssuedMeanwhile(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	networks, err := r.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := networks[0]
+	network.Config.Channels = []domain.ChannelConfig{{Name: "#lounge"}, {Name: "#help"}}
+	if err := r.store.UpdateNetwork(ctx, network); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, `INSERT INTO autobrr_grants (network_id,verifier,channels) VALUES (?,zeroblob(32),'["#lounge","#help"]')`, network.ID); err != nil {
+		t.Fatal(err)
+	}
+	network.Config.Channels = network.Config.Channels[1:]
+	if err := r.store.UpdateNetworkUnlessGranted(ctx, network, "#LOUNGE"); !errors.Is(err, ErrDeleteGranted) {
+		t.Fatal("dropped a channel that autobrr reads:", err)
+	}
+	if granted, err := r.reader.AutobrrChannels(ctx, network.ID); err != nil || len(granted) != 2 {
+		t.Fatal("the grant changed:", granted, err)
+	}
+	if err := r.store.UpdateNetworkUnlessGranted(ctx, network, "#other"); err != nil {
+		t.Fatal(err)
+	}
+	if granted, err := r.reader.AutobrrChannels(ctx, network.ID); err != nil || len(granted) != 0 {
+		t.Fatal("an ordinary save no longer revokes the grant of a dropped channel:", granted, err)
 	}
 }
