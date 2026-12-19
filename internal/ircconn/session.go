@@ -343,7 +343,7 @@ func (s *Session) Members(channel string) []domain.Member {
 }
 
 func (s *Session) Self() domain.Member {
-	return s.roster.Identity(s.conn.CurrentNick())
+	return s.roster.Self()
 }
 
 // Joined reports whether the network still has us in a channel. It turns
