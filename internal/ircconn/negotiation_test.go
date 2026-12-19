@@ -47,6 +47,9 @@ type capServer struct {
 	strange int
 	asked   []string
 	refused bool
+	// late is a line sent right after the welcome.
+	late     string
+	overlong []string
 }
 
 func (c *capServer) start(t *testing.T) string {
@@ -73,7 +76,15 @@ func (c *capServer) serve(conn net.Conn) {
 	var nick, user string
 	var negotiating, registered bool
 	var spent time.Duration
-	send := func(format string, args ...any) { fmt.Fprintf(conn, format+"\r\n", args...) }
+	send := func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...) + "\r\n"
+		if len(line) > 512 {
+			c.mu.Lock()
+			c.overlong = append(c.overlong, line)
+			c.mu.Unlock()
+		}
+		_, _ = io.WriteString(conn, line)
+	}
 	register := func() bool {
 		if nick == "" || user == "" || negotiating || registered {
 			return true
@@ -88,6 +99,9 @@ func (c *capServer) serve(conn net.Conn) {
 		registered = true
 		send(":irc.example.net 001 %s :Welcome", nick)
 		send(":irc.example.net 422 %s :MOTD File is missing", nick)
+		if c.late != "" {
+			send("%s", c.late)
+		}
 		return true
 	}
 	lines := bufio.NewScanner(conn)
@@ -122,9 +136,15 @@ func (c *capServer) serve(conn net.Conn) {
 			switch params[0] {
 			case "LS":
 				negotiating = !registered
-				half := len(c.listed) / 2
-				send(":irc.example.net CAP * LS * :%s", strings.Join(c.listed[:half], " "))
-				send(":irc.example.net CAP * LS :%s", strings.Join(c.listed[half:], " "))
+				// Always at least two lines, each short enough to fit.
+				chunk := min(max(len(c.listed)/2, 1), 10)
+				for start := 0; start < len(c.listed); start += chunk {
+					more := "* "
+					if start+chunk >= len(c.listed) {
+						more = ""
+					}
+					send(":irc.example.net CAP * LS %s:%s", more, strings.Join(c.listed[start:min(start+chunk, len(c.listed))], " "))
+				}
 			case "REQ":
 				names := strings.Fields(params[len(params)-1])
 				c.mu.Lock()
@@ -215,6 +235,14 @@ func TestSessionSignsInToAServerWithoutCapabilities(t *testing.T) {
 				t.Fatalf("%d lines the server does not know before registration, want at most 2: %q", got, server.received())
 			}
 		})
+	}
+}
+
+func TestSessionIgnoresACapabilityListAfterItSignedInWithout(t *testing.T) {
+	server := &capServer{unknown: "421", late: ":irc.example.net CAP * LS :server-time batch"}
+	joinsChannel(t, server.start(t), ircconn.Config{})
+	if got := server.requested(); len(got) > 0 {
+		t.Fatalf("requested %q after the server refused CAP", got)
 	}
 }
 
@@ -335,6 +363,12 @@ func TestGateSplitsALongRequestAcrossLinesThatFit(t *testing.T) {
 		if len(line) > 510 {
 			t.Fatalf("request line of %d bytes: %q", len(line), line)
 		}
+	}
+	server.mu.Lock()
+	overlong := server.overlong
+	server.mu.Unlock()
+	if len(overlong) > 0 {
+		t.Fatalf("the server's answer to a request does not fit in 512 bytes: %q", overlong)
 	}
 	if got := slices.Sorted(maps.Keys(conn.AcknowledgedCaps())); !slices.Equal(got, wanted) {
 		t.Fatalf("acknowledged %q, want every capability", got)

@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	// maxRequestLine is the longest line before CRLF that a server must accept.
-	maxRequestLine = 510
+	// maxRequested bounds the capability names in one request line, so that the
+	// server's ACK, with its name and the nick in front, still fits in 512
+	// bytes. The library reads only single-line ACK replies.
+	maxRequested = 400
 	// maxWatched bounds how much of an unfinished line the gate holds while it
 	// waits for the server's capability list.
 	maxWatched = 64 << 10
@@ -49,6 +51,8 @@ type capabilityGate struct {
 	unread   []byte
 	ready    []byte
 	listed   []string
+	// failed is the read error to report once the lines before it are out.
+	failed error
 }
 
 func gateCapabilities(transport net.Conn, wanted []string) net.Conn {
@@ -96,23 +100,26 @@ func (g *capabilityGate) Write(b []byte) (int, error) {
 func (g *capabilityGate) Read(p []byte) (int, error) {
 	for len(g.ready) == 0 {
 		if !g.watching {
-			if len(g.unread) == 0 {
-				return g.Conn.Read(p)
+			if len(g.unread) > 0 {
+				g.ready, g.unread = g.unread, nil
+				break
 			}
-			g.ready, g.unread = g.unread, nil
-			break
-		}
-		if err := g.receive(); err != nil {
-			// The connection is ending. Hand over what arrived and let the
-			// next read report the error.
-			g.watching = false
-			if len(g.ready) == 0 && len(g.unread) == 0 {
+			if err := g.failed; err != nil {
+				g.failed = nil
 				return 0, err
 			}
+			return g.Conn.Read(p)
+		}
+		if err := g.receive(); err != nil {
+			// The connection is ending. Hand over what arrived first.
+			g.watching, g.failed = false, err
 		}
 	}
 	n := copy(p, g.ready)
 	g.ready = g.ready[n:]
+	if len(g.ready) == 0 {
+		g.ready = nil
+	}
 	return n, nil
 }
 
@@ -174,6 +181,7 @@ func (g *capabilityGate) request() {
 			missing = append(missing, name)
 		}
 	}
+	g.listed = nil
 	if len(missing) > 0 {
 		g.ready = append(g.ready, "CAP * NAK :"+strings.Join(missing, " ")+"\r\n"...)
 	}
@@ -181,6 +189,9 @@ func (g *capabilityGate) request() {
 	defer g.writeMu.Unlock()
 	for _, line := range requestLines(listed) {
 		if _, err := g.Conn.Write([]byte(line)); err != nil {
+			// The library would wait for answers to requests that never
+			// left. Closing ends its handshake now instead of at its timeout.
+			_ = g.Conn.Close()
 			return
 		}
 	}
@@ -191,7 +202,7 @@ func requestLines(names []string) []string {
 	var lines []string
 	var line strings.Builder
 	for _, name := range names {
-		if line.Len() > 0 && len(prefix)+line.Len()+1+len(name) > maxRequestLine {
+		if line.Len() > 0 && line.Len()+1+len(name) > maxRequested {
 			lines = append(lines, prefix+line.String()+"\r\n")
 			line.Reset()
 		}
