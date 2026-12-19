@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { createStorageEditor, storagePanel } from "@/core/presentation"
 
 import { TextInput, useLookups, useSession } from "../kit"
+import { DeleteConversation } from "../networks"
 import { Button, Checkbox, Label } from "../primitives"
 
 export function StorageSettings() {
@@ -20,6 +21,7 @@ export function StorageSettings() {
     formFailure: session.formFailure,
   }), [lookups, session])
   const state = useSyncExternalStore(editor.subscribe, editor.get)
+  const [deleting, setDeleting] = useState<number | null>(null)
   const { dispatch } = editor
   const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state), [state])
   const back = useRef<HTMLButtonElement>(null)
@@ -242,8 +244,18 @@ export function StorageSettings() {
               </div>
             </section>
           )}
+          {scope.deletion && (
+            <section className="setting">
+              <h3>{scope.deletion.title}</h3>
+              <p className="settings-hint">{scope.deletion.help}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" className="h-auto min-h-9 whitespace-normal text-destructive" disabled={!!busy} data-storage-delete onClick={() => setDeleting(scope.deletion?.room ?? null)}>{scope.deletion.action}</Button>
+              </div>
+            </section>
+          )}
         </>
       )}
+      <DeleteConversation room={deleting} onClose={() => setDeleting(null)} onDeleted={() => dispatch({ kind: "deleted" })} />
     </div>
   )
 }

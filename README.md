@@ -244,6 +244,8 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 - Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
+See [Phone notifications](docs/push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
+
 ### Send an IRC command
 
 Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
@@ -296,6 +298,8 @@ For example, to keep a month of announcements and all your other conversations, 
 - **Days** counts from the time blabbrr received the message. **Messages** keeps the newest lines in each conversation. If you enter both, the first limit a message exceeds applies.
 - Messages received before the upgrade and imported messages stay unless you include them. Their dates come from the original history. Your own messages, bookmarks and highlights stay protected, so a conversation can contain more than the chosen count.
 - **Auto** recognises announcement channels by matching the server and channel against autobrr’s tracker definitions. You can override the label with **Chat** or **Announce**. Changing the label preserves the retention rule and access for autobrr.
+
+To delete a conversation and all its history for good, choose **Delete conversation and history…** in its sidebar menu, or select a channel you left or a chat you closed in **Settings → Storage**. blabbrr leaves the channel or closes the chat first and refuses a channel that autobrr reads, and a later join starts a new, empty conversation.
 
 **Choose events** controls what blabbrr saves from now on, including events played back after a reconnect. All event types start enabled. Choose **Save** or **Skip** for joins, parts, quits, nick changes, mode changes, topic changes and kicks. **Inherit** follows the network or the default for that event. A conversation can save joins even when its network skips them.
 

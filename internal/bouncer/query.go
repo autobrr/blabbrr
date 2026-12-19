@@ -23,13 +23,18 @@ func (b *Bouncer) closeQuery(ctx context.Context, room domain.Buffer) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		closed, err := b.store.CloseQuery(ctx, room.ID)
-		if err != nil {
-			return struct{}{}, err
-		}
-		delete(running.buffers, domain.Fold(room.Name))
-		b.hub.Publish(domain.BufferChanged{Buffer: closed}, domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadVersion: closed.ReadVersion, ReadUpTo: closed.ReadUpTo}})
-		return struct{}{}, nil
+		return struct{}{}, b.close(ctx, running, room)
 	})
 	return err
+}
+
+// close hides a private chat. Run it on the bouncer queue.
+func (b *Bouncer) close(ctx context.Context, running *network, room domain.Buffer) error {
+	closed, err := b.store.CloseQuery(ctx, room.ID)
+	if err != nil {
+		return err
+	}
+	delete(running.buffers, domain.Fold(room.Name))
+	b.hub.Publish(domain.BufferChanged{Buffer: closed}, domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadVersion: closed.ReadVersion, ReadUpTo: closed.ReadUpTo}})
+	return nil
 }

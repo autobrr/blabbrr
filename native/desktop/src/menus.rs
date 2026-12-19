@@ -48,6 +48,14 @@ pub enum Overlay {
     Viewer {
         details: bool,
     },
+    Delete {
+        room: u64,
+        messages: Option<u64>,
+        count: u64,
+        restore: Option<String>,
+        /// The prompt as it read when Delete was pressed, kept while the request runs.
+        pressed: Option<blabbrr_core::DeletionPrompt>,
+    },
 }
 
 fn menu(key: String) -> Menu {
@@ -105,9 +113,15 @@ impl Window {
             Some(Overlay::Author { id, author, .. }) => {
                 self.author_target(*id).as_ref() != Some(author)
             }
+            Some(Overlay::Delete { room, .. }) => {
+                self.form.busy.is_none() && self.chat.deletion(*room, None).is_none()
+            }
             _ => false,
         };
         if stale {
+            if matches!(self.overlay, Some(Overlay::Delete { .. })) {
+                self.form.error.clear();
+            }
             self.overlay = None;
         }
     }
@@ -142,6 +156,16 @@ impl Window {
             }) => {
                 let prompt = self.chat.moderation_prompt(*room, nick, draft);
                 return frame(root.child(self.confirmation(width, height, prompt)));
+            }
+            Some(Overlay::Delete {
+                room,
+                messages,
+                pressed,
+                ..
+            }) => {
+                let dialog =
+                    self.deletion_dialog(*room, *messages, pressed.as_ref(), width, height);
+                return frame(root.child(dialog));
             }
             Some(Overlay::Member { room, nick, point }) => {
                 self.member_menu(menu(format!("moderate-{nick}")), *room, nick, *point)

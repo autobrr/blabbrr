@@ -217,6 +217,11 @@ func (w *eventWriter) event(event domain.Event) error {
 		return w.write("network-removed", "", struct {
 			ID domain.NetworkID `json:"id"`
 		}{event.ID})
+	case domain.BufferRemoved:
+		return w.write("buffer-removed", "", struct {
+			ID      domain.BufferID  `json:"id"`
+			Network domain.NetworkID `json:"network"`
+		}{event.ID, event.Network})
 	}
 	return nil
 }

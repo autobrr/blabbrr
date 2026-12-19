@@ -292,6 +292,9 @@ func (s *Store) CleanEvents(ctx context.Context, batch CleanupBatch) (domain.Buf
 	if err := checkCleanupRevision(ctx, tx, batch.revision); err != nil {
 		return domain.Buffer{}, 0, err
 	}
+	if gone, err := deleting(ctx, tx, batch.buffer); gone || err != nil {
+		return domain.Buffer{}, 0, err
+	}
 	const where = ` WHERE buffer_id=?1 AND id BETWEEN ?2 AND ?3 AND ` + canExpire + ` AND ` + cleanupKinds + `
  AND id IN (SELECT value FROM json_each(?7))`
 	rows, err := tx.QueryContext(ctx, `DELETE FROM message_log NOT INDEXED`+where+removedHistory, batch.buffer, batch.ids[0], batch.ids[len(batch.ids)-1], protectedFlags|flagConversational, batch.earlier, batch.kinds, string(ids))

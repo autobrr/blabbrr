@@ -72,6 +72,7 @@ type RoomRetention struct {
 	Rule       *Retention        `json:"rule"`
 	Effective  Retention         `json:"effective"`
 	Source     string            `json:"source"`
+	Closed     bool              `json:"closed"`
 }
 
 type Storage struct {
@@ -88,6 +89,8 @@ type Storage struct {
 	ReusableBytes   int64              `json:"reusableBytes"`
 	Expired         int64              `json:"expired"`
 	LastCheck       int64              `json:"lastCheck"`
+	// Deleting counts deleted conversations whose history is still being removed.
+	Deleting int `json:"deleting,omitempty"`
 }
 
 func (r *Reader) Storage(ctx context.Context, detect func(string, string) string) (Storage, error) {
@@ -103,6 +106,9 @@ func (r *Reader) Storage(ctx context.Context, detect func(string, string) string
 	current.Logging, err = readLogging(ctx, tx)
 	if err != nil {
 		return Storage{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM buffers WHERE deleting`).Scan(&current.Deleting); err != nil {
+		return Storage{}, fmt.Errorf("count deleted conversations: %w", err)
 	}
 	current.Paused = clockGap(current.LastCheck, time.Now())
 	current.FileBytes, err = fileSize(r.path)
@@ -168,14 +174,14 @@ func storage(ctx context.Context, db queryer, detect func(string, string) string
 	if err != nil {
 		return Storage{}, fmt.Errorf("read network retention: %w", err)
 	}
-	buffers, err := db.QueryContext(ctx, `SELECT id,network_id,name,kind,channel_type,retention FROM buffers ORDER BY network_id,kind,folded`)
+	buffers, err := db.QueryContext(ctx, `SELECT id,network_id,name,kind,channel_type,retention,closed FROM buffers WHERE NOT deleting ORDER BY network_id,kind,folded`)
 	if err != nil {
 		return Storage{}, fmt.Errorf("list conversation retention: %w", err)
 	}
 	current.Rooms, err = collect(buffers, func(row *sql.Rows) (RoomRetention, error) {
 		var room RoomRetention
 		var raw *string
-		if err := row.Scan(&room.ID, &room.Network, &room.Name, &room.Kind, &room.Type, &raw); err != nil {
+		if err := row.Scan(&room.ID, &room.Network, &room.Name, &room.Kind, &room.Type, &raw, &room.Closed); err != nil {
 			return room, err
 		}
 		if raw != nil {
@@ -211,7 +217,7 @@ func (s *Store) SetChannelType(ctx context.Context, buffer domain.BufferID, kind
 	if kind != "auto" && kind != "chat" && kind != "announce" {
 		return ErrRetention
 	}
-	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET channel_type=? WHERE id=? AND kind='channel'`, kind, buffer)
+	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET channel_type=? WHERE id=? AND kind='channel' AND NOT deleting`, kind, buffer)
 	if err != nil {
 		return fmt.Errorf("save channel type: %w", err)
 	}
@@ -267,7 +273,7 @@ func (s *Store) SetRetention(ctx context.Context, change RetentionChange, revisi
 	case change.Resume:
 		return tx.Commit()
 	case change.Buffer != 0:
-		result, err = tx.ExecContext(ctx, `UPDATE buffers SET retention=? WHERE id=?`, value, change.Buffer)
+		result, err = tx.ExecContext(ctx, `UPDATE buffers SET retention=? WHERE id=? AND NOT deleting`, value, change.Buffer)
 	case change.Network != 0:
 		result, err = tx.ExecContext(ctx, `UPDATE networks SET retention=? WHERE id=?`, value, change.Network)
 	default:

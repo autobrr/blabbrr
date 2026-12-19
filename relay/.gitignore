@@ -1,0 +1,10 @@
+/target/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+*.p8
+*.pem
+*.key
+*.sqlite*
+service-account*.json
+.env*

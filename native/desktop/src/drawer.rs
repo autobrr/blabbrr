@@ -282,7 +282,7 @@ impl Window {
         self.form.data = data
     }
     pub fn respond(&mut self, id: u64, result: Result<Value, String>, tx: &mut Tx) {
-        if self.password_response(id, &result, tx) {
+        if self.password_response(id, &result, tx) || self.counted(id, &result) {
             return;
         }
         if let Some((&network, _)) = self
@@ -513,6 +513,10 @@ impl Window {
                     ..
                 }
             ) && matches!(people, Placement::Dock | Placement::Hidden);
+            self.people_filter.clear();
+            self.screen = Screen::None;
+            tx.instant();
+        } else if matches!(self.overlay, Some(menus::Overlay::Delete { .. })) {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();

@@ -246,7 +246,8 @@ func TestPreparingCompressionPublishesAllIndexesTogether(t *testing.T) {
 			t.Fatalf("found %d compression indexes, want %d: %v", got, want, err)
 		}
 	}
-	count(0)
+	// messages_archived comes with the schema. The two others come together.
+	count(1)
 	if _, err := r.store.writer.ExecContext(ctx, "DROP TABLE messages_hot"); err != nil {
 		t.Fatal(err)
 	}

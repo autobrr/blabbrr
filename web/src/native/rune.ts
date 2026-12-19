@@ -66,6 +66,7 @@ import {
   operatorPanel,
   nickActions,
   roomMenu,
+  deletionFor,
   roomMoves,
   searchPlan,
   searchHistory,
@@ -303,6 +304,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: (room, command) => session.submitForm(session.command(room, command)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
+      deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
       addNetwork: (draft) => session.submitForm(session.addNetwork(networkSetup.request(draft))),
       editNetwork: (id, draft) => session.submitForm(session.editNetwork(id, networkEditor.change(draft))),
@@ -688,6 +690,7 @@ export type QueryInput =
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
   | { kind: "roomMenu"; id: number }
+  | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
@@ -840,6 +843,7 @@ function answer(request: QueryInput) {
     const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
     return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
   }
+  if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {
     const chat = buffers.find((entry) => entry.id === request.id)
     return chat ? previewOptions(preferences, chat, request.site) : null

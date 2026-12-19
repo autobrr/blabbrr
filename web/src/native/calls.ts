@@ -26,8 +26,8 @@ type Rust<T> = [T] extends [number] ? "u64"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
 type Internal = "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
-type BrowserPush = "pushKey" | "savePushDevice" | "dropPushDevice"
-export type DialogMethod = Exclude<keyof DialogApi, Internal | BrowserPush>
+type PhoneMethod = "pushKey" | "savePushDevice" | "dropPushDevice"
+export type DialogMethod = Exclude<keyof DialogApi, Internal>
 
 export const calls = {
   saveDestination: ["SaveDestination", "Value"],
@@ -54,9 +54,11 @@ export const calls = {
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
   removeNetwork: ["Remove", "u64"],
+  deletionSize: ["DeletionSize", "u64"],
+  deleteConversation: ["DeleteConversation", "u64"],
   sojuNetworks: ["Soju", "SojuLogin"],
   reviewSoju: ["ReviewSoju", "SojuLogin", "String", "String"],
   moveSoju: ["MoveSoju", "DirectDraft"],
   importSoju: ["Import", "SojuLogin", "Vec<String>"],
   changePreferences: ["Preferences", "Value"],
-} satisfies { [K in DialogMethod]: [string, ...Args<Parameters<DialogApi[K]>>] }
+} satisfies { [K in Exclude<DialogMethod, PhoneMethod>]: [string, ...Args<Parameters<DialogApi[K]>>] }

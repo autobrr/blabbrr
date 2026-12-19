@@ -182,6 +182,8 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Get("/storage/cleanup", server.scoped((*Server).cleanupStatus))
 				bounded.Put("/storage/cleanup", server.scoped((*Server).confirmCleanup))
 				bounded.Put("/buffers/{buffer}/type", server.scoped((*Server).channelType))
+				bounded.Get("/buffers/{buffer}/deletion", server.scoped((*Server).deletionSize))
+				bounded.Delete("/buffers/{buffer}", server.scoped((*Server).deleteConversation))
 				bounded.Get("/preferences", server.scoped((*Server).preferences))
 				bounded.Patch("/preferences", server.scoped((*Server).changePreferences))
 				bounded.Get("/presets", server.scoped((*Server).presets))
@@ -739,6 +741,33 @@ func (s *Server) removeNetwork(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) deletionSize(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	messages, err := s.chat.DeletionSize(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		Messages int64 `json:"messages"`
+	}{messages})
+}
+
+func (s *Server) deleteConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	if err := s.chat.DeleteConversation(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type sojuLogin struct {
 	Address  string `json:"address"`
 	TLS      bool   `json:"tls"`
@@ -912,9 +941,10 @@ func publicMessage(err error) string {
 func (s *Server) pushKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, http.StatusOK, struct {
-		PublicKey string `json:"publicKey"`
-		Session   string `json:"session"`
-	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID)})
+		PublicKey  string `json:"publicKey"`
+		Session    string `json:"session"`
+		RecordSize int    `json:"recordSize"`
+	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID), push.RecordSize})
 }
 
 func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {

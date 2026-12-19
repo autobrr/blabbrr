@@ -272,6 +272,7 @@ fn everyday_chat() {
     wait_for(rt, |s| {
         s.chat.channel().is_some_and(|c| c.name == "#flowers")
     });
+    delete_from_menu(rt, &web["conversations"]["deletion"]);
     click(rt, &format!("room-{help}"));
     wait_for(rt, |s| {
         s.chat.active == Some(help) && !s.chat.loading && !s.chat.lines.is_empty()
@@ -396,6 +397,105 @@ fn everyday_chat() {
     rt.frame(0.016);
     strip::strip(rt, to, query);
     operator_sign_in(rt, &web, network, room);
+}
+
+fn delete_from_menu(rt: &mut Runtime<Window>, web: &Value) {
+    let say = |rt: &mut Runtime<Window>, text: &str| {
+        click(rt, "composer");
+        rt.key(Key::Text(text.into()).into());
+        rt.frame(0.016);
+        rt.key(Key::Enter.into());
+        rt.frame(0.016);
+    };
+    say(rt, "/join #garden");
+    wait_for(rt, |s| {
+        s.chat.channel().is_some_and(|c| c.name == "#garden")
+    });
+    let id = rt.state.chat.active.unwrap();
+    say(rt, "garden notes");
+    wait_for(rt, |s| {
+        s.chat
+            .lines
+            .iter()
+            .any(|m| m.mine && m.text == "garden notes")
+    });
+    let counted = |s: &Window| {
+        matches!(
+            s.overlay,
+            Some(menus::Overlay::Delete {
+                messages: Some(_),
+                ..
+            })
+        )
+    };
+    rt.update(|_, tx| tx.focus(format!("room-{id}"), true));
+    rt.frame(0.016);
+    rt.key(Key::ContextMenu.into());
+    rt.frame(0.016);
+    assert_eq!(menu_labels(rt, "room-action-"), web["menu"]);
+    rt.key(Key::End.into());
+    rt.frame(0.016);
+    assert_focused(rt, "room-action-Delete");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    wait_for(rt, counted);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_focused(rt, "cancel-delete");
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_focused(rt, "confirm-delete");
+    for width in [1280., 640., 639., 390., 320.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+        let expected = &web["widths"][(width as u32).to_string()];
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} at {width}"))
+        };
+        assert_eq!(find("delete-conversation").role, "alertdialog");
+        assert_eq!(
+            find("alert-title").text.as_deref(),
+            expected["title"].as_str()
+        );
+        assert_eq!(
+            find("alert-warning").text.as_deref(),
+            expected["warning"].as_str()
+        );
+        for (i, key) in ["cancel-delete", "confirm-delete"].iter().enumerate() {
+            let button = find(key);
+            assert_eq!(
+                button.label.as_deref(),
+                expected["buttons"][i]["label"].as_str()
+            );
+            assert_eq!(button.disabled, expected["buttons"][i]["disabled"]);
+        }
+        compare_boxes(rt, &elements, &expected["boxes"], width);
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none());
+    assert!(
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|c| c.id == id && !c.closed)
+    );
+    room_menu(rt, id);
+    click(rt, "room-action-Delete");
+    wait_for(rt, counted);
+    click(rt, "confirm-delete");
+    wait_for(rt, |s| {
+        s.overlay.is_none() && !s.chat.channels.iter().any(|c| c.id == id)
+    });
+    assert!(rt.find(&format!("room-{id}")).is_none());
 }
 
 fn operator_sign_in(rt: &mut Runtime<Window>, web: &Value, first: u64, lounge: u64) {

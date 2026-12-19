@@ -402,3 +402,39 @@ func TestOwnLinesKeepTheirNickAndSharedLinesGoOutOnce(t *testing.T) {
 		t.Fatalf("the quits went out as %v", got)
 	}
 }
+
+func TestADeletedChannelPartsTheClientAndARejoinStartsAfresh(t *testing.T) {
+	w := startWorld(t, testLimits)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", password)
+	client.expectCommand("366")
+	client.sync("ready")
+
+	buffers, err := w.store.Reader().Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" })
+	if at < 0 {
+		t.Fatal("no #lounge")
+	}
+	if err := w.chat.DeleteConversation(t.Context(), buffers[at].ID); err != nil {
+		t.Fatal(err)
+	}
+	part, _ := client.expect("the PART for the deleted channel", func(message ircmsg.Message) bool { return message.Command == "PART" })
+	if part.Params[0] != "#lounge" || part.Nick() != "reader" {
+		t.Fatalf("the deletion gave %s", render([]ircmsg.Message{part}))
+	}
+
+	client.send("JOIN #lounge")
+	join, _ := client.expect("the JOIN after rejoining", func(message ircmsg.Message) bool {
+		return message.Command == "JOIN" && message.Nick() == "reader"
+	})
+	if join.Params[0] != "#lounge" {
+		t.Fatalf("the rejoin is %s", render([]ircmsg.Message{join}))
+	}
+	_, lines := client.expect("the member list after rejoining", func(message ircmsg.Message) bool { return message.Command == "366" })
+	if !has(lines, "353", nil) {
+		t.Fatalf("the rejoin came without names: %s", render(lines))
+	}
+}

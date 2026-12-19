@@ -108,6 +108,9 @@ func (b *Bouncer) Maintain(ctx context.Context) error {
 		case <-b.maintenanceWake:
 		case <-tick.C:
 		}
+		if err := b.removeDeleted(ctx); err != nil && ctx.Err() == nil {
+			b.log.Warn().Err(err).Msg("removing deleted conversations paused")
+		}
 		err := b.expire(ctx, time.Now())
 		if errors.Is(err, history.ErrStaleRetention) {
 			tick.Reset(0)

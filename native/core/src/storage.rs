@@ -24,6 +24,7 @@ pub enum StorageAction<'a> {
     #[serde(rename = "saveEvents")]
     SaveEvents,
     Back,
+    Deleted,
     Earlier,
     Review,
     Resume,
@@ -152,6 +153,15 @@ pub struct Scope {
     pub inherited: Option<String>,
     pub channel: Option<Channel>,
     pub next: Option<String>,
+    pub deletion: Option<Deletion>,
+}
+
+#[derive(Deserialize)]
+pub struct Deletion {
+    pub room: u64,
+    pub title: String,
+    pub help: String,
+    pub action: String,
 }
 
 #[derive(Deserialize)]

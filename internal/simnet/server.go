@@ -112,6 +112,9 @@ type Server struct {
 	// holdingNames keeps member lists in heldNames until ReleaseNames.
 	holdingNames bool
 	heldNames    []func()
+	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
+	holdingParts bool
+	heldParts    []func()
 }
 
 type channel struct {
@@ -400,6 +403,25 @@ func (s *Server) ReleaseNames() {
 	s.heldNames = nil
 }
 
+// HoldParts keeps back the answer to each PART until ReleaseParts, as a
+// slow network does.
+func (s *Server) HoldParts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingParts = true
+}
+
+// ReleaseParts answers the PARTs held back since HoldParts.
+func (s *Server) ReleaseParts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingParts = false
+	for _, part := range s.heldParts {
+		part()
+	}
+	s.heldParts = nil
+}
+
 func (s *Server) ReleaseAnswers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -561,13 +583,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "PART":
 		if c.registered && len(params) > 0 {
-			ch := s.channelLocked(params[0])
-			if _, present := ch.members[domain.Fold(c.nick)]; present {
-				s.broadcastLocked(ch, nil, c.nick, "PART", ch.name)
-				delete(ch.members, domain.Fold(c.nick))
-				delete(ch.roles, domain.Fold(c.nick))
+			name := params[0]
+			if s.holdingParts {
+				s.heldParts = append(s.heldParts, func() { s.partLocked(c, name) })
 			} else {
-				s.numericLocked(c, "442", ch.name, "You are not in that channel.")
+				s.partLocked(c, name)
 			}
 		}
 	case "PRIVMSG", "NOTICE":
@@ -992,6 +1012,17 @@ func (s *Server) namesLocked(c *client, ch *channel) {
 		s.numericLocked(c, "353", "=", ch.name, strings.Join(chunk, " "))
 	}
 	s.numericLocked(c, "366", ch.name, "End of /NAMES list")
+}
+
+func (s *Server) partLocked(c *client, name string) {
+	ch := s.channelLocked(name)
+	if _, present := ch.members[domain.Fold(c.nick)]; present {
+		s.broadcastLocked(ch, nil, c.nick, "PART", ch.name)
+		delete(ch.members, domain.Fold(c.nick))
+		delete(ch.roles, domain.Fold(c.nick))
+	} else {
+		s.numericLocked(c, "442", ch.name, "You are not in that channel.")
+	}
 }
 
 func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(Heard)) {
