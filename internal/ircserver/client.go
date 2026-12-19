@@ -30,15 +30,14 @@ const (
 type caps map[string]bool
 
 // supportedCaps are the capabilities blabbrr offers a client, in the order
-// CAP LS lists them. blabbrr does not pass other people's account, away and
-// host changes on to IRC clients, so it leaves out account-notify,
-// away-notify and chghost. A client that saw them offered would trust state
-// that never updates.
+// CAP LS lists them. account-notify, away-notify and chghost pass on what
+// the network reports about the people in the client's channels, and
+// extended-join adds the account and real name to each JOIN.
 var supportedCaps = []string{
-	"account-tag", "batch", "cap-notify", "draft/chathistory",
-	"draft/event-playback", "draft/read-marker", "echo-message", "labeled-response",
-	"message-tags", "multi-prefix", "sasl", "server-time", "soju.im/bouncer-networks",
-	"soju.im/bouncer-networks-notify", "userhost-in-names",
+	"account-notify", "account-tag", "away-notify", "batch", "cap-notify", "chghost",
+	"draft/chathistory", "draft/event-playback", "draft/read-marker", "echo-message",
+	"extended-join", "labeled-response", "message-tags", "multi-prefix", "sasl", "server-time",
+	"soju.im/bouncer-networks", "soju.im/bouncer-networks-notify", "userhost-in-names",
 }
 
 // capValues are the values CAP LS 302 gives with a capability.

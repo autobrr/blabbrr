@@ -130,6 +130,9 @@ type Origin struct {
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer as "nick: text". Only the live event has it.
 	Aside string
+	// Realname is the real name an extended-join JOIN came with. Only the
+	// live event has it.
+	Realname string
 }
 
 // Prefix returns the sender as nick!user@host, or the bare nick or server
@@ -192,6 +195,44 @@ type Member struct {
 	// Prefix holds the symbols of every rank the member holds, highest
 	// first, such as "@+", for downstream IRC clients.
 	Prefix string `json:"-"`
+	// Realname is the real name the network gave for the member, or "" when
+	// it gave none, for downstream IRC clients.
+	Realname string `json:"-"`
+}
+
+// PersonChangeKind says what a network reported about someone.
+type PersonChangeKind string
+
+const (
+	// PersonAccount is a sign-in to an account, or a sign-out.
+	PersonAccount PersonChangeKind = "ACCOUNT"
+	// PersonAway is going away or coming back.
+	PersonAway PersonChangeKind = "AWAY"
+	// PersonHost is a new user name and host.
+	PersonHost PersonChangeKind = "CHGHOST"
+)
+
+// PersonChange is what a network reports about someone in a joined channel
+// between their lines: the account they use, whether they are away, or where
+// they connect from. No history keeps it.
+type PersonChange struct {
+	Kind PersonChangeKind
+	Nick string
+	// User is the user@host part of their prefix as the change arrived, so
+	// from before a host change.
+	User string
+	Time UnixMilli
+	// Account is the account they signed in to, or "" once signed out.
+	Account string
+	// Away is their away message, or "" once they are back.
+	Away string
+	// Ident and Host are the user name and host a host change gave them.
+	Ident string
+	Host  string
+	// Channels names the joined channels they are in.
+	Channels []string
+	// Self is set when the change is about the person's own connection.
+	Self bool
 }
 
 type Span struct {
@@ -316,6 +357,13 @@ type NetworksOrdered struct{ Networks []NetworkID }
 
 type MembersChanged struct{ Buffer BufferID }
 
+// PersonChanged is an account, away or host change of someone on a network.
+// Only live IRC clients follow it.
+type PersonChanged struct {
+	Network NetworkID
+	Change  PersonChange
+}
+
 type MessagesRevised struct {
 	Buffer   BufferID
 	Messages []Message
@@ -438,6 +486,7 @@ func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
 func (NetworksOrdered) event()           {}
 func (MembersChanged) event()            {}
+func (PersonChanged) event()             {}
 func (MessagesRevised) event()           {}
 func (UploadDestinationsChanged) event() {}
 func (PreferencesChanged) event()        {}

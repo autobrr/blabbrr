@@ -8,6 +8,10 @@
 // through draft/read-marker, match answers with labeled-response and list
 // the networks and bind to one with soju.im/bouncer-networks. Clients
 // without draft/chathistory get a short backlog of each channel instead.
+//
+// With account-notify, away-notify and chghost a client hears what the
+// network reports about the people in its channels, and with extended-join
+// each JOIN names the account and real name.
 package ircserver
 
 import (

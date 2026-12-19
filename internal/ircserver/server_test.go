@@ -182,16 +182,19 @@ func TestCapabilitiesAreNegotiatedAndUnknownOnesRefused(t *testing.T) {
 			t.Errorf("CAP LS 302 left out %s: %v", want, offered)
 		}
 	}
-	// blabbrr does not know the real names extended-join carries, and it
-	// does not send ACCOUNT, AWAY or CHGHOST for other people, so it must
-	// not promise them.
-	for _, unsent := range []string{"extended-join", "account-notify", "away-notify", "chghost"} {
-		if slices.Contains(offered, unsent) {
-			t.Errorf("CAP LS 302 offers %s: %v", unsent, offered)
+	// blabbrr passes on the account, away and host changes of other people
+	// and the account and real name of each JOIN.
+	for _, notifying := range []string{"extended-join", "account-notify", "away-notify", "chghost"} {
+		if !slices.Contains(offered, notifying) {
+			t.Errorf("CAP LS 302 left out %s: %v", notifying, offered)
 		}
-		client.send("CAP REQ :" + unsent)
-		if nak := client.expectCommand("CAP"); nak.Params[1] != "NAK" {
-			t.Fatalf("%s got %s, want NAK", unsent, render([]ircmsg.Message{nak}))
+		client.send("CAP REQ :" + notifying)
+		if ack := client.expectCommand("CAP"); ack.Params[1] != "ACK" {
+			t.Fatalf("%s got %s, want ACK", notifying, render([]ircmsg.Message{ack}))
+		}
+		client.send("CAP REQ :-" + notifying)
+		if ack := client.expectCommand("CAP"); ack.Params[1] != "ACK" {
+			t.Fatalf("giving up %s got %s, want ACK", notifying, render([]ircmsg.Message{ack}))
 		}
 	}
 	client.send("CAP REQ :echo-message bogus")

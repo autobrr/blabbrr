@@ -246,3 +246,49 @@ func TestTheRosterKeepsTheUserNameForDownstreamClients(t *testing.T) {
 		t.Fatalf("a new user name and host did not stick: %+v", members)
 	}
 }
+
+func TestTheRosterKeepsRealNamesAndSaysWhichChannelsSomeoneShares(t *testing.T) {
+	tracked := joined(t, "@op silt")
+	realnames := func(channel string) map[string]string {
+		found := make(map[string]string)
+		for _, each := range tracked.Members(channel) {
+			found[each.Nick] = each.Realname
+		}
+		return found
+	}
+	tracked.Apply(event("JOIN", "guest", "#chat", "guestaccount", "A Guest"))
+	tracked.Apply(event("JOIN", "plain", "#chat"))
+	if got := realnames("#chat"); got["guest"] != "A Guest" || got["plain"] != "" || got["op"] != "" {
+		t.Fatalf("only an extended join says a real name, got %v", got)
+	}
+
+	tracked.Apply(event("353", "", me, "=", "#chat", "@op guest plain silt"))
+	tracked.Apply(event("366", "", me, "#chat", "End"))
+	if got := realnames("#chat")["guest"]; got != "A Guest" {
+		t.Fatalf("a fresh names list keeps the real names it cannot know, got %q", got)
+	}
+
+	tracked.Apply(event("JOIN", me, "#second", "*", "Silt Itself"))
+	tracked.Apply(event("JOIN", "guest", "#second", "guestaccount", "A Guest"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat", "#second"}) {
+		t.Fatalf("guest shares %v, want both channels in order", got)
+	}
+	if got := tracked.Shared("PLAIN"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("plain shares %v, want #chat whatever the case of the nick", got)
+	}
+	if got := tracked.Shared("nobody"); got != nil {
+		t.Fatalf("a stranger shares %v, want nothing", got)
+	}
+
+	if got := tracked.Apply(event("SETNAME", "guest", "Renamed Guest")); got != nil {
+		t.Errorf("a new real name changes no member list the chat view shows, got %v", got)
+	}
+	if first, second := realnames("#chat")["guest"], realnames("#second")["guest"]; first != "Renamed Guest" || second != "Renamed Guest" {
+		t.Fatalf("a new real name shows in every shared channel, got %q and %q", first, second)
+	}
+
+	tracked.Apply(event("PART", "guest", "#second"))
+	if got := tracked.Shared("guest"); !slices.Equal(got, []string{"#chat"}) {
+		t.Fatalf("after leaving #second guest shares %v", got)
+	}
+}
