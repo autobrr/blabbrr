@@ -148,6 +148,8 @@ export const networkSettings = z.object({
 })
 
 export const networkRemoved = z.object({ id })
+export const bufferRemoved = z.object({ id, network: id })
+export const deletionSize = z.object({ messages: id })
 
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
@@ -542,7 +544,9 @@ export const storageReport = z.object({
     id, network: id, name: z.string(), kind: buffer.shape.kind,
     type: channelType, detectedBy: z.string(), rule: retention.nullable(),
     effective: retention, source: z.enum(["default", "network", "buffer"]),
+    closed: z.boolean().default(false),
   })),
+  deleting: id.optional(),
 })
 export const retentionPreview = z.object({
   confirmation: z.string().min(1),

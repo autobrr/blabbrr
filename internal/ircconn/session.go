@@ -336,6 +336,12 @@ func (s *Session) Members(channel string) []domain.Member {
 	return s.roster.Members(channel)
 }
 
+// Joined reports whether the network still has us in a channel. It turns
+// false once the network confirms our PART.
+func (s *Session) Joined(channel string) bool {
+	return s.roster.Seat(channel, "", "").Joined
+}
+
 // MembersListed reports whether the server has sent the full member list of
 // a joined channel since the join.
 func (s *Session) MembersListed(channel string) bool {

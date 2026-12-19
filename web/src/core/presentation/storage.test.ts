@@ -15,7 +15,7 @@ function fixture(): StorageReport {
     rooms: Array.from({ length: 400 }, (_, index) => ({
       id: index + 10, network: index === 1 ? 2 : 1, name: index < 2 ? "#feed" : `#room${index}`, kind: index === 2 ? "query" : "channel",
       detectedBy: index === 0 ? "Fixture" : "", type: "auto", rule: null, effective: index === 1 ? forever : year,
-      source: index === 1 ? "default" : "network",
+      source: index === 1 ? "default" : "network", closed: index === 3,
     })),
   }
 }
@@ -408,5 +408,39 @@ describe("one-time event cleanup", () => {
       expect(cleanupStatus).not.toHaveBeenCalled()
       expect(panel().progress).toBeNull()
     } finally { vi.useRealTimers() }
+  })
+})
+
+describe("deleting a hidden conversation", () => {
+  it("offers the action only for a hidden channel or private chat and marks hidden ones in the picker", async () => {
+    const data = fixture()
+    const server = { ...data.rooms[0]!, id: 900, kind: "server" as const, name: "*", closed: true }
+    const { dispatch, panel } = await start({ ...data, rooms: [...data.rooms, server] })
+    for (const [key, offered] of [["room-10", false], ["room-12", false], ["room-13", true], ["room-900", false], ["network-1", false], ["default", false]] as const) {
+      dispatch({ kind: "select", text: key })
+      expect(panel().scope?.deletion ?? null, key).toEqual(offered ? {
+        room: 13, title: "Hidden conversation",
+        help: "You left or closed this conversation. Its history stays on the server until you delete it.",
+        action: "Delete conversation and history…",
+      } : null)
+    }
+    dispatch({ kind: "choose" })
+    dispatch({ kind: "search", text: "#room3" })
+    const choices = panel().picker?.choices ?? []
+    expect(choices.find((choice) => choice.key === "room-13")?.summary).toBe("Hidden · 365 days · From First")
+    expect(choices.find((choice) => choice.key === "room-40")?.summary).toBe("365 days · From First")
+  })
+
+  it("reads storage again after a delete and says how many deleted conversations are still being removed", async () => {
+    const data = fixture()
+    const { dispatch, panel, read } = await start(data)
+    dispatch({ kind: "select", text: "room-13" })
+    read.mockResolvedValue({ ...data, rooms: data.rooms.filter((room) => room.id !== 13), deleting: 1 })
+    dispatch({ kind: "deleted" })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(panel().saved).toBe("Conversation deleted.")
+    expect(panel().scope?.label).toBe("All networks")
+    expect(panel().usage).toContain("removing 1 deleted conversation")
   })
 })

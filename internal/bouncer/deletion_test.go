@@ -1,0 +1,263 @@
+package bouncer
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+func (c chat) maintain(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := c.bouncer.Maintain(ctx); err != nil && ctx.Err() == nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { <-done })
+}
+
+func (c chat) deleting(t *testing.T) int {
+	t.Helper()
+	report, err := c.reader.Storage(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report.Deleting
+}
+
+func TestDeletingAnOpenChannelLeavesItAndRemovesItsHistory(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	const lines = 8000
+	drafts := make([]history.Draft, lines)
+	for i := range drafts {
+		drafts[i] = history.Draft{Buffer: chat.lounge, Kind: domain.KindMessage, Nick: "zeph", Text: fmt.Sprintf("old line %d", i), Time: domain.UnixMilli(i + 1)}
+	}
+	if _, err := chat.bouncer.store.Append(ctx, drafts...); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := chat.bouncer.DeletionSize(ctx, chat.lounge); err != nil || n < lines {
+		t.Fatal(n, err)
+	}
+	if err := chat.bouncer.DeleteConversation(ctx, chat.status); !errors.Is(err, ErrInvalid) {
+		t.Fatal("deleted the server conversation:", err)
+	}
+	chat.maintain(t)
+	if err := chat.bouncer.DeleteConversation(ctx, chat.lounge); err != nil {
+		t.Fatal(err)
+	}
+	chat.waitFor(t, "every device to drop the channel", func(event domain.Event) bool {
+		removed, ok := event.(domain.BufferRemoved)
+		return ok && removed.ID == chat.lounge
+	})
+	waitForMemberToLeave(t, chat.server, "#lounge", "reader")
+	if saved := chat.savedChannels(t); slices.Contains(saved, "#lounge") {
+		t.Fatal("kept the channel saved:", saved)
+	}
+	// A private message arrives and is stored while the history is still being removed.
+	chat.server.Say("Zeph", "reader", "still chatting")
+	sent := time.Now()
+	chat.waitFor(t, "a message during the delete", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "still chatting"
+	})
+	if pending := chat.deleting(t); pending != 1 {
+		t.Fatal("the delete finished before the message arrived, so the test proves nothing:", pending)
+	}
+	if took := time.Since(sent); took > time.Second {
+		t.Fatal("the message waited", took)
+	}
+	// While its lines are still on disk, no read by name or id reaches the conversation.
+	room, err := chat.reader.Buffer(ctx, chat.status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	irc, err := chat.bouncer.History(ctx, room.Network, HistoryQuery{Kind: HistoryLatest, Target: "#lounge", Limit: 50, Everything: true})
+	if err != nil || len(irc.Messages) != 0 || irc.Buffer.ID != 0 {
+		t.Fatal("IRC history read the deleted channel:", len(irc.Messages), irc.Buffer.ID, err)
+	}
+	if _, err := chat.bouncer.Members(ctx, chat.lounge); !errors.Is(err, history.ErrNotFound) {
+		t.Fatal("listed the members of the deleted channel:", err)
+	}
+	if _, err := chat.bouncer.ChannelSettings(ctx, chat.lounge); !errors.Is(err, history.ErrNotFound) {
+		t.Fatal("read the settings of the deleted channel:", err)
+	}
+	// Removal yields to chat and to checkpoints, so a busy machine can take a while.
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	for chat.deleting(t) != 0 {
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			t.Fatal("timed out waiting for the history to be removed")
+		}
+	}
+	if _, err := chat.bouncer.DeletionSize(ctx, chat.lounge); !errors.Is(err, history.ErrNotFound) {
+		t.Fatal(err)
+	}
+	// The echo of our own PART arrived during the delete. It must not start a new conversation.
+	buffers, err := chat.reader.Buffers(ctx)
+	if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" }) {
+		t.Fatal("the channel came back after its delete:", buffers, err)
+	}
+
+	// Joining again starts a new, empty conversation.
+	if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: chat.status, Text: "/join #lounge", ClientTag: "rejoin"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the channel to come back", func() bool {
+		buffers, err := chat.reader.Buffers(ctx)
+		return err == nil && slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" && !b.Closed })
+	})
+	again := chat.bufferNamed(t, "#lounge")
+	page, err := chat.reader.Page(ctx, again.ID, history.Latest(), 50)
+	if err != nil || again.ID == chat.lounge || slices.ContainsFunc(page.Messages, func(m domain.Message) bool { return m.Nick == "zeph" }) {
+		t.Fatal(again.ID, page.Messages, err)
+	}
+}
+
+func TestDeletingAPrivateChatClosesItFirst(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	chat.server.Say("Zeph", "reader", "first line")
+	chat.waitFor(t, "a private message", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "first line"
+	})
+	room := chat.bufferNamed(t, "Zeph")
+	if err := chat.bouncer.DeleteConversation(ctx, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	chat.waitFor(t, "the chat to close", func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.ID == room.ID && changed.Buffer.Closed
+	})
+	chat.waitFor(t, "every device to drop the chat", func(event domain.Event) bool {
+		removed, ok := event.(domain.BufferRemoved)
+		return ok && removed.ID == room.ID && removed.Network == room.Network
+	})
+	chat.server.Say("zeph", "reader", "second line")
+	chat.waitFor(t, "a new chat", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "second line" && line.Message.Buffer != room.ID
+	})
+	again := chat.bufferNamed(t, "zeph")
+	page, err := chat.reader.Page(ctx, again.ID, history.Latest(), 50)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Text != "second line" {
+		t.Fatal(page.Messages, err)
+	}
+}
+
+func TestDeletingAChannelThatAutobrrReadsIsRefused(t *testing.T) {
+	b, sink, _ := feedFixture(t)
+	ctx := t.Context()
+	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "bot", Text: "announce", Time: time.Now()})
+	var lounge domain.BufferID
+	eventually(t, "the channel", func() bool {
+		buffers, err := b.reader.Buffers(ctx)
+		for _, room := range buffers {
+			if room.Name == "#lounge" {
+				lounge = room.ID
+			}
+		}
+		return err == nil && lounge != 0
+	})
+	err := b.DeleteConversation(ctx, lounge)
+	if !errors.Is(err, ErrRefused) || err.Error() != "bouncer: the server refused the message: autobrr reads #lounge. Run blabbrr autobrr revoke first, or grant the network again without this channel" {
+		t.Fatal(err)
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil || len(networks) != 1 || !slices.ContainsFunc(networks[0].Config.Channels, sameChannel("#lounge")) {
+		t.Fatal("left a channel that autobrr reads", networks, err)
+	}
+	if granted, err := b.reader.AutobrrChannels(ctx, networks[0].ID); err != nil || !slices.Equal(granted, []string{"#lounge"}) {
+		t.Fatal(granted, err)
+	}
+	if room, err := b.reader.BufferMeta(ctx, lounge); err != nil || room.Closed {
+		t.Fatal(room, err)
+	}
+}
+
+func TestMoveReviewLeavesOutHiddenLeftovers(t *testing.T) {
+	discovered := &ircconn.BouncerChannels{Rooms: []ircconn.BouncerChannel{
+		{Name: "#open", State: "joined"},
+		{Name: "#hidden", State: "joined"},
+	}}
+	saved := []history.SavedChannel{
+		{Name: "#OPEN"},
+		{Name: "#Hidden", Closed: true},
+		{Name: "#local"},
+		{Name: "#leftover", Closed: true},
+	}
+	got := moveRooms(discovered, saved)
+	want := []SojuRoom{
+		{Name: "#open", State: "joined", Join: true},
+		{Name: "#hidden", State: "joined", Hidden: true},
+		{Name: "#local", State: "history"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestLinesOfADeletedChannelStopAtTheNetworksAnswerToThePart(t *testing.T) {
+	line := func(kind domain.MessageKind, self bool) *ircconn.Line {
+		return &ircconn.Line{Target: "#Lounge", Kind: kind, Nick: "zeph", Self: self}
+	}
+	for _, answer := range []*ircconn.Line{line(domain.KindPart, true), line(domain.KindError, false)} {
+		running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+		if !running.forgets(line(domain.KindMessage, false)) {
+			t.Fatalf("a late message before the %s was kept", answer.Kind)
+		}
+		if !running.forgets(answer) {
+			t.Fatalf("the %s that answers the PART was kept", answer.Kind)
+		}
+		if running.forgets(line(domain.KindError, false)) {
+			t.Fatalf("after the %s, the error of a later join was dropped", answer.Kind)
+		}
+	}
+	running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+	if running.forgets(line(domain.KindJoin, true)) || running.forgets(line(domain.KindMessage, false)) {
+		t.Fatal("a rejoin before the PART echo did not start the channel again")
+	}
+}
+
+// Leaving and then deleting before the network confirms the PART must not
+// let the late PART bring the channel back.
+func TestDeletingAChannelLeftAMomentAgoIgnoresTheLatePart(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	status, err := chat.reader.Buffer(ctx, chat.status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.server.HoldParts()
+	if err := chat.bouncer.partChannel(ctx, status.Network, "#lounge", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := chat.bouncer.DeleteConversation(ctx, chat.lounge); err != nil {
+		t.Fatal(err)
+	}
+	chat.server.ReleaseParts()
+	waitForMemberToLeave(t, chat.server, "#lounge", "reader")
+	chat.server.Say("Zeph", "reader", "after the part")
+	chat.waitFor(t, "a line after the PART", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "after the part"
+	})
+	buffers, err := chat.reader.Buffers(ctx)
+	if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" }) {
+		t.Fatal("the late PART brought the deleted channel back:", err)
+	}
+}

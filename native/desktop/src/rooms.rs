@@ -48,6 +48,7 @@ impl Window {
             RoomCommand::Leave => {
                 self.chat.command(id, "/part");
             }
+            RoomCommand::Delete => self.ask_deletion(id, Some(format!("room-{id}")), tx),
         }
     }
 

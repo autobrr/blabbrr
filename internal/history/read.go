@@ -62,7 +62,7 @@ type Page struct {
 	Head      domain.MessageID `json:"head"`
 }
 
-const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id`
+const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id AND NOT b.deleting`
 
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
@@ -117,7 +117,7 @@ func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buf
 }
 
 func (r *Reader) Bookmarks(ctx context.Context) ([]domain.MessageID, error) {
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT id FROM message_log WHERE flags & %d != 0 ORDER BY id`, flagBookmark))
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT m.id FROM message_log m WHERE m.flags & %d != 0 AND `+liveRooms+` ORDER BY m.id`, flagBookmark))
 	if err != nil {
 		return nil, fmt.Errorf("list bookmarks: %w", err)
 	}
@@ -144,7 +144,7 @@ func appendHead(ctx context.Context, db queryer) (domain.MessageID, error) {
 }
 
 func (r *Reader) Message(ctx context.Context, id domain.MessageID) (domain.Message, error) {
-	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.id = ?`, id)
+	messages, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.id = ? AND `+liveRooms, id)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -154,7 +154,7 @@ func (r *Reader) Message(ctx context.Context, id domain.MessageID) (domain.Messa
 	return messages[0], nil
 }
 
-const byClientTag = messageSelect + messageFrom + ` WHERE m.client_tag = ? OR m.client_tag GLOB ? ORDER BY m.id`
+const byClientTag = messageSelect + messageFrom + ` WHERE (m.client_tag = ? OR m.client_tag GLOB ?) AND ` + liveRooms + ` ORDER BY m.id`
 
 func (r *Reader) ByClientTag(ctx context.Context, tag string) ([]domain.Message, error) {
 	if tag == "" {
@@ -184,6 +184,13 @@ func (r *Reader) Page(ctx context.Context, buffer domain.BufferID, cursor Cursor
 	head, err := appendHead(ctx, tx)
 	if err != nil {
 		return Page{}, err
+	}
+	var deleting bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers WHERE id = ? AND deleting)`, buffer).Scan(&deleting); err != nil {
+		return Page{}, fmt.Errorf("check the conversation of a history page: %w", err)
+	}
+	if deleting {
+		return Page{}, ErrNotFound
 	}
 	var messages []domain.Message
 	switch cursor.kind {
@@ -261,7 +268,7 @@ func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) (
 	if gap {
 		return nil, false, nil
 	}
-	messages, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.id > ? ORDER BY m.id LIMIT ?`, after, limit+1)
+	messages, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.id > ? AND `+liveRooms+` ORDER BY m.id LIMIT ?`, after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -271,7 +278,7 @@ func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) (
 	return messages, true, nil
 }
 
-const mentionsBefore = messageSelect + messageFrom + ` WHERE m.flags & ? != 0 AND m.id < ? ORDER BY m.id DESC LIMIT ?`
+const mentionsBefore = messageSelect + messageFrom + ` WHERE m.flags & ? != 0 AND m.id < ? AND ` + liveRooms + ` ORDER BY m.id DESC LIMIT ?`
 
 func (r *Reader) Mentions(ctx context.Context, before domain.MessageID, limit int) ([]domain.Message, error) {
 	if before <= 0 {
@@ -578,7 +585,7 @@ func (r *Reader) Active(ctx context.Context, network domain.NetworkID, from, to 
 		order = ` ORDER BY latest DESC, b.id DESC`
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT b.id, b.name, b.kind, max(m.ts) AS latest FROM buffers b JOIN message_log m ON m.buffer_id = b.id
-		WHERE b.network_id = ? AND b.kind IN (?, ?) AND m.flags & ? != 0 AND m.ts > ? AND m.ts < ?
+		WHERE b.network_id = ? AND NOT b.deleting AND b.kind IN (?, ?) AND m.flags & ? != 0 AND m.ts > ? AND m.ts < ?
 		GROUP BY b.id`+order+` LIMIT ?`,
 		network, domain.BufferChannel, domain.BufferQuery, flagConversational, min(from, to), max(from, to), limit)
 	if err != nil {

@@ -45,5 +45,6 @@ export * as networkEditor from "./networkEditor"
 export { byteSize, imageViewer, pictureName, type ImageViewer, type ViewerCommand } from "./viewer"
 
 export { createStorageEditor, storagePanel, type StorageAction } from "./storage"
+export { conversationDeletion, deleteConversation, deletionFor } from "./deletion"
 export { destinationPanel, destinationChange, type DestinationDraft } from "./destinations"
 export { createEmojiEditor, emojiAt, closedEmojiAt, emojiPicker, type EmojiAction } from "./emoji"

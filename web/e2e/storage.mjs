@@ -199,6 +199,48 @@ async function checkLogging(id) {
   return { events, summary }
 }
 
+async function checkDeletion() {
+  const name = "#archive"
+  const composer = page.locator(".composer textarea")
+  await dismissPanel(page, "settings")
+  await composer.fill("/join " + name)
+  await composer.press("Enter")
+  await page.locator('.sidebar .room[aria-current="page"]', { hasText: name }).waitFor()
+  await composer.fill("archived notes")
+  await composer.press("Enter")
+  await page.locator("article.row[data-self]", { hasText: "archived notes" }).waitFor()
+  await composer.fill("/part")
+  await composer.press("Enter")
+  await page.locator(".sidebar .room", { hasText: name }).waitFor({ state: "detached" })
+  await openSettings(page, "storage")
+  await selectRoom(name)
+  const hidden = { title: "Hidden conversation", action: "Delete conversation and history…" }
+  await read(hidden.title)
+  hidden.help = await form.locator("section.setting", { hasText: hidden.title }).locator(".settings-hint").textContent()
+  const action = button(hidden.action)
+  const dialog = page.locator('[data-panel="delete-conversation"]')
+  const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+  await action.click()
+  await confirm.and(page.locator(":enabled")).waitFor()
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).and(page.locator(":focus")).waitFor()
+  hidden.prompt = await dialog.evaluate(node => ({
+    title: node.querySelector("[data-slot=alert-dialog-title]").textContent,
+    warning: node.querySelector("[data-slot=alert-dialog-description]").textContent,
+  }))
+  assert.match(hidden.prompt.warning, /^blabbrr deletes #archive on Simnet with all \d+ of its messages\. You cannot undo this\.$/)
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await dialog.waitFor({ state: "hidden" })
+  await action.and(page.locator(":focus")).waitFor()
+  assert.ok((await current()).rooms.some(room => room.name === name && room.closed))
+  await action.click()
+  await confirm.and(page.locator(":enabled")).waitFor()
+  await confirm.click()
+  await read("Conversation deleted.")
+  assert.ok(!(await current()).rooms.some(room => room.name === name))
+  await capture("deleted")
+  return hidden
+}
+
 async function checkWidths() {
   for (const width of [1280, 640, 639, 390, 320, 1280]) {
     await page.setViewportSize({ width, height: 800 })
@@ -289,8 +331,9 @@ try {
   assert.deepEqual(await room(),opening)
   const logging = await checkLogging(opening.id)
   const cleanup = await checkCleanup()
+  const deletion = await checkDeletion()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
-  console.log(JSON.stringify({names,summary,policy,warning,logging,cleanup}))
+  console.log(JSON.stringify({names,summary,policy,warning,logging,cleanup,deletion}))
 } catch (error) {
   console.error((await form.textContent({timeout:500}).catch(() => "Storage unavailable"))?.slice(0,600),problems.slice(0,2))
   throw error

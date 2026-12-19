@@ -15,7 +15,7 @@ type SavedChannel struct {
 }
 
 func (r *Reader) SavedChannels(ctx context.Context, id domain.NetworkID) ([]SavedChannel, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT name,closed FROM buffers WHERE network_id=? AND kind=? ORDER BY folded`, id, domain.BufferChannel)
+	rows, err := r.db.QueryContext(ctx, `SELECT name,closed FROM buffers WHERE network_id=? AND kind=? AND NOT deleting ORDER BY folded`, id, domain.BufferChannel)
 	if err != nil {
 		return nil, fmt.Errorf("read saved channels: %w", err)
 	}

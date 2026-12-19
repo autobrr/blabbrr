@@ -1,6 +1,7 @@
 import type { CleanupCommand, CleanupRequest, CleanupPreview, CleanupStatus, EventRule, LoggingChange, ChannelType, Retention, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
 import { type CleanupDraft, cleanupEditor, cleanupProgress, eventChoices, removing, toggleEvent } from "./eventLogging"
+import { deleteConversation } from "./deletion"
 import { roomLabels } from "./layout"
 
 type Port = {
@@ -38,7 +39,7 @@ export type StorageAction =
   | { kind: "cleanupEvent"; text: string }
   | { kind: "logging" | "saveEvents" | "resetEvents" }
   | { kind: "event"; text: string }
-  | { kind: "enter" | "leave" | "choose" | "back" | "earlier" | "review" | "resume" | "confirm" | "next" | "previous" }
+  | { kind: "enter" | "leave" | "choose" | "back" | "earlier" | "review" | "resume" | "confirm" | "next" | "previous" | "deleted" }
   | { kind: "select" | "search" | "days" | "count"; text: string }
   | { kind: "mode"; text: Mode }
   | { kind: "type"; text: ChannelType }
@@ -86,6 +87,7 @@ function amount(size: number) {
 
 function usage(data: StorageReport) {
   const values = [amount(data.fileBytes) + " database", amount(data.walBytes) + " write-ahead log", amount(data.reusableBytes) + " reusable"]
+  if (data.deleting) values.push(`removing ${data.deleting} deleted ${data.deleting === 1 ? "conversation" : "conversations"}`)
   if (data.pendingWalPages) values.push(`${data.pendingWalPages} ${data.pendingWalPages === 1 ? "page" : "pages"} waiting for checkpoint`)
   const stats = data.ingestion
   if (stats) {
@@ -227,7 +229,7 @@ export function storagePanel(state: State) {
     paused: data?.paused ?? false,
     picker: search === null ? null : {
       search, previous: offset > 0, next: offset + pageSize < matches.length,
-      choices: matches.slice(offset, offset + pageSize).map(item => ({ key: item.key, label: item.label, summary: current(item) })),
+      choices: matches.slice(offset, offset + pageSize).map(item => ({ key: item.key, label: item.label, summary: (item.room?.closed ? "Hidden · " : "") + current(item) })),
     },
     canClean: Boolean(data?.cleanup && data.logging && !removing(data.cleanup)),
     clean: "Clean up past events…",
@@ -242,6 +244,11 @@ export function storagePanel(state: State) {
         auto: source ? "Auto detects announcements using " + source + "." : "Auto treats this channel as chat.",
       } : null,
       next: picked ? describe(picked) : null,
+      deletion: room?.closed && room.kind !== "server" ? {
+        room: room.id, title: "Hidden conversation",
+        help: "You left or closed this conversation. Its history stays on the server until you delete it.",
+        action: deleteConversation,
+      } : null,
     } : null,
     draft,
     review: review && scope ? reviewPanel(review, all, scope) : null,
@@ -323,6 +330,10 @@ export function createStorageEditor(port: Port) {
     if (action.kind === "enter") {
       update(start)
       void run("Reading storage", port.read, data => select(data, "default"))
+      return
+    }
+    if (action.kind === "deleted") {
+      void run("Reading storage", port.read, data => select(data, "default", "Conversation deleted."))
       return
     }
     const { data, draft, selected, review } = state

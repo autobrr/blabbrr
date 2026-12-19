@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/bouncer"
@@ -96,5 +97,58 @@ func TestCleanupConfirmationOnlyAppliesToReviewedEvents(t *testing.T) {
 				return
 			}
 		}
+	}
+}
+
+func TestDeletingAConversationDropsItFromEveryDevice(t *testing.T) {
+	rig := startRig(t, Config{})
+	rig.joinLounge(t)
+	ctx := t.Context()
+	_, events, err := rig.chat.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	server := httptest.NewServer(rig.handler)
+	t.Cleanup(server.Close)
+	client := newBrowser(t, server, "/api/")
+	stream := openStream(t, server, "")
+	stream.next(t, "snapshot")
+	rig.irc.Say("zeph", "#lounge", "soon gone")
+	waitForLine(t, events, "soon gone")
+	rooms, err := rig.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lounge, status domain.BufferID
+	var network domain.NetworkID
+	for _, room := range rooms {
+		switch room.Kind {
+		case domain.BufferChannel:
+			lounge, network = room.ID, room.Network
+		case domain.BufferServer:
+			status = room.ID
+		case domain.BufferQuery:
+		}
+	}
+	size := client.expect("count the messages", http.MethodGet, fmt.Sprintf("buffers/%d/deletion", lounge), "", http.StatusOK)
+	var counted struct {
+		Messages int64 `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(size), &counted); err != nil || counted.Messages < 1 {
+		t.Fatal(size, err)
+	}
+	client.expect("no unknown conversation", http.MethodGet, "buffers/9999/deletion", "", http.StatusNotFound)
+	client.expect("no server conversation", http.MethodDelete, fmt.Sprintf("buffers/%d", status), "", http.StatusBadRequest)
+	client.expect("delete the channel", http.MethodDelete, fmt.Sprintf("buffers/%d", lounge), "", http.StatusNoContent)
+	removed := stream.next(t, "buffer-removed")
+	if removed.data != fmt.Sprintf(`{"id":%d,"network":%d}`, lounge, network) {
+		t.Fatal(removed.data)
+	}
+	client.expect("no history", http.MethodGet, fmt.Sprintf("buffers/%d/messages", lounge), "", http.StatusNotFound)
+	client.expect("no second delete", http.MethodDelete, fmt.Sprintf("buffers/%d", lounge), "", http.StatusNotFound)
+	hits := client.expect("no search hit", http.MethodGet, "search?q=soon", "", http.StatusOK)
+	if strings.Contains(hits, "soon gone") {
+		t.Fatal(hits)
 	}
 }

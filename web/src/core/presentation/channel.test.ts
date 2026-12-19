@@ -30,11 +30,21 @@ describe("roomMenu", () => {
             expect(commands.includes("close")).toBe(kind === "query")
             expect(commands.includes("leave")).toBe(kind === "channel")
             expect(commands.includes("hide")).toBe(kind !== "server")
+            expect(commands.at(-1) === "delete").toBe(kind !== "server")
+            expect(commands.includes("delete")).toBe(kind !== "server")
             expect(menu.mute.target).toEqual(muted ? { network: 4 } : { buffer: 2 })
             expect(menu.mute.muted).toBe(!muted)
           }
         }
       }
+    }
+  })
+
+  it("ends the menu of a channel or private chat with a destructive delete that opens a dialog", () => {
+    for (const [kind, closed, last] of [["channel", false, ["leave", "delete"]], ["channel", true, ["leave", "delete"]], ["query", false, ["close", "delete"]], ["query", true, ["delete"]]] as const) {
+      const group = roomMenu({ ...chat, kind, closed }, network, { linkPreviews: true }).groups.at(-1) ?? []
+      expect(group.map((entry) => entry.command)).toEqual(last)
+      expect(group.at(-1)).toMatchObject({ label: "Delete conversation and history…", destructive: true, opensDialog: true })
     }
   })
 

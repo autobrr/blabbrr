@@ -143,6 +143,7 @@ export type SessionOptions = {
     | "editNetwork"
     | "setConnected"
     | "removeNetwork"
+    | "deleteConversation"
     | "importSoju"
     | "moveSoju"
     | "confirmCleanup"
@@ -229,6 +230,7 @@ export type Session = {
   readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<void>
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<void>
   readonly removeNetwork: (network: NetworkId) => Promise<void>
+  readonly deleteConversation: (buffer: BufferId) => Promise<void>
   readonly moveSoju: Api["moveSoju"]
   readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
   readonly confirmCleanup: Api["confirmCleanup"]
@@ -877,9 +879,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const forget = (network: NetworkId) => {
-    confirmedOrder = confirmedOrder.filter((id) => id !== network)
-    const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
+  const drop = (gone: ReadonlySet<BufferId>, home: NetworkId, networks = state.networks) => {
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
       timelines.delete(buffer)
@@ -889,11 +889,20 @@ export function createSession(options: SessionOptions): Session {
     recency = recency.filter((buffer) => !gone.has(buffer))
     const buffers = state.buffers.filter((buffer) => !gone.has(buffer.id))
     const orphaned = state.active !== null && gone.has(state.active)
-    patch({ networks: state.networks.filter((entry) => entry.id !== network), buffers, timelines, active: orphaned ? null : state.active })
-    const next = orphaned ? (buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? buffers.find((buffer) => !buffer.closed)) : undefined
+    patch({ networks, buffers, timelines, active: orphaned ? null : state.active })
+    const next = orphaned
+      ? (buffers.find((buffer) => buffer.network === home && buffer.kind === "server") ??
+        buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? buffers.find((buffer) => !buffer.closed))
+      : undefined
     if (next !== undefined) {
       open(next.id)
     }
+  }
+
+  const forget = (network: NetworkId) => {
+    confirmedOrder = confirmedOrder.filter((id) => id !== network)
+    const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
+    drop(gone, network, state.networks.filter((entry) => entry.id !== network))
   }
 
   const applyGap = (head: MessageId) => {
@@ -937,6 +946,8 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
+        if (gone.size > 0) drop(gone, current?.network ?? 0)
         refreshQuiet()
         restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
@@ -991,6 +1002,9 @@ export function createSession(options: SessionOptions): Session {
         return
       case "networkRemoved":
         forget(event.network)
+        return
+      case "bufferRemoved":
+        if (bufferOf(event.buffer)) drop(new Set([event.buffer]), event.network)
         return
       case "buffersOrdered": {
         const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
@@ -1662,6 +1676,12 @@ export function createSession(options: SessionOptions): Session {
       const connection = stream
       await api.removeNetwork(network)
       if (connection === stream) forget(network)
+    },
+    async deleteConversation(buffer) {
+      const connection = stream
+      const room = bufferOf(buffer)
+      await api.deleteConversation(buffer)
+      if (connection === stream && room && bufferOf(buffer)) drop(new Set([buffer]), room.network)
     },
     confirmCleanup: command => api.confirmCleanup(command),
     saveLogging: change => api.saveLogging(change),

@@ -2,6 +2,7 @@ import {
   destination, uploadGrant, sameVersion, validAddress, type Destination, type DestinationChange, type UploadVersion,
   cleanupPreview,
   cleanupStatus,
+  deletionSize,
   type CleanupRequest,
   type CleanupPreview,
   type CleanupCommand,
@@ -198,6 +199,8 @@ export type Api = {
   readonly signInOperator: (network: NetworkId, connection: string, name: string, password: string) => Promise<undefined>
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<NetworkStatus>
   readonly removeNetwork: (network: NetworkId) => Promise<undefined>
+  readonly deletionSize: (buffer: BufferId, signal?: AbortSignal) => Promise<{ messages: number }>
+  readonly deleteConversation: (buffer: BufferId) => Promise<undefined>
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
   readonly reviewSoju: (login: SojuLogin, id: string, name: string) => Promise<SojuReview>
   readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
@@ -225,7 +228,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "storage" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown): T }
 
@@ -473,6 +476,8 @@ export function createApi(options: ApiOptions = {}): Api {
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
+    deletionSize: (buffer, signal) => request("GET", `/api/buffers/${buffer}/deletion`, deletionSize, { signal }),
+    deleteConversation: (buffer) => request("DELETE", `/api/buffers/${buffer}`, nothing, { timeoutMs: 60_000 }),
     sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
     reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
     moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),

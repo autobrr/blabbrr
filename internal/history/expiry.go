@@ -154,6 +154,9 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	if clockGap(last, now) || clockGap(batch.planned, now) {
 		return domain.Buffer{}, 0, ErrClockGap
 	}
+	if gone, err := deleting(ctx, tx, batch.limits.buffer); gone || err != nil {
+		return domain.Buffer{}, 0, err
+	}
 	ids, err := json.Marshal(batch.ids)
 	if err != nil {
 		return domain.Buffer{}, 0, fmt.Errorf("encode expiry batch: %w", err)
