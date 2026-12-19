@@ -46,7 +46,7 @@ type relayRun struct {
 	stop      context.CancelFunc
 }
 
-const relayAddress = "https://push.blabbrr.com/v1/push/test"
+const relayAddress = "https://push.blabbrr.app/v1/push/test"
 
 func relay(t *testing.T, answers ...int) *relayRun {
 	t.Helper()
@@ -82,7 +82,7 @@ func (r *relayRun) BufferMeta(ctx context.Context, id domain.BufferID) (domain.B
 
 func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
 	defer request.Body.Close()
-	if request.URL.Host == "push.blabbrr.com" && r.waitRelay != nil {
+	if request.URL.Host == "push.blabbrr.app" && r.waitRelay != nil {
 		select {
 		case <-r.waitRelay:
 		case <-request.Context().Done():

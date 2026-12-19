@@ -4,7 +4,7 @@ The push relay is in development. Closed-app alerts need a release of the server
 
 Turn on **Settings → Notifications** on your phone and allow notifications when the phone asks. Your server needs no extra setting, relay account or Apple or Google key.
 
-When someone mentions you, your server waits three seconds. Reading through the mention in that time cancels the alert. Muted conversations and Do Not Disturb work the same way as in the browser. Your server encrypts the alert for your phone and sends it to `push.blabbrr.com`. The relay checks the server’s signature and passes the encrypted alert to Apple or Google. Your phone decrypts it.
+When someone mentions you, your server waits three seconds. Reading through the mention in that time cancels the alert. Muted conversations and Do Not Disturb work the same way as in the browser. Your server encrypts the alert for your phone and sends it to `push.blabbrr.app`. The relay checks the server’s signature and passes the encrypted alert to Apple or Google. Your phone decrypts it.
 
 A later mention in the same conversation can replace a waiting alert. Tap the alert on iPhone to jump to the message. If the phone can’t decrypt it, you’ll see “Someone mentioned you.” Reading elsewhere won’t immediately clear an alert already on your lock screen. When you return to the iPhone app it clears alerts for messages you’ve read.
 
@@ -24,13 +24,15 @@ Browser alerts use the browser’s push service. Desktop alerts come from the li
 
 ## Push relay privacy policy
 
-**Draft for maintainer approval before launch.** This policy covers the relay at `push.blabbrr.com`. It applies when you enable phone notifications.
+**Draft for maintainer approval before launch.** This policy covers the relay at `push.blabbrr.app`. It applies when you enable phone notifications.
 
 Your phone gives the relay its Apple or Google delivery token and your account’s public push key. The relay gives the phone a random push address and a secret for managing it. The phone gives your blabbrr server that address and the information needed to encrypt alerts. Your server never gets the relay management secret. The private key for reading the alerts stays on your phone.
 
 The relay sees when an alert arrives, its encrypted size, its priority, how long to try delivery and a short code that groups alerts for the same conversation. It sees the public signing key and the server’s push headers, including its software version, operating system and processor type. It can tell which phones use the same account. **The relay cannot read the sender’s nickname, the conversation name or the message.**
 
 Apple or Google receives the device token, app identifier, delivery settings, grouping code and encrypted alert. Apple also receives the generic fallback text. Your phone’s notification settings control what people can see on your lock screen.
+
+Every request to the relay passes through Cloudflare, which ends the encrypted connection before the relay. Cloudflare sees what the relay sees, plus the IP address of each phone and server that connects. It sees the device token when a phone registers. It cannot read alerts, because they stay encrypted for your phone.
 
 | What the relay keeps | Why and for how long |
 | --- | --- |

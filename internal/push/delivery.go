@@ -22,7 +22,7 @@ const (
 	RecordSize = 2048
 	sealBytes  = 103
 	retryDelay = 5 * time.Second
-	relayHost  = "push.blabbrr.com"
+	relayHost  = "push.blabbrr.app"
 	userAgent  = "blabbrr/dev (" + runtime.GOOS + " " + runtime.GOARCH + ")"
 )
 
