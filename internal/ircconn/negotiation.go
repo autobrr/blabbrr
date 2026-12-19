@@ -191,7 +191,7 @@ func (g *capabilityGate) request() {
 		if _, err := g.Conn.Write([]byte(line)); err != nil {
 			// The library would wait for answers to requests that never
 			// left. Closing ends its handshake now instead of at its timeout.
-			_ = g.Conn.Close()
+			_ = g.Close()
 			return
 		}
 	}
