@@ -19,7 +19,7 @@ export type PushPort = {
 }
 
 export type PushApi = {
-  readonly pushKey: () => Promise<string>
+  readonly pushKey: () => Promise<{ readonly publicKey: string }>
   readonly savePushDevice: (device: PushDeviceJson) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
 }
@@ -95,11 +95,11 @@ export function createAlerts({ api, port }: { readonly api: PushApi; readonly po
           settle(mine, off)
           return
         }
-        const key = await api.pushKey()
+        const { publicKey } = await api.pushKey()
         if (mine !== turn) {
           return
         }
-        if (device.serverKey !== key) {
+        if (device.serverKey !== publicKey) {
           await device.unsubscribe()
           settle(mine, off)
           return
@@ -125,7 +125,7 @@ export function createAlerts({ api, port }: { readonly api: PushApi; readonly po
           settle(mine, permission === "denied" ? { kind: "blocked" } : off)
           return
         }
-        device = await port.subscribe(await api.pushKey())
+        device = await port.subscribe((await api.pushKey()).publicKey)
         await api.savePushDevice(device.json)
         settle(mine, on)
       } catch (cause) {

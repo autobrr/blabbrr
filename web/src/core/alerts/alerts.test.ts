@@ -53,9 +53,9 @@ function rig(start: { support?: Support; permission?: Permission; answer?: Permi
       if (holdKey) {
         const waiting = deferred<string>()
         keys.push(waiting)
-        return waiting.promise
+        return waiting.promise.then(publicKey => ({ publicKey }))
       }
-      return Promise.resolve(serverKey)
+      return Promise.resolve({ publicKey: serverKey })
     },
     savePushDevice: (json: Device["json"]) => {
       log.push(`save ${json.endpoint}`)

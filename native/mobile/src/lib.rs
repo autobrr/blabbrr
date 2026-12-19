@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(client.ask(same()), json!(true));
     }
 
-    fn provider_server() -> (String, Arc<Mutex<Vec<Value>>>) {
+    fn account_server() -> (String, Arc<Mutex<Vec<Value>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
@@ -732,6 +732,18 @@ mod tests {
                         "200 OK",
                         r#"{"setupRequired":false,"mode":"oidc","oidcAvailable":true}"#,
                     )
+                } else if line.starts_with("GET /api/push ") {
+                    (
+                        "200 OK",
+                        r#"{"publicKey":"test-key","session":"tag","recordSize":2048}"#,
+                    )
+                } else if line.starts_with("PUT /api/push/devices ") {
+                    let body = serde_json::from_slice(&request[head.len()..]).unwrap();
+                    seen.lock().unwrap().push(body);
+                    ("204 No Content", "")
+                } else if line.starts_with("DELETE /api/push/devices?") {
+                    seen.lock().unwrap().push(json!(line));
+                    ("204 No Content", "")
                 } else if line.starts_with("POST /api/auth/oidc/rune/redeem ") {
                     let body = serde_json::from_slice(&request[head.len()..]).unwrap_or_default();
                     seen.lock().unwrap().push(body);
@@ -746,13 +758,16 @@ mod tests {
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
+                if line.starts_with("DELETE /api/push/devices?") {
+                    break;
+                }
             }
         });
         (server, redeemed)
     }
 
     fn locked_with_provider() -> (Recorder, Client, Arc<Mutex<Vec<Value>>>) {
-        let (server, redeemed) = provider_server();
+        let (server, redeemed) = account_server();
         let host = Recorder::default();
         let client = Client::start(host.clone(), std::env::temp_dir());
         client.send(json!({"op":"connect","server":server,"remember":false}));
@@ -770,6 +785,28 @@ mod tests {
             .filter(|(seen, event)| *seen == "event" && event["kind"] == kind)
             .map(|(_, event)| event.clone())
             .collect()
+    }
+
+    #[test]
+    fn phone_registers_and_removes_a_web_push_address() {
+        let (host, client, requests) = locked_with_provider();
+        let call = |id: u64, method: &str, args: Value| {
+            client.send(json!({"op":"call","method":method,"id":id,"args":args}));
+            let reply = host.wait("event", |v| v["kind"] == "response" && v["id"] == id);
+            assert!(reply["error"].is_null(), "{reply}");
+            reply["value"].clone()
+        };
+        assert_eq!(
+            call(1, "pushKey", json!([])),
+            json!({"publicKey":"test-key","session":"tag","recordSize":2048})
+        );
+        let address = "https://push.example.invalid/v1/push/abc";
+        let device = json!({"endpoint":address,"keys":{"p256dh":"point","auth":"secret"}});
+        call(2, "savePushDevice", json!([device]));
+        call(3, "dropPushDevice", json!([address]));
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent[0], device);
+        assert!(sent[1].as_str().unwrap().starts_with("DELETE /api/push/devices?endpoint=https%3A%2F%2Fpush.example.invalid%2Fv1%2Fpush%2Fabc "));
     }
 
     #[test]

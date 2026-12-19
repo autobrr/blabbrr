@@ -912,9 +912,10 @@ func publicMessage(err error) string {
 func (s *Server) pushKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, http.StatusOK, struct {
-		PublicKey string `json:"publicKey"`
-		Session   string `json:"session"`
-	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID)})
+		PublicKey  string `json:"publicKey"`
+		Session    string `json:"session"`
+		RecordSize int    `json:"recordSize"`
+	}{s.notifier.PublicKey(), push.SessionTag(sessionOf(r.Context()).SessionID), push.RecordSize})
 }
 
 func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
