@@ -396,7 +396,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 			}
 			s.caps = make(map[string]bool)
 			s.transport = transport
-			return transport, nil
+			return gateCapabilities(transport, s.conn.RequestCaps), nil
 		},
 	}
 	if s.config.Account != "" && s.config.AccountPassword != "" {
