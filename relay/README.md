@@ -2,7 +2,7 @@
 
 The relay verifies a signed Web Push request, enforces the account’s allowance and forwards the encrypted record to Apple or Google. Only the phone has the private key that can open the alert. The [phone notification guide](../docs/push.md) covers limits, outages and privacy.
 
-Self-hosting blabbrr doesn’t require running this service. The service needs credentials from the publisher of the phone apps. The public origin is fixed at `https://push.blabbrr.com`.
+Self-hosting blabbrr doesn’t require running this service. The service needs credentials from the publisher of the phone apps. The public origin is fixed at `https://push.blabbrr.app`.
 
 ## Build and check
 
@@ -40,7 +40,7 @@ Use a dedicated user, a local disk and a private directory with mode `0700`. The
 
 Start `blabbrr-relay` with no arguments. Terminate it with SIGTERM or SIGINT to drain active sends. Keep its clock synchronized. The [Apple provider token](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns) is signed with ES256 and reused for 50 minutes. The [FCM HTTP v1 client](https://firebase.google.com/docs/cloud-messaging/auth-server) uses short-lived OAuth tokens. Both clients connect directly to fixed provider hosts and refuse redirects.
 
-Terminate TLS on the same host. Replace any incoming `X-Real-IP` with the client address. Suppress request logs, URL capture, body capture, disk buffering, HTTP retries and caching at every layer. Allow at most 4,096 bytes per request body and give the upstream more than ten seconds to answer. Keep the database, its WAL and backups private. Take a consistent backup with SQLite’s online backup API and test it on a separate disk before relying on it.
+Terminate TLS on the same host, or at a tunnel provider that the [privacy policy](../docs/push.md#push-relay-privacy-policy) names. Replace any incoming `X-Real-IP` with the client address. Behind a tunnel, take that address from the provider’s client address header, and let only the tunnel reach the proxy. Suppress request logs, URL capture, body capture, disk buffering, HTTP retries and caching at every layer. Allow at most 4,096 bytes per request body and give the upstream more than ten seconds to answer. Keep the database, its WAL and backups private. Take a consistent backup with SQLite’s online backup API and test it on a separate disk before relying on it.
 
 Use the same `RELAY_DATABASE` setting and service user for these local commands. The block commands take the account’s public VAPID key as unpadded base64url.
 
@@ -71,7 +71,7 @@ A missing registration or mismatched secret returns `404`. Register again after 
 
 ## Send a notification
 
-The server sends `POST` to the push address using [VAPID](https://www.rfc-editor.org/rfc/rfc8292.html) and one [encrypted Web Push record](https://www.rfc-editor.org/rfc/rfc8291.html). The signing key must match the registration. The audience is `https://push.blabbrr.com`. The token must expire in the next 24 hours.
+The server sends `POST` to the push address using [VAPID](https://www.rfc-editor.org/rfc/rfc8292.html) and one [encrypted Web Push record](https://www.rfc-editor.org/rfc/rfc8291.html). The signing key must match the registration. The audience is `https://push.blabbrr.app`. The token must expire in the next 24 hours.
 
 Use `Content-Type: application/octet-stream`, `Content-Encoding: aes128gcm`, `TTL` in seconds from 0 through 2,419,200, a `Topic` of 1 to 32 base64url characters and a Web Push `Urgency`. The server pads records to 2,048 bytes. The relay caps them at 2,560 bytes so the encoded record and provider envelope fit. Both providers receive a `ciphertext` field in unpadded base64url. The topic groups pending alerts and the TTL determines expiry.
 
