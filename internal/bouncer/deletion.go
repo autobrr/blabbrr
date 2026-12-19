@@ -54,7 +54,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 					return struct{}{}, err
 				}
 			}
-		default:
+		case domain.BufferServer:
 			return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, history.ErrDeleteKind)
 		}
 		gone, err := b.store.BeginDeletion(ctx, id)

@@ -77,8 +77,14 @@ func TestDeletingAnOpenChannelLeavesItAndRemovesItsHistory(t *testing.T) {
 		t.Fatal("the message waited", took)
 	}
 	// Removal yields to chat and to checkpoints, so a busy machine can take a while.
-	for deadline := time.Now().Add(time.Minute); chat.deleting(t) != 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	for chat.deleting(t) != 0 {
+		select {
+		case <-poll.C:
+		case <-deadline.C:
 			t.Fatal("timed out waiting for the history to be removed")
 		}
 	}
