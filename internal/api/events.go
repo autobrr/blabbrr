@@ -149,6 +149,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case note := <-notifications:
+			for range len(events) {
+				if writer.event(<-events) != nil {
+					return
+				}
+			}
 			if writer.write("notification", "", note) != nil || writer.flush() != nil {
 				return
 			}

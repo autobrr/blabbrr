@@ -88,6 +88,7 @@ type Notifier struct {
 	keys          domain.PushKeys
 	options       Options
 	queue         chan domain.Message
+	alerts        chan domain.Message
 }
 
 type held struct {
@@ -130,6 +131,7 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		keys:    keys,
 		options: options,
 		queue:   make(chan domain.Message, queueSize),
+		alerts:  make(chan domain.Message, queueSize),
 	}, nil
 }
 
@@ -148,6 +150,15 @@ func (n *Notifier) announce(note Note) {
 		}
 		return true
 	})
+}
+
+func (n *Notifier) listening() bool {
+	found := false
+	n.listeners.Range(func(any, any) bool {
+		found = true
+		return false
+	})
+	return found
 }
 
 func (n *Notifier) PublicKey() string {
@@ -260,12 +271,10 @@ func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
 
 func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
-	delivered := make(chan struct{})
-	go func() {
-		defer close(delivered)
-		n.deliverQueued(ctx)
-	}()
-	defer func() { cancel(); <-delivered }()
+	var workers sync.WaitGroup
+	workers.Go(func() { n.deliverQueued(ctx) })
+	workers.Go(func() { n.alertQueued(ctx) })
+	defer func() { cancel(); workers.Wait() }()
 	for {
 		feed, err := watch(ctx)
 		if err != nil {
@@ -304,6 +313,9 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 				if !event.Message.Highlight || n.quiet() {
 					continue
 				}
+				if n.listening() {
+					send(n.alerts, event.Message, n.log)
+				}
 				due := time.Now().Add(n.options.Hold)
 				if earlier, known := waiting[event.Message.Buffer]; known {
 					due = earlier.due
@@ -334,7 +346,7 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 			}
 			slices.SortFunc(ready, func(a, b domain.Message) int { return cmp.Compare(a.ID, b.ID) })
 			for _, message := range ready {
-				n.enqueue(message)
+				send(n.queue, message, n.log)
 			}
 		}
 		rearm(timer, waiting)
@@ -354,11 +366,11 @@ func rearm(timer *time.Timer, waiting map[domain.BufferID]held) {
 	}
 }
 
-func (n *Notifier) enqueue(message domain.Message) {
+func send(queue chan<- domain.Message, message domain.Message, log zerolog.Logger) {
 	select {
-	case n.queue <- message:
+	case queue <- message:
 	default:
-		n.log.Warn().Int64("message", int64(message.ID)).Msg("too many notifications are waiting, so this one is dropped")
+		log.Warn().Int64("message", int64(message.ID)).Msg("too many notifications are waiting, so this one is dropped")
 	}
 }
 
@@ -375,22 +387,43 @@ func (n *Notifier) deliverQueued(ctx context.Context) {
 	}
 }
 
-func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message domain.Message) {
+func (n *Notifier) alertQueued(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case message := <-n.alerts:
+			if note, ok := n.prepare(ctx, message); ok {
+				n.announce(note)
+			}
+		}
+	}
+}
+
+func (n *Notifier) prepare(parent context.Context, message domain.Message) (Note, bool) {
 	ctx, cancel := context.WithTimeout(parent, n.options.Timeout)
 	defer cancel()
 	buffer, err := n.buffers.BufferMeta(ctx, message.Buffer)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
-		return
+		return Note{}, false
 	}
 	if n.quiet() || buffer.Muted || buffer.Closed || buffer.ReadUpTo >= message.ID {
-		return
+		return Note{}, false
 	}
-	note := describe(message, buffer)
-	n.announce(note)
+	return describe(message, buffer), true
+}
+
+func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message domain.Message) {
 	if n.keys.Private == "" {
 		return
 	}
+	note, ok := n.prepare(parent, message)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, n.options.Timeout)
+	defer cancel()
 	devices, err := n.store.PushDevices(ctx)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the devices to notify")

@@ -20,7 +20,7 @@ If you reach a limit, **Settings → Notifications** shows why alerts paused and
 - **The notification service can’t be reached.** Check your connection and reopen the app. If chat works, the relay or your phone’s push service may be down. Your server tries once more after five seconds when a send gets no answer or the service reports an outage.
 - **Permission is off.** Allow notifications for blabbrr in your phone’s settings.
 
-Browser alerts use the browser’s push service. Desktop alerts come from the live connection. Neither uses the phone relay or counts toward its limits.
+Browser alerts use the browser’s push service. Desktop alerts come from the live connection and appear at once, without the three-second wait. The desktop app skips the conversation you’re reading. Neither uses the phone relay or counts toward its limits.
 
 ## Push relay privacy policy
 

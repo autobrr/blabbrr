@@ -461,6 +461,27 @@ func TestAChannelThatKeepsNamingMeStillNotifies(t *testing.T) {
 	}
 }
 
+func TestADesktopAlertsWithoutWaitingForThePhoneHold(t *testing.T) {
+	started := start(t, push.Options{Hold: time.Hour}, nil)
+	desktop, stop := started.notifier.Listen()
+	defer stop()
+	owner := newPhone(t)
+	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
+		t.Fatal(err)
+	}
+	started.say(t, mention(5, 3, "zeph", "silt: in the muted channel"))
+	started.say(t, mention(6, 1, "zeph", "silt: right now"))
+	select {
+	case note := <-desktop:
+		if note.Message != 6 || note.Title != "zeph in #lounge" || note.Body != "silt: right now" {
+			t.Fatalf("desktop alert %+v, want message 6 and nothing from the muted channel", note)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("the desktop waited for the phone hold")
+	}
+	started.quiet(t)
+}
+
 func TestALineThatIsReadInTimeDoesNotNotify(t *testing.T) {
 	started := start(t, push.Options{Hold: 150 * time.Millisecond}, nil)
 	owner := newPhone(t)
@@ -489,7 +510,7 @@ func TestAReadMarkerBeforeTheLineDoesNotStopItsNotification(t *testing.T) {
 	}
 }
 
-func TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest(t *testing.T) {
+func TestSeveralMentionsInOneChannelPushOnceWithTheNewest(t *testing.T) {
 	started := start(t, push.Options{Hold: 150 * time.Millisecond}, nil)
 	desktop, stop := started.notifier.Listen()
 	defer stop()
@@ -501,13 +522,15 @@ func TestSeveralMentionsInOneChannelNotifyOnceWithTheNewest(t *testing.T) {
 	started.say(t, mention(21, 1, "zeph", "silt: two"))
 	started.say(t, mention(22, 1, "zeph", "silt: three"))
 	note := owner.read(t, started.next(t).body)
-	select {
-	case got := <-desktop:
-		if got != note {
-			t.Fatalf("desktop received %+v, phone received %+v", got, note)
+	for want := domain.MessageID(20); want <= 22; want++ {
+		select {
+		case got := <-desktop:
+			if got.Message != want || got.Buffer != note.Buffer || got.Title != note.Title {
+				t.Fatalf("desktop alert %+v, want message %d in the room the phone heard about (%+v)", got, want, note)
+			}
+		default:
+			t.Fatalf("desktop missed message %d", want)
 		}
-	default:
-		t.Fatal("desktop missed the grouped notification")
 	}
 	if note.Message != 22 {
 		t.Fatalf("message %d notified, want the newest, 22", note.Message)
@@ -593,19 +616,19 @@ func TestWithNoDeviceNothingIsSentAndNothingFails(t *testing.T) {
 	desktop, stop := started.notifier.Listen()
 	started.say(t, mention(1, 1, "zeph", "silt: nobody has a phone yet"))
 	select {
+	case note := <-desktop:
+		if note.Message != 1 {
+			t.Fatalf("wrong desktop notification: %+v", note)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("a desktop with no phone registered missed a mention")
+	}
+	select {
 	case <-started.store.listed:
 	case <-time.After(waitLimit):
 		t.Fatal("the notifier never looked for a device to notify")
 	}
 	stop()
-	select {
-	case note := <-desktop:
-		if note.Message != 1 {
-			t.Fatalf("wrong desktop notification: %+v", note)
-		}
-	default:
-		t.Fatal("a desktop with no phone registered missed a mention")
-	}
 	owner := newPhone(t)
 	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
 		t.Fatal(err)
