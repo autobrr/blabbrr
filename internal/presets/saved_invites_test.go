@@ -34,6 +34,48 @@ func TestRecognizedInvitesStillSendTheSameLines(t *testing.T) {
 	}
 }
 
+func TestInviteEditorPreservesCombinedChannels(t *testing.T) {
+	p, err := Find("ptp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		channels string
+		visible  bool
+	}{
+		{"#passthepopcorn,#ptp-announce", true},
+		{"#ptp-announce,#PassThePopcorn", true},
+		{"#saved,#ptp-announce", true},
+		{"#passthepopcorn,#unknown", false},
+		{"#unknown,#ptp-announce", false},
+		{"#passthepopcorn,,#ptp-announce", false},
+		{"#passthepopcorn,", false},
+		{",#ptp-announce", false},
+		{"#passthepopcorn, #ptp-announce", false},
+		{"#passthepopcorn,#disposable", false},
+	} {
+		t.Run(test.channels, func(t *testing.T) {
+			config := domain.NetworkConfig{Name: p.Name, Address: p.Address, Nick: "reader",
+				Channels: []domain.ChannelConfig{{Name: "#saved"}, {Name: "#disposable"}}}
+			original := "Hummingbird ENTER reader disposable " + test.channels
+			row := config.AddPrivateInvite(original, false)
+			view := InviteEditor(config)
+			if !test.visible {
+				if view.Invites[0] != row || !view.Secrets.Equal(config.Secrets) {
+					t.Fatal("an uncertain channel list must stay private")
+				}
+				return
+			}
+			if view.Invites[0].Template != "Hummingbird ENTER reader ${secret:irc_key} "+test.channels {
+				t.Fatal("reopening the command should show both channels and hide just the key")
+			}
+			if lines, problems := view.InviteLines(false); len(problems) != 0 || !slices.Equal(lines, []string{original}) {
+				t.Fatal("the bot should receive one unchanged command")
+			}
+		})
+	}
+}
+
 func TestInviteEditorLeavesUncertainCommandsAlone(t *testing.T) {
 	p, err := Find("animebytes")
 	if err != nil {

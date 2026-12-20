@@ -12,18 +12,66 @@ import (
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
-func TestEditSavedInvitesWithoutRetypingTheKey(t *testing.T) {
+func startPTPChat(t *testing.T) chat {
+	t.Helper()
 	preset, err := presets.Find("ptp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := startChatWith(t, simnet.Options{}, Options{InviteEditor: func(c domain.NetworkConfig) domain.NetworkConfig {
+	return startChatWith(t, simnet.Options{}, Options{InviteEditor: func(c domain.NetworkConfig) domain.NetworkConfig {
 		local := c.Address
 		c.Address = preset.Address
 		view := presets.InviteEditor(c)
 		view.Address = local
 		return view
 	}})
+}
+
+func TestSplitSavedInviteWithoutRetypingTheKey(t *testing.T) {
+	started := startPTPChat(t)
+	ctx, b := t.Context(), started.bouncer
+	config := domain.NetworkConfig{Name: "PTP", Address: started.server.Addr(), Nick: "reader", Disabled: true}
+	row := config.AddPrivateInvite("Hummingbird ENTER reader disposable-key #passthepopcorn,#ptp-announce", false)
+	status, err := b.AddNetwork(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := b.NetworkSettings(ctx, status.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "Hummingbird ENTER reader ${secret:irc_key} "
+	if len(settings.Invites) != 1 || settings.Invites[0].Template != prefix+"#passthepopcorn,#ptp-announce" {
+		t.Fatal("expected one editable invite with the key hidden")
+	}
+	edit := NetworkEdit{Nick: config.Nick, Address: config.Address, InviteRevision: settings.InviteRevision,
+		InviteBase: []string{row.ID}, Invites: []InviteEdit{
+			{ID: row.ID, Text: new(prefix + "#passthepopcorn")},
+			{Text: new(prefix + "#ptp-announce")},
+		}}
+	if _, err := b.EditNetwork(ctx, status.ID, edit); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = b.NetworkSettings(ctx, status.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Invites) != 2 || len(settings.InviteSecrets) != 1 || settings.InviteSecrets[0].State != domain.SecretSaved ||
+		!slices.Equal(settings.InviteSecrets[0].UsedBy, []string{settings.Invites[0].ID, settings.Invites[1].ID}) {
+		t.Fatal("both commands should share one key when reopened")
+	}
+	networks, err := b.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Hummingbird ENTER reader disposable-key #passthepopcorn", "Hummingbird ENTER reader disposable-key #ptp-announce"}
+	if lines, problems := networks[1].Config.InviteLines(false); len(problems) != 0 || !slices.Equal(lines, want) {
+		t.Fatal("both messages should still use the original key")
+	}
+}
+
+func TestEditSavedInvitesWithoutRetypingTheKey(t *testing.T) {
+	started := startPTPChat(t)
 	ctx, b := t.Context(), started.bouncer
 	config := domain.NetworkConfig{Name: "PTP", Address: started.server.Addr(), Nick: "reader", Disabled: true}
 	chat := config.AddPrivateInvite("Hummingbird ENTER reader disposable-key #passthepopcorn", false)
