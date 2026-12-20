@@ -6,7 +6,9 @@ const required = {
   archtest: ["TestEveryChannelSendCanGiveUp", "TestStuckSendsAreFound"],
   simnet: ["TestChurnKeepsDemoRoles"],
   ircconn: ["TestSayThroughSojuWithoutUpstreamLabels", "TestSayConfirmsOnThePlainEchoAfterLabelsDisappear", "TestSayTracksLabelsAndReplyTagsAcrossUpstreamChanges"],
+  autobrr: ["TestAutobrrKeepsMonitoringAfterNickRegistrationAndRestart", "TestAutobrrLogsRefusalsWithoutPasswordsOrRepeatedWarnings"],
   api: [
+    "TestAutobrrWarnsBeforeRevokingTheCurrentGrant",
     "TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory",
     "TestOIDCSignIn",
     "TestRuneOIDC",

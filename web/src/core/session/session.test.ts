@@ -3894,3 +3894,68 @@ describe("retained history", () => {
     expect(requests).toBe(2)
   })
 })
+
+describe("autobrr access", () => {
+  const edit = { name: network.name, address: "irc.example.invalid:6697", tls: true, nick: "registered", account: "new", website: "" }
+  const alert = { code: "autobrr_revoke", network: network.name, revision: "A".repeat(32) }
+
+  it("only retries the original edit on confirmation and keeps the instructions until dismissed", async () => {
+    const requests: unknown[] = []
+    const { editNetwork } = createApi({ exchange: (_, __, { body }) => {
+      requests.push(body)
+      return Promise.resolve(requests.length === 3 ? { status: 200, payload: { ...network, nick: edit.nick } } : { status: 409, payload: alert })
+    } })
+    const { session, flush } = await started([], {}, { editNetwork })
+    const cancelled = session.editNetwork(1, edit)
+    await flush()
+    expect(session.getState().autobrr).toEqual({ kind: "save", network: network.name, busy: false })
+    session.answerAutobrr(false)
+    expect(await cancelled).toBe(false)
+    expect(session.getState().autobrr).toBeNull()
+    const saved = session.editNetwork(1, edit)
+    await flush()
+    session.answerAutobrr(true)
+    session.answerAutobrr(true)
+    expect(await saved).toBe(true)
+    expect(requests).toEqual([edit, edit, { ...edit, confirmAutobrr: alert.revision }])
+    expect(session.getState().networks[0]?.nick).toBe(edit.nick)
+    expect(session.getState().autobrr).toEqual({ kind: "revoked", network: network.name })
+    session.answerAutobrr(false)
+    expect(session.getState().autobrr).toBeNull()
+  })
+
+  it("leaves only the confirmed channel and never approves a replacement grant", async () => {
+    const requests: unknown[] = []
+    const { send } = createApi({ exchange: (_, __, { body }) => {
+      requests.push(body)
+      return Promise.resolve({ status: 409, payload: requests.length === 1 ? alert : { ...alert, revision: "B".repeat(32) } })
+    } })
+    const { session, flush } = await started([], {}, { send })
+    const leaving = session.command(1, "/part #room1")
+    await flush()
+    expect(session.getState().autobrr?.kind).toBe("leave")
+    session.answerAutobrr(true)
+    await expect(leaving).rejects.toThrow("access changed")
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toMatchObject({ text: "/part #room1" })
+    expect(requests[1]).toEqual({ ...Object(requests[0]), confirmAutobrr: alert.revision })
+    expect(session.getState().autobrr).toBeNull()
+  })
+
+  it("does not accept an outstanding confirmation after sign-out", async () => {
+    let calls = 0
+    const { editNetwork } = createApi({ exchange: () => {
+      calls++
+      return Promise.resolve({ status: 409, payload: alert })
+    } })
+    const { session, flush } = await started([], {}, { editNetwork })
+    const saving = session.editNetwork(1, edit)
+    await flush()
+    expect(session.getState().autobrr?.kind).toBe("save")
+    session.stop()
+    session.answerAutobrr(true)
+    expect(await saving).toBe(false)
+    expect(session.getState().autobrr).toBeNull()
+    expect(calls).toBe(1)
+  })
+})

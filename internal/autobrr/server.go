@@ -67,6 +67,7 @@ func serve(ctx context.Context, listener net.Listener, chat Upstream, log zerolo
 	defer listener.Close()
 	slots := make(chan struct{}, maxConnections)
 	attempts := rate.NewLimiter(rate.Every(time.Second), maxConnections)
+	refusals := rate.NewLimiter(rate.Every(time.Minute), 1)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -83,7 +84,7 @@ func serve(ctx context.Context, listener net.Listener, chat Upstream, log zerolo
 		case slots <- struct{}{}:
 			clients.Go(func() {
 				defer func() { <-slots }()
-				serveClient(ctx, conn, chat, log)
+				serveClient(ctx, conn, chat, log, refusals)
 			})
 		default:
 			_ = conn.Close()
@@ -91,7 +92,7 @@ func serve(ctx context.Context, listener net.Listener, chat Upstream, log zerolo
 	}
 }
 
-func serveClient(ctx context.Context, conn net.Conn, chat Upstream, log zerolog.Logger) {
+func serveClient(ctx context.Context, conn net.Conn, chat Upstream, log zerolog.Logger, refusals *rate.Limiter) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer conn.Close()
@@ -110,6 +111,9 @@ func serveClient(ctx context.Context, conn net.Conn, chat Upstream, log zerolog.
 	feed, err := awaitUpstream(ctx, func() (*bouncer.Feed, error) { return chat.OpenFeed(ctx, pass) })
 	if err != nil {
 		if errors.Is(err, bouncer.ErrAutobrrLogin) {
+			if refusals.Allow() {
+				log.Warn().Msg("autobrr connection refused, check the network password and grant")
+			}
 			_ = c.send(":blabbrr 464 * :Password incorrect")
 		} else {
 			_ = c.send("ERROR :Upstream unavailable")

@@ -18,6 +18,7 @@ import {
   controlsFor,
   accountPanel,
   networkEditor,
+  autobrrDialog,
   networkSetup,
   checkPassword,
   gatePanel,
@@ -236,7 +237,8 @@ const api = createApi({
 })
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string }
+  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean }
+  | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
   | { op: "authenticate"; login: SignIn }
   | { op: "operator"; name: string; password: string }
@@ -303,7 +305,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       setUploadDefault: version => session.submitForm(session.setUploadDefault(version)),
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
-      openConversation: (room, command) => session.submitForm(session.command(room, command)),
+      openConversation: async (room, command) => { await session.submitForm(session.command(room, command)) },
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
@@ -386,7 +388,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       session = createSession({
-        api, newTag, preferred: event.preferred,
+        api, newTag, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
           return new Promise((resolve, reject) => {
@@ -462,6 +464,7 @@ export function input(raw: string) {
     }
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
+    case "answerAutobrr": session.answerAutobrr(event.accept); return
     case "cancelOperator": session.cancelOperator(); return
     case "retryProvider": void session.retryProvider(); return
     case "authenticate": {
@@ -642,6 +645,7 @@ export function drain() {
     view: state !== previous ? {
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null, state.attachmentMenu),
+      autobrr: autobrrDialog(state.autobrr),
       operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},

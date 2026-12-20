@@ -4,6 +4,7 @@ import {
   operatorCommand,
   operatorHint,
   operatorName,
+  type AutobrrPrompt,
   type Buffer,
   type BufferId,
   type Message,
@@ -39,6 +40,7 @@ import {
   type StreamStatus,
 } from "../transport"
 import type { PrepareImage } from "../media"
+import { autobrrAccess } from "./autobrr"
 import { createUploads } from "./uploads"
 import { createRoster, type Roster } from "./roster"
 
@@ -81,6 +83,7 @@ function accessFor(reply: SetupState | Account) {
 }
 
 export type SessionState = {
+  readonly autobrr: AutobrrPrompt | null
   readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
   readonly access: {
@@ -117,6 +120,7 @@ export type SessionState = {
 export type Cancel = () => void
 
 export type SessionOptions = {
+  readonly autobrrDialogs?: boolean
   readonly api: Pick<
     Api,
     | "me"
@@ -210,7 +214,7 @@ export type Session = {
   readonly send: (buffer: BufferId, draft: Draft) => void
   readonly signInOperator: (name: string, password: string) => Promise<void>
   readonly cancelOperator: () => void
-  readonly command: (buffer: BufferId, text: string) => Promise<void>
+  readonly command: (buffer: BufferId, text: string) => Promise<boolean>
   readonly attachmentMenu: (open: boolean) => void
   readonly imageMode: (mode: ImageMode | null) => void
   readonly answerUpload: (room: BufferId, id: number, accept: boolean | number | ImageMode) => void
@@ -232,7 +236,8 @@ export type Session = {
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
   readonly addNetwork: (setup: NetworkSetup) => Promise<void>
-  readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<void>
+  readonly editNetwork: (network: NetworkId, edit: NetworkEdit) => Promise<boolean>
+  readonly answerAutobrr: (accept: boolean) => void
   readonly setConnected: (network: NetworkId, connected: boolean) => Promise<void>
   readonly removeNetwork: (network: NetworkId) => Promise<void>
   readonly deleteConversation: (buffer: BufferId) => Promise<void>
@@ -251,6 +256,7 @@ export type Session = {
 }
 
 const initial: SessionState = {
+  autobrr: null,
   operatorPrompt: null,
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
@@ -391,6 +397,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const patch = (change: Partial<SessionState>) => set({ ...state, ...change })
+  const access = autobrrAccess((autobrr) => patch({ autobrr }), options.autobrrDialogs !== false)
 
   const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
   const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
@@ -538,6 +545,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const disconnect = () => {
+    access.reset()
     credentialVersion++
     renewal = undefined
     accessProbe = undefined
@@ -558,6 +566,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const clearAccount = () => {
+    access.reset()
     accountRevision++
     bookmarks = undefined
     heldUnread = null
@@ -873,10 +882,11 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const updateNetwork = async (request: Promise<NetworkStatus>) => {
+  const updateNetwork = async (request: Promise<NetworkStatus | null>) => {
     const connection = stream
     const result = await request
-    if (connection === stream) applyNetwork(result)
+    if (result && connection === stream) applyNetwork(result)
+    return result !== null
   }
 
   const withPendingChoice = (buffer: Buffer) => {
@@ -1245,9 +1255,7 @@ export function createSession(options: SessionOptions): Session {
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
-    if (line === "") {
-      return
-    }
+    if (line === "") return false
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1261,7 +1269,7 @@ export function createSession(options: SessionOptions): Session {
         room: buffer, network: network.id, networkName: network.name, connection: network.connection,
         name: operator.name, busy: false, error: null,
       } })
-      return
+      return true
     }
     const hasMessage = /^\/(?:msg|query|notice) \p{White_Space}*\P{White_Space}+ /iu.test(line)
     if (text.includes("\0") || (/[\r\n]/.test(text) && !hasMessage)) throw new Error("Send one command at a time on a single line.")
@@ -1271,14 +1279,18 @@ export function createSession(options: SessionOptions): Session {
     opening = null
     let result
     try {
-      result = await api.send(buffer, { text: line, clientTag: newTag(), follow })
+      const body = { text: line, clientTag: newTag(), follow }
+      result = /^\/(?:part|leave)(?: |$)/i.test(line)
+        ? await access.run("leave", confirmAutobrr => api.send(buffer, confirmAutobrr ? { ...body, confirmAutobrr } : body))
+        : await api.send(buffer, body)
+      if (result === null) return false
     } catch (error) {
       if (connection === stream && refused(error)) {
         throw new Error("Sign in again to send this.", { cause: error })
       }
       throw error
     }
-    if (connection !== stream) return
+    if (connection !== stream) return true
     if (result.partial) {
       patch({ notice: "Only the first lines of that message were sent." })
     }
@@ -1289,6 +1301,7 @@ export function createSession(options: SessionOptions): Session {
       if (bufferOf(result.opened)?.closed === false) open(result.opened)
       else opening = result.opened
     }
+    return true
   }
 
   const open = (buffer: BufferId) => {
@@ -1690,8 +1703,10 @@ export function createSession(options: SessionOptions): Session {
     async addNetwork(setup) {
       await updateNetwork(api.addNetwork(setup))
     },
-    async editNetwork(network, edit) {
-      await updateNetwork(api.editNetwork(network, edit))
+    answerAutobrr: access.answer,
+    editNetwork(network, edit) {
+      return updateNetwork(access.run("save", confirmAutobrr =>
+        api.editNetwork(network, confirmAutobrr ? { ...edit, confirmAutobrr } : edit)))
     },
     async setRelay(buffer, nick, relay) {
       await api.setRelay(buffer, nick, relay)

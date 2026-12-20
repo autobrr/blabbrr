@@ -11,6 +11,38 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+type AutobrrRevision string
+
+type AutobrrRevocationError struct {
+	Network  string
+	Revision AutobrrRevision
+}
+
+func (w *AutobrrRevocationError) Error() string {
+	return "This change stops autobrr monitoring. Confirm it in blabbrr to continue."
+}
+
+var ErrStaleAutobrr = errors.New("autobrr access changed. Review the change and try again")
+
+func (w AutobrrRevocationError) check(ctx context.Context, tx queryer, id domain.NetworkID, confirmed AutobrrRevision) error {
+	if w.Revision != "" {
+		var kept bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM autobrr_grants WHERE network_id=?)`, id).Scan(&kept); err != nil {
+			return fmt.Errorf("check autobrr access after the network edit: %w", err)
+		}
+		if !kept {
+			if confirmed != w.Revision {
+				return &w
+			}
+			return nil
+		}
+	}
+	if confirmed != "" {
+		return ErrStaleAutobrr
+	}
+	return nil
+}
+
 type AutobrrGrant struct {
 	Network  domain.NetworkID
 	Channels []string

@@ -206,6 +206,7 @@ impl Window {
         };
         let auth = self.chat.auth;
         let previous = self.chat.active;
+        let had_autobrr = self.chat.autobrr.is_some();
         let signing_in_operator = self.chat.operator.as_ref().is_some_and(|form| form.busy);
         let synced = self.chat.synced;
         let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
@@ -217,6 +218,9 @@ impl Window {
         }
         if self.chat.auth != Auth::Open {
             return;
+        }
+        if !had_autobrr && self.chat.autobrr.is_some() {
+            tx.focus("autobrr-cancel", false);
         }
         if self.screen == Screen::Operator {
             if let Some(form) = &self.chat.operator {
@@ -380,6 +384,7 @@ impl Window {
             && self.screen == Screen::None
             && self.overlay.is_none()
             && self.viewer.is_none()
+            && self.chat.autobrr.is_none()
             && self.chat.upload.is_none()
     }
     fn can_travel(&self, back: bool) -> bool {
@@ -842,6 +847,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             _ => false,
         });
     if !drawer
+        && s.chat.autobrr.is_none()
         && s.chat.upload.is_none()
         && sides.channels == Placement::Pane
         && s.overlay.is_none()

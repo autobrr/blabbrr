@@ -78,7 +78,7 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM networks WHERE name = ?`, config.Name).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.Network{}, fmt.Errorf("find network %q: %w", config.Name, err)
 	}
-	saved, err := writeNetwork(ctx, tx, s.keys, id, config)
+	saved, err := writeNetwork(ctx, tx, s.keys, id, config, "")
 	if err != nil {
 		return domain.Network{}, err
 	}
@@ -88,8 +88,22 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	return saved, nil
 }
 
-func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error {
-	return s.UpdateNetworkUnlessGranted(ctx, network, "")
+func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network, confirmed AutobrrRevision) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin updating network %q: %w", network.Config.Name, err)
+	}
+	defer rollback(tx)
+	if network.ID == 0 {
+		return ErrNotFound
+	}
+	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network %q: %w", network.Config.Name, err)
+	}
+	return nil
 }
 
 func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
@@ -212,17 +226,34 @@ func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buff
 	return loadBuffer(ctx, s.writer, id)
 }
 
-func (s *Store) CloseChannel(ctx context.Context, network domain.NetworkID, name string) (domain.Buffer, error) {
-	var id domain.BufferID
-	err := s.writer.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
-		WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network, domain.Fold(name)).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name string, confirmed AutobrrRevision) (domain.Buffer, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Buffer{}, fmt.Errorf("begin leaving channel %q: %w", name, err)
+	}
+	defer rollback(tx)
+	if network.ID == 0 {
 		return domain.Buffer{}, ErrNotFound
 	}
-	if err != nil {
+	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
+		return domain.Buffer{}, err
+	}
+	var id domain.BufferID
+	var buffer domain.Buffer
+	err = tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
+		WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
+	if err == nil {
+		buffer, err = loadBuffer(ctx, tx, id)
+		if err != nil {
+			return domain.Buffer{}, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, fmt.Errorf("close channel %q: %w", name, err)
 	}
-	return loadBuffer(ctx, s.writer, id)
+	if err := tx.Commit(); err != nil {
+		return domain.Buffer{}, fmt.Errorf("commit leaving channel %q: %w", name, err)
+	}
+	return buffer, nil
 }
 
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {

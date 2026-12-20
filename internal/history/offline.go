@@ -107,7 +107,7 @@ func (b *Batch) NetworkNames(ctx context.Context) ([]string, error) {
 }
 
 func (b *Batch) AddNetwork(ctx context.Context, config domain.NetworkConfig) (domain.NetworkID, error) {
-	saved, err := writeNetwork(ctx, b.tx, b.keys, 0, config)
+	saved, err := writeNetwork(ctx, b.tx, b.keys, 0, config, "")
 	if err != nil {
 		return 0, err
 	}

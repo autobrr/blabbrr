@@ -198,6 +198,7 @@ impl Window {
         let server = self.form.get("server").trim().to_owned();
         let known = blabbrr_core::same_server(string(&self.settings["server"]), &server);
         let login = Login {
+            autobrr_dialogs: true,
             server: server.clone(),
             preferred: if known {
                 self.settings["active"].as_u64()

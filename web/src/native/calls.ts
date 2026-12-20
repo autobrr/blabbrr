@@ -8,7 +8,7 @@ export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwor
   moveSoju: (draft: directMove.Draft) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
-  editNetwork: (id: number, draft: networkEditor.Draft) => Promise<void>
+  editNetwork: (id: number, draft: networkEditor.Draft) => Promise<boolean>
 }
 
 type Rust<T> = [T] extends [number] ? "u64"

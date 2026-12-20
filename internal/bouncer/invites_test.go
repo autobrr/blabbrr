@@ -393,7 +393,7 @@ func TestANetworkWithAnUnreadablePasswordWaitsForAReplacement(t *testing.T) {
 	if err != nil || settings.AccountPasswordState != domain.SecretUnreadable || !settings.HasAccountPassword {
 		t.Fatalf("the settings read %+v (%v), want the account password reported unreadable", settings, err)
 	}
-	if err := b.partChannel(ctx, status.ID, "#Legacy", ""); err != nil {
+	if err := b.partChannel(ctx, status.ID, "#Legacy", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if saved, err := store.Networks(ctx); err != nil || !saved[0].Config.Secrets.Readable(domain.ChannelKeyField("#LEGACY")) ||

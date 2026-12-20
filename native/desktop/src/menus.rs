@@ -149,6 +149,9 @@ impl Window {
         width: f32,
         height: f32,
     ) -> El {
+        if let Some(prompt) = &self.chat.autobrr {
+            return frame(root.child(self.autobrr_dialog(prompt, [width, height])));
+        }
         let menu = match &self.overlay {
             None => return frame(root),
             Some(Overlay::Confirm {

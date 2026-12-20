@@ -100,7 +100,7 @@ export function composerPanel(
 
 type ComposerPort = {
   send(room: BufferId, draft: Draft): void
-  command(room: BufferId, text: string): Promise<void>
+  command(room: BufferId, text: string): Promise<boolean>
   setConnected(network: NetworkId, connected: boolean): Promise<void>
 }
 type CommandState =
@@ -176,7 +176,10 @@ export function createComposer(port: ComposerPort) {
     publish(room, pending)
     try {
       if (panel.kind === "connect") await port.setConnected(buffer.network, true)
-      else await port.command(room, panel.kind === "rejoin" ? panel.command : text)
+      else if (!await port.command(room, panel.kind === "rejoin" ? panel.command : text)) {
+        publish(room, idle)
+        return
+      }
     } catch (error) {
       const refusal = error instanceof Error ? error.message : "That did not work."
       publish(room, state(room) === pending ? { running: false, refusal } : idle)

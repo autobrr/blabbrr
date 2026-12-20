@@ -46,7 +46,7 @@ func (s *Store) SaveDirect(ctx context.Context, id domain.NetworkID, config doma
 			return domain.Network{}, nil, fmt.Errorf("find the network to switch: %w", err)
 		}
 	}
-	saved, err := writeNetwork(ctx, tx, s.keys, id, config)
+	saved, err := writeNetwork(ctx, tx, s.keys, id, config, "")
 	if err != nil {
 		return domain.Network{}, nil, fmt.Errorf("save direct connection: %w", err)
 	}

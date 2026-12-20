@@ -296,17 +296,19 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text      string            `json:"text"`
-		ClientTag string            `json:"clientTag"`
-		Follow    bool              `json:"follow"`
-		ReplyTo   domain.MessageID  `json:"replyTo"`
-		Quote     bouncer.QuoteMode `json:"quote"`
+		ConfirmAutobrr history.AutobrrRevision `json:"confirmAutobrr"`
+		Text           string                  `json:"text"`
+		ClientTag      string                  `json:"clientTag"`
+		Follow         bool                    `json:"follow"`
+		ReplyTo        domain.MessageID        `json:"replyTo"`
+		Quote          bouncer.QuoteMode       `json:"quote"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	sent, err := s.chat.Send(r.Context(), bouncer.SendRequest{
-		Buffer: buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
+		ConfirmAutobrr: body.ConfirmAutobrr,
+		Buffer:         buffer, Text: body.Text, ClientTag: body.ClientTag, Follow: body.Follow, ReplyTo: body.ReplyTo, Quote: body.Quote,
 	})
 	partial := errors.Is(err, bouncer.ErrPartialSend)
 	if err != nil && !partial {
@@ -641,23 +643,24 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Name            string               `json:"name"`
-		Address         string               `json:"address"`
-		TLS             bool                 `json:"tls"`
-		Pins            []string             `json:"pins"`
-		PinBase         []string             `json:"pinBase"`
-		Trust           string               `json:"trust"`
-		Nick            string               `json:"nick"`
-		Account         string               `json:"account"`
-		AccountPassword *string              `json:"accountPassword"`
-		ServerPassword  *string              `json:"serverPassword"`
-		OnConnect       *bouncer.ConnectEdit `json:"onConnect"`
-		InviteCommands  jsontext.Value       `json:"inviteCommands"`
-		InviteBase      []string             `json:"inviteBase"`
-		InviteRevision  string               `json:"inviteRevision"`
-		Invites         []bouncer.InviteEdit `json:"invites"`
-		InviteSecrets   map[string]*string   `json:"inviteSecrets"`
-		Website         string               `json:"website"`
+		ConfirmAutobrr  history.AutobrrRevision `json:"confirmAutobrr"`
+		Name            string                  `json:"name"`
+		Address         string                  `json:"address"`
+		TLS             bool                    `json:"tls"`
+		Pins            []string                `json:"pins"`
+		PinBase         []string                `json:"pinBase"`
+		Trust           string                  `json:"trust"`
+		Nick            string                  `json:"nick"`
+		Account         string                  `json:"account"`
+		AccountPassword *string                 `json:"accountPassword"`
+		ServerPassword  *string                 `json:"serverPassword"`
+		OnConnect       *bouncer.ConnectEdit    `json:"onConnect"`
+		InviteCommands  jsontext.Value          `json:"inviteCommands"`
+		InviteBase      []string                `json:"inviteBase"`
+		InviteRevision  string                  `json:"inviteRevision"`
+		Invites         []bouncer.InviteEdit    `json:"invites"`
+		InviteSecrets   map[string]*string      `json:"inviteSecrets"`
+		Website         string                  `json:"website"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -667,6 +670,7 @@ func (s *Server) editNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, err := s.chat.EditNetwork(r.Context(), id, bouncer.NetworkEdit{
+		ConfirmAutobrr:  body.ConfirmAutobrr,
 		Pins:            body.Pins,
 		PinBase:         body.PinBase,
 		Trust:           body.Trust,
@@ -891,6 +895,12 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
+	if warning, ok := errors.AsType[*history.AutobrrRevocationError](err); ok {
+		respond(w, http.StatusConflict, map[string]string{
+			"code": "autobrr_revoke", "network": warning.Network, "revision": string(warning.Revision), "error": warning.Error(),
+		})
+		return
+	}
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, history.ErrCleanup), errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid),
@@ -901,7 +911,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
-	case errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
+	case errors.Is(err, history.ErrStaleAutobrr), errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired

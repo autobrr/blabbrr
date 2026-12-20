@@ -237,6 +237,7 @@ impl Worker {
     fn connect(&mut self, command: &Value) {
         let server = text(command, "server").trim();
         let login = Login {
+            autobrr_dialogs: false,
             server: server.to_owned(),
             store: self.store(command),
             preferred: command["preferred"].as_u64(),

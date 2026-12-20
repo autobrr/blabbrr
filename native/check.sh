@@ -8,6 +8,15 @@ export BLABBRR__E2E_PASSWORD="${BLABBRR__DEMO_PASSWORD:?}"
 case ${1:-} in
     emoji) shift; export BLABBRR__SIM="127.0.0.1:${BLABBRR__SIM_PORT:?}"; exec node web/e2e/emoji.mjs "$@" ;;
     destinations|zipline|s3|gofile|upload-default) suite=$1; shift; exec node "web/e2e/$suite.mjs" "$@" ;;
+    autobrr)
+        export BLABBRR__WEB_LAYOUT="${BLABBRR__DEMO_DIR:?}/autobrr.json"
+        grant=(./blabbrr autobrr grant --data-dir "$BLABBRR__DEMO_DIR" Simnet '#announce')
+        "${grant[@]}" >/dev/null
+        node web/e2e/autobrr.mjs > "$BLABBRR__WEB_LAYOUT"
+        "${grant[@]}" >/dev/null
+        shift
+        exec "$@"
+        ;;
     storage|direct)
         export BLABBRR__WEB_LAYOUT="${BLABBRR__DEMO_DIR:?}/$1.json"
         node "web/e2e/$1.mjs" > "$BLABBRR__WEB_LAYOUT"

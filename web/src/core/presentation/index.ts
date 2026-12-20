@@ -41,6 +41,7 @@ export { initialSojuLogin, sojuLogin, sojuPicker, importedNetworks } from "./soj
 export { settingsPanel, settingsSummaries, statusExample, textSetting, type SettingsSection } from "./settings"
 export { accountPanel, checkPassword, gatePanel, gateProblem, minPasswordLength, unavailable, type GateMode } from "./account"
 export { createPingEditor, pingPanel, pingLabels, isWordList, checkingDevice, deviceAlert, type PingEditor, type PingAction } from "./pings"
+export { autobrrDialog } from "./autobrr"
 export * as networkEditor from "./networkEditor"
 export { byteSize, imageViewer, pictureName, type ImageViewer, type ViewerCommand } from "./viewer"
 

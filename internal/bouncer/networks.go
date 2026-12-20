@@ -74,6 +74,7 @@ type InviteEdit struct {
 }
 
 type NetworkEdit struct {
+	ConfirmAutobrr  history.AutobrrRevision
 	Pins            []string
 	PinBase         []string
 	Trust           string
@@ -313,7 +314,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		if err := applyConnect(&config, beforeConnect, edit.OnConnect); err != nil {
 			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
-		if err := b.save(ctx, running, config); err != nil {
+		if err := b.saveNetwork(ctx, running, config, edit.ConfirmAutobrr); err != nil {
 			return domain.NetworkStatus{}, err
 		}
 		if !config.Disabled && reachedDifferently(before, config) {
@@ -466,22 +467,18 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 	})
 }
 
-func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, reason string) error {
+func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, reason string, confirmed history.AutobrrRevision) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		running, err := b.running(id)
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, b.part(ctx, running, name, reason, false)
+		return struct{}{}, b.part(ctx, running, name, reason, confirmed)
 	})
 	return err
 }
 
-// part leaves a channel and removes it from the saved channels. Run it on the bouncer queue.
-// part leaves a channel and drops it from the saved channels. With
-// keepGrant it refuses a channel that autobrr reads instead of revoking the
-// grant.
-func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, keepGrant bool) error {
+func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, confirmed history.AutobrrRevision) error {
 	id := running.id
 	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
 		return err
@@ -496,25 +493,18 @@ func (b *Bouncer) part(ctx context.Context, running *network, name, reason strin
 	}
 	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
 	config.Secrets.ForgetChannelKey(name)
-	guard := ""
-	if keepGrant {
-		guard = name
-	}
-	if err := b.saveUnlessGranted(ctx, running, config, guard); err != nil {
+	buffer, err := b.store.LeaveChannel(ctx, domain.Network{ID: id, Config: config}, name, confirmed)
+	if err != nil {
 		return err
 	}
+	b.applySavedNetwork(running, config)
 	running.live.leave(name)
 	if session, err := b.sessionOf(id); err == nil {
 		session.Part(name, reason)
 	}
-	buffer, err := b.store.CloseChannel(ctx, id, name)
-	if errors.Is(err, history.ErrNotFound) {
-		return nil
+	if buffer.ID != 0 {
+		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
-	if err != nil {
-		return err
-	}
-	b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	return nil
 }
 
@@ -541,15 +531,18 @@ func (b *Bouncer) statusOf(running *network) domain.NetworkStatus {
 }
 
 func (b *Bouncer) save(ctx context.Context, running *network, config domain.NetworkConfig) error {
-	return b.saveUnlessGranted(ctx, running, config, "")
+	return b.saveNetwork(ctx, running, config, "")
 }
 
-// saveUnlessGranted saves the settings of a network, unless autobrr reads
-// channel at the moment of the save.
-func (b *Bouncer) saveUnlessGranted(ctx context.Context, running *network, config domain.NetworkConfig, channel string) error {
-	if err := b.store.UpdateNetworkUnlessGranted(ctx, domain.Network{ID: running.id, Config: config}, channel); err != nil {
+func (b *Bouncer) saveNetwork(ctx context.Context, running *network, config domain.NetworkConfig, confirmed history.AutobrrRevision) error {
+	if err := b.store.UpdateNetwork(ctx, domain.Network{ID: running.id, Config: config}, confirmed); err != nil {
 		return err
 	}
+	b.applySavedNetwork(running, config)
+	return nil
+}
+
+func (b *Bouncer) applySavedNetwork(running *network, config domain.NetworkConfig) {
 	b.mu.Lock()
 	before := running.config
 	running.edit++
@@ -571,7 +564,6 @@ func (b *Bouncer) saveUnlessGranted(ctx context.Context, running *network, confi
 		b.hub.Publish(domain.NetworkChanged{Status: status})
 		b.wakeIcons()
 	}
-	return nil
 }
 
 func sameChannel(name string) func(domain.ChannelConfig) bool {

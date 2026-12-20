@@ -10,6 +10,40 @@ pub(super) struct AlertDialog {
 }
 
 impl Window {
+    fn dismiss_autobrr(&mut self, tx: &mut Tx) {
+        if self.chat.autobrr.as_ref().is_some_and(|p| !p.busy) {
+            self.chat.answer_autobrr(false);
+            if self.screen == Screen::None {
+                tx.focus("composer", false);
+            }
+        }
+    }
+
+    pub(super) fn autobrr_dialog(
+        &self,
+        prompt: &blabbrr_core::AutobrrDialog,
+        size: [f32; 2],
+    ) -> El {
+        let rem = self.rem();
+        let cancel = settings::settings_button("autobrr-cancel", &prompt.cancel, false, rem)
+            .on_press(Self::dismiss_autobrr);
+        let confirm = prompt.action.as_ref().map(|label| {
+            let dark = scheme(selected(&self.settings)) == "dark";
+            settings::destructive_button("autobrr-confirm", label, rem, dark)
+                .on_press(|s: &mut Window| s.chat.answer_autobrr(true))
+        });
+        let mut dialog = self.alert_dialog(
+            "autobrr",
+            size,
+            &prompt.title,
+            &prompt.warning,
+            Self::dismiss_autobrr,
+        );
+        dialog.error = None;
+        dialog.busy = prompt.busy;
+        dialog.finish(cancel, None, confirm)
+    }
+
     pub(super) fn alert_dialog(
         &self,
         key: &'static str,
