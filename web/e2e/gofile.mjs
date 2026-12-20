@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { setTimeout as delay } from "node:timers/promises"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
 
 import { run } from "../../native/fixtures.mjs"
@@ -148,7 +148,11 @@ async function chromium() {
     assert.deepEqual((await draft.inputValue()).trim().split(/\s+/), ["first001", "next0001", "reset001", "last0001"].map(code => pages + code))
     assert.ok(!(await page.locator("body").innerText()).includes(marker))
     assert.ok(!JSON.stringify(await context.storageState({ indexedDB: true })).includes(marker))
-    assert.ok(!readFileSync(file("blabbrr.db")).includes(marker))
+    const histories = globSync("users/*/blabbrr.db", { cwd: file(".") })
+    assert.equal(histories.length, 1, "Expected one demo user history")
+    const database = file(histories[0])
+    assert.ok(!readFileSync(database).includes(marker))
+    if (existsSync(database + "-wal")) assert.ok(!readFileSync(database + "-wal").includes(marker))
   } finally {
     await browser.close()
   }

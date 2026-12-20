@@ -54,6 +54,7 @@ func demoCommand(load func() settings) *cobra.Command {
 			}
 			var server *simnet.Server
 			return run(command.Context(), config, hooks{
+				refusedJoinWait: 500 * time.Millisecond,
 				beforeStart: func(ctx context.Context, store *history.Store, log zerolog.Logger) (err error) {
 					server, err = prepareDemo(ctx, store, log, simListen, nick, seed)
 					return err

@@ -176,13 +176,14 @@ func rootCommand() *cobra.Command {
 }
 
 type hooks struct {
-	historySync string
-	autobrr     autobrr.Config
-	irc         ircserver.Config
-	beforeStart func(ctx context.Context, store *history.Store, log zerolog.Logger) error
-	alongside   func(ctx context.Context)
-	icons       bouncer.IconSource
-	previews    bouncer.PreviewSource
+	refusedJoinWait time.Duration
+	historySync     string
+	autobrr         autobrr.Config
+	irc             ircserver.Config
+	beforeStart     func(ctx context.Context, store *history.Store, log zerolog.Logger) error
+	alongside       func(ctx context.Context)
+	icons           bouncer.IconSource
+	previews        bouncer.PreviewSource
 }
 
 func uploadLimit(megabytes string) (int64, error) {
@@ -276,7 +277,8 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		Log:     log,
 		History: history.Options{Sync: extra.historySync, KeyFile: config.KeyFile},
 		Bouncer: bouncer.Options{
-			Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews,
+			RefusedJoinWait: extra.refusedJoinWait,
+			Autobrr:         extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews,
 			Websites: presets.Website, InviteEditor: presets.InviteEditor,
 		},
 		Push:        push.Options{Contact: config.PushContact},
