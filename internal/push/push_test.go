@@ -513,6 +513,8 @@ func TestALineThatIsReadInTimeDoesNotNotify(t *testing.T) {
 	if err := started.notifier.Register(t.Context(), owner.device(started.service.URL+"/phone")); err != nil {
 		t.Fatal(err)
 	}
+	started.say(t, mention(9, 3, "zeph", "silt: read from search"))
+	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 3, MentionsUpTo: 9}})
 	started.say(t, mention(10, 1, "zeph", "silt: you are reading this already"))
 	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 1, ReadUpTo: 10}})
 	started.say(t, mention(11, 2, "zeph", "a private message that is not read"))

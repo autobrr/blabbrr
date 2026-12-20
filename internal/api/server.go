@@ -332,7 +332,8 @@ func (s *Server) markRead(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.From < 0 || body.UpTo < 0 || (body.From != 0 && body.UpTo != 0) {
+	if body.From < 0 || body.UpTo < 0 || body.MentionsUpTo < 0 ||
+		(body.From != 0 && body.UpTo != 0) || (body.MentionsUpTo != 0 && (body.From != 0 || body.UpTo != 0)) {
 		respondError(w, http.StatusBadRequest, "choose one read position")
 		return
 	}

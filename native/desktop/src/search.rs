@@ -313,7 +313,7 @@ impl Window {
                 }
                 message
             }
-            SearchBody::Hits { button } => self.search_hits(panel.show_place, button.as_deref()),
+            SearchBody::Hits { button } => self.search_hits(&panel, button.as_deref()),
         };
         let results = col()
             .key("drawer")
@@ -403,6 +403,16 @@ impl Window {
             .pb(0.55 * rem + 1.)
             .px(0.75 * rem)
             .child(line);
+        if let Some(mark) = &panel.mark_mentions {
+            scope = scope.child(
+                action("mark-mentions", &mark.label)
+                    .disabled(mark.disabled)
+                    .on_press(|s: &mut Window, tx: &mut Tx| {
+                        s.chat.mark_mentions_read();
+                        tx.focus("filter", false);
+                    }),
+            );
+        }
         if !panel.chips.is_empty() {
             let size = 0.8125 * rem;
             let mut chips = row()
@@ -499,7 +509,7 @@ impl Window {
             .child(list)
     }
 
-    fn search_hits(&self, show_place: bool, more: Option<&str>) -> El {
+    fn search_hits(&self, panel: &SearchPanel, more: Option<&str>) -> El {
         let rem = self.rem();
         let mut list = col()
             .key("search-hits")
@@ -530,7 +540,7 @@ impl Window {
                 let i = index;
                 let active = self.form.selected == i && !self.form.stale_hits();
                 group = group.child(
-                    self.result_row(hit, show_place)
+                    self.result_row(hit, panel)
                         .role("option")
                         .disabled(self.form.stale_hits())
                         .focus_selected(active)
@@ -557,7 +567,7 @@ impl Window {
         list
     }
 
-    fn result_row(&self, hit: &Value, show_place: bool) -> El {
+    fn result_row(&self, hit: &Value, panel: &SearchPanel) -> El {
         let rem = self.rem();
         let id = hit["id"].as_u64().unwrap_or_default();
         let room = hit["buffer"].as_u64().unwrap_or_default();
@@ -569,9 +579,19 @@ impl Window {
         let mut meta = group()
             .key(format!("hit-meta-{id}"))
             .gap(0.5 * rem)
-            .h(0.8125 * rem * layout::LINEHEIGHT)
-            .child(label(nick, 0.8125 * rem, 700., nick_color(nick)));
-        if show_place {
+            .h(0.8125 * rem * layout::LINEHEIGHT);
+        if panel.unread.contains(&id) {
+            meta = meta.child(
+                label(&panel.unread_label, 0.75 * rem, 700., blue())
+                    .key(format!("hit-unread-{id}")),
+            );
+        }
+        meta = meta.child(
+            label(nick, 0.8125 * rem, 700., nick_color(nick))
+                .min_w(0.)
+                .truncate(),
+        );
+        if panel.show_place {
             let network = self
                 .chat
                 .channels

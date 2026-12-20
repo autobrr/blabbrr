@@ -511,14 +511,22 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 	}
 	defer rollback(tx)
 	var result sql.Result
-	if change.From > 0 {
+	switch {
+	case change.MentionsUpTo > 0:
+		result, err = tx.ExecContext(ctx, `UPDATE buffers
+			SET mentions_upto = CASE WHEN ? IS NULL OR read_version = ?
+				THEN max(mentions_upto, min(?, (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)))
+				ELSE mentions_upto END
+			WHERE id = ?`, change.ReadVersion, change.ReadVersion, change.MentionsUpTo, buffer)
+	case change.From > 0:
 		result, err = tx.ExecContext(ctx, `UPDATE buffers
 			SET read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id AND id < ?),
+			    mentions_upto = min(mentions_upto, ? - 1),
 			    read_version = read_version + 1
 			WHERE id = ? AND EXISTS (
 				SELECT 1 FROM message_log WHERE buffer_id = buffers.id AND id = ? AND flags & ? = ?
-			)`, change.From, buffer, change.From, flagConversational|flagSelf, flagConversational)
-	} else {
+			)`, change.From, change.From, buffer, change.From, flagConversational|flagSelf, flagConversational)
+	default:
 		result, err = tx.ExecContext(ctx, `UPDATE buffers
 			SET read_upto = CASE WHEN ? IS NULL OR read_version = ?
 				THEN max(read_upto, min(?, (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)))
@@ -538,7 +546,7 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 	if err := tx.Commit(); err != nil {
 		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
 	}
-	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, MentionsUpTo: loaded.MentionsUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
 }
 
 func draftFlags(draft Draft) int {

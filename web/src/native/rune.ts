@@ -49,7 +49,6 @@ import {
   type Docking,
   memberButton,
   placeName,
-  mentionCount,
   searchPanel,
   type SearchStatus,
   hiddenSite,
@@ -258,6 +257,7 @@ type Input =
   | { op: "imageMode"; mode: ImageMode | null }
   | { op: "cancelUpload"; room: number }
   | { op: "attach"; room: number; picked: boolean; retry: number | null; files: { path: string; name: string; size: number; header: number[] | null }[] }
+  | { op: "markMentions" }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
@@ -535,6 +535,7 @@ export function input(raw: string) {
     }
     case "pause": session.pause(event.room, event.minutes); return
     case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
+    case "markMentions": session.markMentionsRead(); return
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
@@ -822,7 +823,7 @@ function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === active)
     const plan = searchPlan(request.text, room?.id ?? null, request.place)
     const name = room ? placeName(room, networks) : ""
-    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", mentionCount(buffers), filterDate, request.status) }
+    return { where: plan.where, ...searchPanel(plan, name, room?.kind === "channel", buffers, filterDate, request.status, session.getState().markingMentions) }
   }
   if (request.kind === "search") return searchPlan(request.text, active, request.place, request.move)
   if (request.kind === "site") {

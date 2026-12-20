@@ -69,6 +69,7 @@ export const buffer = z.object({
   muted: z.boolean().default(false),
   closed: z.boolean().default(false),
   readUpTo: id,
+  mentionsUpTo: id.optional(),
   readVersion: id.optional(),
   historyVersion: id.optional(),
   expiredThrough: id.optional(),
@@ -170,7 +171,7 @@ export const sojuReview = z.object({
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
-export const readState = z.object({ buffer: id, readUpTo: id, readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
+export const readState = z.object({ buffer: id, readUpTo: id, mentionsUpTo: id.optional(), readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
 
 export const networkClicks = ["messages", "fold"] as const
 

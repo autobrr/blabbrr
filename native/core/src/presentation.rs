@@ -1274,8 +1274,17 @@ pub struct SearchPanel {
     pub tabs: Vec<SearchTab>,
     pub placeholder: String,
     pub chips: Vec<String>,
+    pub unread: std::collections::HashSet<u64>,
+    pub unread_label: String,
+    pub mark_mentions: Option<MarkMentions>,
     pub show_place: bool,
     pub body: SearchBody,
+}
+
+#[derive(Deserialize)]
+pub struct MarkMentions {
+    pub label: String,
+    pub disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -1327,10 +1336,17 @@ impl Chat {
         failed: bool,
         loading_more: bool,
     ) -> Option<SearchPanel> {
+        let hits: Vec<_> = data["hits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|hit| hit["highlight"] == true)
+            .map(|hit| json!({"id":hit["id"],"buffer":hit["buffer"],"highlight":true}))
+            .collect();
         self.query(json!({
             "kind": "searchPanel", "text": text, "place": place,
             "status": {
-                "count": data["hits"].as_array().map(Vec::len),
+                "hits": hits, "count": data["hits"].as_array().map(Vec::len),
                 "query": data["query"], "empty": data["empty"] == true,
                 "more": data["next"].is_number(), "loadingMore": loading_more, "failed": failed,
             },

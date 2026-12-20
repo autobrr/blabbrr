@@ -7968,6 +7968,30 @@ fn mention_focus() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies read and unread mentions"]
+fn read_mentions() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_some());
+    assert!(rt.find("hit-unread-101").is_none());
+    assert!(rt.find("search-count").is_some());
+    click(&mut rt, "mark-mentions");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_none());
+    assert!(rt.find("mark-mentions").is_none());
+    assert!(rt.find("search-count").is_none());
+    assert!(rt.find("hit-103").is_some() && rt.find("hit-101").is_some());
+    assert!(
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|c| c.id == 4 && c.unread == 1 && c.mentions == 0)
+    );
+    assert_focused(&rt, "filter");
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds search replies during history cleanup"]
 fn search_cleanup() {
     let mut rt = focused_window((1280., 800.));

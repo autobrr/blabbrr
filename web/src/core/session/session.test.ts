@@ -73,6 +73,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
+    markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
     markUnread: (buffer, from) => Promise.resolve({ buffer, readUpTo: from - 1, readVersion: 1, unread: 2, mentions: 1 }),
     markRead: (target, upTo) => {
       reads.push({ buffer: target, upTo })
@@ -1677,6 +1678,86 @@ describe("session", () => {
     built.session.mute({ network: 1 }, false)
     expect(built.session.getState().networks[0]?.muted).toBe(false)
     expect(muted()).toEqual(["#room1 true", "#room2 false", "#room3 false"])
+  })
+
+  it("keeps mentions that arrived after the read event when the request finishes late", async () => {
+    const saved = { buffer: 2, readUpTo: 0, mentionsUpTo: 9, unread: 1, mentions: 0 }
+    const request = Promise.withResolvers<typeof saved>()
+    const { session, emit, flush } = await started([message(9, { buffer: 2, highlight: true })], { buffers: [
+      buffer(1), buffer(2, { newest: 9, unread: 2, mentions: 1 }),
+    ], head: 9 }, { markMentionsRead: () => request.promise })
+    session.markMentionsRead()
+    emit({ type: "read", state: saved })
+    emit({ type: "message", message: message(10, { buffer: 2, highlight: true }) })
+    request.resolve(saved)
+    await flush()
+    expect(session.getState().buffers[1]).toMatchObject({ newest: 10, mentionsUpTo: 9, unread: 2, mentions: 1 })
+  })
+
+  it("marks only counted mentions through the known head and lets failed rooms retry", async () => {
+    const calls: number[][] = []
+    const { session, flush } = await started([], { buffers: [
+      buffer(1), buffer(2, { newest: 9, unread: 4, mentions: 1, readVersion: 2 }),
+      buffer(3, { newest: 5, unread: 1, mentions: 1, muted: true }),
+      buffer(4, { newest: 6, unread: 1 }), buffer(5, { newest: 7, unread: 2, mentions: 2 }),
+    ] }, {
+      markMentionsRead: (room, through, version) => {
+        calls.push([room, through, version])
+        if (room === 5) return Promise.reject(new Error("offline"))
+        return Promise.resolve({ buffer: room, readVersion: version, readUpTo: 0, mentionsUpTo: through, unread: 3, mentions: 0 })
+      },
+    })
+    session.markMentionsRead()
+    session.markMentionsRead()
+    expect(session.getState().markingMentions).toBe(true)
+    await flush()
+    expect(calls).toEqual([[2, 9, 2], [5, 7, 0]])
+    expect(session.getState().buffers[1]).toMatchObject({ readUpTo: 0, mentionsUpTo: 9, unread: 3, mentions: 0 })
+    expect(session.getState().buffers[4]?.mentions).toBe(2)
+    expect(session.getState().notice).toContain("mentions")
+    expect(session.getState().markingMentions).toBe(false)
+    session.markMentionsRead()
+    await flush()
+    expect(calls.slice(2)).toEqual([[5, 7, 0]])
+  })
+
+  it.each(["mentions", "mixed failures", "another request"])("lets the same user retry marking mentions after expiry from %s", async (source) => {
+    const saved = { buffer: 2, readUpTo: 0, mentionsUpTo: 9, unread: 0, mentions: 0 }
+    const old = Promise.withResolvers<typeof saved>()
+    const retry = Promise.withResolvers<typeof saved>()
+    const rooms = [buffer(1), buffer(2, { newest: 9, unread: 1, mentions: 1 })]
+    const snapshot = { networks: [network], buffers: rooms, head: 9, preferences: defaultPreferences }
+    const expired = new ApiError("unauthorized", "expired", 401)
+    const buffers = source === "mixed failures" ? [...rooms, buffer(3, { newest: 8, unread: 1, mentions: 1 })] : rooms
+    let calls = 0
+    const { session, flush, choices, link, emit } = await started([message(9, { buffer: 2, highlight: true })], { buffers }, {
+      markMentionsRead: room => {
+        if (room === 3) return Promise.reject(expired)
+        calls++
+        return calls === 1 ? old.promise : retry.promise
+      },
+    })
+    session.markMentionsRead()
+    if (source === "another request") {
+      session.choosePreviews(1, "off")
+      choices[0]!.reject(expired)
+    } else old.reject(source === "mentions" ? expired : new Error("offline"))
+    await flush()
+    expect(session.getState().auth).toBe("locked")
+    await session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    link("live")
+    emit({ type: "snapshot", resumed: false, snapshot })
+    expect(session.getState().markingMentions).toBe(false)
+    session.markMentionsRead()
+    expect(calls).toBe(2)
+    if (source === "another request") old.resolve(saved)
+    await flush()
+    expect(session.getState().markingMentions).toBe(true)
+    expect(session.getState().buffers[1]?.mentions).toBe(1)
+    retry.resolve(saved)
+    await flush()
+    expect(session.getState().markingMentions).toBe(false)
+    expect(session.getState().buffers[1]?.mentions).toBe(0)
   })
 
   it("marks a room as read from its menu without opening it", async () => {

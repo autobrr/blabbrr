@@ -108,6 +108,7 @@ export type SessionState = {
   readonly savedPreferences: Preferences
   readonly pendingPreviews: ReadonlyMap<BufferId, PreviewChoice>
   readonly preferencesProblem: string | null
+  readonly markingMentions: boolean
   readonly notice: string | null
   readonly notification: { readonly buffer: BufferId; readonly message: MessageId; readonly opening?: true } | null
 }
@@ -128,6 +129,7 @@ export type SessionOptions = {
     | "members"
     | "page"
     | "send"
+    | "markMentionsRead"
     | "markRead"
     | "markUnread"
     | "bookmark"
@@ -216,6 +218,7 @@ export type Session = {
   readonly resend: (buffer: BufferId, tag: string) => void
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
+  readonly markMentionsRead: () => void
   readonly markRead: (buffer: BufferId) => void
   readonly bookmark: (message: MessageId, saved: boolean) => void
   readonly markUnread: (buffer: BufferId, from: MessageId) => void
@@ -268,6 +271,7 @@ const initial: SessionState = {
   savedPreferences: defaultPreferences,
   pendingPreviews: new Map(),
   preferencesProblem: null,
+  markingMentions: false,
   notice: null,
   notification: null,
 }
@@ -547,6 +551,7 @@ export function createSession(options: SessionOptions): Session {
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
+    if (state.markingMentions) patch({ markingMentions: false })
   }
 
   const clearAccount = () => {
@@ -792,10 +797,11 @@ export function createSession(options: SessionOptions): Session {
     const version = read.readVersion ?? 0
     const previous = known.readVersion ?? 0
     if (version < previous || (version === previous && read.readUpTo < known.readUpTo)) return
+    if (version === previous && Math.max(read.readUpTo, read.mentionsUpTo ?? 0) < (known.mentionsUpTo ?? 0)) return
     reconcileRead(read.buffer, read)
     patch({
       buffers: state.buffers.map((entry) => entry.id === read.buffer
-        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, unread: read.unread, mentions: read.mentions }
+        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, mentionsUpTo: read.mentionsUpTo, unread: read.unread, mentions: read.mentions }
         : entry),
     })
   }
@@ -864,7 +870,7 @@ export function createSession(options: SessionOptions): Session {
     const was = bufferOf(buffer.id)
     reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
-      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, unread: was.unread, mentions: was.mentions }
+      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, unread: was.unread, mentions: was.mentions }
     }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     refreshHistory(was, buffer, countedUpTo)
@@ -1546,6 +1552,28 @@ export function createSession(options: SessionOptions): Session {
           if (stream === connection && !refused(error)) patch({ notice: "Could not mark that message unread." })
         },
       )
+    },
+    markMentionsRead() {
+      if (!stream || state.markingMentions) return
+      const rooms = state.buffers.filter(room => !room.muted && room.mentions > 0)
+      if (!rooms.length) return
+      const connection = stream
+      const refused = requestFailure()
+      patch({ markingMentions: true })
+      void Promise.allSettled(rooms.map(async room => {
+        const version = room.readVersion ?? 0
+        const saved = await api.markMentionsRead(room.id, room.newest, version)
+        if (stream !== connection) return
+        if ((saved.readVersion ?? 0) === version && saved.mentionsUpTo === undefined && saved.mentions > 0) {
+          throw new Error("Server does not support reading mentions separately")
+        }
+        if (bufferOf(room.id)?.newest === room.newest) applyRead(saved)
+      })).then(results => {
+        if (stream !== connection) return
+        const failures = results.filter(result => result.status === "rejected")
+        if (failures.some(failure => refused(failure.reason))) return
+        patch({ markingMentions: false, notice: failures.length ? "Could not mark all mentions as read." : state.notice })
+      })
     },
     markRead(buffer) {
       if (heldUnread === buffer) heldUnread = null

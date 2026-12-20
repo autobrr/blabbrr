@@ -64,14 +64,14 @@ type Page struct {
 
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id AND NOT b.deleting`
 
-var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d))`, flagHighlight, unreadCountCap)
+var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 LIMIT %d))`, flagHighlight, unreadCountCap)
 
-var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
+var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.mentions_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
+	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d AND (id > b.mentions_upto OR flags & %d = 0) LIMIT %d)),
 	%s,
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
-	flagConversational|flagSelf, flagConversational, unreadCountCap, mentionsInBuffer) + bufferFrom
+	flagConversational|flagSelf, flagConversational, flagHighlight, unreadCountCap, mentionsInBuffer) + bufferFrom
 
 func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
 	var total int
@@ -116,8 +116,8 @@ func (r *Reader) BufferName(ctx context.Context, network domain.NetworkID, name 
 
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer := domain.Buffer{ID: id}
-	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto`+bufferFrom+` WHERE b.id = ?`, id).
-		Scan(&buffer.Network, &buffer.Name, &buffer.Kind, &buffer.Previews, &buffer.Closed, &buffer.Muted, &buffer.MutedUntil, &buffer.ReadUpTo)
+	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto, b.mentions_upto`+bufferFrom+` WHERE b.id = ?`, id).
+		Scan(&buffer.Network, &buffer.Name, &buffer.Kind, &buffer.Previews, &buffer.Closed, &buffer.Muted, &buffer.MutedUntil, &buffer.ReadUpTo, &buffer.MentionsUpTo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
@@ -307,7 +307,7 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
 	var kind, topicStyle, previews string
-	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
+	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
 		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound

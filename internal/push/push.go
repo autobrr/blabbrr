@@ -336,7 +336,7 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 			case domain.BufferRemoved:
 				delete(waiting, event.ID)
 			case domain.ReadChanged:
-				if entry, known := waiting[event.State.Buffer]; known && event.State.ReadUpTo >= entry.message.ID {
+				if entry, known := waiting[event.State.Buffer]; known && max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.message.ID {
 					delete(waiting, event.State.Buffer)
 				}
 			}
@@ -416,7 +416,7 @@ func (n *Notifier) prepare(parent context.Context, message domain.Message) (Note
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return Note{}, false
 	}
-	if n.quiet() || buffer.Muted || buffer.Closed || buffer.ReadUpTo >= message.ID {
+	if n.quiet() || buffer.Muted || buffer.Closed || max(buffer.ReadUpTo, buffer.MentionsUpTo) >= message.ID {
 		return Note{}, false
 	}
 	return describe(message, buffer), true

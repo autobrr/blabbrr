@@ -2149,6 +2149,43 @@ async function replyKeys(url) {
   }
 }
 
+function mentionHistory() {
+  const room = { ...directRoom, newest: 103, readUpTo: 101, unread: 2, mentions: 1 }
+  const stream = controlledStream([{ ...north, head: 103, buffers: [north.buffers[0], room] }])
+  return menuRequests((path, res) => {
+    if (path === "/api/buffers/3/messages") {
+      res.end(JSON.stringify({ head: 103, messages, hasOlder: false, hasNewer: false }))
+      return true
+    }
+    if (path !== "/api/search") return stream(path, res)
+    const hits = [103, 101].map(id => ({ ...messages.at(-1), id, buffer: 4, text: "Mention " + id, highlight: true }))
+    res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits, empty: false }))
+    return true
+  }, [
+    ["/api/buffers/4/read", { mentionsUpTo: 103, readVersion: 0 }, { buffer: 4, readUpTo: 101, mentionsUpTo: 103, unread: 1, mentions: 0 }],
+  ])
+}
+
+async function readMentions(url) {
+  const { browser, page } = await openHistory(url, ".stage-head")
+  try {
+    await page.getByRole("button", { name: "Show mentions of you" }).click()
+    const unread = page.locator(".hit-unread")
+    await unread.waitFor()
+    assert.equal(await unread.textContent(), "Unread")
+    assert.equal(await page.locator(".hit:has(.hit-unread) .hit-text").textContent(), "Mention 103")
+    const mark = page.getByRole("button", { name: "Mark all mentions as read" })
+    await mark.click()
+    await unread.waitFor({ state: "hidden" })
+    assert.equal(await mark.count(), 0)
+    assert.equal(await page.locator(".search-count").count(), 0)
+    assert.deepEqual(await page.locator(".hit-text").allTextContents(), ["Mention 103", "Mention 101"])
+    assert.equal(await page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge").textContent(), "1")
+  } finally {
+    await browser.close()
+  }
+}
+
 function cleanupStream() {
   const stream = controlledStream([north])
   const requests = []
@@ -4865,6 +4902,7 @@ try {
   await run("choice_keys", choiceKeys, [channel])
   may = []
   roster = undefined
+  await run("read_mentions", readMentions, mentionHistory)
   await run("search_edits", searchEdits, [channel])
   await run("search_cleanup", searchCleanup, cleanupStream)
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
