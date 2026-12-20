@@ -603,8 +603,8 @@ func TestRotatingKeysKeepsGrantsPushAndOlderBackups(t *testing.T) {
 	if err := store.UpdateNetwork(ctx, tracker); err != nil {
 		t.Fatal(err)
 	}
-	if active, err := store.AutobrrActive(ctx, grantVerifier); err != nil || active {
-		t.Fatalf("the grant is active %v (%v) after the account password changed, want it revoked", active, err)
+	if active, err := store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
+		t.Fatalf("the grant is active %v (%v) after the account password changed, want it kept", active, err)
 	}
 	closeStore(t, store)
 

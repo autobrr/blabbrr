@@ -40,9 +40,21 @@ type fixture struct {
 
 func start(t testing.TB) fixture {
 	t.Helper()
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	server.Join("Bot[", "#feed")
+	server.Join("Other", "#private")
+	return startListener(t, server, filepath.Join(t.TempDir(), "history.db"), "", zerolog.Nop())
+}
+
+func startListener(t testing.TB, server *simnet.Server, path, password string, log zerolog.Logger) fixture {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	store, err := history.Open(ctx, filepath.Join(t.TempDir(), "history.db"))
+	store, err := history.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,14 +63,6 @@ func start(t testing.TB) fixture {
 			t.Error(err)
 		}
 	})
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Close)
-	server.Join("Bot[", "#feed")
-	server.Join("Other", "#private")
-	log := zerolog.Nop()
 	events := hub.New()
 	feed := events.Subscribe(256)
 	t.Cleanup(feed.Close)
@@ -72,11 +76,17 @@ func start(t testing.TB) fixture {
 			t.Error(err)
 		}
 	})
-	if _, err := chat.AddNetwork(ctx, domain.NetworkConfig{
-		Name: "local", Address: server.Addr(), Nick: "reader",
-		Channels: []domain.ChannelConfig{{Name: "#feed"}, {Name: "#private"}},
-	}); err != nil {
-		t.Fatal(err)
+	if password == "" {
+		if _, err := chat.AddNetwork(ctx, domain.NetworkConfig{
+			Name: "local", Address: server.Addr(), Nick: "reader",
+			Channels: []domain.ChannelConfig{{Name: "#feed"}, {Name: "#private"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		password, err = bouncer.IssueAutobrrGrant(ctx, store, "local", []string{"#feed"})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	ts := httptest.NewTLSServer(http.NotFoundHandler())
 	tc, certificate := ts.TLS.Clone(), ts.Certificate()
@@ -88,10 +98,6 @@ func start(t testing.TB) fixture {
 	}
 	listener := tls.NewListener(tcp, tc)
 	group.Go(func() error { return serve(workers, listener, chat, log) })
-	password, err := bouncer.IssueAutobrrGrant(ctx, store, "local", []string{"#feed"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	result := fixture{chat: chat, server: server, address: listener.Addr().String(), password: password, cert: certificate, store: store, events: feed}
 	for range 2 {
 		result.waitFor(t, func(m domain.Message) bool { return m.Kind == domain.KindJoin && m.Self })
@@ -358,6 +364,50 @@ func TestAutobrrKeepsIdenticalChannelsOnDifferentNetworksSeparate(t *testing.T) 
 	local.closed(t)
 	other.Say("Bot[", "#feed", "still live")
 	remote.expect(t, " PRIVMSG #feed :still live\r\n")
+}
+
+func TestAutobrrKeepsMonitoringAfterNickRegistrationAndRestart(t *testing.T) {
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Accounts: map[string]string{"registered": "disposable"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	server.Join("Bot[", "#feed")
+	path := filepath.Join(t.TempDir(), "history.db")
+	var password string
+	check := func(t *testing.T, f fixture) {
+		t.Helper()
+		reader := f.attach(t, password)
+		reader.send(t, "JOIN #private")
+		reader.expect(t, " 403 ")
+		server.Say("Bot[", "#feed", "new")
+		reader.expect(t, " PRIVMSG #feed :new\r\n")
+	}
+	if !t.Run("register", func(t *testing.T) {
+		f := startListener(t, server, path, "", zerolog.Nop())
+		password = f.password
+		reader := f.attach(t, password)
+		ctx := t.Context()
+		room, err := f.store.Reader().BufferNamed(ctx, 1, "#feed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := f.chat.Send(ctx, bouncer.SendRequest{Buffer: room.ID, Text: "/nick temporary", ClientTag: "rename"}); err != nil || sent.Note != "" {
+			t.Fatalf("rename: %q, %v", sent.Note, err)
+		}
+		server.Say("Bot[", "#feed", "still here")
+		reader.expect(t, " PRIVMSG #feed :still here\r\n")
+		if _, err := f.chat.EditNetwork(ctx, 1, bouncer.NetworkEdit{Address: server.Addr(), Nick: "registered", AccountPassword: new("disposable")}); err != nil {
+			t.Fatal(err)
+		}
+		reader.closed(t)
+		check(t, f)
+	}) {
+		return
+	}
+	t.Run("restart", func(t *testing.T) {
+		check(t, startListener(t, server, path, password, zerolog.Nop()))
+	})
 }
 
 func TestAutobrrRestartsWithoutReplayingTheGap(t *testing.T) {

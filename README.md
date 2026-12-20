@@ -124,7 +124,11 @@ blabbrr can share its direct IRC connection with one autobrr client per network.
 4. In autobrr, edit the disabled network. Keep the original IRC server, port, nick and indexer channels. Turn on **Bouncer**, enter `localhost:6698` and enable TLS with certificate verification. Paste the new password into **Network password**, set **Identification** to **NONE** and turn off bot mode. Clear saved invite commands and channel keys.
 5. Check the saved bouncer address before enabling the network. A blank address makes autobrr connect to the original server. Check that the channels reach **Monitoring**.
 
-Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` again replaces that network's password and channel list. Removing a granted channel, changing the IRC login or resetting your blabbrr password revokes access.
+Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` again replaces that network's password and channel list. Changing your nick or NickServ password on the same account keeps the grant, even across a restart. Changing the IRC account, server address, TLS setting, upstream or server password still revokes access, as does removing a granted channel. Resetting your blabbrr password revokes all your autobrr grants.
+
+**Upgrading after a lost grant**
+
+Restarting or upgrading blabbrr cannot recover a deleted grant. Run the grant command again with every channel autobrr should read on that network. Copy the new password into **Network password** in autobrr and check that the channels reach **Monitoring**.
 
 ### Move from The Lounge
 
@@ -430,7 +434,7 @@ The command checks that it can read every credential before changing the key fil
 
 For a symbolic link, point `rotate-key` at the actual file. When the key file is a read-only secret, run `./blabbrr encryption generate-key`, put the new key on the first line of the secret with the old key below it, and restart. blabbrr re-encrypts everything on start.
 
-Rotation leaves upload destination revisions, autobrr grants and push subscriptions as they are. Changing a network's account or server password still revokes its grant.
+Rotation leaves upload destination revisions, autobrr grants and push subscriptions as they are. Changing the IRC server password still revokes the grant. Changing only the NickServ password keeps it.
 
 #### A missing or lost key
 

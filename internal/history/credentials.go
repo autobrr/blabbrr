@@ -45,12 +45,10 @@ type executor interface {
 }
 
 type storedNetwork struct {
-	Config domain.NetworkConfig          `json:"config"`
-	Sealed map[domain.SecretField]string `json:"sealed,omitempty"`
-	// Login counts the changes to the passwords the network signs in with.
-	// The autobrr trigger compares it, so encrypting a password again changes nothing.
-	Login  int64          `json:"login,omitzero"`
-	Legacy *legacySecrets `json:"secrets,omitempty"`
+	Config                 domain.NetworkConfig          `json:"config"`
+	Sealed                 map[domain.SecretField]string `json:"sealed,omitempty"`
+	ServerPasswordRevision int64                         `json:"login,omitzero"`
+	Legacy                 *legacySecrets                `json:"secrets,omitempty"`
 }
 
 type legacySecrets struct {
@@ -260,7 +258,7 @@ func sealNetwork(keys *encryption.Keyring, id domain.NetworkID, config domain.Ne
 	next := storedNetwork{Config: config}
 	var old domain.NetworkSecrets
 	if before != nil {
-		next.Login = before.Login
+		next.ServerPasswordRevision = before.ServerPasswordRevision
 		for _, field := range slices.Sorted(maps.Keys(before.Sealed)) {
 			plain, err := "", encryption.ErrUnreadable
 			if keys != nil {
@@ -298,17 +296,14 @@ func sealNetwork(keys *encryption.Keyring, id domain.NetworkID, config domain.Ne
 			put(&next, field, before.Sealed[field])
 		}
 	}
-	for _, field := range []domain.SecretField{domain.SecretAccountPassword, domain.SecretServerPassword} {
-		if before == nil {
-			break
-		}
+	if before != nil {
+		const field = domain.SecretServerPassword
 		changed := next.Sealed[field] != before.Sealed[field]
 		if before.Legacy != nil {
 			changed = known[field] != fields[field]
 		}
 		if changed {
-			next.Login++
-			break
+			next.ServerPasswordRevision++
 		}
 	}
 	blob, err := json.Marshal(next)
