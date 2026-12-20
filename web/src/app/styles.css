@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./default-theme.css" layer(base);
+@import "./overview.css";
 
 @property --pane-offset {
   syntax: "<number>";

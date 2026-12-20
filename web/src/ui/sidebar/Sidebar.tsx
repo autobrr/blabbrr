@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, sidebarFor, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -20,9 +20,12 @@ import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, Netw
 import { useNetworkSwitch } from "../networks"
 import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
+import { PhoneOverview, type OverviewSearch } from "./PhoneOverview"
+import { useSidebar } from "./context"
 import { sectionFolds, useFolds, useMutedOpen } from "./folds"
 
 type Props = {
+  readonly overviewSearch?: OverviewSearch | undefined
   readonly onPick: (buffer: BufferId) => void
   readonly onLeave: (buffer: Buffer, command: "/part" | "/close") => void
   readonly onJump: () => void
@@ -39,21 +42,18 @@ type Props = {
   readonly onSettings: () => void
 }
 
-export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
+export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
   const session = useSession()
-  const networks = useSessionState((state) => state.networks)
-  const buffers = useSessionState((state) => state.buffers)
-  const active = useSessionState((state) => state.active)
+  const { networks, buffers, active, gather, groups } = useSidebar()
   const mentions = mentionCount(buffers)
   const { folded, setFolded } = useFolds()
   const folding = useSessionState((state) => state.preferences.networkClick) === "fold"
   const marked = useSessionState((state) => state.preferences.networkIcons)
   const quietMode = useSessionState((state) => !!state.preferences.doNotDisturbUntil)
-  const gather = useSessionState((state) => state.preferences.gatherMuted)
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
-  const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge } = sidebarFor(networks, buffers, active, gather)
+  const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge, overview } = groups
   const allIds = networks.map((network) => network.id)
   const followingIds = following.map(({ network }) => network.id)
   const quietIds = quiet.map(({ network }) => network.id)
@@ -70,6 +70,7 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
       buffer={buffer}
       network={network}
       grouped={grouped}
+      overview={!!overviewSearch}
       tucked={tucked}
       active={buffer.id === active}
       linkPreviews={linkPreviews}
@@ -83,7 +84,8 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
   )
 
   const networkSection = (section: NetworkSection, grip: Grip) => {
-    const { network, server, rooms, dot, tooltip, unread } = section
+    const { network, server, dot, tooltip, unread } = section
+    const rooms = overviewSearch ? section.rooms.filter(entry => entry.buffer.kind === "channel") : section.rooms
     const shut = folded.has(network.id)
 
     return (
@@ -149,6 +151,82 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
     )
   }
 
+  const sections = (
+    <>
+      {following.length > 0 && (
+        <SidebarGroup name="following" badge={networksBadge}>
+          <div className="following-networks">
+            <SortableList items={followingIds} name={nameOf} onMove={reorder}>
+              {following.map((section) => (
+                <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
+                  {(grip) => networkSection(section, grip)}
+                </SortableItem>
+              ))}
+            </SortableList>
+          </div>
+        </SidebarGroup>
+      )}
+      {quiet.length > 0 && (
+        <section className="muted-group" aria-label={groupLabels.muted}>
+          <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
+            <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
+            <BellOff size={13} aria-hidden />
+            <span>Muted</span>
+            <span className="muted-count">{quiet.length}</span>
+          </button>
+          <div className="muted-networks" id={`${listId}-muted`}>
+            <SortableList items={quietIds} name={nameOf} onMove={reorder}>
+              {quiet.map((section) => {
+                const shown = mutedOpen || section.holdsActive
+                return (
+                  <SortableItem key={section.network.id} id={section.network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
+                    {(grip) => <div className="tuck">{networkSection(section, grip)}</div>}
+                  </SortableItem>
+                )
+              })}
+            </SortableList>
+          </div>
+        </section>
+      )}
+    </>
+  )
+  const quietAction = quietMode && (
+    <button type="button" className="tool" onClick={() => onQuiet(null)}>
+      <BellOff size={15} aria-hidden />
+      <span>{quietTitle}</span>
+    </button>
+  )
+
+  if (overviewSearch) {
+    const list = (entries: typeof pinned, name: "pinned" | "direct") => entries.length > 0 && (
+      <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
+        <h2 className="list-label">{groupLabels[name]}</h2>
+        <ul>{entries.map(entry => room(entry, true))}</ul>
+      </section>
+    )
+    return (
+      <PhoneOverview
+        key={active}
+        current={buffers.find(entry => entry.id === active) ?? null}
+        overview={overview}
+        onJump={onJump}
+        search={overviewSearch}
+        onAddNetwork={onAddNetwork}
+        onAppearance={onAppearance}
+        onSettings={onSettings}
+        quietAction={quietAction}
+        channels={<>{list(overview.channelPins, "pinned")}{sections}</>}
+        direct={
+          <>
+            {list(overview.directPins, "pinned")}
+            {list(overview.directRooms, "direct")}
+            {!overview.directPins.length && !overview.directRooms.length && <p className="empty-direct">{toolLabels.emptyDirect}</p>}
+          </>
+        }
+      />
+    )
+  }
+
   return (
     <nav className="sidebar" aria-label={groupLabels.sidebar}>
       <p className="brand">blabbrr</p>
@@ -181,49 +259,10 @@ export function Sidebar({ onPick, onLeave, onJump, onSearch, onMentions, onQuiet
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           )}
-          {following.length > 0 && (
-            <SidebarGroup name="following" badge={networksBadge}>
-              <div className="following-networks">
-                <SortableList items={followingIds} name={nameOf} onMove={reorder}>
-                  {following.map((section) => (
-                    <SortableItem key={section.network.id} id={section.network.id} className="network-slot">
-                      {(grip) => networkSection(section, grip)}
-                    </SortableItem>
-                  ))}
-                </SortableList>
-              </div>
-            </SidebarGroup>
-          )}
-          {quiet.length > 0 && (
-            <section className="muted-group" aria-label={groupLabels.muted}>
-              <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
-                <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
-                <BellOff size={13} aria-hidden />
-                <span>Muted</span>
-                <span className="muted-count">{quiet.length}</span>
-              </button>
-              <div className="muted-networks" id={`${listId}-muted`}>
-                <SortableList items={quietIds} name={nameOf} onMove={reorder}>
-                  {quiet.map((section) => {
-                    const shown = mutedOpen || section.holdsActive
-                    return (
-                      <SortableItem key={section.network.id} id={section.network.id} className="tuck-row network-slot" data-tucked={shown ? undefined : ""} inert={!shown}>
-                        {(grip) => <div className="tuck">{networkSection(section, grip)}</div>}
-                      </SortableItem>
-                    )
-                  })}
-                </SortableList>
-              </div>
-            </section>
-          )}
+          {sections}
         </div>
       </div>
-      {quietMode && (
-        <button type="button" className="tool" onClick={() => onQuiet(null)}>
-          <BellOff size={15} aria-hidden />
-          <span>{quietTitle}</span>
-        </button>
-      )}
+      {quietAction}
       <div className="sidebar-foot">
         <button type="button" className="tool add-network" onClick={onAddNetwork}>
           <Plus size={15} aria-hidden />
@@ -244,12 +283,13 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly buffer: Buffer
   readonly network: NetworkStatus
   readonly grouped: boolean
+  readonly overview: boolean
   readonly tucked: boolean
   readonly active: boolean
   readonly linkPreviews: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, overview, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
   const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
   const toggleMute = () => session.mute(mute.target, mute.muted)
@@ -274,7 +314,8 @@ const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, 
     delete: () => onDelete(buffer.id),
   }
   const actions = groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
-  const badge = roomBadge(buffer)
+  const muted = buffer.muted || (overview && network.muted)
+  const badge = muted ? null : roomBadge(buffer, overview)
   return (
     <li className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
       <div className="tuck">
@@ -283,7 +324,7 @@ const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, 
             type="button"
             className="room"
             aria-current={active ? "page" : undefined}
-            data-muted={buffer.muted ? "" : undefined}
+            data-muted={muted ? "" : undefined}
             data-unread={badge ? "" : undefined}
             onPointerEnter={() => session.warm(buffer.id)}
             onFocus={() => session.warm(buffer.id)}
@@ -292,7 +333,7 @@ const Room = memo(function Room({ buffer, network, grouped, tucked, active, up, 
             {buffer.kind === "query" && <MessageSquare className="room-icon" size={15} aria-hidden />}
             <span className="room-name">{buffer.name}</span>
             {!grouped && buffer.pinned && <Pin size={13} aria-label="Pinned" />}
-            {buffer.muted && <BellOff size={13} aria-label="Muted" />}
+            {muted && <BellOff size={13} aria-label="Muted" />}
             <Badge value={badge} />
             {grouped && <span className="room-network" title={network.name}>{network.name}</span>}
           </button>
@@ -367,7 +408,7 @@ function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEd
     <ActionMenu actions={actions} holdOpens={false}>
       <div className="network-row" {...grip}>
         {children}
-        <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" />
+        <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" waitForTap />
         <GripVertical className="network-grip" aria-hidden />
       </div>
     </ActionMenu>

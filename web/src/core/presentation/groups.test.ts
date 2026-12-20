@@ -20,6 +20,24 @@ describe("groupNetworks", () => {
 })
 
 describe("sidebarFor", () => {
+  it("counts unread messages outside the open chat once, even for pinned DMs and mentions", () => {
+    const room = buffer.parse({ id: 1, network: 1, name: "#here", kind: "channel", readUpTo: 0, newest: 30, unread: 12, mentions: 1 })
+    const rooms = [
+      room, { ...room, id: 2 }, { ...room, id: 3, unread: 4 }, { ...room, id: 4, unread: 8 },
+      { ...room, id: 5, name: "fern", kind: "query" as const, pinned: true, unread: 2, mentions: 0 },
+      { ...room, id: 6, muted: true }, { ...room, id: 7, network: 2 },
+      { ...room, id: 8, closed: true }, { ...room, id: 9, kind: "server" as const },
+    ]
+    const overview = (active: number, gather: boolean) => sidebarFor([network(1), network(2, true)], rooms, active, gather).overview
+    for (const gather of [false, true]) {
+      expect(overview(1, gather).counts).toEqual({ elsewhere: 26, direct: 2, mentions: 4 })
+      expect(overview(1, gather).unread).toEqual([1, 2, 3, 4, 5])
+      expect(overview(5, gather).counts.elsewhere).toBe(36)
+    }
+    const caughtUp = rooms.map(item => ({ ...item, unread: 0, mentions: 0 }))
+    expect(sidebarFor([network(1)], caughtUp, 1, false).overview.counts.elsewhere).toBe(0)
+  })
+
   it("lists pins and DMs once, with their network, and keeps their activity out of the Networks total", () => {
     const networks = [network(2), network(1), network(3, true)]
     const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 20, unread: 17, mentions: 0 })
@@ -34,6 +52,9 @@ describe("sidebarFor", () => {
     expect(groups.pinned.map(({ buffer }) => buffer.id)).toEqual([5, 4])
     expect(groups.direct.map(({ network, buffer }) => [network.name, buffer.id])).toEqual([["net2", 3], ["net1", 2]])
     expect(groups.quiet[0]?.rooms.map(({ buffer }) => buffer.id)).toEqual([9])
+    expect(groups.overview.channelPins.map(({ buffer }) => buffer.id)).toEqual([4])
+    expect(groups.overview.directPins.map(({ buffer }) => buffer.id)).toEqual([5])
+    expect(groups.overview.directRooms.map(({ buffer }) => buffer.id)).toEqual([3, 2, 9])
     const section = groups.following[1]!
     expect(section.rooms.map(({ buffer }) => buffer.id)).toEqual([1, 6, 10])
     expect(groups.networksBadge).toMatchObject({ label: "22", mention: true })

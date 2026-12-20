@@ -19,6 +19,9 @@ function sidebar({ link, active, networks, buffers, preferences }: State) {
   const place = room ? placeName(room, networks) : "blabbrr"
   const location = network && networkLocation(network, room?.kind === "server", link === "live")
   return {
+    counts: groups.overview.counts, unread: groups.overview.unread,
+    channelPins: groups.overview.channelPins.map(indexOf), directPins: groups.overview.directPins.map(indexOf),
+    directRooms: groups.overview.directRooms.map(indexOf),
     pinned: groups.pinned.map(indexOf), direct: groups.direct.map(indexOf),
     pinnedBadge: groups.pinnedBadge, directBadge: groups.directBadge, networksBadge: groups.networksBadge,
     following: groups.following.map(section), quiet: groups.quiet.map(section), mentions: mentionCount(buffers),
@@ -42,15 +45,16 @@ function channel(state: State, room: Buffer) {
   return {
     id, network, name, kind, newest, historyVersion: room.historyVersion, readUpTo, unread, mentions, pinned, muted, closed, previews,
     badge: roomBadge(room), behind: behind(room), waiting: waiting(room), previewsShown: canLoadPreviews(state, room),
+    overviewBadge: room.mentions > 0 ? roomBadge(room, true) : undefined,
     swipes: swipes(state, room),
   }
 }
 
 function badges({ active, networks, buffers, preferences }: State, changed: Set<NetworkId>) {
-  const { pinnedBadge, directBadge, networksBadge, following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
+  const { pinnedBadge, directBadge, networksBadge, following, quiet, overview } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
   const sections = [...following, ...quiet].filter(({ network }) => changed.has(network.id))
   return {
-    pinnedBadge, directBadge, networksBadge, mentions: mentionCount(buffers),
+    pinnedBadge, directBadge, networksBadge, mentions: mentionCount(buffers), counts: overview.counts,
     sections: Object.fromEntries(sections.map(({ network, serverBadge }) => [network.id, { serverBadge }])),
   }
 }

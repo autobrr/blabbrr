@@ -195,14 +195,28 @@ type ButtonProps = {
   readonly label: string
   readonly className?: string
   readonly initiallyOpen?: boolean
+  readonly waitForTap?: boolean
 }
 
-export function ActionMenuButton({ actions, label, className, initiallyOpen }: ButtonProps) {
+export function ActionMenuButton({ actions, label, className, initiallyOpen, waitForTap = false }: ButtonProps) {
   const menu = useActionMenu(initiallyOpen)
+  const tapping = useRef(false)
   if (!hasAny(actions)) return null
   return (
     <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
-      <DropdownMenuTrigger className={className} aria-label={label}>
+      <DropdownMenuTrigger
+        className={className}
+        aria-label={label}
+        onPointerDown={event => {
+          tapping.current = waitForTap && event.pointerType === "touch"
+          if (tapping.current) event.preventDefault()
+        }}
+        onPointerCancel={() => { tapping.current = false }}
+        onClick={event => {
+          if (tapping.current && event.detail) menu.setOpen(true)
+          tapping.current = false
+        }}
+      >
         <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={menu.closed}>

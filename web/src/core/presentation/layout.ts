@@ -106,6 +106,12 @@ export const groupLabels = {
 } as const
 
 export const toolLabels = {
+  channels: "Channels",
+  direct: "DMs",
+  history: "History",
+  markAll: "Mark all as read",
+  emptyDirect: "No direct messages yet.",
+  searchMentions: "Search mentions",
   search: "Search history",
   mentions: "Mentions",
   add: "Add a network",

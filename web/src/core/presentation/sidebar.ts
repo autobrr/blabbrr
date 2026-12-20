@@ -58,8 +58,9 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
   return { groups, mute, preview, up, down, pinned: !!buffer.pinned }
 }
 
-export function roomBadge(buffer: Buffer) {
+export function roomBadge(buffer: Buffer, overview = false) {
   if (buffer.muted || !behind(buffer)) return null
+  if (overview) return totalBadge([buffer])
   if (buffer.mentions > 0) return { mention: true, label: String(buffer.mentions), title: String(buffer.mentions) + " mentions" }
   return { mention: false, label: buffer.unread > 999 ? "999+" : String(buffer.unread), title: String(buffer.unread) + " unread" }
 }
@@ -141,6 +142,11 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   const pinned: SidebarEntry[] = []
   const direct: SidebarEntry[] = []
   const inNetworks: Buffer[] = []
+  const counts = { elsewhere: 0, direct: 0, mentions: 0 }
+  const unread: BufferId[] = []
+  const channelPins: SidebarEntry[] = []
+  const directPins: SidebarEntry[] = []
+  const directRooms: SidebarEntry[] = []
   function section(network: NetworkStatus, index: number, group: readonly NetworkStatus[]) {
     const own = byNetwork.get(network.id) ?? []
     const server = own.find((room) => room.kind === "server")
@@ -148,8 +154,20 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     for (const kind of ["channel", "query"]) {
       const peers = own.filter((room) => room.kind === kind)
       peers.forEach((buffer, index) => {
-        const visibleWhenFolded = buffer.id === active || (!network.muted && waiting(buffer))
+        const pending = !network.muted && waiting(buffer)
+        if (pending) {
+          const messages = Math.max(buffer.unread, buffer.mentions)
+          unread.push(buffer.id)
+          if (buffer.id !== active) counts.elsewhere += messages
+          if (kind === "query") counts.direct += messages
+          counts.mentions += buffer.mentions
+        }
+        const visibleWhenFolded = buffer.id === active || pending
         const entry = { network, buffer, peers, index, visibleWhenFolded }
+        if (kind === "query") {
+          if (buffer.pinned) directPins.push(entry)
+          else directRooms.push(entry)
+        } else if (buffer.pinned && !(gather && network.muted)) channelPins.push(entry)
         if (gather && network.muted) rooms.push(entry)
         else if (buffer.pinned) pinned.push(entry)
         else if (kind === "query") direct.push(entry)
@@ -171,8 +189,10 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     }
   }
   const visible = following.map(section)
+  const muted = quiet.map(section)
   return {
-    pinned, direct, following: visible, quiet: quiet.map(section),
+    pinned, direct, following: visible, quiet: muted,
+    overview: { counts, unread, channelPins, directPins, directRooms },
     pinnedBadge: totalBadge(pinned.map(entry => entry.buffer)), directBadge: totalBadge(direct.map(entry => entry.buffer)),
     networksBadge: totalBadge(inNetworks),
   }
