@@ -25,7 +25,7 @@ import {
 } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, wouldTrim, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -1453,7 +1453,7 @@ export function createSession(options: SessionOptions): Session {
     near: (buffer, edge, near) => dispatch(buffer, { type: "near", edge, near }),
     pageOnce(buffer, edge) {
       const timeline = state.timelines.get(buffer)
-      if (!timeline || timeline.status !== "ready" || !wouldTrim(timeline) || timeline.inflight.older || timeline.inflight.newer) return
+      if (!timeline || timeline.status !== "ready" || timeline.inflight.older || timeline.inflight.newer) return
       if (edge === "older" && timeline.following && timeline.hasOlder) dispatch(buffer, { type: "follow", following: false })
       pump(buffer, edge)
     },

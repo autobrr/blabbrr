@@ -237,6 +237,31 @@ fn a_late_page_cannot_replace_history_after_switching_channels_or_resetting() {
 }
 
 #[test]
+fn one_history_step_stops_at_the_next_page_even_before_the_window_fills() {
+    let mut chat = connected();
+    let latest = chat.http("/messages?");
+    chat.response(latest, page(vec![line(10)], 10, false));
+    chat.jump(3, Some(7));
+    let around = chat.http("around=7");
+    chat.response(around, page(vec![line(7)], 10, true));
+    assert!(!chat.full_window);
+
+    for (older, cursor, id) in [(true, "before=7", 6), (false, "after=7", 8)] {
+        chat.page_history(older);
+        let request = chat.http(cursor);
+        chat.page_history(older);
+        chat.page_history(!older);
+        chat.response(request, page(vec![line(id)], 10, true));
+        assert!(!chat.loading);
+        assert!(!chat.near_older && !chat.near_newer);
+        assert!(!chat.effects.iter().any(
+            |effect| matches!(effect, Effect::Http { path, .. } if path.contains("/messages?"))
+        ));
+    }
+    assert_eq!(chat.ids(), [6, 7, 8]);
+}
+
+#[test]
 fn live_messages_do_not_bridge_a_history_gap() {
     let mut chat = connected();
     chat.jump(3, Some(7));
