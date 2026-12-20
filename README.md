@@ -380,6 +380,8 @@ Old database pages and journals may still contain previously deleted credentials
 
 After upgrading, reload the web client and update Rune before editing a network. The server rejects the old invite format so an edit cannot silently leave a command running. In **Edit network**, a pending one-time command appears alongside recurring invites until blabbrr sends it. You can replace or remove it there. A shared key lists every command that uses it.
 
+**Edit network** can show a saved invite as a template when it matches the network’s preset and blabbrr can separate the key without changing the message. The key stays hidden, and the original commands stay in place until you change the invite list or its keys.
+
 Keep the key outside `uploads/`. The copy commands stop if they find the configured key or the default key among your uploads.
 
 What the encryption protects depends on where the key is.
