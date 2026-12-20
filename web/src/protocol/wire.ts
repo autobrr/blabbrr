@@ -115,6 +115,16 @@ export const networkMute = z.object({ network: networkStatus, buffers: z.array(b
 
 const secretState = z.enum(["none", "saved", "unreadable"])
 
+export const autobrrRevocation = z.object({
+  code: z.literal("autobrr_revoke"),
+  network: z.string().min(1),
+  revision: z.string().regex(/^[A-F0-9]{32}$/),
+})
+
+export type AutobrrPrompt =
+  | { readonly kind: "save" | "leave"; readonly network: string; readonly busy: boolean }
+  | { readonly kind: "revoked"; readonly network: string }
+
 export const networkSettings = z.object({
   pins: z.array(fingerprint).optional(),
   untrusted: fingerprint.optional(),

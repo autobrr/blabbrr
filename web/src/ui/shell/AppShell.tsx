@@ -1,7 +1,7 @@
 import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels } from "@/core/presentation"
+import { autobrrDialog, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -91,10 +91,30 @@ function AccountView() {
         </main>
       )
     case "open":
-      return <SidebarProvider><Chat drafts={drafts} /></SidebarProvider>
+      return <SidebarProvider><Chat drafts={drafts} /><AutobrrDialog /></SidebarProvider>
     default:
       return auth satisfies never
   }
+}
+
+function AutobrrDialog() {
+  const session = useSession()
+  const prompt = useSessionState((state) => state.autobrr)
+  const dialog = autobrrDialog(prompt)
+  const focus = dialogFocus()
+  if (!dialog) return null
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && !dialog.busy && session.answerAutobrr(false)}>
+      <AlertDialogContent {...focus} key={dialog.action ?? "done"} data-panel="autobrr">
+        <AlertDialogTitle>{dialog.title}</AlertDialogTitle>
+        <AlertDialogDescription>{dialog.warning}</AlertDialogDescription>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={dialog.busy}>{dialog.cancel}</AlertDialogCancel>
+          {dialog.action && <Button variant="destructive" disabled={dialog.busy} onClick={() => session.answerAutobrr(true)}>{dialog.action}</Button>}
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
 }
 
 function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) {
@@ -151,7 +171,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const operator = useSessionState((state) => state.operatorPrompt)
   const live = useSessionState((state) => state.link === "live")
   const upload = panel === null && !operator ? uploadDialog(uploading, menu) : null
-  const confirming = upload !== null
+  const autobrr = useSessionState(state => state.autobrr !== null)
+  const confirming = upload !== null || autobrr
   const name = buffer === null ? "blabbrr" : placeName(buffer, network === null ? [] : [network])
   const moderation = useModeration(buffer, name, members.byAccount)
   const chatting = panel === null && operator === null && !confirming && !moderation.open

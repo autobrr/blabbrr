@@ -15,6 +15,7 @@ import {
   type RetentionChange,
   type RetentionPreview,
   account,
+  autobrrRevocation,
   buffer as bufferSchema,
   members,
   channelSettings,
@@ -101,7 +102,18 @@ export class ApiError extends Error {
 
 export type { PageCursor }
 
-export type SendBody = { follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
+export class AutobrrWarning extends ApiError {
+  readonly network: string
+  readonly revision: string
+
+  constructor(network: string, revision: string) {
+    super("rejected", "This change stops autobrr monitoring. Confirm it in an updated blabbrr client.", 409)
+    this.network = network
+    this.revision = revision
+  }
+}
+
+export type SendBody = { confirmAutobrr?: string; follow?: true; text: string; clientTag: string; replyTo?: MessageId; quote?: QuoteMode }
 
 export type NetworkSetup = {
   pins?: string[]
@@ -116,6 +128,7 @@ export type NetworkSetup = {
 }
 
 export type NetworkEdit = {
+  confirmAutobrr?: string
   pins?: string[]
   pinBase?: string[]
   trust?: string
@@ -326,6 +339,10 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
     if (status === 400 && (path === "/api/soju/move" || path === "/api/soju/move/pinned")) {
       const refusal = certificateRefusal.safeParse(payload)
       if (refusal.success) throw new UntrustedCertificate(refusal.data.untrusted)
+    }
+    if (status === 409 && (path.startsWith("/api/networks/") || path.startsWith("/api/buffers/"))) {
+      const warning = autobrrRevocation.safeParse(payload)
+      if (warning.success) throw new AutobrrWarning(warning.data.network, warning.data.revision)
     }
     if (status === 409 && path.startsWith("/api/uploads?") && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "destination_changed") {
       throw new ApiError("destinationChanged", "The upload destination changed.", status)

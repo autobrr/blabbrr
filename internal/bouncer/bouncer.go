@@ -49,12 +49,13 @@ const (
 )
 
 type SendRequest struct {
-	Follow    bool
-	Buffer    domain.BufferID
-	Text      string
-	ClientTag string
-	ReplyTo   domain.MessageID
-	Quote     QuoteMode
+	ConfirmAutobrr history.AutobrrRevision
+	Follow         bool
+	Buffer         domain.BufferID
+	Text           string
+	ClientTag      string
+	ReplyTo        domain.MessageID
+	Quote          QuoteMode
 }
 
 type ReplyPlan struct {

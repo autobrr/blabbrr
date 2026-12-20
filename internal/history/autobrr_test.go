@@ -1,6 +1,7 @@
 package history
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -47,7 +48,18 @@ func TestAutobrrGrantAcrossNetworkChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.change(&saved.Config)
-			if err := store.UpdateNetwork(ctx, saved); err != nil {
+			err = store.UpdateNetwork(ctx, saved, "")
+			if test.revoke {
+				warning, ok := errors.AsType[*AutobrrRevocationError](err)
+				if !ok || warning.Revision == "" {
+					t.Fatalf("expected a warning before revocation, got %v", err)
+				}
+				if active, err := store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
+					t.Fatalf("grant lost before confirmation (%v)", err)
+				}
+				err = store.UpdateNetwork(ctx, saved, warning.Revision)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			closeStore(t, store)
@@ -59,6 +71,58 @@ func TestAutobrrGrantAcrossNetworkChanges(t *testing.T) {
 				if got, err := reopened.AutobrrGrant(ctx, grantVerifier); err != nil || got.Network != grant.Network || !slices.Equal(got.Channels, grant.Channels) {
 					t.Fatalf("grant after restart = %+v (%v), want %+v", got, err, grant)
 				}
+			}
+		})
+	}
+}
+
+func TestAutobrrUpgradePreservesOnlyActiveGrants(t *testing.T) {
+	for _, revoked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "active", true: "revoked"}[revoked], func(t *testing.T) {
+			ctx := t.Context()
+			path := openPlaintextHistory(t)
+			if revoked {
+				db, err := openWriter(dsn(path, "NORMAL"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.ExecContext(ctx, `UPDATE networks SET config=json_set(config,'$.config.nick','new') WHERE id=1`)
+				if err := errors.Join(err, db.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := openStore(t, path, Options{})
+			saved := network(t, store, "Tracker")
+			saved.Config.Nick = "registered"
+			saved.Config.Secrets.AccountPassword = "new-password"
+			if err := store.UpdateNetwork(ctx, saved, ""); err != nil {
+				t.Fatal(err)
+			}
+			closeStore(t, store)
+			reopened := openStore(t, path, Options{})
+			if active, err := reopened.AutobrrActive(ctx, grantVerifier); err != nil || active == revoked {
+				t.Fatalf("grant active after upgrade and restart = %v (%v), want %v", active, err, !revoked)
+			}
+			saved.Config.Account = "other"
+			err := reopened.UpdateNetwork(ctx, saved, "")
+			if revoked {
+				if err != nil {
+					t.Fatalf("unexpected warning for revoked grant: %v", err)
+				}
+				return
+			}
+			warning, ok := errors.AsType[*AutobrrRevocationError](err)
+			if !ok || warning.Revision == "" {
+				t.Fatalf("expected a warning for the upgraded grant, got %v", err)
+			}
+			if err := reopened.RevokeAutobrr(ctx, saved.Config.Name); err != nil {
+				t.Fatal(err)
+			}
+			if err := reopened.UpdateNetwork(ctx, saved, warning.Revision); !errors.Is(err, ErrStaleAutobrr) {
+				t.Fatalf("stale confirmation after revoke: %v", err)
+			}
+			if network(t, reopened, "Tracker").Config.Account == saved.Config.Account {
+				t.Fatal("a stale confirmation changed the account")
 			}
 		})
 	}

@@ -315,6 +315,16 @@ enum Effect {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AutobrrDialog {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub action: Option<String>,
+    pub busy: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OperatorPanel {
     pub title: String,
     pub name: String,
@@ -363,6 +373,7 @@ pub struct UploadDetail {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub autobrr: Option<AutobrrDialog>,
     pub operator: Option<OperatorPanel>,
     pub upload: Option<UploadDialog>,
     pub username: Option<String>,
@@ -1045,6 +1056,9 @@ impl Chat {
     }
     pub fn sign_in_operator(&mut self, name: &str, password: &str) {
         self.apply(json!({"op":"operator","name":name,"password":password}));
+    }
+    pub fn answer_autobrr(&mut self, accept: bool) {
+        self.apply(json!({"op":"answerAutobrr","accept":accept}));
     }
     pub fn cancel_operator(&mut self) {
         self.apply(json!({"op":"cancelOperator"}));

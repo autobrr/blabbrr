@@ -243,7 +243,7 @@ func TestDeletingAChannelLeftAMomentAgoIgnoresTheLatePart(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat.server.HoldParts()
-	if err := chat.bouncer.partChannel(ctx, status.Network, "#lounge", ""); err != nil {
+	if err := chat.bouncer.partChannel(ctx, status.Network, "#lounge", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := chat.bouncer.DeleteConversation(ctx, chat.lounge); err != nil {

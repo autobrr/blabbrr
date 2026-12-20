@@ -78,7 +78,7 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM networks WHERE name = ?`, config.Name).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.Network{}, fmt.Errorf("find network %q: %w", config.Name, err)
 	}
-	saved, err := writeNetwork(ctx, tx, s.keys, id, config)
+	saved, err := writeNetwork(ctx, tx, s.keys, id, config, "")
 	if err != nil {
 		return domain.Network{}, err
 	}
@@ -88,8 +88,22 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	return saved, nil
 }
 
-func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network) error {
-	return s.UpdateNetworkUnlessGranted(ctx, network, "")
+func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network, confirmed AutobrrRevision) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin updating network %q: %w", network.Config.Name, err)
+	}
+	defer rollback(tx)
+	if network.ID == 0 {
+		return ErrNotFound
+	}
+	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit network %q: %w", network.Config.Name, err)
+	}
+	return nil
 }
 
 func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {

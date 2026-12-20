@@ -143,7 +143,13 @@ impl Window {
         }
         self.fetch(
             Call::Edit(id, Box::new(self.form.network_draft())),
-            Self::finish,
+            |s, saved, tx| {
+                if saved == true {
+                    s.finish(saved, tx);
+                } else {
+                    tx.focus("save-network", false);
+                }
+            },
         )
     }
 

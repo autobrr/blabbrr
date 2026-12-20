@@ -237,7 +237,7 @@ func TestDeletionRefusesSavedAndGrantedChannelsAndServers(t *testing.T) {
 	}
 	saved := networks[0]
 	saved.Config.Channels = []domain.ChannelConfig{{Name: "#LOUNGE"}}
-	if err := r.store.UpdateNetwork(ctx, saved); err != nil {
+	if err := r.store.UpdateNetwork(ctx, saved, ""); err != nil {
 		t.Fatal(err)
 	}
 	r.closeChannel(t, r.lounge)
@@ -245,7 +245,7 @@ func TestDeletionRefusesSavedAndGrantedChannelsAndServers(t *testing.T) {
 		t.Fatal("deleted a saved channel:", err)
 	}
 	saved.Config.Channels = nil
-	if err := r.store.UpdateNetwork(ctx, saved); err != nil {
+	if err := r.store.UpdateNetwork(ctx, saved, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.store.writer.ExecContext(ctx, `INSERT INTO autobrr_grants (network_id,verifier,channels) VALUES (?,zeroblob(32),'["#Lounge"]')`, room.Network); err != nil {
@@ -318,23 +318,25 @@ func TestDroppingAChannelForDeletionKeepsAGrantIssuedMeanwhile(t *testing.T) {
 	}
 	network := networks[0]
 	network.Config.Channels = []domain.ChannelConfig{{Name: "#lounge"}, {Name: "#help"}}
-	if err := r.store.UpdateNetwork(ctx, network); err != nil {
+	if err := r.store.UpdateNetwork(ctx, network, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.store.writer.ExecContext(ctx, `INSERT INTO autobrr_grants (network_id,verifier,channels) VALUES (?,zeroblob(32),'["#lounge","#help"]')`, network.ID); err != nil {
 		t.Fatal(err)
 	}
 	network.Config.Channels = network.Config.Channels[1:]
-	if err := r.store.UpdateNetworkUnlessGranted(ctx, network, "#LOUNGE"); !errors.Is(err, ErrDeleteGranted) {
+	err = r.store.UpdateNetwork(ctx, network, "")
+	warning, ok := errors.AsType[*AutobrrRevocationError](err)
+	if !ok {
 		t.Fatal("dropped a channel that autobrr reads:", err)
 	}
 	if granted, err := r.reader.AutobrrChannels(ctx, network.ID); err != nil || len(granted) != 2 {
 		t.Fatal("the grant changed:", granted, err)
 	}
-	if err := r.store.UpdateNetworkUnlessGranted(ctx, network, "#other"); err != nil {
+	if err := r.store.UpdateNetwork(ctx, network, warning.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if granted, err := r.reader.AutobrrChannels(ctx, network.ID); err != nil || len(granted) != 0 {
-		t.Fatal("an ordinary save no longer revokes the grant of a dropped channel:", granted, err)
+		t.Fatal("a confirmed save did not revoke the grant of a dropped channel:", granted, err)
 	}
 }

@@ -232,7 +232,7 @@ func (b *Bouncer) Part(ctx context.Context, id domain.NetworkID, channel, reason
 	if !domain.IsChannelName(channel) || strings.ContainsAny(channel, " ,\r\n\x00") || strings.ContainsAny(reason, "\r\n\x00") {
 		return fmt.Errorf("%w: choose one channel", ErrInvalid)
 	}
-	return b.partChannel(ctx, id, channel, reason)
+	return b.partChannel(ctx, id, channel, reason, "")
 }
 
 // Rename changes the nick on a network and keeps it for the next connection.

@@ -52,6 +52,7 @@ pub trait SessionStore: Send + Sync {
 }
 
 pub struct Login {
+    pub autobrr_dialogs: bool,
     pub server: String,
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
@@ -319,7 +320,11 @@ impl Connection {
             }
             if let Some(notify) = target.upgrade() {
                 notify(Event::Input(
-                    json!({"op":"start", "preferred":login.preferred, "site":site}).into(),
+                    json!({
+                        "op":"start", "preferred":login.preferred, "site":site,
+                        "autobrrDialogs":login.autobrr_dialogs,
+                    })
+                    .into(),
                 ));
             }
         });
@@ -840,6 +845,7 @@ mod tests {
         let (send, received) = mpsc::channel();
         let connection = Connection::connect(
             Login {
+                autobrr_dialogs: false,
                 server: "http://127.0.0.1/".into(),
                 store: None,
                 preferred: None,
@@ -1094,6 +1100,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut connection = Connection::connect(
             Login {
+                autobrr_dialogs: false,
                 server,
                 store: None,
                 preferred: None,

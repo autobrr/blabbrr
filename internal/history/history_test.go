@@ -954,7 +954,7 @@ func TestUpdatingANetworkKeepsItsIDAndChangesItsSettings(t *testing.T) {
 	changed := networks[0]
 	changed.Config.Nick = "renamed"
 	changed.Config.AddInvite("Drone enter #x reader key", false)
-	if err := opened.store.UpdateNetwork(ctx, changed); err != nil {
+	if err := opened.store.UpdateNetwork(ctx, changed, ""); err != nil {
 		t.Fatal(err)
 	}
 	after, err := opened.store.Networks(ctx)
@@ -964,7 +964,7 @@ func TestUpdatingANetworkKeepsItsIDAndChangesItsSettings(t *testing.T) {
 	if len(after) != 1 || after[0].ID != changed.ID || after[0].Config.Nick != "renamed" || !slices.Equal(after[0].Config.Invites, changed.Config.Invites) || !after[0].Config.Secrets.Equal(changed.Config.Secrets) {
 		t.Fatalf("after the update the store holds %+v, want the same network with the new nick and invite", after)
 	}
-	if err := opened.store.UpdateNetwork(ctx, domain.Network{ID: 999, Config: changed.Config}); !errors.Is(err, ErrNotFound) {
+	if err := opened.store.UpdateNetwork(ctx, domain.Network{ID: 999, Config: changed.Config}, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("updating a network that does not exist gave %v, want not found", err)
 	}
 }

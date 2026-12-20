@@ -460,7 +460,7 @@ func TestAFreshDatabaseNeverHoldsReadableCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved.Config.Nick = "renamed"
-	if err := store.UpdateNetwork(ctx, saved); err != nil {
+	if err := store.UpdateNetwork(ctx, saved, ""); err != nil {
 		t.Fatal(err)
 	}
 	closeStore(t, store)
@@ -533,7 +533,11 @@ func TestALostKeyIsNeverReplacedAndAWrongKeyLosesNothing(t *testing.T) {
 	}
 	tracker.Config.Nick = "renamed"
 	tracker.Config.Secrets.Replace(domain.SecretServerPassword, "disposable-replaced")
-	if err := locked.UpdateNetwork(ctx, tracker); err != nil {
+	warning, ok := errors.AsType[*AutobrrRevocationError](locked.UpdateNetwork(ctx, tracker, ""))
+	if !ok {
+		t.Fatal("expected a warning before replacing the unreadable server password")
+	}
+	if err := locked.UpdateNetwork(ctx, tracker, warning.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if active, err := locked.AutobrrActive(ctx, grantVerifier); err != nil || active {
@@ -593,14 +597,14 @@ func TestRotatingKeysKeepsGrantsPushAndOlderBackups(t *testing.T) {
 	checkTracker(t, store)
 	tracker := network(t, store, "Tracker")
 	tracker.Config.Website = "tracker.test"
-	if err := store.UpdateNetwork(ctx, tracker); err != nil {
+	if err := store.UpdateNetwork(ctx, tracker, ""); err != nil {
 		t.Fatal(err)
 	}
 	if active, err := store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
 		t.Fatalf("the grant is active %v (%v) after a rotation and an unrelated edit, want it kept", active, err)
 	}
 	tracker.Config.Secrets.AccountPassword = "disposable-changed"
-	if err := store.UpdateNetwork(ctx, tracker); err != nil {
+	if err := store.UpdateNetwork(ctx, tracker, ""); err != nil {
 		t.Fatal(err)
 	}
 	if active, err := store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
@@ -674,7 +678,7 @@ func TestOnConnectSecretsSurviveAnUnreadableKeyUntilReplacedOrRemoved(t *testing
 	saved.Config.Secrets.Replace(domain.ConnectField("key"), "disposable-replaced")
 	saved.Config.OnConnect.Enabled = false
 	saved.Config.OnConnect.SaveOperator = false
-	if err := locked.UpdateNetwork(ctx, saved); err != nil {
+	if err := locked.UpdateNetwork(ctx, saved, ""); err != nil {
 		t.Fatal(err)
 	}
 	closeStore(t, locked)

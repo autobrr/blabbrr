@@ -126,6 +126,8 @@ blabbrr can share its direct IRC connection with one autobrr client per network.
 
 Run `./blabbrr autobrr revoke 'My network'` to stop sharing. Running `grant` again replaces that network's password and channel list. Changing your nick or NickServ password on the same account keeps the grant, even across a restart. Changing the IRC account, server address, TLS setting, upstream or server password still revokes access, as does removing a granted channel. Resetting your blabbrr password revokes all your autobrr grants.
 
+The web and desktop clients ask before saving a change that revokes a grant or leaving a channel autobrr reads. Cancel to keep monitoring, or confirm to end access to all the granted channels on that network. If your client cannot show the confirmation, make the change in the updated web client.
+
 **Upgrading after a lost grant**
 
 Restarting or upgrading blabbrr cannot recover a deleted grant. Run the grant command again with every channel autobrr should read on that network. Copy the new password into **Network password** in autobrr and check that the channels reach **Monitoring**.

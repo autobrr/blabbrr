@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
@@ -189,7 +190,11 @@ func TestGrantRotationRevocationAndNetworkEdits(t *testing.T) {
 	}
 	network := networks[0]
 	network.Config.Address = "127.0.0.1:2"
-	if err := b.store.UpdateNetwork(ctx, network); err != nil {
+	warning, ok := errors.AsType[*history.AutobrrRevocationError](b.store.UpdateNetwork(ctx, network, ""))
+	if !ok || endpoint.Check(ctx) != nil {
+		t.Fatal("the server change should warn and leave the feed active")
+	}
+	if err := b.store.UpdateNetwork(ctx, network, warning.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if endpoint.Check(ctx) == nil {
@@ -223,7 +228,11 @@ func TestRemovingAGrantedChannelRevokesAccessEvenAfterRejoining(t *testing.T) {
 	update := func(channels ...domain.ChannelConfig) {
 		t.Helper()
 		saved.Config.Channels = channels
-		if err := b.store.UpdateNetwork(ctx, saved); err != nil {
+		err := b.store.UpdateNetwork(ctx, saved, "")
+		if warning, ok := errors.AsType[*history.AutobrrRevocationError](err); ok {
+			err = b.store.UpdateNetwork(ctx, saved, warning.Revision)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,9 +301,12 @@ func TestFeedRequiresADirectEnabledNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := networks[0]
+	if err := b.store.RevokeAutobrr(ctx, saved.Config.Name); err != nil {
+		t.Fatal(err)
+	}
 	check := func(n domain.Network) {
 		t.Helper()
-		if err := b.store.UpdateNetwork(ctx, n); err != nil {
+		if err := b.store.UpdateNetwork(ctx, n, ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := IssueAutobrrGrant(ctx, b.store, "local", []string{"#lounge"}); err == nil {

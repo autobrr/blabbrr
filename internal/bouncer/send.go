@@ -61,7 +61,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key, request.Follow)
 		return Sent{Opened: opened}, err
 	case commandPart:
-		return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text)
+		return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text, request.ConfirmAutobrr)
 	case commandModerate:
 		moderated, err := b.moderate(ctx, buffer.Network, parsed.target, parsed.action)
 		return Sent{Note: moderated.Note}, err

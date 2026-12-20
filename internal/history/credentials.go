@@ -323,9 +323,10 @@ func put(stored *storedNetwork, field domain.SecretField, sealed string) {
 // writeNetwork inserts a network when id is 0 and updates it otherwise,
 // inside the caller's transaction. A new row gets its ID before its
 // credentials are sealed, because each value is bound to that ID.
-func writeNetwork(ctx context.Context, tx executor, keys *encryption.Keyring, id domain.NetworkID, config domain.NetworkConfig) (domain.Network, error) {
+func writeNetwork(ctx context.Context, tx executor, keys *encryption.Keyring, id domain.NetworkID, config domain.NetworkConfig, confirmed AutobrrRevision) (domain.Network, error) {
 	saved := domain.Network{Config: config}
 	var before *storedNetwork
+	var access AutobrrRevocationError
 	if id == 0 {
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO networks (name, config, position) VALUES (?, '{}', (SELECT coalesce(max(position), 0) + 1 FROM networks)) RETURNING id`,
@@ -335,7 +336,8 @@ func writeNetwork(ctx context.Context, tx executor, keys *encryption.Keyring, id
 		}
 	} else {
 		var blob string
-		err := tx.QueryRowContext(ctx, `SELECT config FROM networks WHERE id = ?`, id).Scan(&blob)
+		err := tx.QueryRowContext(ctx, `SELECT n.config, n.name, coalesce(g.revision, '')
+ FROM networks n LEFT JOIN autobrr_grants g ON g.network_id=n.id WHERE n.id=?`, id).Scan(&blob, &access.Network, &access.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			return saved, ErrNotFound
 		}
@@ -355,6 +357,9 @@ func writeNetwork(ctx context.Context, tx executor, keys *encryption.Keyring, id
 		config.Name, blob, id).Scan(&saved.ID, &saved.Muted, &saved.Position)
 	if err != nil {
 		return saved, fmt.Errorf("save network %q: %w", config.Name, err)
+	}
+	if err := access.check(ctx, tx, id, confirmed); err != nil {
+		return domain.Network{}, err
 	}
 	return saved, nil
 }
