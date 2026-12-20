@@ -18,7 +18,7 @@ var inviteKeyNames = map[string]string{
 	"IRCKEY": "irc_key", "INVITEKEY": "invite_key", "PASSKEY": "passkey", "PID": "pid",
 }
 
-func matchInvite(config domain.NetworkConfig, pattern, command string) (inviteMatch, bool) {
+func matchInvite(config domain.NetworkConfig, channels map[string]bool, pattern, command string) (inviteMatch, bool) {
 	words := strings.Split(pattern, " ")
 	given := strings.Split(command, " ")
 	if len(words) != len(given) || strings.Contains(command, "${secret:") {
@@ -43,9 +43,11 @@ func matchInvite(config domain.NetworkConfig, pattern, command string) (inviteMa
 			match.name, match.value = inviteKeyNames[word], value
 			words[i] = domain.SecretReference(match.name)
 		case word == value:
-		case strings.HasPrefix(word, "#") && strings.HasPrefix(value, "#"):
-			if value != strings.ToLower(word) && !slices.ContainsFunc(config.Channels, func(ch domain.ChannelConfig) bool { return ch.Name == value }) {
-				return inviteMatch{}, false
+		case strings.HasPrefix(word, "#"):
+			for channel := range strings.SplitSeq(value, ",") {
+				if !channels[channel] {
+					return inviteMatch{}, false
+				}
 			}
 			words[i] = value
 		default:
@@ -73,6 +75,20 @@ func InviteEditor(config domain.NetworkConfig) domain.NetworkConfig {
 	if len(patterns) == 0 {
 		return config
 	}
+	channels := make(map[string]bool)
+	for _, pattern := range patterns {
+		for word := range strings.SplitSeq(pattern, " ") {
+			if strings.HasPrefix(word, "#") {
+				channels[word] = true
+				channels[strings.ToLower(word)] = true
+			}
+		}
+	}
+	for _, ch := range config.Channels {
+		if strings.HasPrefix(ch.Name, "#") {
+			channels[ch.Name] = true
+		}
+	}
 	matches := make([]inviteMatch, len(config.Invites))
 	values := make(map[string]string)
 	for i, row := range config.Invites {
@@ -87,7 +103,7 @@ func InviteEditor(config domain.NetworkConfig) domain.NetworkConfig {
 		}
 		var found inviteMatch
 		for _, pattern := range patterns {
-			match, ok := matchInvite(config, pattern, config.Secrets.Commands[row.ID])
+			match, ok := matchInvite(config, channels, pattern, config.Secrets.Commands[row.ID])
 			if !ok {
 				continue
 			}
