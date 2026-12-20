@@ -72,9 +72,14 @@ fn confirm_revocation() {
     assert_eq!(rt.state.form.get("account"), "brook");
     click(rt, "save-network");
     wait_for(rt, |s| s.chat.autobrr.is_some());
-    click(rt, "autobrr-confirm");
+    assert_focused(rt, "autobrr-cancel");
+    rt.key(Key::Tab.into());
+    rt.frame(0.016);
+    assert_focused(rt, "autobrr-confirm");
+    rt.key(Key::Enter.into());
     settled(rt);
     assert_eq!(rt.state.screen, Screen::None);
+    assert_focused(rt, "autobrr-cancel");
     compare(rt, &web["revoked"]);
     click(rt, "autobrr-cancel");
     open(rt);

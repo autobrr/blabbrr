@@ -105,10 +105,26 @@ check(spareName === "Spare", "a network that is not in the list takes the name i
 const spare = page.locator(".network", { has: page.locator(".network-name", { hasText: spareName }) }).last()
 await spare.waitFor()
 
+const editor = page.locator("[data-panel='edit-network']")
+const settings = Promise.withResolvers()
+await page.route(`**/api/networks/${added.body.id}`, async route => {
+  await settings.promise
+  await route.continue()
+}, { times: 1 })
 await spare.locator(".network-head").hover()
 await menuOf(spare).click()
 await page.getByRole("menuitem", { name: "Edit network" }).click()
-const editor = page.locator("[data-panel='edit-network']")
+await editor.locator(".search-message").waitFor()
+settings.resolve()
+await editor.locator("form").waitFor()
+await page.keyboard.press("Escape")
+await editor.waitFor({ state: "detached" })
+await page.waitForFunction(() => document.activeElement?.matches(".network-menu"), null, { timeout: 3000 })
+check(await menuOf(spare).evaluate(button => document.activeElement === button), "closing the loaded network editor returns focus to its menu")
+
+await spare.locator(".network-head").hover()
+await menuOf(spare).click()
+await page.getByRole("menuitem", { name: "Edit network" }).click()
 await editor.locator("form").waitFor()
 check((await editor.getByLabel("Server", { exact: true }).inputValue()) === address, "the editor shows the server address", address)
 check((await editor.getByLabel("Nick", { exact: true }).inputValue()) === "spare", "the editor shows the nick")

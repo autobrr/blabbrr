@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Ellipsis, Plus, Undo2, X } from "lucide-react"
 import { useId, useState } from "react"
 
 import { layout, networkEditor } from "@/core/presentation"
-import type { NetworkId, NetworkSettings } from "@/protocol"
+import type { NetworkId } from "@/protocol"
 
 import { CertificateNotice, Fingerprint, Panel, SecretInput, SheetForm, TextInput, useLookups, useMediaQuery, useSession, useSessionState } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
@@ -33,30 +33,6 @@ function EditorPanel({ name, onClose, children }: { name: string; onClose: () =>
   )
 }
 
-function EditorBody({ network, name, onDone }: { network: NetworkId; name: string; onDone: () => void }) {
-  const lookups = useLookups()
-  const settings = useQuery({
-    queryKey: ["network-settings", network],
-    queryFn: ({ signal }) => lookups.networkSettings(network, signal),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  })
-  if (settings.isSuccess) return <EditForm settings={settings.data} name={name} onDone={onDone} />
-  return (
-    <EditorPanel name={name} onClose={onDone}>
-      {settings.isPending ? <p className="search-message">{networkEditor.loading}</p> : (
-        <div className="search-message" role="alert">
-          <p>{settings.error.message}</p>
-          <Button type="button" variant="outline" onClick={() => void settings.refetch()}>
-            {networkEditor.retry}
-          </Button>
-        </div>
-      )}
-    </EditorPanel>
-  )
-}
-
 function InviteInput({ masked, ...props }: { masked: boolean } & React.ComponentProps<typeof TextInput>) {
   return masked ? <SecretInput {...props} revealable={!!props.value} /> : <TextInput {...props} />
 }
@@ -77,13 +53,37 @@ function secretPatch(draft: networkEditor.Draft, key: string, value: string | nu
 
 type Saving = { readonly kind: "idle" } | { readonly kind: "saving" } | { readonly kind: "failed"; readonly reason: string }
 
-function EditForm({ settings, name, onDone }: { settings: NetworkSettings; name: string; onDone: () => void }) {
+function EditorBody({ network, name, onDone }: { network: NetworkId; name: string; onDone: () => void }) {
   const session = useSession()
+  const lookups = useLookups()
+  const query = useQuery({
+    queryKey: ["network-settings", network],
+    queryFn: ({ signal }) => lookups.networkSettings(network, signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
   const formId = useId()
   const small = !useMediaQuery("(min-width: " + String(layout.split) + "rem)")
   const [options, setOptions] = useState<number | null>(null)
-  const [draft, setDraft] = useState(() => networkEditor.initial(settings))
+  const [edited, setDraft] = useState<networkEditor.Draft | null>(null)
   const [state, setState] = useState<Saving>({ kind: "idle" })
+  if (!query.isSuccess) {
+    return (
+      <EditorPanel name={name} onClose={onDone}>
+        {query.isPending ? <p className="search-message">{networkEditor.loading}</p> : (
+          <div className="search-message" role="alert">
+            <p>{query.error.message}</p>
+            <Button type="button" variant="outline" onClick={() => void query.refetch()}>
+              {networkEditor.retry}
+            </Button>
+          </div>
+        )}
+      </EditorPanel>
+    )
+  }
+  const settings = query.data
+  const draft = edited ?? networkEditor.initial(settings)
   const saving = state.kind === "saving"
   const panel = networkEditor.panel(settings, draft, saving)
   const update = (patch: Partial<networkEditor.Draft>) => {
