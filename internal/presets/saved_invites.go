@@ -52,8 +52,17 @@ func matchInvite(config domain.NetworkConfig, pattern, command string) (inviteMa
 			return inviteMatch{}, false
 		}
 	}
+	if match.name == "" {
+		return inviteMatch{}, false
+	}
+	reference := domain.SecretReference(match.name)
+	for _, word := range words {
+		if word != reference && strings.Contains(word, match.value) {
+			return inviteMatch{}, false
+		}
+	}
 	match.template = strings.Join(words, " ")
-	return match, match.name != "" && !slices.Contains(words, match.value) && domain.CheckInvite(match.template) == nil
+	return match, domain.CheckInvite(match.template) == nil
 }
 
 func InviteEditor(config domain.NetworkConfig) domain.NetworkConfig {

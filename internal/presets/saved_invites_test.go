@@ -62,6 +62,9 @@ func TestInviteEditorLeavesUncertainCommandsAlone(t *testing.T) {
 		{"unfilled key", "Satsuki enter #lounge reader IRCKEY"},
 		{"literal reference", "Satsuki enter #lounge reader ${secret:other}"},
 		{"key repeated in the clear", "Satsuki enter #lounge reader reader"},
+		{"key within username", "Satsuki enter #lounge reader read"},
+		{"key within channel", "Satsuki enter #lounge reader lounge"},
+		{"key within bot", "Satsuki enter #lounge reader suki"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := makeConfig()

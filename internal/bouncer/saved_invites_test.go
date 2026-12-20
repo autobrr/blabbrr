@@ -72,6 +72,10 @@ func TestEditSavedInvitesWithoutRetypingTheKey(t *testing.T) {
 	}
 	changed := edit
 	changed.Invites = slices.Clone(edit.Invites)
+	changed.Invites[0].Text = new("Other ENTER reader ${secret:irc_key} #other")
+	if _, err := b.EditNetwork(ctx, status.ID, changed); !errors.Is(err, ErrInvalid) {
+		t.Fatal("changing the bot must require entering the recognized key")
+	}
 	changed.Invites[0].Text = new("Hummingbird ENTER reader ${secret:irc_key} #other")
 	if _, err := b.EditNetwork(ctx, status.ID, changed); err != nil {
 		t.Fatal(err)
@@ -88,6 +92,11 @@ func TestEditSavedInvitesWithoutRetypingTheKey(t *testing.T) {
 	if err != nil || len(settings.Invites) != 4 || settings.Invites[1].ID != announce.ID {
 		t.Fatal("saving the template changed the untouched rows")
 	}
+	added := NetworkEdit{Nick: config.Nick, Address: config.Address, InviteRevision: settings.InviteRevision,
+		Invites: []InviteEdit{{ID: settings.Invites[0].ID}, {Text: new("Other enter ${secret:irc_key}")}}}
+	if _, err := b.EditNetwork(ctx, status.ID, added); !errors.Is(err, ErrInvalid) {
+		t.Fatal("a new command must not send the saved key to another bot")
+	}
 	edit = NetworkEdit{Nick: config.Nick, Address: config.Address, InviteRevision: settings.InviteRevision,
 		InviteSecrets: map[string]*string{"irc_key": new("disposable-next")}}
 	if _, err := b.EditNetwork(ctx, status.ID, edit); err != nil {
@@ -103,5 +112,38 @@ func TestEditSavedInvitesWithoutRetypingTheKey(t *testing.T) {
 	}
 	if _, err := b.EditNetwork(ctx, status.ID, edit); !errors.Is(err, ErrInvalid) {
 		t.Fatal("a stale editor could replace the new key")
+	}
+	added.InviteRevision = got.InviteRevision
+	added.InviteSecrets = map[string]*string{"irc_key": new("disposable-reentered")}
+	if _, err := b.EditNetwork(ctx, status.ID, added); err != nil {
+		t.Fatalf("adding a new bot with an explicit key: %v", err)
+	}
+}
+
+func TestRepairInviteWithUnchangedUnreadableOnConnect(t *testing.T) {
+	started := startChat(t)
+	ctx, b := t.Context(), started.bouncer
+	config := domain.NetworkConfig{Name: "other", Address: started.server.Addr(), Nick: "reader", Disabled: true}
+	config.AddInvite("Gate enter ${secret:irc_key}", false)
+	config.OnConnect = domain.ConnectPlan{Revision: "original", Enabled: true,
+		Rows: []domain.ConnectRow{{ID: "row", Template: "/msg Bot hi ${secret:bot_key}"}}}
+	config.Secrets.Unreadable = []domain.SecretField{domain.InviteSecretField("irc_key"), domain.ConnectField("bot_key")}
+	status, err := b.AddNetwork(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := NetworkEdit{Nick: config.Nick, Address: config.Address,
+		InviteSecrets: map[string]*string{"irc_key": new("disposable-repaired")},
+		OnConnect:     &ConnectEdit{Revision: "original", Enabled: true, Rows: []ConnectRowEdit{{ID: "row"}}}}
+	if _, err := b.EditNetwork(ctx, status.ID, edit); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := b.NetworkSettings(ctx, status.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.OnConnect.Revision != "original" || settings.OnConnect.Secrets["bot_key"] != domain.SecretUnreadable ||
+		len(settings.InviteSecrets) != 1 || settings.InviteSecrets[0].State != domain.SecretSaved {
+		t.Fatal("the invite key should be repaired without changing the On connect list or its key")
 	}
 }
