@@ -642,7 +642,10 @@ export function createSession(options: SessionOptions): Session {
     if (next !== current) {
       const timelines = new Map(state.timelines)
       timelines.set(buffer, next)
-      patch({ timelines })
+      const { notification } = state
+      const cancelled = event.type === "cancelJump" && notification?.opening &&
+        notification.buffer === buffer && notification.message === event.id
+      patch({ timelines, notification: cancelled ? null : notification })
     }
     pump(buffer, seek ? "newer" : undefined)
   }
