@@ -7,6 +7,19 @@ import { paletteGroups } from "./palette"
 const score = (value: string, query: string) => (value.includes(query) ? 1 : 0)
 
 describe("Jump to", () => {
+  it("offers Mark all as read only when the overview has conversations to clear", () => {
+    const chat = buffer.parse({ id: 1, network: 1, name: "River", kind: "query", readUpTo: 0, newest: 1, unread: 1, mentions: 1 })
+    const network: NetworkStatus = { id: 1, name: "North", phase: "ready", nick: "me", muted: false, revision: 1 }
+    const titles = (room = chat, muted = false) => paletteGroups(score, [room], [{ ...network, muted }], null, "mark all", false, null)
+      .flatMap(group => group.items.map(item => item.title))
+    expect(titles()).toContain("Mark all as read")
+    expect(titles({ ...chat, unread: 0, mentions: 0 })).not.toContain("Mark all as read")
+    expect(titles({ ...chat, closed: true })).not.toContain("Mark all as read")
+    expect(titles({ ...chat, muted: true })).not.toContain("Mark all as read")
+    expect(titles({ ...chat, kind: "server" })).not.toContain("Mark all as read")
+    expect(titles(chat, true)).not.toContain("Mark all as read")
+  })
+
   it("names the network of each room so a client can draw its mark", () => {
     const chat = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
     const rooms = [chat, { ...chat, id: 2, network: 2 }, { ...chat, id: 3, network: 2, kind: "server" as const, name: "" }]

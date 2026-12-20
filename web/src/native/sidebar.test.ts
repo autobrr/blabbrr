@@ -21,13 +21,30 @@ function edit(state: State, id: number, change: Partial<Buffer>) {
   return { ...state, buffers: state.buffers.map((room) => room.id === id ? { ...room, ...change } : room) }
 }
 
+it("updates the overview count on a live line, a room change and catching up", () => {
+  const source = initial()
+  const state = { ...source, buffers: source.buffers.slice(0, 2) }
+  const dm = edit(state, 2, { kind: "query", unread: 3, mentions: 1 })
+  expect(roomChanges(dm)).toMatchObject({
+    sidebar: { counts: { elsewhere: 3, direct: 3, mentions: 1 }, unread: [1, 2], directRooms: [1], directPins: [], channelPins: [] },
+  })
+  const next = edit(dm, 2, { unread: 4, mentions: 2 })
+  const patch = roomChanges(next, dm)
+  expect(patch.sidebar).toBeUndefined()
+  expect(patch).toMatchObject({ badges: { counts: { elsewhere: 4, direct: 4, mentions: 2 } } })
+  const active = { ...next, active: 2 }
+  expect(roomChanges(active, next).sidebar?.counts.elsewhere).toBe(1)
+  const read = edit(active, 1, { unread: 0 })
+  expect(roomChanges(read, active).sidebar).toMatchObject({ counts: { elsewhere: 0 }, unread: [2] })
+})
+
 it("sends one changed channel without repeating the room list or topic", () => {
   const state = initial()
   const next = edit(state, 51, { newest: 2, unread: 2, mentions: 1 })
   const patch = roomChanges(next, state)
   expect(patch.sidebar).toBeUndefined()
   expect(patch).toMatchObject({
-    edits: [{ index: 50, channel: { newest: 2, badge: { label: "1" } } }],
+    edits: [{ index: 50, channel: { newest: 2, badge: { label: "1" }, overviewBadge: { label: "2", mention: true } } }],
     badges: { mentions: 1, networksBadge: { label: "101" }, sections: { 1: { serverBadge: null } } },
   })
   expect(JSON.stringify(patch)).not.toContain("News for room")

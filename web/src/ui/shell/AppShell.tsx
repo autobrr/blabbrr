@@ -1,4 +1,4 @@
-import { AtSign, Check, Menu, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
+import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels } from "@/core/presentation"
@@ -14,10 +14,10 @@ import { ConversationDialog, DeleteConversation, NetworkEditor, OperatorDialog, 
 import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, dialogFocus, toast, Toaster } from "../primitives"
-import { SearchDialog, type SearchRequest } from "../search"
+import { SearchBody, SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
-import { Sidebar } from "../sidebar"
+import { PhoneMenu, Sidebar, SidebarProvider } from "../sidebar"
 import { ThemePicker } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
@@ -91,7 +91,7 @@ function AccountView() {
         </main>
       )
     case "open":
-      return <Chat drafts={drafts} />
+      return <SidebarProvider><Chat drafts={drafts} /></SidebarProvider>
     default:
       return auth satisfies never
   }
@@ -299,6 +299,9 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
   const sidebar = (
     <Sidebar
+      overviewSearch={wide ? undefined : scope => (
+        <SearchBody embedded request={{ text: "", scope }} scope={buffer} onJump={jump} />
+      )}
       onPick={pick}
       onLeave={leave}
       onJump={() => setPanel({ kind: "palette" })}
@@ -380,10 +383,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
             {!channelsDocked && mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
           </IconAction>
         ) : (
-          <IconAction label="Show networks and channels" data-pane-toggle="" onClick={(event) => showPane.current?.("start", event.timeStamp)}>
-            <Menu aria-hidden />
-            {mentions > 0 && <span className="dot" aria-label={`${mentions} mentions`} />}
-          </IconAction>
+          <PhoneMenu onOpen={started => showPane.current?.("start", started)} />
         )}
         <div className="stage-title">
           <h1>{name}</h1>

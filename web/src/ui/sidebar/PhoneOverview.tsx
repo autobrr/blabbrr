@@ -1,0 +1,109 @@
+import { AtSign, CheckCheck, CornerDownRight, Hash, History, Menu, MessagesSquare, Palette, Plus, Settings } from "lucide-react"
+import type { ReactNode } from "react"
+
+import { groupLabels, toolLabels, type sidebarFor } from "@/core/presentation"
+import type { Buffer } from "@/protocol"
+
+import { IconAction, useSession, useSessionState } from "../kit"
+import { Tabs } from "../primitives"
+import { useSidebar } from "./context"
+
+function UnreadNumber({ value }: { value: number }) {
+  return value > 0 ? <span aria-hidden className="phone-number">{value > 999 ? "999+" : value}</span> : null
+}
+
+export function PhoneMenu({ onOpen }: { onOpen: (started: number) => void }) {
+  const { elsewhere } = useSidebar().groups.overview.counts
+  return (
+    <IconAction
+      label="Show networks and channels"
+      className="phone-menu"
+      aria-description={elsewhere > 0 ? `${elsewhere} unread in other conversations` : undefined}
+      data-pane-toggle=""
+      onClick={event => onOpen(event.timeStamp)}
+    >
+      <Menu aria-hidden />
+      <UnreadNumber value={elsewhere} />
+    </IconAction>
+  )
+}
+
+const tabs = [
+  { key: "channels", label: toolLabels.channels, icon: Hash },
+  { key: "direct", label: toolLabels.direct, icon: MessagesSquare },
+  { key: "mentions", label: toolLabels.mentions, icon: AtSign },
+  { key: "history", label: toolLabels.history, icon: History },
+] as const
+
+export type OverviewSearch = (scope: "mentions" | "everywhere") => ReactNode
+
+type Props = {
+  current: Buffer | null
+  overview: ReturnType<typeof sidebarFor>["overview"]
+  channels: ReactNode
+  direct: ReactNode
+  quietAction: ReactNode
+  onJump: () => void
+  search: OverviewSearch
+  onAddNetwork: () => void
+  onAppearance: () => void
+  onSettings: () => void
+}
+
+export function PhoneOverview({ current, overview, channels, direct, quietAction, onJump, search, onAddNetwork, onAppearance, onSettings }: Props) {
+  const session = useSession()
+  const marking = useSessionState(state => state.markingAll)
+  const { counts, unread } = overview
+  const rooms = (entries: ReactNode) => (
+    <>
+      <div className="overview-tools">
+        <button type="button" className="tool" onClick={onJump}>
+          <CornerDownRight size={16} aria-hidden />
+          Jump to
+        </button>
+        {unread.length > 0 && (
+          <button type="button" className="overview-clear" aria-label={toolLabels.markAll} disabled={marking} onClick={() => session.markAllRead(unread)}>
+            <CheckCheck aria-hidden size={16} />
+            Mark all read
+          </button>
+        )}
+      </div>
+      <div className="sidebar-scroll">
+        <div className="network-groups">
+          {entries}
+          {quietAction}
+        </div>
+      </div>
+    </>
+  )
+  return (
+    <Tabs.Root asChild defaultValue={current?.kind === "query" ? "direct" : "channels"}>
+      <nav className="sidebar phone-overview" aria-label={groupLabels.sidebar}>
+        <div className="phone-brand">
+          <p className="brand">blabbrr</p>
+          <IconAction className="add-network" label={toolLabels.add} onClick={onAddNetwork}><Plus aria-hidden /></IconAction>
+          <IconAction label={toolLabels.themes} onClick={onAppearance}><Palette aria-hidden /></IconAction>
+          <IconAction label={toolLabels.settings} onClick={onSettings}><Settings aria-hidden /></IconAction>
+        </div>
+        <Tabs.List className="sidebar-foot overview-dock" aria-label="Browse conversations">
+          {tabs.map(({ key, label, icon: Icon }) => {
+            const count = key === "direct" || key === "mentions" ? counts[key] : 0
+            return (
+              <Tabs.Trigger key={key} value={key} aria-description={count ? `${count} unread` : undefined}>
+                <span className="overview-icon">
+                  <Icon aria-hidden size={20} />
+                  <UnreadNumber value={count} />
+                </span>
+                <span>{label}</span>
+              </Tabs.Trigger>
+            )
+          })}
+        </Tabs.List>
+        <Tabs.Content value="channels" className="overview-list">{rooms(channels)}</Tabs.Content>
+        <Tabs.Content value="direct" className="overview-list">{rooms(direct)}</Tabs.Content>
+        <Tabs.Content value="mentions" className="overview-search">{search("mentions")}</Tabs.Content>
+        <Tabs.Content value="history" className="overview-search">{search("everywhere")}</Tabs.Content>
+      </nav>
+    </Tabs.Root>
+  )
+}

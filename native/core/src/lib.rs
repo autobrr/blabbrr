@@ -886,6 +886,9 @@ impl Chat {
     pub fn mark_mentions_read(&mut self) {
         self.apply(json!({"op":"markMentions"}));
     }
+    pub fn mark_all_read(&mut self) {
+        self.apply(json!({"op":"markAll","rooms":self.sidebar.unread}));
+    }
     pub fn mark_read(&mut self, rooms: &[u64]) {
         self.apply(json!({"op":"mark","rooms":rooms}));
     }

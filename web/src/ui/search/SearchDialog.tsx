@@ -43,7 +43,12 @@ function byDay(hits: readonly Message[], now: number): Day[] {
   return days
 }
 
-function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope: Buffer | null; onJump: Props["onJump"] }) {
+export function SearchBody({ request, scope, onJump, embedded = false }: {
+  request: SearchRequest
+  scope: Buffer | null
+  onJump: Props["onJump"]
+  embedded?: boolean
+}) {
   const lookups = useLookups()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
@@ -69,6 +74,16 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     if (fine) input.current?.focus({ preventScroll: true })
   }
   const results = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(!embedded)
+  useEffect(() => {
+    const field = input.current
+    if (!embedded || !field) return
+    const watch = new IntersectionObserver(entries => {
+      setVisible(entries.some(entry => entry.intersectionRatio >= 0.5))
+    }, { threshold: 0.5 })
+    watch.observe(field)
+    return () => watch.disconnect()
+  }, [embedded])
   const settled = useDebounced(text.trim(), layout.searchDelayMs)
   const plan = searchPlan(settled, room, where)
   const { places, asked, inside } = plan
@@ -91,9 +106,9 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     },
     initialPageParam: { before: null as MessageId | null, index: 0 },
     getNextPageParam: (last, pages) => last.next === undefined ? null : { before: last.next, index: pages.length },
-    enabled: asked !== "",
+    enabled: visible && asked !== "",
     placeholderData: data => data?.pages[0]?.history?.key === history.key ? data : undefined,
-    staleTime: query => query.state.data?.pages[0]?.history?.key === history.key ? 5_000 : 0,
+    staleTime: query => !embedded && query.state.data?.pages[0]?.history?.key === history.key ? 5_000 : 0,
     retry: false,
   })
 
@@ -111,6 +126,8 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
     loadingMore: search.isFetchingNextPage,
     query: first?.query ?? null,
   }, marking)
+  const label = embedded && where === "mentions" ? toolLabels.searchMentions : toolLabels.search
+  const placesShown = embedded ? tabs.filter(tab => tab.place !== "mentions") : tabs
   const unreadIds = new Set(unread)
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
   const placeMark = (id: BufferId) => {
@@ -126,7 +143,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   if (selected && selected.id !== cursor) setCursor(selected.id)
 
   const { refetch } = search
-  const refresh = first !== undefined && first.history?.key !== history.key && !busy && !search.isError
+  const refresh = visible && first !== undefined && first.history?.key !== history.key && !busy && !search.isError
   useEffect(() => {
     if (!refresh) return
     let cancelled = false
@@ -164,7 +181,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === "Tab") {
+    if (!embedded && event.key === "Tab") {
       event.preventDefault()
       event.stopPropagation()
       const step = event.shiftKey ? -1 : 1
@@ -201,8 +218,8 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           role="searchbox"
           className="search-input"
           value={text}
-          placeholder={placeholder}
-          aria-label={toolLabels.search}
+          placeholder={embedded ? label : placeholder}
+          aria-label={label}
           aria-controls={listId}
           aria-describedby={hintId}
           aria-activedescendant={selected === undefined ? undefined : `${listId}-${selected.id}`}
@@ -210,38 +227,46 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           onChange={(event) => edit(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <DialogClose asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label="Close search">
+        {embedded ? text !== "" && (
+          <Button type="button" variant="ghost" size="icon" aria-label="Clear search" onClick={() => edit("")}>
             <X aria-hidden />
           </Button>
-        </DialogClose>
+        ) : (
+          <DialogClose asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="Close search">
+              <X aria-hidden />
+            </Button>
+          </DialogClose>
+        )}
       </header>
       <div className="search-scope" data-busy={busy ? "" : undefined}>
-        <ToggleGroup
-          type="single"
-          className="search-places"
-          aria-label={groupLabels.scope}
-          value={where}
-          onValueChange={(next) => {
-            if (places.includes(next as SearchScope)) {
-              choose(next as SearchScope)
-            }
-          }}
-        >
-          {tabs.map((tab) => {
-            const Icon = { hash: Hash, search: Search, globe: Globe, at: AtSign }[tab.icon]
-            return (
-              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place shrink @max-[25rem]:px-1" onClick={resumeTyping}>
-                <Icon aria-hidden />
-                <span className="truncate">{tab.label}</span>
-                {tab.count > 0 && <span className="search-count">{tab.count}</span>}
-              </ToggleGroupItem>
-            )
-          })}
-        </ToggleGroup>
-        <p id={hintId} className={markMentions ? "sr-only" : "search-switch"} aria-live="polite">
+        {(!embedded || where !== "mentions") && (
+          <ToggleGroup
+            type="single"
+            className="search-places"
+            aria-label={groupLabels.scope}
+            value={where}
+            onValueChange={(next) => {
+              if (places.includes(next as SearchScope)) {
+                choose(next as SearchScope)
+              }
+            }}
+          >
+            {placesShown.map((tab) => {
+              const Icon = { hash: Hash, search: Search, globe: Globe, at: AtSign }[tab.icon]
+              return (
+                <ToggleGroupItem key={tab.place} value={tab.place} className="search-place shrink @max-[25rem]:px-1" onClick={resumeTyping}>
+                  <Icon aria-hidden />
+                  <span className="truncate">{tab.label}</span>
+                  {tab.count > 0 && <span className="search-count">{tab.count}</span>}
+                </ToggleGroupItem>
+              )
+            })}
+          </ToggleGroup>
+        )}
+        <p id={hintId} className={markMentions || embedded ? "sr-only" : "search-switch"} aria-live="polite">
           <span className="sr-only">Searching {where === "here" ? here : where === "everywhere" ? "everywhere" : "your mentions"}. </span>
-          {fine && (
+          {fine && !embedded && (
             <>
               <Kbd>Tab</Kbd> <span aria-hidden>switches</span>
               <span className="sr-only">Tab switches where to search.</span>
@@ -341,7 +366,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           </>
         )}
       </div>
-      {fine && (
+      {fine && !embedded && (
         <p className="search-keys">
           {searchKeys.map(({ keys, meaning }) => (
             <Fragment key={meaning}>

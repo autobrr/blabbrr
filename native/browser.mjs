@@ -22,7 +22,7 @@ assert.deepEqual(known.sort(), files.sort(), "Register every browser scenario in
 
 const variants = new Map([["oidc", "--auto"], ["scroll", "--phone"], ["themes", "--phone"]])
 if (process.env.BLABBRR__TEST_WEBKIT === "1") variants.set("viewport", "--webkit")
-const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"], ["topics", "--still"]])
+const options = new Map([["account", "--account"], ["colours", "--quiet"], ["folds", "--still"], ["members", "--quiet"], ["menus", "--quiet"], ["phone", "--still"], ["quotes", "--quiet"], ["runs", "--still"], ["scroll", "--quiet"], ["topics", "--still"]])
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
 const completed = new Set()
 
@@ -40,7 +40,7 @@ async function check(name, variant, env = {}) {
   if (variant) command.push(variant)
   const receipts = []
   console.log("Running " + id)
-  await run(command, { ...env, BLABBRR__UPLOADS_ENABLED: String(name === "chat" || name === "pwa" || name === "images") }, line => {
+  await run(command, { ...env, BLABBRR__UPLOADS_ENABLED: String(name === "chat" || name === "pwa" || name === "images" || name === "phone") }, line => {
     console.log(line)
     if (line.endsWith(" check passed")) receipts.push(line)
   })

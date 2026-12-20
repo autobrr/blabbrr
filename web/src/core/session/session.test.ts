@@ -1694,6 +1694,53 @@ describe("session", () => {
     expect(session.getState().buffers[1]).toMatchObject({ newest: 10, mentionsUpTo: 9, unread: 2, mentions: 1 })
   })
 
+  it("keeps failed conversations unread across networks and retries only those still waiting", async () => {
+    const calls: number[][] = []
+    const { session, flush } = await started([], {
+      networks: [network, { ...network, id: 2, name: "Second" }, { ...network, id: 3, muted: true }],
+      buffers: [
+        buffer(1), buffer(2, { newest: 9, unread: 4, mentions: 1, readVersion: 2 }),
+        buffer(3, { network: 2, kind: "query", newest: 7, unread: 2, mentions: 2 }),
+        buffer(4, { newest: 8, unread: 1, muted: true }), buffer(5, { newest: 5, unread: 1, network: 3 }),
+        buffer(6, { newest: 6, unread: 1, closed: true }), buffer(7, { newest: 4, unread: 1, kind: "server" }),
+      ],
+    }, {
+      markRead: (room, through, version) => {
+        calls.push([room, through, version])
+        if (room === 3 && calls.length === 2) return Promise.reject(new Error("offline"))
+        return Promise.resolve({ buffer: room, readVersion: version, readUpTo: through, unread: 0, mentions: 0 })
+      },
+    })
+    const room = (id: number) => session.getState().buffers.find(entry => entry.id === id)
+    const markAll = () => session.markAllRead([2, 3])
+    markAll()
+    markAll()
+    await flush()
+    expect(calls).toEqual([[2, 9, 2], [3, 7, 0]])
+    expect(room(2)).toMatchObject({ readUpTo: 9, unread: 0, mentions: 0 })
+    expect(room(3)).toMatchObject({ readUpTo: 0, unread: 2, mentions: 2 })
+    expect(session.getState().notice).toContain("read")
+    markAll()
+    await flush()
+    expect(calls.slice(2)).toEqual([[3, 7, 0]])
+    expect(room(3)).toMatchObject({ readUpTo: 7, unread: 0, mentions: 0 })
+  })
+
+  it("keeps a message that arrived while marking all conversations as read", async () => {
+    const saved = { buffer: 2, readUpTo: 8, unread: 0, mentions: 0 }
+    const request = Promise.withResolvers<typeof saved>()
+    const { session, emit, flush } = await started([message(8, { buffer: 2 })], { head: 8, buffers: [
+      buffer(1), buffer(2, { newest: 8, unread: 1 }),
+    ] }, { markRead: () => request.promise })
+    session.markAllRead([2])
+    expect(session.getState().buffers[1]?.unread).toBe(1)
+    emit({ type: "read", state: saved })
+    emit({ type: "message", message: message(9, { buffer: 2, highlight: true }) })
+    request.resolve(saved)
+    await flush()
+    expect(session.getState().buffers[1]).toMatchObject({ newest: 9, readUpTo: 8, unread: 1, mentions: 1 })
+  })
+
   it("marks only counted mentions through the known head and lets failed rooms retry", async () => {
     const calls: number[][] = []
     const { session, flush } = await started([], { buffers: [

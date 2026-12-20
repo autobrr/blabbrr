@@ -1,4 +1,5 @@
-import { dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { demoNick, dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { visitLounge } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
@@ -70,6 +71,120 @@ const pick = async (name) => {
 
 await fieldsZoomFree("on the channel screen")
 
+const paperclip = page.getByRole("button", { name: "Attach a file" })
+const target = await paperclip.boundingBox()
+check(target.width >= 44 && target.height >= 44, "the paperclip has a full touch target when uploads are available")
+await paperclip.tap()
+const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Choose files" }).tap()])
+await chooser.setFiles([])
+
+await page.evaluate(() => {
+  window.realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")
+})
+const iosKeyboard = (height, top = 0) => page.evaluate(async ([visible, top]) => {
+  Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: top })
+  if (visible === null) {
+    delete visualViewport.height
+    delete visualViewport.offsetTop
+    Object.defineProperty(window, "innerHeight", window.realInnerHeight)
+  } else {
+    Object.defineProperty(visualViewport, "height", { configurable: true, get: () => visible })
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => visible })
+  }
+  visualViewport.dispatchEvent(new Event("resize"))
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+}, [height, top])
+
+const overview = page.locator(".pane-side[data-pane='start']")
+const composer = page.locator(".composer textarea")
+const openOverview = async () => {
+  await page.getByRole("button", { name: "Show networks and channels" }).tap()
+  await page.waitForSelector(".panes[data-shown='start']")
+}
+const destinations = overview.getByRole("tablist", { name: "Browse conversations" })
+const chooseDestination = async name => {
+  const button = destinations.getByRole("tab", { name, exact: true })
+  await button.tap({ timeout: 3000 })
+  check(await button.getAttribute("aria-selected") === "true", name + " is selected in the overview")
+}
+const guest = await visitLounge(page, "Willow")
+try {
+  const nick = await demoNick(page)
+  guest.send(`PRIVMSG ${nick} :Willow checking in`)
+  guest.send(`PRIVMSG ${nick} :Did the map arrive?`)
+  await page.waitForFunction(() => document.querySelector(".phone-menu .phone-number")?.textContent === "2")
+  const menu = page.getByRole("button", { name: "Show networks and channels" })
+  check(await menu.getAttribute("aria-description") === "2 unread in other conversations", "the menu reports new messages outside the open chat")
+  const menuSize = await menu.evaluate(button => {
+    const header = button.closest(".stage-head")
+    const { x, y, width, height } = button.getBoundingClientRect()
+    const hit = (dx, dy) => button.contains(document.elementFromPoint(x + width / 2 + dx, y + height / 2 + dy))
+    return {
+      header: header.getBoundingClientRect().height,
+      expected: parseFloat(getComputedStyle(header).minBlockSize),
+      reachable: [-21, 21].every(d => hit(d, 0) && hit(0, d)),
+    }
+  })
+  check(menuSize.reachable && Math.abs(menuSize.header - menuSize.expected) < 1, "the numbered menu keeps a 44px touch target without growing the header", JSON.stringify(menuSize))
+  await shot("chat-unread")
+  await composer.fill("Keep this draft")
+  await openOverview()
+  await destinations.waitFor({ timeout: 3000 })
+  check((await destinations.getByRole("tab").count()) === 4, "all four destinations are in the channel drawer")
+  await shot("overview-channels")
+  const channels = destinations.getByRole("tab", { name: "Channels" })
+  await channels.press("ArrowLeft")
+  const history = destinations.getByRole("tab", { name: "History", selected: true })
+  await history.waitFor({ timeout: 2000 })
+  const panel = overview.getByRole("tabpanel", { name: "History" })
+  check(await history.getAttribute("aria-controls") === await panel.getAttribute("id"), "the selected tab names and controls the displayed panel")
+  await history.press("ArrowRight")
+  await destinations.getByRole("tab", { name: "Channels", selected: true }).waitFor({ timeout: 2000 })
+  check(await channels.evaluate(tab => tab === document.activeElement && tab.getAttribute("aria-selected") === "true"), "arrow keys wrap focus and selection across tabs")
+  await chooseDestination("DMs")
+  check((await overview.locator(".room:has-text('Willow')").count()) === 1, "a new private chat appears in DMs")
+  check(await destinations.getByRole("tab", { name: "DMs" }).getAttribute("aria-description") === "2 unread", "DMs show their unread total")
+  await shot("overview-dms")
+  check((await overview.locator(".network-head").count()) === 0, "DMs have their own list")
+  await chooseDestination("Mentions")
+  await overview.getByRole("searchbox", { name: "Search mentions" }).waitFor()
+  await overview.locator(".hit", { hasText: "Willow checking in" }).first().waitFor()
+  await page.touchscreen.tap(365, 340)
+  await page.waitForSelector(".panes[data-shown='chat']")
+  guest.send(`PRIVMSG ${nick} :Arrived while reading`)
+  await page.waitForFunction(() => document.querySelector(".phone-menu .phone-number")?.textContent === "3")
+} finally {
+  guest.close()
+}
+await openOverview()
+const newMention = overview.locator(".hit", { hasText: "Arrived while reading" }).first()
+const updated = await newMention.waitFor({ timeout: 3000 }).then(() => true, () => false)
+check(updated, "returning to Mentions shows new messages that arrived with the drawer closed")
+await chooseDestination("History")
+const historyField = overview.getByRole("searchbox", { name: "Search history" })
+await historyField.waitFor()
+check(!(await historyField.evaluate(field => field === document.activeElement)), "changing tabs keeps the keyboard closed")
+await historyField.fill("Willow checking in")
+await overview.locator(".hit", { hasText: "Willow checking in" }).first().waitFor()
+await shot("overview-history")
+const scopes = await overview.locator(".search-place").evaluateAll(items => items.map(item => item.getBoundingClientRect().height))
+check(scopes.length === 2 && scopes.every(height => height >= 44), "History has two full-size touch targets for the search scope")
+await iosKeyboard(240)
+const results = await overview.locator(".search-results").boundingBox()
+check(results.height >= 80 && results.y + results.height <= 240, "history results fit above the keyboard even in a short viewport", JSON.stringify(results))
+await iosKeyboard(null)
+await chooseDestination("Channels")
+check((await overview.locator(".room:has-text('Willow')").count()) === 0, "Channels leaves out private chats")
+await overview.getByRole("button", { name: "Mark all as read", exact: true }).tap()
+await page.waitForSelector(".phone-menu .phone-number", { state: "detached" })
+check((await overview.locator(".overview-clear").count()) === 0, "marking the overview read clears both badges and the action")
+await overview.locator(".room[aria-current=page]").first().tap()
+await page.waitForSelector(".panes[data-shown='chat']")
+check(await composer.inputValue() === "Keep this draft", "returning from the overview keeps the draft")
+const dock = await destinations.boundingBox()
+check(dock.x + dock.width <= 1, "the tabs stay outside the chat")
+await composer.fill("")
+
 await page.locator(".stage-head").getByRole("button", { name: "Search history" }).click()
 await page.waitForSelector("[data-panel='search']")
 await fieldsZoomFree("in search")
@@ -129,7 +244,7 @@ const empty = await invite.locator(".invite-preview").textContent()
 check(empty.includes("Millie identify") && empty.includes("IRC key") && !empty.includes("IRCKEY"), "the preview shows the chat invite with the part still to fill in named", empty)
 const keyPage = await invite.locator("small a").getAttribute("href")
 check(keyPage === "https://beyond-hd.me/settings/security/irckey", "the key field links to the page on the tracker that shows the key", keyPage ?? "no link")
-const chatChannels = await page.getByLabel("Channels", { exact: true }).inputValue()
+const chatChannels = await page.getByRole("textbox", { name: "Channels", exact: true }).inputValue()
 check(chatChannels === "#beyondhd", "a tracker a member checked starts with its chat channel filled in", chatChannels)
 await page.getByLabel("IRC key", { exact: true }).fill("k3y-s3cret")
 const masked = await invite.locator(".invite-preview").textContent()
@@ -183,7 +298,7 @@ const btnHint = await setup.locator(".setup-hint").textContent()
 check(!btnHint.includes("invite command"), "a tracker that only links the nick once does not promise an invite on every connect", btnHint)
 const btnNickHelp = await page.getByLabel("Nick", { exact: true }).evaluate((field) => field.parentElement.querySelector("small")?.textContent ?? "")
 check(btnNickHelp.includes("BTN username"), "the nick help says what BTN requires", btnNickHelp)
-const btnChannels = await page.getByLabel("Channels", { exact: true }).inputValue()
+const btnChannels = await page.getByRole("textbox", { name: "Channels", exact: true }).inputValue()
 check(btnChannels === "#BTN", "BTN starts with its chat channel", btnChannels)
 await page.getByLabel("Nick", { exact: true }).fill("silt")
 const link = page.locator("fieldset.invite")
@@ -199,29 +314,13 @@ await shot("setup-btn")
 await page.getByRole("button", { name: "Back to the tracker list" }).click()
 await checkFolded()
 await pick("AnimeBytes")
-const unknownChannels = await page.getByLabel("Channels", { exact: true }).evaluate((field) => ({ value: field.value, help: field.parentElement.querySelector("small")?.textContent ?? "", folded: field.closest("details") !== null }))
+const unknownChannels = await page.getByRole("textbox", { name: "Channels", exact: true }).evaluate((field) => ({ value: field.value, help: field.parentElement.querySelector("small")?.textContent ?? "", folded: field.closest("details") !== null }))
 check(unknownChannels.value === "" && !unknownChannels.folded && unknownChannels.help.includes("IRC page"), "a tracker nobody checked yet asks for its chat channels up front", JSON.stringify(unknownChannels))
 await page.getByRole("button", { name: "Close", exact: true }).click()
 await setup.waitFor({ state: "detached" })
 
 const cdp = await context.newCDPSession(page)
 await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } })
-await page.evaluate(() => {
-  window.realInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")
-})
-const iosKeyboard = (height, top = 0) => page.evaluate(async ([visible, top]) => {
-  Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: top })
-  if (visible === null) {
-    delete visualViewport.height
-    delete visualViewport.offsetTop
-    Object.defineProperty(window, "innerHeight", window.realInnerHeight)
-  } else {
-    Object.defineProperty(visualViewport, "height", { configurable: true, get: () => visible })
-    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => visible })
-  }
-  visualViewport.dispatchEvent(new Event("resize"))
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-}, [height, top])
 const bottoms = () => page.evaluate(() => {
   const panel = document.querySelector("[data-panel='setup']")
   const body = panel.querySelector(".sheet-body").getBoundingClientRect()
