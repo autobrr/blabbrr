@@ -26,11 +26,13 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/s0up4200/blabbrr/internal/guard"
+	"github.com/s0up4200/blabbrr/internal/oembed"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
 )
 
 const (
 	maxPictureBytes  = 8 << 20
+	maxOEmbedBytes   = 64 << 10
 	maxPixels        = 40_000_000
 	maxTitle         = 200
 	maxDescription   = 300
@@ -42,6 +44,7 @@ const (
 	fetchTimeout     = 12 * time.Second
 	parallelFetches  = 4
 	pageAccept       = "text/html,application/xhtml+xml;q=0.9,image/*;q=0.8"
+	oembedAccept     = "application/json"
 	previewLanguage  = "en-US,en;q=0.9"
 )
 
@@ -209,6 +212,18 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 	}
 	defer p.give()
 	sites := []string{site}
+	var triedOEmbed string
+	directOEmbed, hasDirectOEmbed := oembed.Lookup(target)
+	if hasDirectOEmbed && directOEmbed.Order == oembed.Prefer {
+		triedOEmbed = directOEmbed.Endpoint.String()
+		preview, oembedSites, err := p.fetchOEmbed(ctx, target, site, directOEmbed.Endpoint, allow)
+		if err == nil {
+			return p.remember(target.String(), found{preview: preview, sites: mergeSites(sites, oembedSites)})
+		}
+		if errors.Is(err, ErrRefused) {
+			return p.remember(target.String(), found{err: err, sites: mergeSites(sites, oembedSites)})
+		}
+	}
 	follow := func(next *url.URL) error {
 		_, hop, err := check(next.String())
 		if err != nil {
@@ -227,6 +242,15 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 		Limit: maxPictureBytes, Follow: follow,
 	})
 	if err != nil {
+		if !errors.Is(err, ErrRefused) && hasDirectOEmbed && directOEmbed.Endpoint.String() != triedOEmbed {
+			preview, oembedSites, oerr := p.fetchOEmbed(ctx, target, site, directOEmbed.Endpoint, allow)
+			if oerr == nil {
+				return p.remember(target.String(), found{preview: preview, sites: mergeSites(sites, oembedSites)})
+			}
+			if errors.Is(oerr, ErrRefused) {
+				return p.remember(target.String(), found{err: oerr, sites: mergeSites(sites, oembedSites)})
+			}
+		}
 		return p.remember(target.String(), found{err: fmt.Errorf("open %s: %w", target, err), sites: sites})
 	}
 	preview := Preview{Link: target.String(), Site: site, Kind: Page}
@@ -243,6 +267,17 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 		preview.Kind, preview.Picture = Image, picture
 	case kind == "text/html" || kind == "application/xhtml+xml":
 		tags := readHead(answer.Body, answer.Type)
+		if tags.ogTitle == "" && tags.twitterTitle == "" {
+			if endpoint, ok := fallbackOEmbedEndpoint(target, answer.URL, tags.oembedURL, triedOEmbed); ok {
+				oembedPreview, oembedSites, oerr := p.fetchOEmbed(ctx, target, site, endpoint, allow)
+				if oerr == nil {
+					return p.remember(target.String(), found{preview: oembedPreview, sites: mergeSites(sites, oembedSites)})
+				}
+				if errors.Is(oerr, ErrRefused) {
+					return p.remember(target.String(), found{err: oerr, sites: mergeSites(sites, oembedSites)})
+				}
+			}
+		}
 		preview.Title = tidy(first(tags.ogTitle, tags.twitterTitle, tags.title), maxTitle)
 		preview.Description = tidy(first(tags.ogDescription, tags.twitterDescription, tags.description), maxDescription)
 		preview.Name = tidy(tags.name, maxTitle)
@@ -257,14 +292,14 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 				picture, pictureSites, err := p.load(ctx, resolved.String(), allow)
 				if err == nil {
 					preview.Picture = picture.picture
-					sites = append(sites, pictureSites...)
+					sites = mergeSites(sites, pictureSites)
 				}
 			}
 		}
 		if preview.Picture.Token == "" && slices.Contains([]string{".gif", ".webp", ".png", ".apng"}, strings.ToLower(path.Ext(target.Path))) {
 			if picture, hops, err := p.load(ctx, target.String(), allow); err == nil {
 				preview = Preview{Link: target.String(), Site: site, Kind: Image, Picture: picture.picture}
-				sites = append(sites, hops...)
+				sites = mergeSites(sites, hops)
 			}
 		}
 		if preview.Title == "" && preview.Picture.Token == "" {
@@ -274,6 +309,110 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 		return p.remember(target.String(), found{err: fmt.Errorf("%w: %s is %s", ErrNothing, target, first(kind, "of no type")), sites: sites})
 	}
 	return p.remember(target.String(), found{preview: preview, sites: sites})
+}
+
+func (p *Previewer) fetchOEmbed(ctx context.Context, target *url.URL, site string, endpoint *url.URL, allow func(string) error) (Preview, []string, error) {
+	cleanEndpoint, endpointSite, err := check(endpoint.String())
+	if err != nil {
+		return Preview{}, nil, err
+	}
+	if err := allow(endpointSite); err != nil {
+		return Preview{}, nil, refuse(err)
+	}
+	sites := []string{endpointSite}
+	follow := func(next *url.URL) error {
+		_, hop, err := check(next.String())
+		if err != nil {
+			return err
+		}
+		if err := allow(hop); err != nil {
+			return refuse(err)
+		}
+		if !slices.Contains(sites, hop) {
+			sites = append(sites, hop)
+		}
+		return nil
+	}
+	answer, err := p.web.Get(ctx, publicweb.Ask{
+		URL: cleanEndpoint.String(), Accept: oembedAccept, AcceptLanguage: previewLanguage,
+		Limit: maxOEmbedBytes, Follow: follow,
+	})
+	if err != nil {
+		return Preview{}, sites, err
+	}
+	if answer.Cut {
+		return Preview{}, sites, fmt.Errorf("%w: oembed response is larger than 64 KiB", ErrNothing)
+	}
+	kind, _, _ := mime.ParseMediaType(answer.Type)
+	if kind != oembedAccept && !strings.HasSuffix(kind, "+json") {
+		return Preview{}, sites, fmt.Errorf("%w: oembed response is %s", ErrNothing, first(kind, "of no type"))
+	}
+	doc, err := oembed.Parse(answer.URL, answer.Body)
+	if err != nil {
+		return Preview{}, sites, err
+	}
+	preview := Preview{
+		Link:        target.String(),
+		Site:        site,
+		Kind:        Page,
+		Name:        tidy(doc.Name, maxTitle),
+		Title:       tidy(doc.Title, maxTitle),
+		Description: tidy(doc.Description, maxDescription),
+	}
+	if preview.Description == preview.Title {
+		preview.Description = ""
+	}
+	if preview.Name == preview.Title {
+		preview.Name = ""
+	}
+	for _, address := range doc.Pictures {
+		picture, pictureSites, err := p.load(ctx, address, allow)
+		if err == nil {
+			preview.Picture = picture.picture
+			sites = mergeSites(sites, pictureSites)
+			break
+		}
+	}
+	if doc.AsImage && preview.Picture.Token != "" {
+		preview = Preview{Link: target.String(), Site: site, Kind: Image, Picture: preview.Picture}
+	}
+	if preview.Title == "" && preview.Picture.Token == "" {
+		return Preview{}, sites, fmt.Errorf("%w: %s has no title and no picture", ErrNothing, target)
+	}
+	return preview, sites, nil
+}
+
+func fallbackOEmbedEndpoint(target, finalURL *url.URL, discoveredHref, tried string) (*url.URL, bool) {
+	for _, candidate := range []*url.URL{finalURL, target} {
+		if match, ok := oembed.Lookup(candidate); ok && match.Endpoint.String() != tried {
+			return match.Endpoint, true
+		}
+	}
+	if discoveredHref == "" || finalURL == nil {
+		return nil, false
+	}
+	resolved, err := finalURL.Parse(discoveredHref)
+	if err != nil || resolved.Scheme != "https" {
+		return nil, false
+	}
+	clean, discoveredSite, err := check(resolved.String())
+	if err != nil || clean.String() == tried {
+		return nil, false
+	}
+	pageSite, ok := publicweb.Site(finalURL.Host)
+	if !ok || discoveredSite != pageSite {
+		return nil, false
+	}
+	return clean, true
+}
+
+func mergeSites(base, extra []string) []string {
+	for _, site := range extra {
+		if !slices.Contains(base, site) {
+			base = append(base, site)
+		}
+	}
+	return base
 }
 
 func (p *Previewer) remember(key string, result found) found {
@@ -391,6 +530,7 @@ type head struct {
 	title, ogTitle, twitterTitle                   string
 	description, ogDescription, twitterDescription string
 	name, ogImage, twitterImage                    string
+	oembedURL                                      string
 }
 
 func readHead(body []byte, contentType string) head {
@@ -417,6 +557,10 @@ func readHead(body []byte, contentType string) head {
 				if hasAttributes {
 					tags.take(tokens)
 				}
+			case "link":
+				if hasAttributes {
+					tags.takeLink(tokens)
+				}
 			}
 		case html.EndTagToken:
 			name, _ := tokens.TagName()
@@ -432,6 +576,35 @@ func readHead(body []byte, contentType string) head {
 			}
 		}
 	}
+}
+
+func (h *head) takeLink(tokens *html.Tokenizer) {
+	if h.oembedURL != "" {
+		return
+	}
+	var rel, kind, href string
+	for {
+		name, value, more := tokens.TagAttr()
+		switch strings.ToLower(string(name)) {
+		case "rel":
+			rel = string(value)
+		case "type":
+			kind = string(value)
+		case "href":
+			href = string(value)
+		}
+		if !more {
+			break
+		}
+	}
+	if !slices.Contains(strings.Fields(strings.ToLower(rel)), "alternate") {
+		return
+	}
+	mediaType, _, _ := mime.ParseMediaType(kind)
+	if mediaType != "application/json+oembed" {
+		return
+	}
+	h.oembedURL = strings.TrimSpace(href)
 }
 
 func (h *head) take(tokens *html.Tokenizer) {
@@ -477,11 +650,23 @@ func (h *head) take(tokens *html.Tokenizer) {
 }
 
 func tidy(text string, limit int) string {
-	text = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(text, ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	cleaned := strings.Map(func(r rune) rune {
+		if isBidiFormat(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, ""))
+	text = strings.Join(strings.FieldsFunc(cleaned, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if utf8.RuneCountInString(text) <= limit {
 		return text
 	}
 	return strings.TrimSpace(string([]rune(text)[:limit-1])) + "…"
+}
+
+func isBidiFormat(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F ||
+		(r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069)
 }
 
 func first(values ...string) string {

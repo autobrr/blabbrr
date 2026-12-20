@@ -287,6 +287,14 @@ linters:
             - github.com/s0up4200/blabbrr/internal/publicweb
           deny:
             - { pkg: github.com/s0up4200/blabbrr, desc: "icons takes a site name and returns a picture; the bouncer decides which sites to ask, stores the result and tells the clients" }
+        oembed-imports-only-stdlib-and-html:
+          list-mode: strict
+          files: ["**/internal/oembed/**", "!$test"]
+          allow:
+            - $gostd
+            - golang.org/x/net/html
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr, desc: "oembed is URL/JSON in and document out, with no network and no store; previews fetches the endpoint through publicweb and hands the body to oembed.Parse" }
         publicweb-imports-no-blabbrr-package:
           list-mode: strict
           files: ["**/internal/publicweb/**", "!$test"]
