@@ -2,10 +2,10 @@ import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query"
 import { AtSign, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
-import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, mentionCount, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
+import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
-import { clockTime, dayLabel, filterDate, NetworkMark, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSessionState } from "../kit"
+import { clockTime, dayLabel, filterDate, NetworkMark, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSession, useSessionState } from "../kit"
 import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
@@ -48,7 +48,8 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
   const marked = useSessionState((state) => state.preferences.networkIcons)
-  const waiting = useSessionState((state) => mentionCount(state.buffers))
+  const session = useSession()
+  const marking = useSessionState((state) => state.markingMentions)
   const fine = useMediaQuery("(hover: hover) and (pointer: fine)")
   const room = scope?.id ?? null
   const [where, setWhere] = useState<SearchScope>(() => searchPlan("", room, request.scope ?? lastPlace.read()).where)
@@ -101,14 +102,16 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
   const first = pages[0]
   const terms = first?.query.terms ?? []
   const words = first?.query.words ?? []
-  const { tabs, placeholder, chips, showPlace, body } = searchPanel(plan, here, scope?.kind === "channel", waiting, filterDate, {
+  const { tabs, placeholder, chips, showPlace, body, unread, unreadLabel, markMentions } = searchPanel(plan, here, scope?.kind === "channel", buffers, filterDate, {
+    hits,
     failed: search.isError,
     count: first === undefined ? null : hits.length,
     empty: first?.empty ?? false,
     more: search.hasNextPage,
     loadingMore: search.isFetchingNextPage,
     query: first?.query ?? null,
-  })
+  }, marking)
+  const unreadIds = new Set(unread)
   const names = new Map(buffers.map((buffer) => [buffer.id, placeName(buffer, networks)]))
   const placeMark = (id: BufferId) => {
     if (!marked) return undefined
@@ -245,6 +248,14 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             </>
           )}
         </p>
+        {markMentions && (
+          <Button className="search-mark" type="button" variant="ghost" disabled={markMentions.disabled} onClick={() => {
+            resumeTyping()
+            session.markMentionsRead()
+          }}>
+            {markMentions.label}
+          </Button>
+        )}
         {chips.length > 0 && (
           <div className="search-chips">
             {chips.map((chip) => (
@@ -307,6 +318,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                       onClick={stale ? undefined : () => pick(hit)}
                     >
                       <p className="hit-meta">
+                        {unreadIds.has(hit.id) && <span className="hit-unread">{unreadLabel}</span>}
                         <span className="hit-nick" style={{ "--hue": nickHue(hit.nick) } as CSSProperties}>
                           {hit.nick}
                         </span>

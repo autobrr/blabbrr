@@ -9,10 +9,6 @@ export const behind = (buffer: Buffer) => buffer.mentions > 0 || buffer.unread >
 
 export const waiting = (buffer: Buffer) => !buffer.muted && behind(buffer)
 
-export function mentionCount(buffers: readonly Buffer[]) {
-  return buffers.reduce((sum, room) => sum + (room.muted ? 0 : room.mentions), 0)
-}
-
 function roomMute(buffer: Buffer, network: NetworkStatus) {
   if (network.muted) {
     return { label: `Unmute ${network.name}`, target: { network: network.id }, muted: false }

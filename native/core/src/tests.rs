@@ -785,6 +785,34 @@ fn warming_a_second_room_loads_history_once_without_selecting_it() {
 }
 
 #[test]
+fn search_tracks_mentions_while_the_same_results_stay_open() {
+    let mut chat = connected();
+    chat.open(1);
+    chat.frame("message", line(7));
+    let data = json!({"hits":[line(7), line(6)]});
+    let panel = |chat: &Chat| {
+        chat.search_panel("", "mentions", &data, false, false)
+            .unwrap()
+    };
+    chat.frame(
+        "read",
+        json!({"buffer":3,"readUpTo":6,"unread":1,"mentions":1}),
+    );
+    assert_eq!(panel(&chat).unread, [7].into());
+    assert!(!panel(&chat).mark_mentions.unwrap().disabled);
+    chat.mark_mentions_read();
+    assert!(panel(&chat).mark_mentions.unwrap().disabled);
+    let request = chat.http("/buffers/3/read");
+    chat.response(
+        request,
+        json!({"buffer":3,"readUpTo":6,"mentionsUpTo":7,"unread":0,"mentions":0}),
+    );
+    assert!(panel(&chat).unread.is_empty());
+    assert!(panel(&chat).mark_mentions.is_none());
+    assert_eq!(chat.active, Some(1));
+}
+
+#[test]
 fn reading_another_room_keeps_the_current_conversation_open() {
     let mut chat = connected();
     chat.frame("message", line(7));

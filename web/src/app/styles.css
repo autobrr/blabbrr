@@ -2451,6 +2451,11 @@
     color: var(--quiet-ink);
   }
 
+  .search-mark {
+    flex-basis: 100%;
+    color: var(--accent-ink);
+  }
+
   .search-chips {
     display: flex;
     flex-basis: 100%;
@@ -2567,8 +2572,17 @@
     color: var(--quiet-ink);
   }
 
-  .hit-nick {
+  .hit-unread {
     flex: none;
+    font-weight: 700;
+    color: var(--accent-ink);
+  }
+
+  .hit-nick {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 0.8125rem;
     font-weight: 700;
     color: oklch(from var(--foreground) clamp(0.45, l, 0.82) 0.11 var(--hue, 90));

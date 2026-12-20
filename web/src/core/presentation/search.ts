@@ -53,6 +53,7 @@ export const searchTips: ReadonlyArray<{ example: string; meaning: string }> = [
 ]
 
 export type SearchStatus = {
+  readonly hits?: readonly { id: MessageId; buffer: BufferId; highlight: boolean }[]
   readonly failed: boolean
   readonly empty: boolean
   readonly count: number | null
@@ -91,7 +92,15 @@ function searchBody(plan: ReturnType<typeof searchPlan>, name: string, status: S
   return { kind: "message", text: "Nothing matches." }
 }
 
-export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, waiting: number, format: (ts: number) => string, status: SearchStatus) {
+export function mentionCount(buffers: readonly Buffer[]) {
+  return buffers.reduce((sum, room) => sum + (room.muted ? 0 : room.mentions), 0)
+}
+
+export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, buffers: readonly Buffer[], format: (ts: number) => string, status: SearchStatus, marking = false) {
+  const waiting = mentionCount(buffers)
+  const cutoffs = new Map(buffers.filter(room => !room.muted && room.mentions > 0)
+    .map(room => [room.id, Math.max(room.readUpTo, room.mentionsUpTo ?? 0)]))
+  const unread = (status.hits ?? []).filter(hit => hit.highlight && hit.id > (cutoffs.get(hit.buffer) ?? Infinity)).map(hit => hit.id)
   const { where } = plan
   const tabs = plan.places.map((place) => {
     if (place === "here") return { place, label: channel ? name.replace(/^#/, "") : name, icon: channel ? "hash" : "search", count: 0 } as const
@@ -100,6 +109,12 @@ export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, c
   })
   return {
     tabs,
+    unread,
+    unreadLabel: "Unread",
+    markMentions: where === "mentions" && waiting > 0 ? {
+      label: marking ? "Marking mentions as read…" : "Mark all mentions as read",
+      disabled: marking,
+    } : null,
     placeholder: where === "mentions" ? "Search the lines that mention you" : where === "here" ? `Search ${name}` : "Search every channel and chat",
     chips: status.failed || status.query === null || plan.asked === "" ? [] : filters(status.query, where, format),
     showPlace: where !== "here",

@@ -350,6 +350,34 @@ func TestUnreadCountsOnlyWhatOthersSaid(t *testing.T) {
 	}
 }
 
+func TestReadingMentionsLeavesOtherLinesAndNewMentionsUnread(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	mention := line(r.help, 1, "zeph", "reader: ping")
+	mention.Highlight = true
+	ordinary := line(r.help, 2, "fox", "hello")
+	lines := r.say(t, ordinary, mention, ordinary, mention)
+	read := domain.ReadChange{MentionsUpTo: lines[2].ID, ReadVersion: new(int64(0))}
+	for range 2 {
+		state, err := r.store.SetRead(ctx, r.help, read)
+		if err != nil || state.ReadUpTo != 0 || state.MentionsUpTo != lines[2].ID || state.Unread != 3 || state.Mentions != 1 {
+			t.Fatalf("reading mentions: %+v, %v", state, err)
+		}
+	}
+	if got, err := r.reader.UnreadMentions(ctx); err != nil || got != 1 {
+		t.Fatalf("badge count %d, %v", got, err)
+	}
+	if got, err := r.reader.Mentions(ctx, 0, 10); err != nil || len(got) != 2 {
+		t.Fatalf("mention history: %+v, %v", got, err)
+	}
+	if _, err := r.store.SetRead(ctx, r.help, domain.ReadChange{From: lines[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := r.store.SetRead(ctx, r.help, read); err != nil || state.Unread != 3 || state.Mentions != 2 {
+		t.Fatalf("late read after marking unread: %+v, %v", state, err)
+	}
+}
+
 func TestUnreadMentionsFollowsReadMarkersAndMutes(t *testing.T) {
 	ctx := t.Context()
 	r := openRooms(t)

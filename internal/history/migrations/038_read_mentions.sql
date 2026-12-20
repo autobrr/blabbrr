@@ -1,0 +1,1 @@
+ALTER TABLE buffers ADD COLUMN mentions_upto INTEGER NOT NULL DEFAULT 0;
