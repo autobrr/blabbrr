@@ -993,6 +993,10 @@ fn main() {
         return;
     }
     rune::set_app_id(APP_ID);
+    #[cfg(target_os = "linux")]
+    if !rune::is_headless() && account::demo().is_none() && !rune::single_instance(APP_ID) {
+        return;
+    }
     #[cfg(not(target_os = "macos"))]
     rune::set_app_icon(ICON).expect("bundled blabbrr icon");
     app().run();
