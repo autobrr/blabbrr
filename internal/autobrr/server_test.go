@@ -224,7 +224,9 @@ func TestAutobrrKeepsRegistrationOpenAtTheNAKFrameLimit(t *testing.T) {
 			p.send(t, "PASS "+f.password, "CAP LS 302", request, "NICK observer", "USER observer s e observer")
 			p.expect(t, ":blabbrr CAP * LS :\r\n", ":blabbrr CAP * NAK :"+tc.want+"\r\n")
 			p.send(t, "CAP END")
-			p.expect(t, " 001 observer ")
+			p.expect(t, " 001 observer ", " 005 ", " 376 ")
+			p.send(t, "QUIT")
+			p.closed(t)
 		})
 	}
 }
