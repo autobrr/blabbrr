@@ -13,24 +13,40 @@ func TestRecognizedInvitesStillSendTheSameLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fill := strings.NewReplacer("SITEUSERNAME", "user", "USERNAME", "user", "IRCKEY", "disposable", "INVITEKEY", "disposable", "PASSKEY", "disposable", "PID", "disposable")
 	for _, p := range catalog.Presets {
 		for _, pattern := range InviteTemplates(p.Name, p.Address) {
-			t.Run(p.ID, func(t *testing.T) {
-				c := domain.NetworkConfig{Name: p.Name, Address: p.Address, Nick: "reader", Account: "user"}
-				whole := strings.NewReplacer("SITEUSERNAME", "user", "USERNAME", "user", "IRCKEY", "disposable", "INVITEKEY", "disposable", "PASSKEY", "disposable", "PID", "disposable").Replace(pattern)
-				row := c.AddPrivateInvite(whole, false)
-				view := InviteEditor(c)
-				if view.Invites[0].Template == "" || strings.Contains(view.Invites[0].Template, "disposable") || len(view.Secrets.InviteSecrets) != 1 {
-					t.Fatal("wanted a template and a separate key")
-				}
-				if got, problems := view.InviteBatch(false); len(problems) != 0 || !slices.Equal(got, []domain.PreparedInvite{{ID: row.ID, Command: whole}}) {
-					t.Fatal("the command to the bot changed")
-				}
-				if c.Invites[0] != row || c.Secrets.Commands[row.ID] != whole || len(c.Secrets.InviteSecrets) != 0 {
-					t.Fatal("opening the editor changed the saved configuration")
-				}
-			})
+			words := strings.SplitN(fill.Replace(pattern), " ", 3)
+			for _, verb := range []string{strings.ToLower(words[1]), strings.ToUpper(words[1])} {
+				whole := words[0] + " " + verb + " " + words[2]
+				t.Run(p.ID+"/"+verb, func(t *testing.T) {
+					c := domain.NetworkConfig{Name: p.Name, Address: p.Address, Nick: "reader", Account: "user"}
+					row := c.AddPrivateInvite(whole, false)
+					view := InviteEditor(c)
+					if view.Invites[0].Template == "" || strings.Contains(view.Invites[0].Template, "disposable") || len(view.Secrets.InviteSecrets) != 1 {
+						t.Fatal("wanted a template and a separate key")
+					}
+					if got, problems := view.InviteBatch(false); len(problems) != 0 || !slices.Equal(got, []domain.PreparedInvite{{ID: row.ID, Command: whole}}) {
+						t.Fatal("the command to the bot changed")
+					}
+					if c.Invites[0] != row || c.Secrets.Commands[row.ID] != whole || len(c.Secrets.InviteSecrets) != 0 {
+						t.Fatal("opening the editor changed the saved configuration")
+					}
+				})
+			}
 		}
+	}
+}
+
+func TestInviteEditorRejectsKelvinSignInKeyVerb(t *testing.T) {
+	p, err := Find("torrenthr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := domain.NetworkConfig{Name: p.Name, Address: p.Address}
+	c.AddPrivateInvite("THR \u212Aey disposable", false)
+	if InviteEditor(c).Invites[0].Template != "" {
+		t.Fatal("a Kelvin sign must not match the ASCII letter K")
 	}
 }
 
@@ -95,7 +111,10 @@ func TestInviteEditorLeavesUncertainCommandsAlone(t *testing.T) {
 		command string
 	}{
 		{"bot", "Other enter #lounge reader disposable"},
+		{"bot case", "satsuki ENTER #lounge reader disposable"},
 		{"verb", "Satsuki identify #lounge reader disposable"},
+		{"username case", "Satsuki ENTER #lounge Reader disposable"},
+		{"key within mixed-case verb", "Satsuki EnTeR #lounge reader nTe"},
 		{"channel", "Satsuki enter #unknown reader disposable"},
 		{"unknown username", "Satsuki enter #lounge hidden-user disposable"},
 		{"extra argument", original + " another"},

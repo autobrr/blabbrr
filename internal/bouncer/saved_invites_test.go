@@ -31,7 +31,7 @@ func TestSplitSavedInviteWithoutRetypingTheKey(t *testing.T) {
 	started := startPTPChat(t)
 	ctx, b := t.Context(), started.bouncer
 	config := domain.NetworkConfig{Name: "PTP", Address: started.server.Addr(), Nick: "reader", Disabled: true}
-	row := config.AddPrivateInvite("Hummingbird ENTER reader disposable-key #passthepopcorn,#ptp-announce", false)
+	row := config.AddPrivateInvite("Hummingbird eNtEr reader disposable-key #passthepopcorn,#ptp-announce", false)
 	status, err := b.AddNetwork(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestSplitSavedInviteWithoutRetypingTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const prefix = "Hummingbird ENTER reader ${secret:irc_key} "
+	const prefix = "Hummingbird eNtEr reader ${secret:irc_key} "
 	if len(settings.Invites) != 1 || settings.Invites[0].Template != prefix+"#passthepopcorn,#ptp-announce" {
 		t.Fatal("expected one editable invite with the key hidden")
 	}
@@ -64,7 +64,7 @@ func TestSplitSavedInviteWithoutRetypingTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Hummingbird ENTER reader disposable-key #passthepopcorn", "Hummingbird ENTER reader disposable-key #ptp-announce"}
+	want := []string{"Hummingbird eNtEr reader disposable-key #passthepopcorn", "Hummingbird eNtEr reader disposable-key #ptp-announce"}
 	if lines, problems := networks[1].Config.InviteLines(false); len(problems) != 0 || !slices.Equal(lines, want) {
 		t.Fatal("both messages should still use the original key")
 	}
