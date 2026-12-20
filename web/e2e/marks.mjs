@@ -1,4 +1,4 @@
-import { baseUrl, dismissPanel, openPage, savePreference, writeHeaders } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, savePreference, waitForPanel, writeHeaders } from "./browser.mjs"
 
 const shots = process.argv[2] ?? null
 const failures = []
@@ -50,6 +50,7 @@ const jumpMarks = () =>
   )
 await page.keyboard.press("Control+k")
 await page.locator('[data-panel="palette"] [cmdk-item][data-value^="goto-"]').first().waitFor()
+await waitForPanel(page, "palette")
 const shown = await jumpMarks()
 check(shown.length > 0 && shown.every((mark) => mark?.size === "16x16" && mark.beforeNetwork !== null), "Jump to shows each room's network tile before the network name", JSON.stringify(shown))
 await page.keyboard.type("network icons")

@@ -345,7 +345,7 @@ export async function measureGifs(page, links, advance, switchTheme) {
   await viewer.waitFor({ state: "detached" })
   await link.and(page.locator(":focus")).waitFor()
   await link.click({ button: "middle" })
-  await link.click({ modifiers: ["Control"] })
+  await link.click({ modifiers: ["ControlOrMeta"] })
   assert.deepEqual(await page.evaluate(() => window.openedPreviews), [links[0], links[0]])
   await away()
   await page.locator(".sidebar .room", { hasText: "spruce" }).click()
