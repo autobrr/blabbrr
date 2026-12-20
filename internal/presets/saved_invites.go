@@ -50,6 +50,8 @@ func matchInvite(config domain.NetworkConfig, channels map[string]bool, pattern,
 				}
 			}
 			words[i] = value
+		case i == 1 && len(word) == len(value) && strings.EqualFold(word, value):
+			words[i] = value
 		default:
 			return inviteMatch{}, false
 		}
