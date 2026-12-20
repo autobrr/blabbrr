@@ -77,6 +77,7 @@ type Options struct {
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
+	InviteEditor    func(domain.NetworkConfig) domain.NetworkConfig
 }
 
 type Bouncer struct {

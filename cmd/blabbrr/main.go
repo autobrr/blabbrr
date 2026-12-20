@@ -273,9 +273,12 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	options.PasswordChanged = func(ctx context.Context, user string) error { return registry.PasswordChanged(ctx, user) }
 	accounts := auth.New(controlStore, options)
 	opener := tenant.Config{
-		Log:         log,
-		History:     history.Options{Sync: extra.historySync, KeyFile: config.KeyFile},
-		Bouncer:     bouncer.Options{Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews, Websites: presets.Website},
+		Log:     log,
+		History: history.Options{Sync: extra.historySync, KeyFile: config.KeyFile},
+		Bouncer: bouncer.Options{
+			Autobrr: extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews,
+			Websites: presets.Website, InviteEditor: presets.InviteEditor,
+		},
 		Push:        push.Options{Contact: config.PushContact},
 		UploadLimit: limit,
 		Uploads:     policy,

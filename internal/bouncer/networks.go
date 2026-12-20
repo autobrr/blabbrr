@@ -96,13 +96,20 @@ type NetworkEdit struct {
 
 const maxInvites = 32
 
+func (b *Bouncer) inviteEditor(config domain.NetworkConfig) domain.NetworkConfig {
+	if b.options.InviteEditor == nil {
+		return config
+	}
+	return b.options.InviteEditor(config)
+}
+
 func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (NetworkSettings, error) {
 	return perform(ctx, b, func(context.Context) (NetworkSettings, error) {
 		running, err := b.running(id)
 		if err != nil {
 			return NetworkSettings{}, err
 		}
-		config := b.configOf(running)
+		config := b.inviteEditor(b.configOf(running))
 		settings := NetworkSettings{
 			Pins:                 slices.Clone(config.Pins),
 			Untrusted:            b.statusOf(running).Untrusted,
@@ -144,15 +151,32 @@ func (b *Bouncer) NetworkSettings(ctx context.Context, id domain.NetworkID) (Net
 	})
 }
 
-func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
+func checkInviteRecipient(before domain.NetworkConfig, edit NetworkEdit, text string) error {
+	bot, _, _ := strings.Cut(text, " ")
+	for _, name := range domain.SecretReferences(text) {
+		if _, replaced := edit.InviteSecrets[name]; replaced || before.Secrets.State(domain.InviteSecretField(name)) == domain.SecretNone {
+			continue
+		}
+		reference := domain.SecretReference(name)
+		if !slices.ContainsFunc(before.Invites, func(row domain.InviteCommand) bool {
+			return strings.HasPrefix(row.Template, bot+" ") && strings.Contains(row.Template, reference)
+		}) {
+			return fmt.Errorf("%w: enter the value of %s again to send it to a different bot", ErrInvalid, name)
+		}
+	}
+	return nil
+}
+
+func (b *Bouncer) applyInvites(saved *domain.NetworkConfig, edit NetworkEdit) error {
 	if edit.Invites == nil && edit.InviteBase == nil && len(edit.InviteSecrets) == 0 {
 		return nil
 	}
+	config := b.inviteEditor(*saved)
 	if edit.InviteRevision != config.InviteRevision ||
 		(edit.InviteBase != nil && !slices.EqualFunc(edit.InviteBase, config.Invites, func(id string, invite domain.InviteCommand) bool { return id == invite.ID })) {
 		return fmt.Errorf("%w: invite commands changed. Open Edit network again", ErrInvalid)
 	}
-	before := config.Secrets
+	before := config
 	for name, value := range edit.InviteSecrets {
 		if !domain.ValidSecretName(name) || (value != nil && strings.ContainsAny(*value, "\r\n\x00")) {
 			return fmt.Errorf("%w: name an invite value with lowercase letters, digits and underscores, and keep it on one line", ErrInvalid)
@@ -167,18 +191,18 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 		if len(edit.Invites) > max(maxInvites, len(config.Invites)) {
 			return fmt.Errorf("%w: a network takes up to %d invite commands", ErrInvalid, maxInvites)
 		}
-		before := make(map[string]domain.InviteCommand, len(config.Invites))
+		remaining := make(map[string]domain.InviteCommand, len(config.Invites))
 		for _, invite := range config.Invites {
-			before[invite.ID] = invite
+			remaining[invite.ID] = invite
 		}
 		config.Invites = nil
 		config.Secrets.Commands = maps.Clone(config.Secrets.Commands)
 		for _, row := range edit.Invites {
-			prior, found := before[row.ID]
+			prior, found := remaining[row.ID]
 			if row.ID != "" && !found || row.ID == "" && row.Text == nil {
 				return fmt.Errorf("%w: an invite command changed since you opened the settings. Open them again", ErrInvalid)
 			}
-			delete(before, row.ID)
+			delete(remaining, row.ID)
 			if row.Text == nil {
 				config.Invites = append(config.Invites, prior)
 				continue
@@ -193,16 +217,22 @@ func applyInvites(config *domain.NetworkConfig, edit NetworkEdit) error {
 			if prior.Template == text {
 				config.Invites = append(config.Invites, prior)
 			} else {
+				if err := checkInviteRecipient(before, edit, text); err != nil {
+					return err
+				}
 				config.AddInvite(text, prior.Once)
 			}
 		}
 	}
 	config.PruneInvites()
-	// A replacement can leave all command IDs intact. Never derive an editor
-	// token from the text of a secret.
-	if !maps.Equal(before.InviteSecrets, config.Secrets.InviteSecrets) || !slices.Equal(before.Unreadable, config.Secrets.Unreadable) {
+	valuesChanged := !maps.Equal(before.Secrets.InviteSecrets, config.Secrets.InviteSecrets) || !slices.Equal(before.Secrets.Unreadable, config.Secrets.Unreadable)
+	if !valuesChanged && slices.Equal(before.Invites, config.Invites) {
+		return nil
+	}
+	if valuesChanged || before.InviteRevision != saved.InviteRevision {
 		config.InviteRevision = rand.Text()
 	}
+	*saved = config
 	return nil
 }
 
@@ -239,8 +269,12 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
-		config := b.configOf(running)
-		before := config
+		before := b.configOf(running)
+		config := before
+		if err := b.applyInvites(&config, edit); err != nil {
+			return domain.NetworkStatus{}, err
+		}
+		beforeConnect := config
 		if edit.Pins != nil {
 			if !slices.Equal(edit.PinBase, before.Pins) {
 				return domain.NetworkStatus{}, fmt.Errorf("%w: trusted certificates changed. Open Edit network again", ErrInvalid)
@@ -276,11 +310,8 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		if edit.ServerPassword != nil {
 			config.Secrets.Replace(domain.SecretServerPassword, *edit.ServerPassword)
 		}
-		if err := applyConnect(&config, before, edit.OnConnect); err != nil {
+		if err := applyConnect(&config, beforeConnect, edit.OnConnect); err != nil {
 			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-		}
-		if err := applyInvites(&config, edit); err != nil {
-			return domain.NetworkStatus{}, err
 		}
 		if err := b.save(ctx, running, config); err != nil {
 			return domain.NetworkStatus{}, err

@@ -1,0 +1,105 @@
+package presets
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+func TestRecognizedInvitesStillSendTheSameLines(t *testing.T) {
+	catalog, err := All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range catalog.Presets {
+		for _, pattern := range InviteTemplates(p.Name, p.Address) {
+			t.Run(p.ID, func(t *testing.T) {
+				c := domain.NetworkConfig{Name: p.Name, Address: p.Address, Nick: "reader", Account: "user"}
+				whole := strings.NewReplacer("SITEUSERNAME", "user", "USERNAME", "user", "IRCKEY", "disposable", "INVITEKEY", "disposable", "PASSKEY", "disposable", "PID", "disposable").Replace(pattern)
+				row := c.AddPrivateInvite(whole, false)
+				view := InviteEditor(c)
+				if view.Invites[0].Template == "" || strings.Contains(view.Invites[0].Template, "disposable") || len(view.Secrets.InviteSecrets) != 1 {
+					t.Fatal("wanted a template and a separate key")
+				}
+				if got, problems := view.InviteBatch(false); len(problems) != 0 || !slices.Equal(got, []domain.PreparedInvite{{ID: row.ID, Command: whole}}) {
+					t.Fatal("the command to the bot changed")
+				}
+				if c.Invites[0] != row || c.Secrets.Commands[row.ID] != whole || len(c.Secrets.InviteSecrets) != 0 {
+					t.Fatal("opening the editor changed the saved configuration")
+				}
+			})
+		}
+	}
+}
+
+func TestInviteEditorLeavesUncertainCommandsAlone(t *testing.T) {
+	p, err := Find("animebytes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "Satsuki enter #lounge reader disposable"
+	makeConfig := func() domain.NetworkConfig {
+		return domain.NetworkConfig{Name: p.Name, Address: p.Address, Nick: "reader", Channels: []domain.ChannelConfig{{Name: "#lounge"}}}
+	}
+	known := makeConfig()
+	known.AddPrivateInvite(original, false)
+	if InviteEditor(known).Invites[0].Template != "Satsuki enter #lounge reader ${secret:irc_key}" {
+		t.Fatal("expected the preset with a saved channel substituted")
+	}
+	for _, test := range []struct {
+		name    string
+		command string
+	}{
+		{"bot", "Other enter #lounge reader disposable"},
+		{"verb", "Satsuki identify #lounge reader disposable"},
+		{"channel", "Satsuki enter #unknown reader disposable"},
+		{"unknown username", "Satsuki enter #lounge hidden-user disposable"},
+		{"extra argument", original + " another"},
+		{"space", "Satsuki  enter #lounge reader disposable"},
+		{"missing key", "Satsuki enter #lounge reader"},
+		{"unfilled key", "Satsuki enter #lounge reader IRCKEY"},
+		{"literal reference", "Satsuki enter #lounge reader ${secret:other}"},
+		{"key repeated in the clear", "Satsuki enter #lounge reader reader"},
+		{"key within username", "Satsuki enter #lounge reader read"},
+		{"key within channel", "Satsuki enter #lounge reader lounge"},
+		{"key within bot", "Satsuki enter #lounge reader suki"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := makeConfig()
+			c.AddPrivateInvite(test.command, false)
+			if InviteEditor(c).Invites[0].Template != "" {
+				t.Fatal("the editor revealed a private command")
+			}
+		})
+	}
+
+	for _, test := range []string{"unknown host", "different keys", "missing named key", "existing key", "unreadable key", "unreadable command", "one time"} {
+		t.Run(test, func(t *testing.T) {
+			c := makeConfig()
+			row := c.AddPrivateInvite(original, test == "one time")
+			key := domain.InviteSecretField("irc_key")
+			switch test {
+			case "unknown host":
+				c.Address = "irc.example.invalid:6697"
+			case "different keys":
+				c.AddPrivateInvite("Satsuki enter #announce reader different", false)
+			case "unreadable command":
+				c.Secrets.Unreadable = []domain.SecretField{domain.CommandField(row.ID)}
+			case "missing named key", "existing key", "unreadable key":
+				c.AddInvite("Other enter ${secret:irc_key}", true)
+				if test == "existing key" {
+					c.Secrets.Put(key, "disposable")
+				}
+				if test == "unreadable key" {
+					c.Secrets.Unreadable = []domain.SecretField{key}
+				}
+			}
+			got := InviteEditor(c)
+			if !slices.Equal(got.Invites, c.Invites) || !got.Secrets.Equal(c.Secrets) || got.InviteRevision != c.InviteRevision {
+				t.Fatal("wanted the original commands, key states and revision")
+			}
+		})
+	}
+}

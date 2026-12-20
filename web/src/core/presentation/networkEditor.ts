@@ -197,7 +197,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean) 
       kind: "invites", key: "invites", label: "Invite commands", add: "Add an invite command",
       hint: draft.legacy
         ? inviteHint
-        : `${inviteHint} Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. A command without one stays hidden once you save it.${once}`,
+        : `${inviteHint} Write ${secretReference("irc_key")} where a key goes and type the key in its own field below. After saving, blabbrr hides the whole command unless it can identify the key.${once}`,
       rows,
     },
     ...used.filter(validSecretName).map((name) => {
