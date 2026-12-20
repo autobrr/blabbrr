@@ -645,7 +645,6 @@ impl Window {
             pos = end;
         }
         let size = layout::MESSAGE * rem;
-        let fill = if active { tint() } else { bg() };
         let row = col()
             .w_full()
             .gap(0.15 * rem)
@@ -667,9 +666,10 @@ impl Window {
             )
             .on_press(move |s: &mut Window, tx: &mut Tx| s.open_hit(room, id, tx));
         if !unread {
-            return row.fill(fill);
+            return row.fill(if active { tint() } else { bg() });
         }
-        row.fill(mix(fill, primary(), layout::WASHALPHA)).child(
+        let alpha = if active { 0.24 } else { layout::WASHALPHA };
+        row.fill(primary().alpha(alpha)).child(
             el().key(format!("hit-stripe-{id}"))
                 .pin(Some(0.), Some(0.), None, Some(0.))
                 .w(layout::MSGMARKWIDTH)

@@ -2187,28 +2187,29 @@ async function readMentions(url) {
       assert(time.right <= badge.x && badge.right <= row.right, "Unread fits after the timestamp at " + width)
       assert.equal(row.height, next.height, "The unread marker keeps the row height at " + width)
     }
-    const highlight = () => hits.first().evaluate(row => {
-      const { backgroundColor, boxShadow } = getComputedStyle(row)
-      return { backgroundColor, boxShadow }
-    })
-    const selected = await highlight()
+    const fill = async () => (await measureControls(hits.first()))[0].fill
+    const stripe = () => hits.first().evaluate(row => getComputedStyle(row).boxShadow)
+    await hits.first().hover()
+    const selected = await fill()
+    await page.mouse.down()
+    assert.notDeepEqual(await fill(), selected, "Pressing a selected unread hit changes its background")
     await hits.last().hover()
+    await page.mouse.up()
     await hits.last().and(page.locator('[aria-selected="true"]')).waitFor()
-    const waiting = await highlight()
-    assert.notEqual(waiting.backgroundColor, selected.backgroundColor)
-    assert.notEqual(waiting.boxShadow, "none")
+    const waiting = await fill()
+    assert.notDeepEqual(waiting, selected)
+    assert.notEqual(await stripe(), "none")
     const badge = await measureControls(unread)
     assert.equal(badge[0].fill[3], 1)
     await mark.click()
     await unread.waitFor({ state: "hidden" })
-    const read = await highlight()
-    assert.equal(read.boxShadow, "none")
-    assert.notEqual(read.backgroundColor, waiting.backgroundColor)
+    assert.equal(await stripe(), "none")
+    assert.notDeepEqual(await fill(), waiting)
     assert.equal(await mark.count(), 0)
     assert.equal(await page.locator(".search-count").count(), 0)
     assert.deepEqual(await page.locator(".hit-text").allTextContents(), ["Mention 103", "Mention 101"])
     assert.equal(await page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge").textContent(), "1")
-    return badge
+    return { badge, selected, waiting }
   } finally {
     await browser.close()
   }

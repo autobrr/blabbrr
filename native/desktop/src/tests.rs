@@ -8007,7 +8007,20 @@ fn read_mentions() {
         assert_eq!(row_height, rect("hit-101")[3]);
         assert_eq!(rect("hit-stripe-103")[2], layout::MSGMARKWIDTH);
     }
-    compare_controls(&rt, &["hit-unread-103"], &web);
+    compare_controls(&rt, &["hit-unread-103"], &web["badge"]);
+    for (key, state) in [("hit-103", "selected"), ("hit-101", "waiting")] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let hit = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("hit-103"))
+            .unwrap();
+        compare_ink(hit.fill, &web[state], state);
+    }
     assert!(rt.find("hit-stripe-101").is_none());
     click(&mut rt, "mark-mentions");
     wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_none());

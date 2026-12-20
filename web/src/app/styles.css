@@ -2576,7 +2576,7 @@
     background: var(--primary-wash);
   }
 
-  .hit[aria-selected="true"]:has(.hit-unread) {
+  .hit:where([aria-selected="true"]):has(.hit-unread) {
     background: color-mix(in oklab, var(--primary) 24%, transparent);
   }
 
