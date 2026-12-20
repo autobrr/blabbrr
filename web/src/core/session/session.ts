@@ -551,6 +551,7 @@ export function createSession(options: SessionOptions): Session {
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
+    if (state.markingMentions) patch({ markingMentions: false })
   }
 
   const clearAccount = () => {
@@ -1553,7 +1554,7 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     markMentionsRead() {
-      if (state.markingMentions) return
+      if (!stream || state.markingMentions) return
       const rooms = state.buffers.filter(room => !room.muted && room.mentions > 0)
       if (!rooms.length) return
       const connection = stream
@@ -1569,9 +1570,9 @@ export function createSession(options: SessionOptions): Session {
         if (bufferOf(room.id)?.newest === room.newest) applyRead(saved)
       })).then(results => {
         if (stream !== connection) return
-        const failed = results.find(result => result.status === "rejected")
-        if (failed && !refused(failed.reason)) patch({ notice: "Could not mark all mentions as read." })
-        if (stream === connection) patch({ markingMentions: false })
+        const failures = results.filter(result => result.status === "rejected")
+        if (failures.some(failure => refused(failure.reason))) return
+        patch({ markingMentions: false, notice: failures.length ? "Could not mark all mentions as read." : state.notice })
       })
     },
     markRead(buffer) {
