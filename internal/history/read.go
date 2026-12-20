@@ -64,12 +64,24 @@ type Page struct {
 
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id AND NOT b.deleting`
 
+var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d))`, flagHighlight, unreadCountCap)
+
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
 	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d LIMIT %d)),
-	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d != 0 LIMIT %d)),
+	%s,
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
-	flagConversational|flagSelf, flagConversational, unreadCountCap, flagHighlight, unreadCountCap) + bufferFrom
+	flagConversational|flagSelf, flagConversational, unreadCountCap, mentionsInBuffer) + bufferFrom
+
+func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
+	var total int
+	err := r.db.QueryRowContext(ctx, `SELECT coalesce(sum(`+mentionsInBuffer+`), 0)`+bufferFrom+
+		` WHERE NOT b.muted AND NOT n.muted AND b.muted_until <= ?`, time.Now().UnixMilli()).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("count unread mentions: %w", err)
+	}
+	return total, nil
+}
 
 func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
 	return listBuffers(ctx, r.db, ` ORDER BY b.network_id, b.kind = 'server' DESC, b.folded`)

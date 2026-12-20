@@ -105,6 +105,8 @@ func (m *memory) DropPushDevice(_ context.Context, endpoint, sessionID string) e
 
 type rooms map[domain.BufferID]domain.Buffer
 
+func (rooms) UnreadMentions(context.Context) (int, error) { return 0, nil }
+
 func (r rooms) BufferMeta(_ context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer, known := r[id]
 	if !known {

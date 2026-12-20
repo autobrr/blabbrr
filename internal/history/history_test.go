@@ -350,6 +350,46 @@ func TestUnreadCountsOnlyWhatOthersSaid(t *testing.T) {
 	}
 }
 
+func TestUnreadMentionsFollowsReadMarkersAndMutes(t *testing.T) {
+	ctx := t.Context()
+	r := openRooms(t)
+	check := func(want int) {
+		t.Helper()
+		if got, err := r.reader.UnreadMentions(ctx); err != nil || got != want {
+			t.Fatalf("got %d unread mentions, want %d: %v", got, want, err)
+		}
+	}
+	check(0)
+	first := line(r.help, 1, "zeph", "reader: ping")
+	first.Highlight = true
+	second := first
+	second.Buffer = r.lounge
+	stored := r.say(t, first, second, first, line(r.help, 3, "fox", "hello"))
+	check(3)
+	if _, err := r.store.SetRead(ctx, r.help, domain.ReadChange{UpTo: stored[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	for _, mute := range []struct {
+		permanent bool
+		until     domain.UnixMilli
+		want      int
+	}{{true, 0, 1}, {false, domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli()), 1}, {false, 1, 2}} {
+		if _, err := r.store.MuteBuffer(ctx, r.help, mute.permanent, mute.until); err != nil {
+			t.Fatal(err)
+		}
+		check(mute.want)
+	}
+	room, err := r.reader.BufferMeta(ctx, r.help)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.MuteNetwork(ctx, room.Network, true); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
 func TestPushKeysAreMadeOnceAndDevicesOutliveAReopen(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "push.db")

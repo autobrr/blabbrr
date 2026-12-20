@@ -39,6 +39,7 @@ type relayRun struct {
 	signedOut atomic.Bool
 	quiet     atomic.Bool
 	buffers   rooms
+	mentions  atomic.Int64
 	waitRelay <-chan struct{}
 	requests  []delivery
 	times     []time.Time
@@ -73,6 +74,8 @@ func relay(t *testing.T, answers ...int) *relayRun {
 	synctest.Wait()
 	return r
 }
+
+func (r *relayRun) UnreadMentions(context.Context) (int, error) { return int(r.mentions.Load()), nil }
 
 func (r *relayRun) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	r.mu.Lock()
@@ -273,6 +276,26 @@ func TestPushBoundsTheRecordEvenForEscapedText(t *testing.T) {
 	})
 }
 
+func TestRelaySendsCurrentMentionsOnRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := relay(t, 503, 201)
+		defer r.stop()
+		owner := newPhone(t)
+		r.mentions.Store(5)
+		r.send(t, owner, "zeph", "first")
+		r.mentions.Store(2)
+		advance(t, 6*time.Second)
+		if len(r.requests) != 2 {
+			t.Fatalf("got %d sends, want a send and a retry", len(r.requests))
+		}
+		for i, want := range []int{5, 2} {
+			if got := owner.read(t, r.requests[i].body).Mentions; got != want {
+				t.Errorf("attempt %d sent %d mentions, want %d", i+1, got, want)
+			}
+		}
+	})
+}
+
 func TestRelayRecord(t *testing.T) {
 	cryptotest.SetGlobalRandom(t, 215)
 	synctest.Test(t, func(t *testing.T) {
@@ -287,6 +310,7 @@ func TestRelayRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		owner := phone{private: private, auth: slices.Clone(raw[:16])}
+		r.mentions.Store(3)
 		r.send(t, owner, "zeph", "fox: blåbær 🍇")
 		if len(r.requests) != 1 {
 			t.Fatal("missing sample")
