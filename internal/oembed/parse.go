@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"path"
 	"slices"
 	"strings"
 
@@ -18,7 +17,7 @@ type Document struct {
 	Title       string
 	Description string
 	Pictures    []string
-	AsImage     bool
+	Photo       bool
 }
 
 type payload struct {
@@ -60,7 +59,6 @@ func Parse(endpoint *url.URL, body []byte) (Document, error) {
 	}
 
 	pictures := collectPictures(endpoint, kind, raw.URL, raw.ThumbnailURL)
-	asImage := kind == "photo" && len(pictures) > 0 && (title == "" || isAnimatedPath(pictures[0]))
 
 	if title == "" && len(pictures) == 0 {
 		return Document{}, ErrEmpty
@@ -70,7 +68,7 @@ func Parse(endpoint *url.URL, body []byte) (Document, error) {
 		Title:       title,
 		Description: description,
 		Pictures:    pictures,
-		AsImage:     asImage,
+		Photo:       kind == "photo",
 	}, nil
 }
 
@@ -118,14 +116,6 @@ func resolvePicture(endpoint *url.URL, raw string) string {
 		return ""
 	}
 	return parsed.String()
-}
-
-func isAnimatedPath(address string) bool {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return false
-	}
-	return slices.Contains([]string{".gif", ".webp", ".apng"}, strings.ToLower(path.Ext(parsed.Path)))
 }
 
 func blockquoteText(markup string) string {

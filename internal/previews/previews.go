@@ -373,7 +373,7 @@ func (p *Previewer) fetchOEmbed(ctx context.Context, target *url.URL, site strin
 			break
 		}
 	}
-	if doc.AsImage && preview.Picture.Token != "" {
+	if doc.Photo && preview.Picture.Token != "" && (preview.Title == "" || preview.Picture.Animated) {
 		preview = Preview{Link: target.String(), Site: site, Kind: Image, Picture: preview.Picture}
 	}
 	if preview.Title == "" && preview.Picture.Token == "" {

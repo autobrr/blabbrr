@@ -247,7 +247,7 @@ func TestParseHandlesProviderQuirksAndExtractsCleanDocuments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if doc.Name != "YouTube" || doc.Title != "Me at the zoo" || doc.Description != "jawed" || doc.AsImage {
+		if doc.Name != "YouTube" || doc.Title != "Me at the zoo" || doc.Description != "jawed" || doc.Photo {
 			t.Errorf("got %+v", doc)
 		}
 		if !slices.Equal(doc.Pictures, []string{"https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg"}) {
@@ -341,7 +341,7 @@ func TestParseHandlesProviderQuirksAndExtractsCleanDocuments(t *testing.T) {
 		}
 	})
 
-	t.Run("Photo embeds distinguish animated GIFs from titled photos", func(t *testing.T) {
+	t.Run("Photo embeds mark Photo and order direct url before thumbnail", func(t *testing.T) {
 		giphy, err := oembed.Parse(mustURL(t, "https://giphy.com/services/oembed"), []byte(`{
 			"type": "photo",
 			"title": "Cat GIF",
@@ -351,7 +351,7 @@ func TestParseHandlesProviderQuirksAndExtractsCleanDocuments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !giphy.AsImage || !slices.Equal(giphy.Pictures, []string{"https://media2.giphy.com/media/123/giphy.gif"}) {
+		if !giphy.Photo || !slices.Equal(giphy.Pictures, []string{"https://media2.giphy.com/media/123/giphy.gif"}) {
 			t.Errorf("giphy = %+v", giphy)
 		}
 
@@ -366,7 +366,7 @@ func TestParseHandlesProviderQuirksAndExtractsCleanDocuments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if flickr.AsImage || flickr.Title != "Golden Gate" || flickr.Description != "Alice" {
+		if !flickr.Photo || flickr.Title != "Golden Gate" || flickr.Description != "Alice" {
 			t.Errorf("flickr = %+v", flickr)
 		}
 		wantPics := []string{"https://live.staticflickr.com/1/2_b.jpg", "https://live.staticflickr.com/1/2_q.jpg"}

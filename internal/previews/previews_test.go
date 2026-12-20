@@ -562,6 +562,7 @@ func TestFallbackOEmbedKeepsRichHTMLAndRescuesFailures(t *testing.T) {
 func TestPhotoOEmbedAndBidiStripping(t *testing.T) {
 	giphyURL := "https://giphy.com/gifs/cat-1"
 	flickrURL := "https://flic.kr/p/2pA1bC"
+	staticWebPURL := "https://flic.kr/p/static1"
 
 	previewer, web := newFakeWeb(t, map[string]http.HandlerFunc{
 		"giphy.com/gifs/cat-1": page(`<title>GIPHY</title>`),
@@ -571,7 +572,7 @@ func TestPhotoOEmbedAndBidiStripping(t *testing.T) {
 			"provider_name": "GIPHY",
 			"url": "https://media2.giphy.com/media/1/giphy.gif"
 		}`)),
-		"media2.giphy.com/media/1/giphy.gif": serve("image/png", picture(t, 200, 150)),
+		"media2.giphy.com/media/1/giphy.gif": serve("image/gif", fixture(t, "circle.gif")),
 		"flic.kr/p/2pA1bC":                   page(`<title>Flickr</title>`),
 		oembedKey("https://www.flickr.com/services/oembed/", flickrURL, map[string]string{"format": "json"}): serve("application/json", []byte(`{
 			"type": "photo",
@@ -583,10 +584,19 @@ func TestPhotoOEmbedAndBidiStripping(t *testing.T) {
 		}`)),
 		"live.staticflickr.com/1/full.png":  serve("image/png", picture(t, 500, 300)),
 		"live.staticflickr.com/1/thumb.png": serve("image/png", picture(t, 150, 150)),
+		"flic.kr/p/static1":                 page(`<title>Flickr</title>`),
+		oembedKey("https://www.flickr.com/services/oembed/", staticWebPURL, map[string]string{"format": "json"}): serve("application/json", []byte(`{
+			"type": "photo",
+			"title": "Still Photo",
+			"author_name": "Alice",
+			"provider_name": "Flickr",
+			"url": "https://live.staticflickr.com/1/still.webp"
+		}`)),
+		"live.staticflickr.com/1/still.webp": serve("image/webp", fixture(t, "still.webp")),
 	})
 
 	gif, err := previewer.Preview(t.Context(), giphyURL, allowAll)
-	if err != nil || gif.Kind != Image || gif.Picture.Width != 200 || gif.Title != "" {
+	if err != nil || gif.Kind != Image || !gif.Picture.Animated || gif.Title != "" {
 		t.Fatalf("giphy got %+v, %v", gif, err)
 	}
 
@@ -598,6 +608,11 @@ func TestPhotoOEmbedAndBidiStripping(t *testing.T) {
 		if asked == "live.staticflickr.com/1/thumb.png" {
 			t.Errorf("second candidate picture should not be fetched after first succeeds: %v", web.requests())
 		}
+	}
+
+	still, err := previewer.Preview(t.Context(), staticWebPURL, allowAll)
+	if err != nil || still.Kind != Page || still.Title != "Still Photo" || still.Description != "Alice" || still.Name != "Flickr" || still.Picture.Animated || still.Picture.Token == "" {
+		t.Fatalf("titled static webp photo should stay Page with metadata, got %+v, %v", still, err)
 	}
 }
 
