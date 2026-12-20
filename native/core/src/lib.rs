@@ -938,7 +938,7 @@ impl Chat {
         self.page_history(older);
     }
     pub fn page_history(&mut self, older: bool) {
-        if self.full_window && !self.loading && (older || self.has_newer) {
+        if !self.loading && (older || self.has_newer) {
             self.apply(json!({"op":"step","older":older}));
         }
     }

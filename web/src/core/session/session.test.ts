@@ -947,7 +947,7 @@ describe("session", () => {
     }
   })
 
-  it("only replaces one end of a full history window per scroll request", async () => {
+  it("only loads one page per step as a history window grows and then slides", async () => {
     const log = Array.from({ length: 1200 }, (_, i) => message(i + 1, { kind: "join" }))
     const requests: unknown[] = []
     let fail = false
@@ -970,6 +970,13 @@ describe("session", () => {
       },
     })
     await flush()
+    requests.length = 0
+    session.pageOnce(1, "older")
+    session.pageOnce(1, "older")
+    await flush()
+    expect(requests).toEqual([{ before: 1101 }])
+    expect(shown(built)).toEqual(log.slice(1000).map(line => line.id))
+    session.follow(1, true)
     session.near(1, "older", true)
     await flush()
     session.near(1, "older", false)
