@@ -1,5 +1,5 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query"
-import { AtSign, Globe, Hash, Search, X } from "lucide-react"
+import { AtSign, CheckCheck, Globe, Hash, Search, X } from "lucide-react"
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
 import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
@@ -231,7 +231,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           {tabs.map((tab) => {
             const Icon = { hash: Hash, search: Search, globe: Globe, at: AtSign }[tab.icon]
             return (
-              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place" onClick={resumeTyping}>
+              <ToggleGroupItem key={tab.place} value={tab.place} className="search-place shrink @max-[25rem]:px-1" onClick={resumeTyping}>
                 <Icon aria-hidden />
                 <span className="truncate">{tab.label}</span>
                 {tab.count > 0 && <span className="search-count">{tab.count}</span>}
@@ -239,7 +239,7 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
             )
           })}
         </ToggleGroup>
-        <p id={hintId} className="search-switch" aria-live="polite">
+        <p id={hintId} className={markMentions ? "sr-only" : "search-switch"} aria-live="polite">
           <span className="sr-only">Searching {where === "here" ? here : where === "everywhere" ? "everywhere" : "your mentions"}. </span>
           {fine && (
             <>
@@ -249,11 +249,12 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
           )}
         </p>
         {markMentions && (
-          <Button className="search-mark" type="button" variant="ghost" disabled={markMentions.disabled} onClick={() => {
+          <Button className="search-mark" type="button" variant="ghost" title={markMentions.label} aria-label={markMentions.label} disabled={markMentions.disabled} onClick={() => {
             resumeTyping()
             session.markMentionsRead()
           }}>
-            {markMentions.label}
+            <CheckCheck aria-hidden />
+            <span>{markMentions.label}</span>
           </Button>
         )}
         {chips.length > 0 && (

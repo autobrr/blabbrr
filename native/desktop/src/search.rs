@@ -346,7 +346,9 @@ impl Window {
 
     fn search_scope(&self, panel: &SearchPanel, width: f32) -> El {
         let rem = self.rem();
+        let compact = width < 26.5 * rem;
         let mut tabs = chrome::radios("search-places", layout::GROUP_SCOPE)
+            .shrink()
             .center_y()
             .h(9. * layout::SPACING * rem)
             .min_w(0.);
@@ -364,8 +366,9 @@ impl Window {
                 SearchIcon::At => &chrome::AT,
                 SearchIcon::Globe => &chrome::GLOBE,
             };
-            let mut button = chrome::Segment::Search(icon)
+            let mut button = chrome::Segment::Search((!compact).then_some(icon))
                 .render(key, &tab.label, current, rem, i, panel.tabs.len())
+                .shrink()
                 .max_w(12. * rem)
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.set_scope(&place, tx));
             if tab.count > 0 {
@@ -386,7 +389,21 @@ impl Window {
             tabs = tabs.child(button);
         }
         let mut line = group().gap(0.).child(tabs);
-        if width >= 32. * rem {
+        if let Some(mark) = &panel.mark_mentions {
+            let button = if width >= 40. * rem {
+                action("mark-mentions", &mark.label)
+            } else {
+                chrome::button("mark-mentions", &mark.label, &chrome::ROOM_READ)
+            };
+            line =
+                line.child(spacer())
+                    .child(button.disabled(mark.disabled).on_press(
+                        |s: &mut Window, tx: &mut Tx| {
+                            s.chat.mark_mentions_read();
+                            tx.focus("filter", false);
+                        },
+                    ));
+        } else if width >= 32. * rem {
             line = line.child(spacer()).child(
                 row()
                     .center_y()
@@ -403,16 +420,6 @@ impl Window {
             .pb(0.55 * rem + 1.)
             .px(0.75 * rem)
             .child(line);
-        if let Some(mark) = &panel.mark_mentions {
-            scope = scope.child(
-                action("mark-mentions", &mark.label)
-                    .disabled(mark.disabled)
-                    .on_press(|s: &mut Window, tx: &mut Tx| {
-                        s.chat.mark_mentions_read();
-                        tx.focus("filter", false);
-                    }),
-            );
-        }
         if !panel.chips.is_empty() {
             let size = 0.8125 * rem;
             let mut chips = row()

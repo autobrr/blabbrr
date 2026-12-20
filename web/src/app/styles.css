@@ -2398,6 +2398,7 @@
   }
 
   .search-scope {
+    container-type: inline-size;
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -2451,9 +2452,24 @@
     color: var(--quiet-ink);
   }
 
+  .search-places:has(~ .search-mark) {
+    flex: 1 1 0;
+  }
+
   .search-mark {
-    flex-basis: 100%;
     color: var(--accent-ink);
+  }
+
+  @container (width < 38.5rem) {
+    .search-mark span {
+      display: none;
+    }
+  }
+
+  @container (width < 25rem) {
+    .search-place svg {
+      display: none;
+    }
   }
 
   .search-chips {

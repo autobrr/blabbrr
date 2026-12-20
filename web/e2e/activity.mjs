@@ -2175,6 +2175,13 @@ async function readMentions(url) {
     assert.equal(await unread.textContent(), "Unread")
     assert.equal(await page.locator(".hit:has(.hit-unread) .hit-text").textContent(), "Mention 103")
     const mark = page.getByRole("button", { name: "Mark all mentions as read" })
+    for (const width of [320, 390, 423, 424, 639, 640, 673, 674, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      const [tab, action] = await mark.evaluate(button =>
+        [document.querySelector(".search-place:has(.search-count)"), button].map(el => el.getBoundingClientRect().toJSON()))
+      assert(Math.abs(tab.y + tab.height / 2 - action.y - action.height / 2) < 1, "Mark read shares the tabs row at " + width)
+      assert(tab.x + tab.width <= action.x && action.x + action.width <= width, "Mark read fits at " + width)
+    }
     await mark.click()
     await unread.waitFor({ state: "hidden" })
     assert.equal(await mark.count(), 0)
