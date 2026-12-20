@@ -66,6 +66,7 @@ export type TimelineEvent =
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
   | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
+  | { type: "cancelJump"; id: MessageId }
   | { type: "latest" }
   | { type: "divider"; at: MessageId | null }
   | { type: "queued"; pending: Pending }
@@ -218,6 +219,13 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
         return { ...timeline, following: false, target: { row: event.id, unread } }
       }
       return { ...replaceWindow(timeline, { kind: "around", id: event.id, unread }), following: false }
+    }
+    case "cancelJump": {
+      const { load } = timeline
+      if (timeline.status !== "loading" || load.kind !== "around" || load.id !== event.id) return timeline
+      const head = newestId(timeline)
+      if (head === null) return timeline
+      return attach({ ...timeline, status: "ready", load: { kind: "latest" }, inflight: idle, target: null }, head)
     }
     case "latest":
       return showLatest(timeline)

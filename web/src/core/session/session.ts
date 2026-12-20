@@ -204,6 +204,7 @@ export type Session = {
   readonly pageOnce: (buffer: BufferId, edge: "older" | "newer") => void
   readonly follow: (buffer: BufferId, following: boolean) => void
   readonly jump: (buffer: BufferId, id: MessageId, unread?: boolean) => void
+  readonly cancelJump: (buffer: BufferId, id: MessageId) => void
   readonly queueNotification: (buffer: BufferId, message: MessageId) => void
   readonly followNotification: () => boolean
   readonly landed: (buffer: BufferId, target: Target) => void
@@ -1464,6 +1465,9 @@ export function createSession(options: SessionOptions): Session {
     jump(buffer, id, unread) {
       cancelNotificationJump()
       jump(buffer, id, unread)
+    },
+    cancelJump(buffer, id) {
+      if (buffer === state.active) dispatch(buffer, { type: "cancelJump", id })
     },
     queueNotification(buffer, message) {
       if (state.auth === "setup" || (state.auth === "locked" && state.username === null)) return

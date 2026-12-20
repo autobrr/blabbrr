@@ -268,6 +268,7 @@ type Input =
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
   | { op: "jump"; room: number; id: number; unread?: boolean }
+  | { op: "cancelJump"; room: number; id: number }
   | { op: "notification"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
@@ -549,6 +550,7 @@ export function input(raw: string) {
     case "travel": { session.travel(event.back); return; }
     case "followChannel": { session.followChannel(event.room, event.channel); return; }
     case "jump": { session.jump(event.room, event.id, event.unread); return; }
+    case "cancelJump": { session.cancelJump(event.room, event.id); return; }
     case "notification": { session.queueNotification(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
     case "discard": case "latest": case "near": case "step": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break

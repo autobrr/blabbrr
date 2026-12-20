@@ -68,6 +68,31 @@ function opened(log: readonly Message[], head: number): Timeline {
 }
 
 describe("timeline window", () => {
+  it("keeps live lines and releases a cancelled jump without accepting its late page or failure", () => {
+    const log = history(400)
+    const loading = reduce(opened(log, 400), { type: "jump", id: 10 })
+    const fetch = due(loading)[0]!
+    const waiting = run(loading, { type: "requested", slot: "window" }, { type: "live", message: message(401) })
+    expect(reduce(waiting, { type: "cancelJump", id: 9 })).toBe(waiting)
+    const kept = reduce(waiting, { type: "cancelJump", id: 10 })
+    expect(kept).toMatchObject({ status: "ready", edge: { kind: "attached" }, target: null })
+    expect(ids(kept)).toEqual([...log.slice(-100).map(line => line.id), 401])
+    expect(due(kept, "older")[0]?.cursor).toEqual({ before: 301 })
+    expect(reduce(kept, { type: "page", fetch, page: pageFor(log, fetch.cursor, 400) })).toBe(kept)
+    expect(reduce(kept, { type: "pageFailed", fetch })).toBe(kept)
+  })
+
+  it("resumes detached history without joining a gap when an unread jump is interrupted", () => {
+    const log = history(600)
+    const past = settle(reduce(opened(log, 600), { type: "jump", id: 100 }), log, 600)
+    const same = run(past, { type: "jump", id: 250, marker: "missing" }, { type: "cancelJump", id: 250 })
+    expect(ids(same)).toEqual(ids(past))
+    expect(due(same, "newer")[0]?.cursor).toEqual({ after: 150 })
+    expect(reduce(past, { type: "cancelJump", id: 100 })).toBe(past)
+    const empty = reduce(createTimeline(600, null), { type: "jump", id: 250 })
+    expect(reduce(empty, { type: "cancelJump", id: 250 })).toBe(empty)
+  })
+
   it("reopens around a surviving line or the latest page when the jump target expires", () => {
     const log = history(300)
     const jumped = settle(reduce(opened(log, 300), { type: "jump", id: 50 }), log, 300)
