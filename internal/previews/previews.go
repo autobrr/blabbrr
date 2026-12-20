@@ -42,6 +42,7 @@ const (
 	fetchTimeout     = 12 * time.Second
 	parallelFetches  = 4
 	pageAccept       = "text/html,application/xhtml+xml;q=0.9,image/*;q=0.8"
+	previewLanguage  = "en-US,en;q=0.9"
 )
 
 var (
@@ -221,7 +222,10 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 		}
 		return nil
 	}
-	answer, err := p.web.Get(ctx, publicweb.Ask{URL: target.String(), Accept: pageAccept, Limit: maxPictureBytes, Follow: follow})
+	answer, err := p.web.Get(ctx, publicweb.Ask{
+		URL: target.String(), Accept: pageAccept, AcceptLanguage: previewLanguage,
+		Limit: maxPictureBytes, Follow: follow,
+	})
 	if err != nil {
 		return p.remember(target.String(), found{err: fmt.Errorf("open %s: %w", target, err), sites: sites})
 	}
@@ -301,7 +305,7 @@ func (p *Previewer) load(ctx context.Context, address string, allow func(string)
 		return loaded{}, nil, refuse(err)
 	}
 	sites := []string{site}
-	answer, err := p.web.Get(ctx, publicweb.Ask{URL: target.String(), Accept: "image/*", Limit: maxPictureBytes, Follow: func(next *url.URL) error {
+	follow := func(next *url.URL) error {
 		_, hop, err := check(next.String())
 		if err != nil {
 			return err
@@ -311,7 +315,11 @@ func (p *Previewer) load(ctx context.Context, address string, allow func(string)
 		}
 		sites = append(sites, hop)
 		return nil
-	}})
+	}
+	answer, err := p.web.Get(ctx, publicweb.Ask{
+		URL: target.String(), Accept: "image/*", AcceptLanguage: previewLanguage,
+		Limit: maxPictureBytes, Follow: follow,
+	})
 	if err != nil {
 		return loaded{}, nil, err
 	}

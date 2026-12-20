@@ -60,10 +60,11 @@ func dialPublic(network, address string, conn syscall.RawConn) error {
 }
 
 type Ask struct {
-	URL    string
-	Accept string
-	Limit  int64
-	Follow func(*url.URL) error
+	URL            string
+	Accept         string
+	AcceptLanguage string
+	Limit          int64
+	Follow         func(*url.URL) error
 }
 
 type Answer struct {
@@ -93,6 +94,9 @@ func (c *Client) Get(ctx context.Context, ask Ask) (Answer, error) {
 	}
 	request.Header.Set("User-Agent", c.agent)
 	request.Header.Set("Accept", ask.Accept)
+	if ask.AcceptLanguage != "" {
+		request.Header.Set("Accept-Language", ask.AcceptLanguage)
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return Answer{}, err
