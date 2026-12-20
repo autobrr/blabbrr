@@ -93,6 +93,26 @@ func redirect(to string) http.HandlerFunc {
 
 func allowAll(string) error { return nil }
 
+func TestPreviewsAskForEnglishAcrossRedirectsAndPictures(t *testing.T) {
+	english := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(response http.ResponseWriter, request *http.Request) {
+			if got := request.Header.Get("Accept-Language"); got != "en-US,en;q=0.9" {
+				t.Errorf("%s%s asked for language %q, want English", request.Host, request.URL, got)
+			}
+			next(response, request)
+		}
+	}
+	previewer, _ := newFakeWeb(t, map[string]http.HandlerFunc{
+		"short.example.net/x":   english(redirect("https://example.com/story")),
+		"example.com/story":     english(page(`<meta property="og:title" content="News"><meta property="og:image" content="/cover.png">`)),
+		"example.com/cover.png": english(serve("image/png", picture(t, 120, 63))),
+	})
+	got, err := previewer.Preview(t.Context(), "https://short.example.net/x", allowAll)
+	if err != nil || got.Title != "News" || got.Picture.Token == "" {
+		t.Fatalf("got %+v, %v; want the story and its picture", got, err)
+	}
+}
+
 func TestAPageGivesItsTitleDescriptionAndPicture(t *testing.T) {
 	cover := picture(t, 120, 63)
 	previewer, web := newFakeWeb(t, map[string]http.HandlerFunc{

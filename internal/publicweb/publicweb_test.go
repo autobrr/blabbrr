@@ -55,6 +55,9 @@ func TestAnAnswerFromTheSiteComesBackUnlessItFailedOrRedirectedTooOften(t *testi
 	site := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.URL.Path == "/page":
+			if _, ok := request.Header["Accept-Language"]; ok {
+				t.Error("the site received a language preference when none was set")
+			}
 			agent, accept = request.UserAgent(), request.Header.Get("Accept")
 			_, _ = response.Write([]byte("hello"))
 		case request.URL.Path == "/gone":
