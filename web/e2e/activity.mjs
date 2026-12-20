@@ -2174,6 +2174,7 @@ async function readMentions(url) {
     await unread.waitFor()
     assert.equal(await unread.textContent(), "Unread")
     assert.equal(await page.locator(".hit:has(.hit-unread) .hit-text").textContent(), "Mention 103")
+    const hits = page.locator(".hit")
     const mark = page.getByRole("button", { name: "Mark all mentions as read" })
     for (const width of [320, 390, 423, 424, 639, 640, 673, 674, 1280]) {
       await page.setViewportSize({ width, height: 800 })
@@ -2181,13 +2182,33 @@ async function readMentions(url) {
         [document.querySelector(".search-place:has(.search-count)"), button].map(el => el.getBoundingClientRect().toJSON()))
       assert(Math.abs(tab.y + tab.height / 2 - action.y - action.height / 2) < 1, "Mark read shares the tabs row at " + width)
       assert(tab.x + tab.width <= action.x && action.x + action.width <= width, "Mark read fits at " + width)
+      const [time, badge, row, next] = await unread.evaluate(label =>
+        [label.parentElement.querySelector("time"), label, ...document.querySelectorAll(".hit")].map(el => el.getBoundingClientRect().toJSON()))
+      assert(time.right <= badge.x && badge.right <= row.right, "Unread fits after the timestamp at " + width)
+      assert.equal(row.height, next.height, "The unread marker keeps the row height at " + width)
     }
+    const highlight = () => hits.first().evaluate(row => {
+      const { backgroundColor, boxShadow } = getComputedStyle(row)
+      return { backgroundColor, boxShadow }
+    })
+    const selected = await highlight()
+    await hits.last().hover()
+    await hits.last().and(page.locator('[aria-selected="true"]')).waitFor()
+    const waiting = await highlight()
+    assert.notEqual(waiting.backgroundColor, selected.backgroundColor)
+    assert.notEqual(waiting.boxShadow, "none")
+    const badge = await measureControls(unread)
+    assert.equal(badge[0].fill[3], 1)
     await mark.click()
     await unread.waitFor({ state: "hidden" })
+    const read = await highlight()
+    assert.equal(read.boxShadow, "none")
+    assert.notEqual(read.backgroundColor, waiting.backgroundColor)
     assert.equal(await mark.count(), 0)
     assert.equal(await page.locator(".search-count").count(), 0)
     assert.deepEqual(await page.locator(".hit-text").allTextContents(), ["Mention 103", "Mention 101"])
     assert.equal(await page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge").textContent(), "1")
+    return badge
   } finally {
     await browser.close()
   }

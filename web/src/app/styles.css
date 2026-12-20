@@ -1393,7 +1393,8 @@
     }
   }
 
-  .row[data-highlight] {
+  .row[data-highlight],
+  .hit:has(.hit-unread) {
     background: var(--primary-wash);
     box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
   }
@@ -2575,6 +2576,10 @@
     background: var(--primary-wash);
   }
 
+  .hit[aria-selected="true"]:has(.hit-unread) {
+    background: color-mix(in oklab, var(--primary) 24%, transparent);
+  }
+
   .hit:active {
     background: var(--press);
   }
@@ -2589,9 +2594,8 @@
   }
 
   .hit-unread {
-    flex: none;
-    font-weight: 700;
-    color: var(--accent-ink);
+    align-self: center;
+    line-height: 1.125rem;
   }
 
   .hit-nick {

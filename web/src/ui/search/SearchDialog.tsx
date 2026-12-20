@@ -319,13 +319,13 @@ function SearchBody({ request, scope, onJump }: { request: SearchRequest; scope:
                       onClick={stale ? undefined : () => pick(hit)}
                     >
                       <p className="hit-meta">
-                        {unreadIds.has(hit.id) && <span className="hit-unread">{unreadLabel}</span>}
                         <span className="hit-nick" style={{ "--hue": nickHue(hit.nick) } as CSSProperties}>
                           {hit.nick}
                         </span>
                         {showPlace && placeMark(hit.buffer)}
                         {showPlace && <span className="hit-place">{names.get(hit.buffer) ?? "another channel"}</span>}
                         <time dateTime={new Date(hit.ts).toISOString()}>{clockTime(hit.ts)}</time>
+                        {unreadIds.has(hit.id) && <span className="badge badge-mention hit-unread">{unreadLabel}</span>}
                       </p>
                       <p className="hit-text">{highlight(hit.text, terms, words).map((segment, part) => (segment.hit ? <mark key={part}>{segment.text}</mark> : segment.text))}</p>
                     </div>

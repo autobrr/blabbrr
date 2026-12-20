@@ -7970,6 +7970,7 @@ fn mention_focus() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies read and unread mentions"]
 fn read_mentions() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     click(&mut rt, "pings");
@@ -7996,9 +7997,21 @@ fn read_mentions() {
             x + w <= left && left + button <= width,
             "{width}: tab {x} + {w}, button {left} + {button}"
         );
+        let [time, _, time_width, _] = rect("hit-time-103");
+        let [badge, _, size, _] = rect("hit-unread-103");
+        let [row, _, row_width, row_height] = rect("hit-103");
+        assert!(
+            time + time_width <= badge && badge + size <= row + row_width,
+            "{width}"
+        );
+        assert_eq!(row_height, rect("hit-101")[3]);
+        assert_eq!(rect("hit-stripe-103")[2], layout::MSGMARKWIDTH);
     }
+    compare_controls(&rt, &["hit-unread-103"], &web);
+    assert!(rt.find("hit-stripe-101").is_none());
     click(&mut rt, "mark-mentions");
     wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_none());
+    assert!(rt.find("hit-stripe-103").is_none());
     assert!(rt.find("mark-mentions").is_none());
     assert!(rt.find("search-count").is_none());
     assert!(rt.find("hit-103").is_some() && rt.find("hit-101").is_some());
