@@ -493,21 +493,18 @@ func (b *Bouncer) part(ctx context.Context, running *network, name, reason strin
 	}
 	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
 	config.Secrets.ForgetChannelKey(name)
-	if err := b.saveNetwork(ctx, running, config, confirmed); err != nil {
+	buffer, err := b.store.LeaveChannel(ctx, domain.Network{ID: id, Config: config}, name, confirmed)
+	if err != nil {
 		return err
 	}
+	b.applySavedNetwork(running, config)
 	running.live.leave(name)
 	if session, err := b.sessionOf(id); err == nil {
 		session.Part(name, reason)
 	}
-	buffer, err := b.store.CloseChannel(ctx, id, name)
-	if errors.Is(err, history.ErrNotFound) {
-		return nil
+	if buffer.ID != 0 {
+		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
-	if err != nil {
-		return err
-	}
-	b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	return nil
 }
 
@@ -541,6 +538,11 @@ func (b *Bouncer) saveNetwork(ctx context.Context, running *network, config doma
 	if err := b.store.UpdateNetwork(ctx, domain.Network{ID: running.id, Config: config}, confirmed); err != nil {
 		return err
 	}
+	b.applySavedNetwork(running, config)
+	return nil
+}
+
+func (b *Bouncer) applySavedNetwork(running *network, config domain.NetworkConfig) {
 	b.mu.Lock()
 	before := running.config
 	running.edit++
@@ -562,7 +564,6 @@ func (b *Bouncer) saveNetwork(ctx context.Context, running *network, config doma
 		b.hub.Publish(domain.NetworkChanged{Status: status})
 		b.wakeIcons()
 	}
-	return nil
 }
 
 func sameChannel(name string) func(domain.ChannelConfig) bool {

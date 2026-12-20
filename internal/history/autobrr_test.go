@@ -76,6 +76,52 @@ func TestAutobrrGrantAcrossNetworkChanges(t *testing.T) {
 	}
 }
 
+func TestLeavingAGrantedChannelRollsBackWhenClosingFails(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	saved := network(t, r.store, "testnet")
+	saved.Config.Channels = []domain.ChannelConfig{{Name: "#lounge"}}
+	if err := r.store.UpdateNetwork(ctx, saved, ""); err != nil {
+		t.Fatal(err)
+	}
+	grant := AutobrrGrant{Network: saved.ID, Channels: []string{"#lounge"}}
+	if err := r.store.GrantAutobrr(ctx, grant, grantVerifier, saved.Config); err != nil {
+		t.Fatal(err)
+	}
+	saved.Config.Channels = nil
+	_, err := r.store.LeaveChannel(ctx, saved, "#lounge", "")
+	warning, ok := errors.AsType[*AutobrrRevocationError](err)
+	if !ok {
+		t.Fatalf("expected a warning before leaving, got %v", err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER stop_close BEFORE UPDATE OF closed ON buffers
+		WHEN NEW.closed = 1 BEGIN SELECT RAISE(ABORT, 'disk error fixture'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.LeaveChannel(ctx, saved, "#lounge", warning.Revision); err == nil {
+		t.Fatal("leaving succeeded despite the failed write")
+	}
+	if active, err := r.store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
+		t.Fatalf("grant lost after a failed leave: %v", err)
+	}
+	if len(network(t, r.store, "testnet").Config.Channels) != 1 {
+		t.Fatal("the failed leave removed the saved channel")
+	}
+	if room, err := r.reader.Buffer(ctx, r.lounge); err != nil || room.Closed {
+		t.Fatalf("the failed leave closed the channel: %v", err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, "DROP TRIGGER stop_close"); err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := r.store.LeaveChannel(ctx, saved, "#lounge", warning.Revision)
+	if err != nil || buffer.ID != r.lounge || !buffer.Closed {
+		t.Fatalf("could not retry the same confirmation: %v", err)
+	}
+	if active, err := r.store.AutobrrActive(ctx, grantVerifier); err != nil || active {
+		t.Fatalf("grant survived the confirmed leave: %v", err)
+	}
+}
+
 func TestAutobrrUpgradePreservesOnlyActiveGrants(t *testing.T) {
 	for _, revoked := range []bool{false, true} {
 		t.Run(map[bool]string{false: "active", true: "revoked"}[revoked], func(t *testing.T) {
