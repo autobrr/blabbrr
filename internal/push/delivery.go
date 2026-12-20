@@ -128,7 +128,15 @@ func (n *Notifier) send(ctx context.Context, job *delivery) bool {
 	ctx, cancel := context.WithTimeout(ctx, n.options.Timeout)
 	defer cancel()
 	device := job.device
-	payload, err := encode(job.note, device.SessionID)
+	note := job.note
+	if strings.EqualFold(hostOf(device.Endpoint), relayHost) {
+		if count, err := n.buffers.UnreadMentions(ctx); err == nil {
+			note.Mentions = count
+		} else {
+			n.log.Warn().Err(err).Msg("could not count unread mentions for a notification")
+		}
+	}
+	payload, err := encode(note, device.SessionID)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not encode a notification")
 		return false

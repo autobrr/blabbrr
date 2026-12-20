@@ -54,6 +54,7 @@ type Store interface {
 }
 
 type Buffers interface {
+	UnreadMentions(ctx context.Context) (int, error)
 	BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error)
 }
 
@@ -73,10 +74,11 @@ type Options struct {
 }
 
 type Note struct {
-	Title   string           `json:"title"`
-	Body    string           `json:"body"`
-	Buffer  domain.BufferID  `json:"buffer"`
-	Message domain.MessageID `json:"message"`
+	Title    string           `json:"title"`
+	Body     string           `json:"body"`
+	Buffer   domain.BufferID  `json:"buffer"`
+	Message  domain.MessageID `json:"message"`
+	Mentions int              `json:"mentions,omitzero"`
 }
 
 type Notifier struct {
