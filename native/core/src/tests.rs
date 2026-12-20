@@ -237,6 +237,28 @@ fn a_late_page_cannot_replace_history_after_switching_channels_or_resetting() {
 }
 
 #[test]
+fn scrolling_cancels_only_the_pending_jump_and_keeps_the_loaded_page() {
+    let mut chat = connected();
+    let latest = chat.http("/messages?");
+    chat.response(latest, page(vec![line(100)], 100, false));
+    chat.jump(3, Some(7));
+    let pending = chat.http("around=7");
+    chat.input(json!({"op":"cancelJump","room":3,"id":6}));
+    chat.input(json!({"op":"cancelJump","room":1,"id":7}));
+    assert!(chat.loading);
+    chat.input(json!({"op":"cancelJump","room":3,"id":7}));
+    assert!(!chat.loading);
+    chat.page_history(true);
+    let earlier = chat.http("before=100");
+    chat.response(pending, page(vec![line(7)], 100, true));
+    assert!(chat.loading);
+    chat.response(earlier, page(vec![line(99)], 100, false));
+    assert_eq!(chat.ids(), [99, 100]);
+    assert!(!chat.has_newer);
+    assert!(chat.target.is_none());
+}
+
+#[test]
 fn one_history_step_stops_at_the_next_page_even_before_the_window_fills() {
     let mut chat = connected();
     let latest = chat.http("/messages?");

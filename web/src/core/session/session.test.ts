@@ -288,6 +288,37 @@ describe("notification taps", () => {
     expect(session.getState().notification).toBeNull()
   })
 
+  it("resumes reading only after cancelling the notification jump on the current page", async () => {
+    const built = await started([message(100)])
+    const { session } = built
+    session.attend(true)
+    session.queueNotification(1, 5)
+    expect(session.followNotification()).toBe(true)
+    session.cancelJump(2, 5)
+    session.cancelJump(1, 6)
+    expect(session.getState().notification).toMatchObject({ buffer: 1, message: 5, opening: true })
+    session.cancelJump(1, 5)
+    expect(session.getState().notification).toBeNull()
+    session.follow(1, true)
+    await built.flush()
+    built.emit({ type: "message", message: message(101) })
+    built.runTimers()
+    expect(built.reads).toContainEqual({ buffer: 1, upTo: 101 })
+    expect(shown(built, 1)).toEqual([100, 101])
+  })
+
+  it("keeps the notification for a jump with no loaded page or with a newer tap", async () => {
+    const { session } = await started([message(100)])
+    session.queueNotification(2, 5)
+    expect(session.followNotification()).toBe(true)
+    session.cancelJump(2, 5)
+    expect(session.getState().notification).toMatchObject({ buffer: 2, message: 5, opening: true })
+    session.jump(1, 5)
+    session.queueNotification(1, 5)
+    session.cancelJump(1, 5)
+    expect(session.getState().notification).toEqual({ buffer: 1, message: 5 })
+  })
+
   it("resumes reading after a send supersedes a pending notification", async () => {
     const built = await started([message(5, { buffer: 2 }), message(3000)])
     const { session } = built
