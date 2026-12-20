@@ -98,8 +98,8 @@ it("allows one command per conversation and applies its result only to the submi
   const first = buffer.parse({ ...room, id: 3, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
   const second = { ...first, id: 4 }
   const draft = { text: "/join #coffee", quote: "auto" } as const
-  const pending = Promise.withResolvers<undefined>()
-  const other = Promise.withResolvers<undefined>()
+  const pending = Promise.withResolvers<boolean>()
+  const other = Promise.withResolvers<boolean>()
   const command = vi.fn((id: number) => id === first.id ? pending.promise : other.promise)
   const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
   const clear = vi.fn()
@@ -115,9 +115,24 @@ it("allows one command per conversation and applies its result only to the submi
   expect(composer.state(first.id)).toEqual({ running: false, refusal: null })
   expect(clear).not.toHaveBeenCalled()
   expect(composer.state(second.id).running).toBe(true)
-  other.resolve(undefined)
+  other.resolve(true)
   await b
   expect(clearOther).toHaveBeenCalledOnce()
+})
+
+it("keeps a cancelled departure in the composer and out of sent history", async () => {
+  const first = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const command = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
+  const clear = vi.fn()
+  const draft = { text: "/leave #harbor away for dinner", quote: "auto" } as const
+  await composer.submit(first, null, draft, clear)
+  expect(composer.state(first.id)).toEqual({ running: false, refusal: null })
+  expect(clear).not.toHaveBeenCalled()
+  expect(composer.recall(first.id, "", -1)).toBeNull()
+  await composer.submit(first, null, draft, clear)
+  expect(clear).toHaveBeenCalledOnce()
+  expect(composer.recall(first.id, "", -1)).toBe(draft.text)
 })
 
 it("skips private service commands and multiline sends without trapping the history cursor", async () => {
@@ -132,7 +147,7 @@ it("skips private service commands and multiline sends without trapping the hist
 
 it("recalls local input in order and restores unfinished text without replaying secret commands", async () => {
   const first = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
-  const command = vi.fn().mockResolvedValue(undefined)
+  const command = vi.fn().mockResolvedValue(true)
   const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
   const send = (text: string) => composer.submit(first, null, { text, quote: "auto" }, () => {})
   for (const line of ["hello", "hello", "/join #blue", "/join #blue pass", "/msg service pass", "/MODE +k pass", "/quote PASS pass", "/query nick pass", "/XTest private", "/oper name"]) await send(line)
@@ -155,7 +170,7 @@ it("recalls local input in order and restores unfinished text without replaying 
 
 it("never consumes a draft when the room needs to be joined again", async () => {
   const closed = buffer.parse({ ...room, closed: true, id: 3, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
-  const command = vi.fn().mockResolvedValue(undefined)
+  const command = vi.fn().mockResolvedValue(true)
   const composer = createComposer({ send: vi.fn(), command, setConnected: vi.fn() })
   const clear = vi.fn()
   await composer.submit(closed, null, { text: "/join #other", quote: "auto" }, clear)

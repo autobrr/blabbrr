@@ -53,11 +53,13 @@ async function layouts(action) {
 }
 try {
   const composer = page.locator(".composer textarea")
-  await composer.fill("/part #announce")
+  const leave = "/part #announce away for dinner"
+  await composer.fill(leave)
   await composer.press("Enter")
   await button("Leave and revoke").waitFor()
   await button("Cancel").click()
   await prompt.waitFor({ state: "detached" })
+  assert.equal(await composer.inputValue(), leave)
   await open()
   const original = await account.inputValue()
   await edit.getByLabel("Nick", { exact: true }).fill("willow")

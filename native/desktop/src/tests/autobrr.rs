@@ -37,7 +37,8 @@ fn confirm_revocation() {
     .unwrap();
     let rt = &mut focused_window((1280., 900.));
     wait_for(rt, |s| s.chat.synced);
-    replace_input(rt, "composer", "/part #announce");
+    let leave = "/part #announce away for dinner";
+    replace_input(rt, "composer", leave);
     rt.key(Key::Enter.into());
     wait_for(rt, |s| s.chat.autobrr.is_some());
     named_control(
@@ -47,7 +48,8 @@ fn confirm_revocation() {
         &json!("Leave and revoke"),
     );
     click(rt, "autobrr-cancel");
-    wait_for(rt, |s| s.chat.autobrr.is_none());
+    wait_for(rt, |s| s.chat.autobrr.is_none() && !s.chat.running);
+    assert_eq!(rt.state.draft.text, leave);
     let id = rt.state.chat.networks[0].id;
     let open = |rt: &mut Runtime<Window>| {
         rt.update(|s, tx| s.show(Screen::Network(id), tx));

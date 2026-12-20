@@ -214,7 +214,7 @@ export type Session = {
   readonly send: (buffer: BufferId, draft: Draft) => void
   readonly signInOperator: (name: string, password: string) => Promise<void>
   readonly cancelOperator: () => void
-  readonly command: (buffer: BufferId, text: string) => Promise<void>
+  readonly command: (buffer: BufferId, text: string) => Promise<boolean>
   readonly attachmentMenu: (open: boolean) => void
   readonly imageMode: (mode: ImageMode | null) => void
   readonly answerUpload: (room: BufferId, id: number, accept: boolean | number | ImageMode) => void
@@ -1255,9 +1255,7 @@ export function createSession(options: SessionOptions): Session {
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
-    if (line === "") {
-      return
-    }
+    if (line === "") return false
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1271,7 +1269,7 @@ export function createSession(options: SessionOptions): Session {
         room: buffer, network: network.id, networkName: network.name, connection: network.connection,
         name: operator.name, busy: false, error: null,
       } })
-      return
+      return true
     }
     const hasMessage = /^\/(?:msg|query|notice) \p{White_Space}*\P{White_Space}+ /iu.test(line)
     if (text.includes("\0") || (/[\r\n]/.test(text) && !hasMessage)) throw new Error("Send one command at a time on a single line.")
@@ -1285,14 +1283,14 @@ export function createSession(options: SessionOptions): Session {
       result = /^\/(?:part|leave)(?: |$)/i.test(line)
         ? await access.run("leave", confirmAutobrr => api.send(buffer, confirmAutobrr ? { ...body, confirmAutobrr } : body))
         : await api.send(buffer, body)
-      if (!result) return
+      if (result === null) return false
     } catch (error) {
       if (connection === stream && refused(error)) {
         throw new Error("Sign in again to send this.", { cause: error })
       }
       throw error
     }
-    if (connection !== stream) return
+    if (connection !== stream) return true
     if (result.partial) {
       patch({ notice: "Only the first lines of that message were sent." })
     }
@@ -1303,6 +1301,7 @@ export function createSession(options: SessionOptions): Session {
       if (bufferOf(result.opened)?.closed === false) open(result.opened)
       else opening = result.opened
     }
+    return true
   }
 
   const open = (buffer: BufferId) => {

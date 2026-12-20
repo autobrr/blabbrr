@@ -305,7 +305,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       setUploadDefault: version => session.submitForm(session.setUploadDefault(version)),
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
-      openConversation: (room, command) => session.submitForm(session.command(room, command)),
+      openConversation: async (room, command) => { await session.submitForm(session.command(room, command)) },
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
