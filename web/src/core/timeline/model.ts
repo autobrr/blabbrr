@@ -225,7 +225,9 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       if (timeline.status !== "loading" || load.kind !== "around" || load.id !== event.id) return timeline
       const head = newestId(timeline)
       if (head === null) return timeline
-      return attach({ ...timeline, status: "ready", load: { kind: "latest" }, inflight: idle, target: null }, head)
+      const kept: Timeline = { ...timeline, status: "ready", load: { kind: "latest" }, inflight: idle, target: null }
+      const joined = attach(kept, head)
+      return oldestId(joined) === oldestId(kept) ? joined : kept
     }
     case "latest":
       return showLatest(timeline)

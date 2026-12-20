@@ -82,6 +82,18 @@ describe("timeline window", () => {
     expect(reduce(kept, { type: "pageFailed", fetch })).toBe(kept)
   })
 
+  it("keeps the first loaded line when a live message would displace it during cancellation", () => {
+    const log = history(limits.chunks * limits.chunk + 200)
+    const latest = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    const full = settle(latest, log, log.length)
+    const incoming = message(log.length + 1)
+    const kept = run(full, { type: "jump", id: 10 }, { type: "live", message: incoming }, { type: "cancelJump", id: 10 })
+    expect(ids(kept)[0]).toBe(201)
+    expect(kept.chunks).toBe(full.chunks)
+    expect(due(kept, "newer")[0]?.cursor).toEqual({ after: log.length })
+    expect(newestId(reduce(kept, { type: "latest" }))).toBe(incoming.id)
+  })
+
   it("resumes detached history without joining a gap when an unread jump is interrupted", () => {
     const log = history(600)
     const past = settle(reduce(opened(log, 600), { type: "jump", id: 100 }), log, 600)
