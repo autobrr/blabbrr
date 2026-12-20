@@ -1386,6 +1386,7 @@ struct NetworkBadges {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Sidebar {
+    pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
     pub pinned_badge: Option<Badge>,

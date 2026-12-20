@@ -143,6 +143,7 @@
 
 .sidebar-foot.overview-dock {
   display: grid;
+  order: 1;
   gap: 0;
   flex: none;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -171,7 +172,7 @@
   line-height: 1.1;
 }
 
-.overview-dock button[aria-pressed="true"] {
+.overview-dock button[aria-selected="true"] {
   background: color-mix(in oklab, var(--primary) 17%, transparent);
   color: var(--primary);
 }
@@ -197,7 +198,11 @@
   font-size: 10px;
 }
 
-.overview-search {
+.overview-list {
+  gap: inherit;
+}
+
+.phone-overview [role="tabpanel"]:not([hidden]) {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -263,8 +268,8 @@
 }
 
 @container (height < 21rem) {
-  .phone-brand:has(+ .overview-search:focus-within),
-  .overview-search:focus-within + .overview-dock {
+  .phone-brand:has(~ .overview-search:focus-within),
+  .overview-dock:has(~ .overview-search:focus-within) {
     display: none;
   }
 }

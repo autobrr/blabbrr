@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { jumpPlaceholder, jumpTitle, layout, paletteGroups, type Action, type Docking, type SettingsSection } from "@/core/presentation"
+import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, NetworkMark, Panel, useSession, useSessionState } from "../kit"
@@ -66,6 +66,11 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
     Search: () => onSearch(""),
     Mentions: onMentions,
     Unread: onUnread,
+    MarkAll: () => {
+      const sidebar = sidebarFor(networks, buffers, active, session.getState().preferences.gatherMuted)
+      session.markAllRead(sidebar.overview.unread)
+      onClose()
+    },
     Bookmarks: () => onSearch("is:bookmark"),
     Shortcuts: onShortcuts,
     Quiet: onQuiet,

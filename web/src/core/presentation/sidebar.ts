@@ -9,6 +9,10 @@ export const behind = (buffer: Buffer) => buffer.mentions > 0 || buffer.unread >
 
 export const waiting = (buffer: Buffer) => !buffer.muted && behind(buffer)
 
+export function unreadConversation(buffer: Buffer, network: NetworkStatus | undefined) {
+  return !buffer.closed && buffer.kind !== "server" && !!network && !network.muted && waiting(buffer)
+}
+
 function roomMute(buffer: Buffer, network: NetworkStatus) {
   if (network.muted) {
     return { label: `Unmute ${network.name}`, target: { network: network.id }, muted: false }
@@ -154,7 +158,7 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     for (const kind of ["channel", "query"]) {
       const peers = own.filter((room) => room.kind === kind)
       peers.forEach((buffer, index) => {
-        const pending = !network.muted && waiting(buffer)
+        const pending = unreadConversation(buffer, network)
         if (pending) {
           const messages = Math.max(buffer.unread, buffer.mentions)
           unread.push(buffer.id)

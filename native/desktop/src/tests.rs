@@ -10369,6 +10369,9 @@ fn jump_actions() {
         if key == "history" {
             replace_input(&mut rt, "filter", query);
         }
+        if key == "markall" {
+            assert_eq!(rt.state.chat.sidebar.unread, [4]);
+        }
         assert_eq!(activate(&mut rt, key), action["title"], "{key}");
         let current = string(&action["current"]);
         let elements = rt.elements();
@@ -10410,6 +10413,11 @@ fn jump_actions() {
             }
             "shortcuts" => assert_eq!(rt.state.screen, Screen::Shortcuts),
             "quiet" => assert_eq!(rt.state.screen, Screen::Quiet(None)),
+            "markall" => {
+                wait_for(&mut rt, |s| s.chat.sidebar.unread.is_empty());
+                assert_eq!(rt.state.screen, Screen::None);
+                assert_eq!(rt.state.chat.channel().unwrap().name, current);
+            }
             "goto-4" | "unread" => {
                 if key == "unread" {
                     assert!(

@@ -63,6 +63,10 @@ impl Window {
             Shortcuts => self.show(Screen::Shortcuts, tx),
             Quiet => self.show(Screen::Quiet(None), tx),
             Unread => self.move_unread(false, tx),
+            MarkAll => {
+                self.chat.mark_all_read();
+                self.show(Screen::None, tx);
+            }
             Bookmarks => {
                 self.show(Screen::Search, tx);
                 self.form.set("place", "everywhere");

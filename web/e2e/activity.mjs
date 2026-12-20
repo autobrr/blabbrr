@@ -2533,7 +2533,7 @@ async function jumpActions(url) {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
       settings: "chat", notifications: "notifications", uploads: "uploads", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
-      channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
+      markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
     assert.deepEqual([...keys, "history"].sort(), Object.keys(routes).sort(), "Exercise every Jump to action")
     const actions = []
@@ -2548,6 +2548,9 @@ async function jumpActions(url) {
       let current = destination
       if (key === "channels" || key === "people") {
         await page.locator(".app > ." + destination).waitFor({ state: "detached" })
+      } else if (key === "markall") {
+        await page.locator(".sidebar .room .badge").waitFor({ state: "detached" })
+        assert.equal(await page.locator(".stage-title h1").textContent(), destination)
       } else if (key === "goto-4" || key === "unread") {
         if (key === "unread") await page.getByText("No other unread conversations.", { exact: true }).waitFor()
         await page.locator(".stage-title h1", { hasText: destination }).waitFor()
@@ -4937,7 +4940,9 @@ try {
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
-  await run("jump_actions", jumpActions, [channel])
+  await run("jump_actions", jumpActions, () => menuRequests(controlledStream([channel]), [
+    ["/api/buffers/4/read", { upTo: head, readVersion: 0 }, { buffer: 4, readUpTo: head, unread: 0, mentions: 0 }],
+  ]))
   await run("resizing_jump", resizingJump, [channel])
   await run("dialog_keys", dialogKeys, [{ ...channel, buffers: [...channel.buffers, ...extraRooms] }])
   await run("editing_topic", editingTopic, [channel])
