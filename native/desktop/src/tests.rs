@@ -7976,6 +7976,27 @@ fn read_mentions() {
     wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_some());
     assert!(rt.find("hit-unread-101").is_none());
     assert!(rt.find("search-count").is_some());
+    for width in [320., 390., 423., 424., 639., 640., 673., 674., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let rect = |key| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, y, w, h] = rect("mention-scope");
+        let [left, top, button, height] = rect("mark-mentions");
+        assert!((y + h / 2. - top - height / 2.).abs() < 1., "{width}");
+        assert!(
+            x + w <= left && left + button <= width,
+            "{width}: tab {x} + {w}, button {left} + {button}"
+        );
+    }
     click(&mut rt, "mark-mentions");
     wait_until(&mut rt, |rt| rt.find("hit-unread-103").is_none());
     assert!(rt.find("mark-mentions").is_none());

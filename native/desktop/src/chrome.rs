@@ -126,7 +126,7 @@ pub fn segment_corners(rem: f32, index: usize, count: usize) -> [f32; 4] {
 }
 
 pub enum Segment {
-    Search(&'static Icon),
+    Search(Option<&'static Icon>),
     Scheme(&'static Icon, Typeface),
     Preference,
     Quote,
@@ -189,7 +189,8 @@ impl Segment {
             item = item.w(0.).grow(1.);
         }
         match self {
-            Self::Search(glyph) | Self::Scheme(glyph, _) => {
+            Self::Search(None) => item = item.px(unit).gap(2. * unit),
+            Self::Search(Some(glyph)) | Self::Scheme(glyph, _) => {
                 item = item
                     .px(3. * unit)
                     .gap(if search { 2. * unit } else { 1.5 * unit })
