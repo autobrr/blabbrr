@@ -2,6 +2,7 @@ package autobrr
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -364,6 +365,32 @@ func TestAutobrrKeepsIdenticalChannelsOnDifferentNetworksSeparate(t *testing.T) 
 	local.closed(t)
 	other.Say("Bot[", "#feed", "still live")
 	remote.expect(t, " PRIVMSG #feed :still live\r\n")
+}
+
+func TestAutobrrLogsRefusalsWithoutPasswordsOrRepeatedWarnings(t *testing.T) {
+	var logs bytes.Buffer
+	t.Run("bad passwords", func(t *testing.T) {
+		server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(server.Close)
+		f := startListener(t, server, filepath.Join(t.TempDir(), "history.db"), "", zerolog.New(zerolog.SyncWriter(&logs)))
+		for i := range 3 {
+			p := f.connect(t, fmt.Sprintf("disposable-wrong-%d", i))
+			p.expect(t, " 464 ")
+			p.closed(t)
+		}
+	})
+	var warnings []string
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, `"level":"warn"`) && strings.Contains(line, "autobrr") {
+			warnings = append(warnings, line)
+		}
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "password") || strings.Contains(logs.String(), "disposable") || strings.Contains(warnings[0], "local") {
+		t.Errorf("expected a single warning about the refused autobrr password without credentials or network name, got %d warnings", len(warnings))
+	}
 }
 
 func TestAutobrrKeepsMonitoringAfterNickRegistrationAndRestart(t *testing.T) {
