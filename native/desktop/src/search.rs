@@ -547,11 +547,10 @@ impl Window {
                 let i = index;
                 let active = self.form.selected == i && !self.form.stale_hits();
                 group = group.child(
-                    self.result_row(hit, panel)
+                    self.result_row(hit, panel, active)
                         .role("option")
                         .disabled(self.form.stale_hits())
                         .focus_selected(active)
-                        .fill(if active { tint() } else { bg() })
                         .on_pointer_move_local(move |s: &mut Window, _, tx| {
                             if s.form.stale_hits() || s.form.selected == i {
                                 tx.live_only();
@@ -574,7 +573,7 @@ impl Window {
         list
     }
 
-    fn result_row(&self, hit: &Value, panel: &SearchPanel) -> El {
+    fn result_row(&self, hit: &Value, panel: &SearchPanel, active: bool) -> El {
         let rem = self.rem();
         let id = hit["id"].as_u64().unwrap_or_default();
         let room = hit["buffer"].as_u64().unwrap_or_default();
@@ -583,21 +582,16 @@ impl Window {
             .map(str::to_owned)
             .unwrap_or_else(|| blabbrr_core::clock_time(hit["ts"].as_i64().unwrap_or_default()));
         let nick = string(&hit["nick"]);
+        let unread = panel.unread.contains(&id);
         let mut meta = group()
             .key(format!("hit-meta-{id}"))
             .gap(0.5 * rem)
-            .h(0.8125 * rem * layout::LINEHEIGHT);
-        if panel.unread.contains(&id) {
-            meta = meta.child(
-                label(&panel.unread_label, 0.75 * rem, 700., blue())
-                    .key(format!("hit-unread-{id}")),
+            .h(0.8125 * rem * layout::LINEHEIGHT)
+            .child(
+                label(nick, 0.8125 * rem, 700., nick_color(nick))
+                    .min_w(0.)
+                    .truncate(),
             );
-        }
-        meta = meta.child(
-            label(nick, 0.8125 * rem, 700., nick_color(nick))
-                .min_w(0.)
-                .truncate(),
-        );
         if panel.show_place {
             let network = self
                 .chat
@@ -625,6 +619,19 @@ impl Window {
         meta = meta
             .child(spacer())
             .child(label(time, 0.75 * rem, 400., dim()).key(format!("hit-time-{id}")));
+        if unread {
+            meta = meta.child(
+                text(panel.unread_label.clone())
+                    .font(TextStyle::new(0.75 * rem, 650.).lh(1.125 * rem))
+                    .color(contrast_text(primary()))
+                    .key(format!("hit-unread-{id}"))
+                    .shrink_by(0.)
+                    .px(0.4 * rem)
+                    .h(1.125 * rem)
+                    .radius(radius_xl(rem))
+                    .fill(primary()),
+            );
+        }
         let mut pos = 0;
         let mut spans = Vec::new();
         for segment in items(&hit["segments"]) {
@@ -638,7 +645,7 @@ impl Window {
             pos = end;
         }
         let size = layout::MESSAGE * rem;
-        col()
+        let row = col()
             .w_full()
             .gap(0.15 * rem)
             .key(format!("hit-{id}"))
@@ -657,7 +664,17 @@ impl Window {
                     .wrap_anywhere()
                     .max_lines(3),
             )
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_hit(room, id, tx))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.open_hit(room, id, tx));
+        if !unread {
+            return row.fill(if active { tint() } else { bg() });
+        }
+        let alpha = if active { 0.24 } else { layout::WASHALPHA };
+        row.fill(primary().alpha(alpha)).child(
+            el().key(format!("hit-stripe-{id}"))
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(layout::MSGMARKWIDTH)
+                .fill(blue()),
+        )
     }
 
     fn open_hit(&mut self, room: u64, id: u64, tx: &mut Tx) {

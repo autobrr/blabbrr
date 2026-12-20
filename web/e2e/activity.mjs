@@ -2174,6 +2174,7 @@ async function readMentions(url) {
     await unread.waitFor()
     assert.equal(await unread.textContent(), "Unread")
     assert.equal(await page.locator(".hit:has(.hit-unread) .hit-text").textContent(), "Mention 103")
+    const hits = page.locator(".hit")
     const mark = page.getByRole("button", { name: "Mark all mentions as read" })
     for (const width of [320, 390, 423, 424, 639, 640, 673, 674, 1280]) {
       await page.setViewportSize({ width, height: 800 })
@@ -2181,13 +2182,34 @@ async function readMentions(url) {
         [document.querySelector(".search-place:has(.search-count)"), button].map(el => el.getBoundingClientRect().toJSON()))
       assert(Math.abs(tab.y + tab.height / 2 - action.y - action.height / 2) < 1, "Mark read shares the tabs row at " + width)
       assert(tab.x + tab.width <= action.x && action.x + action.width <= width, "Mark read fits at " + width)
+      const [time, badge, row, next] = await unread.evaluate(label =>
+        [label.parentElement.querySelector("time"), label, ...document.querySelectorAll(".hit")].map(el => el.getBoundingClientRect().toJSON()))
+      assert(time.right <= badge.x && badge.right <= row.right, "Unread fits after the timestamp at " + width)
+      assert.equal(row.height, next.height, "The unread marker keeps the row height at " + width)
     }
+    const fill = async () => (await measureControls(hits.first()))[0].fill
+    const stripe = () => hits.first().evaluate(row => getComputedStyle(row).boxShadow)
+    await hits.first().hover()
+    const selected = await fill()
+    await page.mouse.down()
+    assert.notDeepEqual(await fill(), selected, "Pressing a selected unread hit changes its background")
+    await hits.last().hover()
+    await page.mouse.up()
+    await hits.last().and(page.locator('[aria-selected="true"]')).waitFor()
+    const waiting = await fill()
+    assert.notDeepEqual(waiting, selected)
+    assert.notEqual(await stripe(), "none")
+    const badge = await measureControls(unread)
+    assert.equal(badge[0].fill[3], 1)
     await mark.click()
     await unread.waitFor({ state: "hidden" })
+    assert.equal(await stripe(), "none")
+    assert.notDeepEqual(await fill(), waiting)
     assert.equal(await mark.count(), 0)
     assert.equal(await page.locator(".search-count").count(), 0)
     assert.deepEqual(await page.locator(".hit-text").allTextContents(), ["Mention 103", "Mention 101"])
     assert.equal(await page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge").textContent(), "1")
+    return { badge, selected, waiting }
   } finally {
     await browser.close()
   }
