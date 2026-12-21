@@ -6,6 +6,8 @@
 
 The macOS disk image is now signed with an Apple Developer ID and notarized. It opens without the warning that macOS cannot verify it, and later updates keep you signed in without another Keychain prompt.
 
+The disk image now opens with a picture that shows where to drag blabbrr to install it.
+
 ### S3-compatible uploads
 
 Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.

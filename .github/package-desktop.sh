@@ -56,6 +56,8 @@ EOF
         mkdir "$work/disk" "$work/mount"
         ditto "$built" "$work/disk/blabbrr.app"
         ln -s /Applications "$work/disk/Applications"
+        cp native/dmg/background.tiff "$work/disk/.background.tiff"
+        cp native/dmg/layout.dsstore "$work/disk/.DS_Store"
         image="$output/blabbrr-macos-arm64.dmg"
         disk() {
             local delay
@@ -73,6 +75,8 @@ EOF
         fi
         disk attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
         trap 'hdiutil detach "$work/mount"' EXIT
+        cmp native/dmg/background.tiff "$work/mount/.background.tiff"
+        cmp native/dmg/layout.dsstore "$work/mount/.DS_Store"
         app="$work/mount/blabbrr.app"
         codesign --verify --strict "$app"
         signature=$(codesign --display --verbose=2 --requirements - "$app" 2>&1)
