@@ -620,7 +620,7 @@ export function drain() {
   const me = networks.find((n) => n.id === room?.network)?.nick ?? ""
   const members = roster.data?.members
   const name = room ? placeName(room, networks) : ""
-  const rosterChanged = roster !== previous?.roster || name !== last?.name || me !== last.me
+  const rosterChanged = roster.state !== previous?.roster.state || roster.data !== previous.roster.data || active !== previous.active || name !== last?.name || me !== last.me
   const due = Math.min(...Array.from(timers.values(), (timer) => timer.due))
   const command = active === null ? null : composer.state(active)
   const day = startOfDay(Date.now())
@@ -638,7 +638,7 @@ export function drain() {
     effects: effects.splice(0), notifications: notifications.splice(0), opened,
     delay: !signingOut && Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
     problem,
-    transcript: transcript(timeline, preferences.statusMessages, members, me, room),
+    transcript: transcript(timeline, preferences.statusMessages, roster.names, me, room),
     ...roomChanges(state, previous, day !== last?.day),
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
     controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,

@@ -645,7 +645,10 @@ export function createSession(options: SessionOptions): Session {
       const { notification } = state
       const cancelled = event.type === "cancelJump" && notification?.opening &&
         notification.buffer === buffer && notification.message === event.id
-      patch({ timelines, notification: cancelled ? null : notification })
+      const members = event.type === "page" && event.page.nicks && bufferOf(buffer)?.closed === false
+        ? roster.page(buffer, event.page.nicks, state.roster)
+        : state.roster
+      patch({ timelines, notification: cancelled ? null : notification, roster: members })
     }
     pump(buffer, seek ? "newer" : undefined)
   }
@@ -734,7 +737,9 @@ export function createSession(options: SessionOptions): Session {
     const droppable = recency.filter((id) => id !== buffer && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
     for (const stale of droppable.slice(0, Math.max(timelines.size - keptTimelines, 0))) {
       timelines.delete(stale)
+      roster.forget(stale)
     }
+    if (preload && known?.kind === "channel") roster.preload(buffer)
     recency = recency.filter((id) => timelines.has(id))
     patch({ timelines })
     pump(buffer)
@@ -910,6 +915,7 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
+    if (buffer.closed) roster.forget(buffer.id)
     reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
       buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, unread: was.unread, mentions: was.mentions }
@@ -931,6 +937,7 @@ export function createSession(options: SessionOptions): Session {
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
       timelines.delete(buffer)
+      roster.forget(buffer)
       reads.get(buffer)?.cancel?.()
       reads.delete(buffer)
     }
@@ -982,7 +989,10 @@ export function createSession(options: SessionOptions): Session {
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
         const previous = new Map(state.buffers.map(room => [room.id, room]))
-        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
+        for (const buffer of event.snapshot.buffers) {
+          if (buffer.closed) roster.forget(buffer.id)
+          reconcileRead(buffer.id, buffer)
+        }
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -1034,7 +1044,7 @@ export function createSession(options: SessionOptions): Session {
         roster.invalidate()
         return
       case "members":
-        roster.invalidate(event.buffer)
+        roster.changed(event, state.roster)
         return
       case "revised":
         if (bookmarks) {

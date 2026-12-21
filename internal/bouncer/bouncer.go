@@ -288,6 +288,21 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	return snapshot, nil
 }
 
+func (b *Bouncer) InlineNicks(ctx context.Context, buffer domain.BufferID, messages []domain.Message) []string {
+	if len(messages) == 0 {
+		return nil
+	}
+	room, err := b.reader.BufferMeta(ctx, buffer)
+	if err != nil || room.Kind != domain.BufferChannel || room.Closed {
+		return nil
+	}
+	session, err := b.sessionOf(room.Network)
+	if err != nil {
+		return nil
+	}
+	return session.InlineNicks(room.Name, messages)
+}
+
 func (b *Bouncer) Members(ctx context.Context, buffer domain.BufferID) ([]domain.Member, error) {
 	members, _, err := b.Roster(ctx, buffer)
 	return members, err
@@ -667,10 +682,10 @@ func (s networkSink) Status(status ircconn.Status) {
 	s.enqueue(func(_ context.Context, running *network) { s.bouncer.applyStatus(running, status) })
 }
 
-func (s networkSink) Members(channel string) {
+func (s networkSink) Members(channel string, change domain.NickChange) {
 	s.enqueue(func(_ context.Context, running *network) {
 		if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
-			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer})
+			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer, NickChange: change})
 		}
 	})
 }

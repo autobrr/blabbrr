@@ -101,7 +101,7 @@ func TestQueuedLinesKeepHistoryAndEventsInOrder(t *testing.T) {
 	}
 	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: "first", MsgID: "original", Time: now})
 	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "oak", Text: "second", ReplyTo: "original", Time: now})
-	sink.Members("#lounge")
+	sink.Members("#lounge", domain.NickChange{})
 	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: "third", Time: now})
 	sink.Line(ircconn.Line{Target: "visitor", Kind: domain.KindMessage, Nick: "visitor", Text: "new query", Time: now})
 	for _, text := range []string{"[ivy] one", "[oak] two", "[ivy] three", "[elm] four", "[oak] five"} {
@@ -235,7 +235,7 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	defer events.Close()
 	post(old, "late")
 	old.Topic("#lounge", domain.Topic{Text: "stale topic"})
-	old.Members("#lounge")
+	old.Members("#lounge", domain.NickChange{})
 	if old.beginOnce() {
 		t.Error("the previous connection can still start a one-time command")
 	}

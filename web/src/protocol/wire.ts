@@ -250,6 +250,7 @@ export const snapshot = z.object({
 })
 
 export const page = z.object({
+  nicks: z.array(z.string()).optional(),
   messages: z.array(message),
   hasOlder: z.boolean(),
   hasNewer: z.boolean(),
@@ -340,7 +341,7 @@ export const channelSettings = z.object({
   may,
 })
 export const moderated = z.object({ confirmed: z.boolean(), note: z.string().optional().catch(undefined) })
-export const membersChanged = z.object({ buffer: id })
+export const membersChanged = z.object({ buffer: id, added: z.string().optional(), removed: z.string().optional() })
 export const messagesRevised = z.object({ buffer: id, messages: z.array(message) })
 export const mentionWords = z.object({ words: z.array(z.string()) })
 export const mentionPreview = z.object({
@@ -423,6 +424,7 @@ export type Span = z.infer<typeof span>
 export type Role = z.infer<typeof role>
 export type Member = z.infer<typeof member>
 export type MemberList = z.infer<typeof members>
+export type MembersChanged = z.infer<typeof membersChanged>
 export type Moderated = z.infer<typeof moderated>
 export type ChannelSettings = z.infer<typeof channelSettings>
 export type ChannelList = ChannelSettings["settings"]["lists"][number]

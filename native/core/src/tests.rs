@@ -650,6 +650,40 @@ fn in_channel() -> Chat {
 }
 
 #[test]
+fn history_and_live_messages_have_nicknames_before_the_people_list_arrives() {
+    fn names(row: &Row) -> Vec<&str> {
+        row.pieces
+            .iter()
+            .filter_map(|piece| piece.nick.as_ref().map(|nick| nick.name.as_str()))
+            .collect()
+    }
+
+    let mut chat = in_channel();
+    let members = chat.http("/members");
+    let history = chat.http("/messages?");
+    let mut first = page(vec![line(6)], 6, false);
+    first["messages"][0]["text"] = json!("Thanks [MAPLE] and Cedar!");
+    first["nicks"] = json!(["Maple"]);
+    chat.response(history, first);
+    assert_eq!(names(&chat.rows[0]), ["Maple"]);
+    assert!(chat.roster.members().is_empty());
+
+    chat.frame(
+        "members",
+        json!({"buffer":3,"removed":"Maple","added":"Cedar"}),
+    );
+    let mut next = line(7);
+    next["text"] = json!("Hi cedar");
+    chat.frame("message", next);
+    assert_eq!(names(&chat.rows[0]), ["Cedar"]);
+    assert_eq!(names(&chat.rows[1]), ["Cedar"]);
+    assert!(chat.roster.members().is_empty());
+
+    chat.response(members, json!({"members":[{"nick":"Maple"}],"may":[]}));
+    assert_eq!(names(&chat.rows[1]), ["Cedar"]);
+}
+
+#[test]
 fn unrelated_network_updates_reuse_the_active_member_list() {
     let mut chat = in_channel();
     let id = chat.http("/members");

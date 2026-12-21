@@ -358,7 +358,15 @@ type BuffersOrdered struct {
 
 type NetworksOrdered struct{ Networks []NetworkID }
 
-type MembersChanged struct{ Buffer BufferID }
+type NickChange struct {
+	Added   string `json:"added,omitempty"`
+	Removed string `json:"removed,omitempty"`
+}
+
+type MembersChanged struct {
+	Buffer BufferID `json:"buffer"`
+	NickChange
+}
 
 // PersonChanged is an account, away or host change of someone on a network.
 // Only live IRC clients follow it.

@@ -164,7 +164,7 @@ type Status struct {
 type Sink interface {
 	Status(Status)
 	Line(Line)
-	Members(channel string)
+	Members(channel string, change domain.NickChange)
 	Topic(target string, topic domain.Topic)
 	// Person reports an account, away or host change of someone in a joined
 	// channel. The server sends each once, whatever the channels shared.
@@ -338,6 +338,10 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	return lines, nil
 }
 
+func (s *Session) InlineNicks(channel string, messages []domain.Message) []string {
+	return s.roster.InlineNicks(channel, messages)
+}
+
 func (s *Session) Members(channel string) []domain.Member {
 	return s.roster.Members(channel)
 }
@@ -364,9 +368,9 @@ func (s *Session) track(message ircmsg.Message) []string {
 	return s.roster.Apply(roster.Event{Command: message.Command, Nick: message.Nick(), User: user, Host: host, Me: s.conn.CurrentNick(), Params: message.Params})
 }
 
-func (s *Session) membersChanged(channels []string) {
+func (s *Session) membersChanged(channels []string, change domain.NickChange) {
 	for _, channel := range channels {
-		s.sink.Members(channel)
+		s.sink.Members(channel, change)
 	}
 }
 
@@ -379,7 +383,7 @@ func (s *Session) onRoster(message ircmsg.Message) {
 	if message.Command == ircevent.RPL_ISUPPORT && s.config.OnSupport != nil {
 		s.config.OnSupport(s.support())
 	}
-	s.membersChanged(s.track(message))
+	s.membersChanged(s.track(message), domain.NickChange{})
 }
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
@@ -572,7 +576,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 	away := s.away
 	s.mu.Unlock()
-	s.membersChanged(s.roster.Reset())
+	s.membersChanged(s.roster.Reset(), domain.NickChange{})
 	if away != "" {
 		_ = s.conn.Send("AWAY", away)
 	}
@@ -620,7 +624,7 @@ func (s *Session) onDisconnected() {
 	for _, entry := range unanswered {
 		s.answer(entry, receipt{})
 	}
-	s.membersChanged(s.roster.Reset())
+	s.membersChanged(s.roster.Reset(), domain.NickChange{})
 	s.report(domain.PhaseWaiting, "connection lost, reconnecting")
 }
 
@@ -934,7 +938,7 @@ func (s *Session) onJoin(message ircmsg.Message) {
 		}
 	}
 	s.sink.Line(line)
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{Added: line.Nick})
 }
 
 func (s *Session) onPart(message ircmsg.Message) {
@@ -953,7 +957,7 @@ func (s *Session) onPart(message ircmsg.Message) {
 	}
 	changed := s.track(message)
 	s.sink.Line(line)
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{Removed: line.Nick})
 }
 
 func (s *Session) onKick(message ircmsg.Message) {
@@ -973,7 +977,7 @@ func (s *Session) onKick(message ircmsg.Message) {
 	}
 	changed := s.track(message)
 	s.sink.Line(line)
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{Removed: victim})
 }
 
 func (s *Session) onQuit(message ircmsg.Message) {
@@ -987,7 +991,7 @@ func (s *Session) onQuit(message ircmsg.Message) {
 		line.Target = channel
 		s.sink.Line(line)
 	}
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{Removed: line.Nick})
 	s.regainNickFrom(line.Nick)
 }
 
@@ -1002,7 +1006,7 @@ func (s *Session) onNick(message ircmsg.Message) {
 		line.Target = channel
 		s.sink.Line(line)
 	}
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{Removed: line.Nick, Added: line.Text})
 	if renamedSelf {
 		s.report(domain.PhaseReady, "")
 		return
@@ -1040,7 +1044,7 @@ func (s *Session) onPerson(message ircmsg.Message) {
 	change.Channels = s.roster.Shared(nick)
 	changed := s.track(message)
 	s.sink.Person(change)
-	s.membersChanged(changed)
+	s.membersChanged(changed, domain.NickChange{})
 }
 
 func (s *Session) regainNickFrom(released string) {
@@ -1073,7 +1077,7 @@ func (s *Session) onInvite(message ircmsg.Message) {
 }
 
 func (s *Session) onMode(message ircmsg.Message) {
-	s.membersChanged(s.track(message))
+	s.membersChanged(s.track(message), domain.NickChange{})
 	if len(message.Params) < 2 {
 		return
 	}

@@ -611,6 +611,184 @@ describe("channel members", () => {
     expect(reads).toHaveLength(3)
   })
 
+  it("colors a new name during a burst without waiting for or trusting an earlier member request", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    const first = roster("Maple")
+    reads[0]?.resolve(first)
+    await flush()
+    emit({ type: "members", buffer: 1 })
+    emit({ type: "members", buffer: 1, added: "Fern" })
+    expect(current().names?.get("fern")).toBe("Fern")
+    expect(current().data).toBe(first)
+    reads[1]?.resolve(roster("Maple"))
+    await flush()
+    expect(current().names?.get("fern")).toBe("Fern")
+    emit({ type: "members", buffer: 1, removed: "fErn", added: "Willow" })
+    expect(current().names?.get("fern")).toBeUndefined()
+    expect(current().names?.get("willow")).toBe("Willow")
+    emit({ type: "members", buffer: 1, removed: "Willow" })
+    expect(current().names?.get("willow")).toBeUndefined()
+    expect(current().names?.get("maple")).toBe("Maple")
+    expect(reads).toHaveLength(2)
+    runTimers()
+    expect(reads).toHaveLength(3)
+  })
+
+  it("keeps names with recently opened messages when an older channel is busy", async () => {
+    const buffers = Array.from({ length: 7 }, (_, i) => buffer(i + 1))
+    const { session, emit, flush } = await started([], { buffers }, {
+      members: id => Promise.resolve(roster(`Maple${id}`)),
+    })
+    for (const id of [2, 3, 4, 5, 6, 1, 2]) {
+      session.open(id)
+      await flush()
+    }
+    emit({ type: "members", buffer: 3, added: "Cedar" })
+    session.open(7)
+    await flush()
+    expect(session.getState().timelines.has(3)).toBe(false)
+    session.open(1)
+    expect(session.getState().roster.names?.get("maple1")).toBe("Maple1")
+  })
+
+  it("applies membership changes during a preload only to the channel that received them", async () => {
+    const page = Promise.withResolvers<Page>()
+    const members = Promise.withResolvers<MemberList>()
+    const { session, emit, flush } = await started([], {}, {
+      members: id => id === 1 ? Promise.resolve(roster("Maple")) : members.promise,
+      page: id => id === 1 ? Promise.resolve({ messages: [], head: 0, hasOlder: false, hasNewer: false }) : page.promise,
+    })
+    session.warm(2)
+    emit({ type: "members", buffer: 2, removed: "Maple", added: "Pine" })
+    page.resolve({ messages: [message(1, { buffer: 2, text: "Maple, Pine" })], head: 1, hasOlder: false, hasNewer: false, nicks: ["Maple"] })
+    await flush()
+    expect(session.getState().roster.names?.get("maple")).toBe("Maple")
+    session.open(2)
+    expect(session.getState().roster.names?.get("maple")).toBeUndefined()
+    expect(session.getState().roster.names?.get("pine")).toBe("Pine")
+  })
+
+  it("keeps live joins and parts ahead of names from a delayed history page", async () => {
+    const page = Promise.withResolvers<Page>()
+    const members = Promise.withResolvers<MemberList>()
+    const refreshed = Promise.withResolvers<MemberList>()
+    let first = true
+    const { session, emit, flush } = await started([], {}, {
+      members: () => {
+        const request = first ? members : refreshed
+        first = false
+        return request.promise
+      },
+      page: () => page.promise,
+    })
+    emit({ type: "members", buffer: 1, added: "Cedar", removed: "Maple" })
+    page.resolve({ messages: [message(1, { text: "Maple, Cedar, Ash" })], head: 1, hasOlder: false, hasNewer: false, nicks: ["Maple", "Ash"] })
+    await flush()
+    const names = session.getState().roster.names
+    expect(names?.get("ash")).toBe("Ash")
+    expect(names?.get("maple")).toBeUndefined()
+    expect(names?.get("cedar")).toBe("Cedar")
+    members.resolve(roster("Maple"))
+    await flush()
+    expect(session.getState().roster.names?.get("maple")).toBeUndefined()
+    refreshed.resolve(roster("Maple"))
+    await flush()
+    expect(session.getState().roster.names?.get("maple")).toBe("Maple")
+  })
+
+  it("uses the matching names from a cold history page on its first render, then follows the member list", async () => {
+    const members = Promise.withResolvers<MemberList>()
+    const lines = [message(1, { text: "Thanks, maple!" })]
+    const { session, flush } = await started(lines, {}, {
+      members: () => members.promise,
+      page: () => Promise.resolve({ messages: lines, head: 1, hasOlder: false, hasNewer: false, nicks: ["Maple"] }),
+    })
+    const current = () => session.getState().roster
+    expect(current().state).toBe("loading")
+    expect(current().names?.get("maple")).toBe("Maple")
+    expect(current().data).toBeUndefined()
+    members.resolve(roster("Cedar"))
+    await flush()
+    expect(current().names?.get("maple")).toBeUndefined()
+    expect(current().names?.get("cedar")).toBe("Cedar")
+  })
+
+  it.each(["before", "after"])("keeps history names when the member request fails %s the page arrives", async order => {
+    const page = Promise.withResolvers<Page>()
+    const members = Promise.withResolvers<MemberList>()
+    const retry = Promise.withResolvers<MemberList>()
+    let attempts = 0
+    const { session, flush } = await started([], {}, {
+      members: () => ++attempts === 1 ? members.promise : retry.promise,
+      page: () => page.promise,
+    })
+    if (order === "before") members.reject(new Error("offline"))
+    await flush()
+    page.resolve({ messages: [message(1, { text: "Maple" })], head: 1, hasOlder: false, hasNewer: false, nicks: ["Maple"] })
+    await flush()
+    if (order === "after") members.reject(new Error("offline"))
+    await flush()
+    const current = () => session.getState().roster
+    expect(current().state).toBe("failed")
+    expect(current().names?.get("maple")).toBe("Maple")
+    session.retryMembers()
+    expect(current().state).toBe("loading")
+    expect(current().data).toBeUndefined()
+    expect(current().names?.get("maple")).toBe("Maple")
+    retry.resolve(roster("Cedar"))
+    await flush()
+    expect(current().names?.get("maple")).toBeUndefined()
+    expect(current().names?.get("cedar")).toBe("Cedar")
+  })
+
+  it("keeps inline names without reusing the People list or permissions when reopening a changed channel", async () => {
+    const { emit, reads, flush, current, session } = await watching()
+    reads[0]?.resolve({ ...roster("Maple"), may: ["kick"] })
+    await flush()
+    session.open(2)
+    reads[1]?.resolve(roster("Birch"))
+    await flush()
+    emit({ type: "members", buffer: 1 })
+    session.open(1)
+    expect(current().state).toBe("loading")
+    expect(current().data).toBeUndefined()
+    expect(current().names?.get("maple")).toBe("Maple")
+    expect(current().names?.get("birch")).toBeUndefined()
+    reads[2]?.resolve(roster("Willow"))
+    await flush()
+    expect(current().names?.get("maple")).toBeUndefined()
+    expect(current().names?.get("willow")).toBe("Willow")
+  })
+
+  it("drops the previous full list when a refresh fails", async () => {
+    const { emit, reads, flush, current, session } = await watching()
+    reads[0]?.resolve({ ...roster("Maple"), may: ["kick"] })
+    await flush()
+    session.open(2)
+    emit({ type: "members", buffer: 1 })
+    session.open(1)
+    expect(current().names?.get("maple")).toBe("Maple")
+    reads[2]?.reject(new Error("offline"))
+    await flush()
+    expect(current().state).toBe("failed")
+    expect(current().names?.get("maple")).toBeUndefined()
+    expect(current().data).toBeUndefined()
+    session.retryMembers()
+    expect(current().names?.get("maple")).toBeUndefined()
+  })
+
+  it("forgets the display names and permissions of a channel closed while another is open", async () => {
+    const { emit, reads, flush, current, session } = await watching()
+    reads[0]?.resolve({ ...roster("Maple"), may: ["kick"] })
+    await flush()
+    session.open(2)
+    emit({ type: "buffer", buffer: buffer(1, { closed: true }) })
+    emit({ type: "buffer", buffer: buffer(1) })
+    session.open(1)
+    expect(current().names?.get("maple")).toBeUndefined()
+    expect(current().data).toBeUndefined()
+  })
+
   it("uses fresh data on return, drops invalidated caches and ignores results after closing or signing out", async () => {
     const { emit, reads, flush, current, session } = await watching()
     reads[0]?.resolve(roster("first"))

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest"
+import { nickIndex } from "@/core/roster"
 import type { Message } from "@/protocol"
 import { createTimeline, type Chunk } from "@/core/timeline"
 import { createTranscript } from "./rows"
@@ -33,7 +34,7 @@ it("sends the first preview to older mobile hosts alongside the ordered list", (
     id: i + 1, buffer: 1, ts: 0, nick: "zeph", kind: "message", text, self: false, highlight: false,
   }))
   const timeline = { ...createTimeline(null, null), chunks: [{ key: "links", messages }] }
-  const { rows } = apply(createTranscript()(timeline, "each", [], "fox"))
+  const { rows } = apply(createTranscript()(timeline, "each", undefined, "fox"))
   expect(rows[0]?.preview).toBeUndefined()
   expect(rows[1]).toMatchObject({ preview: first, previews: [first] })
   expect(rows[2]).toMatchObject({ preview: first, previews: [first, next] })
@@ -52,7 +53,7 @@ it("matches a fresh transcript across paging, activity, unread and nickname chan
   let previous: Insert | undefined
   const base = createTimeline(null, null)
   const modes = ["each", "hidden", "grouped"] as const
-  const groups = [[], [{ nick: "Silt" }], [{ nick: "fox" }, { nick: "[silt]" }], [{ nick: "silt" }]]
+  const groups = [[], ["Silt"], ["fox", "[silt]"], ["silt"]].map(nickIndex)
   for (let step = 0; step < 240; step++) {
     const start = Math.abs(6 - (step % 12))
     const mode = modes[Math.floor(step / 80)]!
@@ -77,13 +78,23 @@ it("matches a fresh transcript across paging, activity, unread and nickname chan
   expect(project(undefined, "each", undefined, "")).toEqual([])
 })
 
+it("colors a cached line on the first pass when only display names are available", () => {
+  const line: Message = { id: 1, buffer: 1, ts: 0, nick: "zeph", kind: "message", text: "Thanks maple!", self: false, highlight: false }
+  const timeline = { ...createTimeline(null, null), chunks: [{ key: "m1", messages: [line] }] }
+  const project = createTranscript()
+  const names = new Map([["maple", "Maple"]])
+  const first = apply(project(timeline, "each", names, "silt"))
+  expect(first.rows[0]?.pieces?.find(piece => piece.nick)?.nick?.name).toBe("Maple")
+  expect(project(timeline, "each", new Map(names), "silt")).toBeUndefined()
+})
+
 it("refreshes only the messages that gain or lose a nick match", () => {
   const project = createTranscript()
   const timeline = { ...createTimeline(null, null), chunks: ["hello", "[silt]", "fox"].map((text, index): Chunk => ({
     key: text,
     messages: [{ id: index + 1, buffer: 1, ts: 0, nick: "zeph", kind: "message", text, self: false, highlight: false }],
   })) }
-  const refresh = (...nicks: string[]) => project(timeline, "each", nicks.map((nick) => ({ nick })), "fox")
+  const refresh = (...nicks: string[]) => project(timeline, "each", nickIndex(nicks), "fox")
     ?.map((part) => "insert" in part ? part.insert.rows[0]?.pieces?.find((p) => p.nick)?.nick?.name ?? "plain" : "keep")
   expect(refresh()).toEqual(["plain", "plain", "plain"])
   expect(refresh("other")).toBeUndefined()
@@ -150,10 +161,10 @@ it("keeps grouped activity through roster updates and rebuilds a group when any 
   }))
   const show = () => ({ ...createTimeline(null, null), chunks: [{ key: "room", messages: [...messages] }] })
   const first = show()
-  const previous = apply(project(first, "grouped", [], "me"))
+  const previous = apply(project(first, "grouped", undefined, "me"))
   expect(previous.rows[0]?.activity?.kind).toBe("group")
-  expect(project(first, "grouped", [{ nick: "Silt" }], "me")).toBeUndefined()
-  const names = [{ nick: "fox" }]
+  expect(project(first, "grouped", nickIndex(["Silt"]), "me")).toBeUndefined()
+  const names = nickIndex(["fox"])
   const patch = project(first, "grouped", names, "me")
   expect(patch?.[0]).toEqual({ keep: { start: 0, count: 3 } })
   const updated = apply(patch, previous)

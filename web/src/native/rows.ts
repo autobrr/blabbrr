@@ -1,7 +1,7 @@
 import { startOfDay, buildRows, messageActions, relayAction, messageBody, sameMessageLayout, type MessageLayout, type Activity } from "@/core/presentation"
-import { nickIndex, roleMark, trackNicks, transcriptNames, type RoleMark } from "@/core/roster"
+import { roleMark, trackNicks, transcriptNames, type NickIndex, type RoleMark } from "@/core/roster"
 import { rowBlocks, type RowBlock, type Timeline } from "@/core/timeline"
-import type { Buffer, Message, Member, StatusMode } from "@/protocol"
+import type { Buffer, Message, StatusMode } from "@/protocol"
 import { dayLabel } from "./calendar"
 
 type NativeRow = Partial<ReturnType<typeof messageBody>> & {
@@ -36,11 +36,11 @@ type Room = Pick<Buffer, "kind" | "name">
 
 type Snapshot = {
   room: Room | undefined
-  index: ReturnType<typeof nickIndex>
+  index: NickIndex
   blocks: Map<string, Retained>
   timeline: Timeline
   mode: StatusMode
-  members: readonly Member[] | undefined
+  names: NickIndex | undefined
   self: string
   day: number
 }
@@ -53,7 +53,7 @@ function keep(segments: Segment[], start: number, count: number) {
 
 export function createTranscript() {
   let last: Snapshot | undefined
-  return (timeline: Timeline | undefined, mode: StatusMode, members: readonly Member[] | undefined, self: string, room?: Room) => {
+  return (timeline: Timeline | undefined, mode: StatusMode, names: NickIndex | undefined, self: string, room?: Room) => {
     if (!timeline) {
       if (!last) return
       last = undefined
@@ -62,9 +62,9 @@ export function createTranscript() {
     const now = Date.now()
     const day = startOfDay(now)
     const prior = last && last.mode === mode && last.day === day ? last : undefined
-    const index = prior && prior.members === members && prior.room?.kind === room?.kind && prior.room?.name === room?.name
+    const index = prior && prior.names === names && prior.room?.kind === room?.kind && prior.room?.name === room?.name
       ? prior.index
-      : nickIndex(transcriptNames(room, members))
+      : transcriptNames(room, names)
     const sameNames = index === prior?.index && self === prior.self
     if (prior?.timeline.chunks === timeline.chunks && sameNames && prior.timeline.divider === timeline.divider && prior.timeline.hasOlder === timeline.hasOlder) return
     const context = { index, self, sameNames, now, mode }
@@ -88,7 +88,7 @@ export function createTranscript() {
       }
       start += messages.length
     }
-    last = { timeline, mode, members, self, day, index, blocks, room }
+    last = { timeline, mode, names, self, day, index, blocks, room }
     if (prior?.timeline.chunks !== timeline.chunks || segments.some((s) => "insert" in s)) return segments
   }
 }

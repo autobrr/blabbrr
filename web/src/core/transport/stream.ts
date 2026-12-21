@@ -19,6 +19,7 @@ import {
   type BufferId,
   type Message,
   type MessageId,
+  type MembersChanged,
   type NetworkId,
   type NetworkStatus,
   type Preferences,
@@ -43,7 +44,7 @@ export type StreamEvent =
   | { type: "buffersOrdered"; buffers: BufferId[]; pinned: boolean }
   | { type: "networksOrdered"; networks: NetworkId[] }
   | { type: "reset"; head: MessageId }
-  | { type: "members"; buffer: BufferId }
+  | ({ type: "members" } & MembersChanged)
   | { type: "revised"; buffer: BufferId; messages: Message[] }
   | { type: "preferences"; preferences: Preferences }
 
@@ -146,7 +147,7 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     opened.addEventListener("buffer-removed", (raw) => read(bufferRemoved, raw, (value) => handlers.onEvent({ type: "bufferRemoved", buffer: value.id, network: value.network })))
     opened.addEventListener("buffers-ordered", (raw) => read(bufferOrder, raw, (value) => handlers.onEvent({ type: "buffersOrdered", ...value })))
     opened.addEventListener("networks-ordered", (raw) => read(networkOrder, raw, (value) => handlers.onEvent({ type: "networksOrdered", networks: value.networks })))
-    opened.addEventListener("members", (raw) => read(membersChanged, raw, (value) => handlers.onEvent({ type: "members", buffer: value.buffer })))
+    opened.addEventListener("members", (raw) => read(membersChanged, raw, (value) => handlers.onEvent({ type: "members", ...value })))
     opened.addEventListener("revised", (raw) => read(messagesRevised, raw, (value) => handlers.onEvent({ type: "revised", buffer: value.buffer, messages: value.messages })))
     opened.addEventListener("upload-destinations", raw => read(destinationList, raw, list => handlers.onEvent({ type: "destinations", list })))
     opened.addEventListener("preferences", (raw) => read(preferences, raw, (value) => handlers.onEvent({ type: "preferences", preferences: value })))
