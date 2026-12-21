@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn room_contrast() {
+    for theme in theme::catalog() {
+        let id = string(&theme["id"]);
+        let variations = items(&theme["variations"]);
+        for mode in theme["swatch"].as_object().unwrap().keys() {
+            for variation in variations
+                .iter()
+                .chain(variations.is_empty().then_some(&Value::Null))
+            {
+                let accent = string(&variation["id"]);
+                let settings = json!({ "theme": id, "variations": { (id): accent } });
+                let _ = use_theme(&settings, mode == "dark", None);
+                let side = sidebar_colors();
+                let name = format!("{id} {mode} {accent}");
+                for ink in [side.read, side.unread, side.detail] {
+                    check_contrast(ink, side.bg, &name);
+                    check_contrast(ink, side.room_hover, &name);
+                }
+                check_contrast(side.active_fg, side.active, &name);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs renames an open DM"]
 fn direct_names() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();

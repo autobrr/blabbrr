@@ -661,7 +661,7 @@ impl Window {
                 .truncate(),
             );
             if !selected {
-                button = button.hover(hover());
+                button = button.hover(colors.room_hover);
             }
             if !grouped && c.pinned {
                 button = button.child(

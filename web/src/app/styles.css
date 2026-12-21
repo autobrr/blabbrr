@@ -1016,7 +1016,6 @@
   @media (hover: hover) {
     .room:hover {
       background: var(--hover);
-      color: var(--foreground);
     }
   }
 
@@ -1025,7 +1024,9 @@
   }
 
   .room:active {
+    --room-detail: color-mix(in oklab, var(--room-read) 80%, var(--room-unread));
     background: var(--press);
+    color: color-mix(in oklab, var(--room-read) 65%, var(--room-unread));
   }
 
   .room[data-unread] {

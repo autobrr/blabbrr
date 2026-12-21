@@ -32,6 +32,7 @@ const weakByDesign = new Set(["kanagawa-wave dark: sidebar text", "kanagawa-wave
 
 const painted = [
   ["open channel", ".room[aria-current='page']", 3],
+  ["pressed muted room", ".sidebar .room[data-muted]:active", 4.5],
   ["mention badge", ".sidebar .badge-mention", 4.5],
   ["send button", ".send", 3],
 ]
@@ -248,7 +249,16 @@ for (const theme of catalog) {
     const applied = await page.evaluate(() => document.documentElement.dataset.theme)
     check(applied === theme.id, `${theme.id} applies`, `the page shows ${applied}`)
     stuck += applied === theme.id ? 0 : 1
+    if (!phone) {
+      await page.locator(".sidebar .room[data-muted]").first().hover()
+      await page.mouse.down()
+    }
     const facts = await measure(pairs)
+    if (!phone) {
+      check(facts.results.some((result) => result.label === "pressed muted room"), "the muted room was pressed", theme.id)
+      await page.mouse.move(0, 0)
+      await page.mouse.up()
+    }
     check(facts.scheme === mode, `${theme.id} ${mode} sets the ${mode} scheme`, facts.scheme)
     check(facts.background !== "", `${theme.id} ${mode} has a background`, facts.background)
     check(!phone || facts.topEdge === null, `${theme.id} ${mode} gives the iPhone an opaque bar to colour the status bar with, so iOS draws no blur there`, facts.topEdge ?? "")
