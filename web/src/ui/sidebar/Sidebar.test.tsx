@@ -11,7 +11,7 @@ import { TooltipProvider } from "../primitives"
 import { PhoneMenu, Sidebar, SidebarProvider } from "./index"
 
 const network: NetworkStatus = { id: 1, name: "North", phase: "ready", muted: false, nick: "birch", revision: 1 }
-const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false }, active: 1 }
+const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, active: 1 }
 
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Kit>(),
@@ -36,6 +36,7 @@ function sidebar(phone = false) {
     act(() => root.unmount())
     state.networks = [network]
     state.buffers = []
+    state.preferences.unreadBadges = "all"
     vi.unstubAllGlobals()
   })
   const render = () => act(() => root.render(
@@ -63,6 +64,44 @@ it("labels direct chats from a muted network even without the network heading", 
   render()
   expect(host.querySelector(".room[data-muted]")?.textContent).toContain("River")
   expect(host.querySelector(".room .badge, .phone-number, .overview-clear")).toBeNull()
+})
+
+it.each([false, true])("keeps unread emphasis with only mention counts, phone %s", phone => {
+  const { host, render } = sidebar(phone)
+  const room: Buffer = { id: 2, kind: "channel", network: 1, name: "#chat", closed: false, muted: false, pinned: true, newest: 12, readUpTo: 0, unread: 12, mentions: 0 }
+  state.buffers = [room, { ...room, id: 3, name: "#music", mentions: 2 }, { ...room, id: 4, name: "#quiet", muted: true }]
+  render()
+  expect([...host.querySelectorAll(".room .badge")].map(badge => badge.textContent)).toEqual(["12", "2"])
+  expect(host.querySelector(".room .badge + .room-network")?.textContent).toBe("North")
+  state.preferences.unreadBadges = "mentions"
+  render()
+  expect(host.querySelectorAll(".room[data-unread]")).toHaveLength(2)
+  expect(host.querySelectorAll(".room .badge")).toHaveLength(1)
+  expect(host.querySelector(".room .badge-mention")?.textContent).toBe("2")
+  expect(host.querySelector(".room[data-unread]")?.getAttribute("aria-description")).toBe("Unread")
+})
+
+it("makes only DMs and mentions red on the phone menu and respects the badge setting", () => {
+  const { host, render } = sidebar(true)
+  const room: Buffer = { id: 2, kind: "channel", network: 1, name: "#chat", closed: false, muted: false, newest: 1200, readUpTo: 0, unread: 1200, mentions: 0 }
+  const dm = { ...room, id: 3, name: "River", kind: "query" as const, unread: 3 }
+  const count = () => host.querySelector(".phone-menu .phone-number")
+  state.buffers = [room, dm]
+  render()
+  expect(count()?.textContent).toBe("3")
+  expect(count()?.hasAttribute("data-personal")).toBe(true)
+  state.buffers = [room]
+  render()
+  expect(count()?.textContent).toBe("999+")
+  expect(count()?.hasAttribute("data-personal")).toBe(false)
+  state.preferences.unreadBadges = "mentions"
+  state.buffers = [room, dm]
+  render()
+  expect(count()).toBeNull()
+  state.buffers = [{ ...room, mentions: 1 }, dm]
+  render()
+  expect(count()?.textContent).toBe("1")
+  expect(count()?.hasAttribute("data-personal")).toBe(true)
 })
 
 it("updates a room badge without rebuilding other rooms and refreshes controls when a neighbor moves", () => {

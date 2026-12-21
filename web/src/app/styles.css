@@ -75,6 +75,8 @@
 @layer base {
   :root {
     --contrast-threshold: 0.17913;
+    --mention-fill: var(--primary);
+    --mention-ink: var(--primary-foreground);
     --msg-selection-alpha: 40%;
     --msg-flash-alpha: 36%;
     --msg-mark-width: 3px;
@@ -446,8 +448,8 @@
   }
 
   .badge-mention {
-    --fill: var(--primary);
-    color: var(--primary-foreground);
+    --fill: var(--mention-fill);
+    color: var(--mention-ink);
   }
 
   .sidebar {
@@ -953,6 +955,10 @@
     text-align: start;
   }
 
+  .list-label[data-unread] {
+    color: var(--room-unread);
+  }
+
   .list-label > span:first-child {
     flex: 1;
     text-transform: uppercase;
@@ -977,7 +983,11 @@
 
   .room-icon {
     flex: none;
-    color: var(--quiet-ink);
+    color: var(--room-detail);
+  }
+
+  .room[aria-current="page"] :is(.room-network, .room-icon) {
+    color: inherit;
   }
 
   .room-network {
@@ -986,7 +996,7 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--quiet-ink);
+    color: var(--room-detail);
     font-size: 0.6875rem;
     font-weight: 500;
   }
@@ -999,7 +1009,7 @@
     min-block-size: 2rem;
     padding: 0.2rem 0.5rem 0.2rem var(--name-start);
     border-radius: var(--radius-lg);
-    color: var(--dim);
+    color: var(--room-read);
     text-align: start;
   }
 
@@ -1018,21 +1028,24 @@
     background: var(--press);
   }
 
+  .room[data-unread] {
+    color: var(--room-unread);
+    font-weight: 600;
+  }
+
+  .room[data-muted] {
+    color: var(--room-detail);
+  }
+
+  .network-head[data-muted] {
+    color: var(--quiet-ink);
+  }
+
   .room[aria-current="page"],
   .network-head[aria-current="page"] {
     --fill: var(--sidebar-accent);
     background: var(--fill);
     color: var(--sidebar-accent-foreground);
-  }
-
-  .room[data-unread] {
-    color: var(--foreground);
-    font-weight: 700;
-  }
-
-  .room[data-muted],
-  .network-head[data-muted] {
-    color: var(--quiet-ink);
   }
 
   .network-muted {

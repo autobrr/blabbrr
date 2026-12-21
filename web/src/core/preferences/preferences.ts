@@ -38,6 +38,7 @@ export function answered(book: Book, outcome: Outcome): Step {
     book.queued?.[key] === undefined && book.sending?.[key] !== undefined && book.sending[key] !== outcome.saved[key]
   let problem = settled.problem
   if (missed("emoticons") || missed("emojiTone")) problem = "The server didn’t save your emoji settings. Check that it’s up to date."
+  else if (missed("unreadBadges")) problem = "The server didn’t save your badge setting. Check that it’s up to date."
   else if (missed("gifPlayback") || missed("imageMode") || missed("imageFormat") || missed("imageQuality") || missed("imageEdge")) {
     problem = "The server didn’t save your image settings. Check that it’s up to date."
   }

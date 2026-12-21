@@ -399,6 +399,13 @@ const (
 	NetworkClickFold     NetworkClick = "fold"
 )
 
+type UnreadBadges string
+
+const (
+	BadgesAll      UnreadBadges = "all"
+	BadgesMentions UnreadBadges = "mentions"
+)
+
 type GIFPlayback string
 
 const (
@@ -431,6 +438,7 @@ type Preferences struct {
 	StatusMessages    StatusMode   `json:"statusMessages"`
 	NetworkClick      NetworkClick `json:"networkClick"`
 	NetworkIcons      bool         `json:"networkIcons"`
+	UnreadBadges      UnreadBadges `json:"unreadBadges"`
 	GatherMuted       bool         `json:"gatherMuted"`
 	Emoticons         bool         `json:"emoticons"`
 	EmojiTone         int          `json:"emojiTone"`
@@ -452,6 +460,7 @@ type PreferencesChange struct {
 	StatusMessages    *StatusMode   `json:"statusMessages,omitzero"`
 	NetworkClick      *NetworkClick `json:"networkClick,omitzero"`
 	NetworkIcons      *bool         `json:"networkIcons,omitzero"`
+	UnreadBadges      *UnreadBadges `json:"unreadBadges,omitzero"`
 	GatherMuted       *bool         `json:"gatherMuted,omitzero"`
 	Emoticons         *bool         `json:"emoticons,omitzero"`
 	EmojiTone         *int          `json:"emojiTone,omitzero"`

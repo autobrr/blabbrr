@@ -20,6 +20,20 @@ describe("Jump to", () => {
     expect(titles(chat, true)).not.toContain("Mark all as read")
   })
 
+  it("keeps ordinary unread rooms prominent in Jump to with only mention counts", () => {
+    const chat = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 12, unread: 12, mentions: 0 })
+    const network: NetworkStatus = { id: 1, name: "North", phase: "ready", nick: "me", muted: false, revision: 1 }
+    const rooms = [chat, { ...chat, id: 2, mentions: 2 }, { ...chat, id: 3, muted: true }]
+    const groups = paletteGroups(score, rooms, [network], null, "", false, null, "mentions")
+    expect(groups[0]?.items).toMatchObject([
+      { room: 2, waiting: true, badge: { label: "2", mention: true } },
+      { room: 1, waiting: true, badge: null },
+      { room: 3, waiting: false, badge: null },
+    ])
+    const muted = paletteGroups(score, [chat], [{ ...network, muted: true }], null, "", false, null)
+    expect(muted[0]?.items).toMatchObject([{ room: 1, muted: true, waiting: false, badge: null }])
+  })
+
   it("names the network of each room so a client can draw its mark", () => {
     const chat = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
     const rooms = [chat, { ...chat, id: 2, network: 2 }, { ...chat, id: 3, network: 2, kind: "server" as const, name: "" }]

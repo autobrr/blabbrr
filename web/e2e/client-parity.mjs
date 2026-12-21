@@ -1579,7 +1579,7 @@ try {
     const lab = (selector, property = "color") => {
       const node = document.querySelector(selector)
       for (const motion of node.getAnimations()) if (motion instanceof CSSTransition) motion.finish()
-      const color = getComputedStyle(node)[property]
+      const color = property.startsWith("--") ? getComputedStyle(node).getPropertyValue(property) : getComputedStyle(node)[property]
       probe.style.color = `oklab(from ${color} l a b)`
       const value = getComputedStyle(probe).color
       if (!value.startsWith("oklab(")) throw new Error(`Cannot measure ${selector} ${property} in Oklab: ${value}`)
@@ -1601,6 +1601,8 @@ try {
           results.push({
             id, mode, variation,
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
+            read: lab(".sidebar", "--room-read"), unread: lab(".sidebar", "--room-unread"),
+            detail: lab(".sidebar", "--room-detail"),
             activeText: lab('.room[aria-current="page"] .room-name'),
             choiceRadius: radius("[cmdk-item][aria-selected=true]"),
             roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),

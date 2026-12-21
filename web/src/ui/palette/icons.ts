@@ -1,6 +1,7 @@
 import {
   ALargeSmall,
   AtSign,
+  BadgeInfo,
   Bell,
   BellOff,
   Bookmark,
@@ -33,5 +34,5 @@ export const paletteIcons = {
   quiet: Moon, unread: Mail, markall: CheckCheck, bookmarks: Bookmark, shortcuts: Keyboard,
   search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
   appearance: PaletteIcon, settings: Settings, notifications: Bell, uploads: Upload, storage: HardDrive, status: MessagesSquare,
-  size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, channels: PanelLeft, people: Users,
+  size: ALargeSmall, muted: BellOff, network: MousePointerClick, icons: ImageIcon, badges: BadgeInfo, channels: PanelLeft, people: Users,
 } satisfies Record<Buffer["kind"] | Action["key"], typeof Hash>

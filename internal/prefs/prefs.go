@@ -19,6 +19,7 @@ var imageEdges = []int{1024, 2048, 4096}
 var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, domain.StatusHidden}
 
 var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.NetworkClickFold}
+var unreadBadges = []domain.UnreadBadges{domain.BadgesAll, domain.BadgesMentions}
 var gifPlayback = []domain.GIFPlayback{domain.GIFAutomatic, domain.GIFHoverOrTap}
 
 const maxHiddenSites = 500
@@ -27,7 +28,7 @@ func Default() domain.Preferences {
 	return domain.Preferences{
 		ImageMode: domain.ImageOptimized, ImageFormat: domain.ImageWebP, ImageQuality: 85, ImageEdge: 2048,
 		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true, Emoticons: true,
-		GIFPlayback: domain.GIFAutomatic,
+		UnreadBadges: domain.BadgesAll, GIFPlayback: domain.GIFAutomatic,
 	}
 }
 
@@ -44,6 +45,7 @@ func Decode(document []byte) domain.Preferences {
 		StatusMessages    string           `json:"statusMessages"`
 		NetworkClick      string           `json:"networkClick"`
 		NetworkIcons      *bool            `json:"networkIcons"`
+		UnreadBadges      any              `json:"unreadBadges"`
 		GatherMuted       *bool            `json:"gatherMuted"`
 		Emoticons         *bool            `json:"emoticons"`
 		EmojiTone         int              `json:"emojiTone"`
@@ -78,6 +80,10 @@ func Decode(document []byte) domain.Preferences {
 	}
 	if loose.NetworkIcons != nil {
 		decoded.NetworkIcons = *loose.NetworkIcons
+	}
+	badges, _ := loose.UnreadBadges.(string)
+	if mode := domain.UnreadBadges(badges); slices.Contains(unreadBadges, mode) {
+		decoded.UnreadBadges = mode
 	}
 	if loose.GatherMuted != nil {
 		decoded.GatherMuted = *loose.GatherMuted
@@ -153,6 +159,12 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 	}
 	if change.NetworkIcons != nil {
 		next.NetworkIcons = *change.NetworkIcons
+	}
+	if value := change.UnreadBadges; value != nil {
+		if !slices.Contains(unreadBadges, *value) {
+			return current, errors.New("choose all unread messages or mentions only")
+		}
+		next.UnreadBadges = *value
 	}
 	if change.GatherMuted != nil {
 		next.GatherMuted = *change.GatherMuted

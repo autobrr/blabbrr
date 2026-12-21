@@ -56,7 +56,7 @@ fn compare_badge(rt: &mut Runtime<Window>, key: &str, expected: &Value) {
         .find(|e| {
             !e.exiting
                 && e.path.starts_with(&parent.path)
-                && matches!(e.label.as_deref(), Some("1 unread" | "1 mentions"))
+                && matches!(e.label.as_deref(), Some("1 unread" | "1 mention"))
         })
         .unwrap();
     if key == "room-4" {
@@ -140,6 +140,23 @@ fn unread_badges() {
     }) {
         let mention = sample["mention"].as_bool().unwrap();
         if sample["theme"] == "meridian" && sample["scheme"] == "dark" {
+            if mention {
+                let tag = rt.find("room-4-network").unwrap();
+                advance_fixture();
+                wait_for(&mut rt, |s| {
+                    s.chat.preferences["unreadBadges"] == "mentions"
+                });
+                assert_eq!(rt.find("room-4-network").unwrap(), tag);
+                assert!(rt.state.chat.sidebar.has_unread());
+                assert!(rt.state.chat.sidebar.direct_badge.is_none());
+                let room = rt.state.chat.channels.iter().find(|c| c.id == 4).unwrap();
+                assert!(room.waiting && room.badge.is_none());
+                rt.key(Key::Command('k').into());
+                rt.frame(0.016);
+                assert!(rt.find("goto-4").is_some());
+                rt.key(Key::Escape.into());
+                rt.frame(0.016);
+            }
             advance_fixture();
             wait_for(&mut rt, |s| {
                 s.chat
@@ -155,6 +172,17 @@ fn unread_badges() {
         rt.settle_all();
         rt.frame(0.016);
         assert_eq!(rt.state.chat.sidebar.mentions, u64::from(mention));
+        let elements = rt.elements();
+        let name = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("room-4-name"))
+            .unwrap();
+        compare_ink(
+            name.text_color.unwrap(),
+            &sample["name"]["ink"],
+            "unread name",
+        );
+        assert_eq!(name.text_style.as_ref().unwrap().weight, 600.);
         compare_badge(&mut rt, "room-4", &sample["sidebar"]);
         if mention {
             compare_badge(&mut rt, "mentions", &sample["sidebar"]);

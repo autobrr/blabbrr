@@ -496,6 +496,7 @@ function controlledStream(steps) {
   const emit = (event, value) => stream?.write("event: " + event + "\ndata: " + JSON.stringify(value) + "\n\n")
   const send = () => {
     const value = steps[frame]
+    if (typeof value === "function") return value(emit)
     if (value) {
       const event = value.kind === "message" ? "message" : value.kind === "query" ? "buffer" : "snapshot"
       emit(event, value)
@@ -1517,7 +1518,8 @@ const directRoom = { ...north.buffers[0], id: 4, name: "spruce" }
 function badgeStream() {
   const line = { ...messages.at(-1), buffer: 4, id: head + 1, nick: "spruce" }
   const alert = { ...line, id: head + 2, highlight: true }
-  const stream = controlledStream([{ ...north, buffers: [north.buffers[0], directRoom] }, line, alert])
+  const mentionsOnly = emit => emit("preferences", { revision: 1, unreadBadges: "mentions" })
+  const stream = controlledStream([{ ...north, buffers: [north.buffers[0], directRoom] }, line, mentionsOnly, alert])
   const muted = (value) => ({ ...directRoom, newest: alert.id, unread: 2, mentions: 1, muted: value })
   return menuRequests(stream, [
     ["/api/buffers/4/muted", { muted: true }, muted(true)],
@@ -1583,6 +1585,25 @@ async function unreadBadges(url) {
     }
     await page.evaluate(() => document.fonts.ready)
     for (const mention of [false, true]) {
+      if (mention) {
+        const tag = await network.boundingBox()
+        const [name] = await measureControls(room.locator(".room-name"))
+        await advance(url)
+        await badge.waitFor({ state: "detached" })
+        assert.equal(await room.getAttribute("data-unread"), "")
+        assert.deepEqual(await network.boundingBox(), tag)
+        assert.deepEqual((await measureControls(room.locator(".room-name")))[0], name)
+        await page.keyboard.press("Control+k")
+        const jump = page.locator('[data-value="goto-4"]')
+        await jump.waitFor()
+        assert.equal(await jump.locator(".badge").count(), 0)
+        await dismissPanel(page, "palette")
+        const header = page.locator('[data-group="direct"] .list-label')
+        await header.click()
+        assert.equal(await header.getAttribute("data-unread"), "")
+        assert.equal(await header.locator(".badge").count(), 0)
+        await header.click()
+      }
       await advance(url)
       await room.locator(mention ? ".badge-mention" : ".badge:not(.badge-mention)").waitFor()
       assert.equal(await total.count(), Number(mention))
@@ -1596,7 +1617,9 @@ async function unreadBadges(url) {
         await page.keyboard.press("Control+k")
         const jump = await sample(page.locator('[data-panel="palette"] .badge'))
         await dismissPanel(page, "palette")
-        styles.push({ theme, scheme, mention, sidebar, jump })
+        const [name] = await measureControls(room.locator(".room-name"))
+        assert.equal(name.weight, 600)
+        styles.push({ theme, scheme, mention, sidebar, jump, name })
       }
     }
     const tag = await network.boundingBox()
@@ -1604,7 +1627,7 @@ async function unreadBadges(url) {
       const header = page.locator('[data-group="direct"] .list-label')
       await header.click()
       assert.equal(await room.isVisible(), !closed)
-      if (closed) assert.equal(await header.locator(".badge").textContent(), "2")
+      if (closed) assert.equal(await header.locator(".badge").textContent(), "1")
     }
     const actions = []
     for (const [action, shown] of [["Mute spruce", false], ["Unmute spruce", true], ["Mark as read", false]]) {
@@ -2531,7 +2554,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", uploads: "uploads", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface",
+      settings: "chat", notifications: "notifications", uploads: "uploads", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }

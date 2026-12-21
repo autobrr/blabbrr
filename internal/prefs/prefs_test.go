@@ -289,3 +289,26 @@ func TestEmojiPreferences(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreadBadges(t *testing.T) {
+	for _, raw := range []string{`{"networkIcons":false}`, `{"networkIcons":false,"unreadBadges":"none"}`, `{"networkIcons":false,"unreadBadges":3}`} {
+		if got := prefs.Decode([]byte(raw)); got.UnreadBadges != domain.BadgesAll || got.NetworkIcons {
+			t.Fatalf("decoding %s gave %+v", raw, got)
+		}
+	}
+	start := prefs.Default()
+	changed, err := prefs.Apply(start, domain.PreferencesChange{UnreadBadges: new(domain.BadgesMentions)})
+	if err != nil || changed.UnreadBadges != domain.BadgesMentions || changed.Revision != 1 {
+		t.Fatalf("saving mentions only gave %+v, %v", changed, err)
+	}
+	document, err := prefs.Encode(changed)
+	if err != nil || differs(prefs.Decode(document), changed) {
+		t.Fatalf("saved badges did not survive a reload: %s, %v", document, err)
+	}
+	if got, err := prefs.Apply(changed, domain.PreferencesChange{UnreadBadges: new(domain.UnreadBadges("none")), NetworkIcons: new(false)}); err == nil || differs(got, changed) {
+		t.Fatalf("invalid change gave %+v, %v", got, err)
+	}
+	if got, err := prefs.Apply(changed, domain.PreferencesChange{UnreadBadges: new(domain.BadgesAll)}); err != nil || got.UnreadBadges != domain.BadgesAll || got.Revision != 2 {
+		t.Fatalf("restoring all unread gave %+v, %v", got, err)
+	}
+}

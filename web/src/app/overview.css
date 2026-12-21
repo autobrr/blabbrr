@@ -21,8 +21,6 @@
   min-inline-size: 18px;
   block-size: 18px;
   padding-inline: 4px;
-  background: var(--primary);
-  color: var(--primary-foreground);
   border-radius: 99px;
   box-shadow: 0 0 0 1.5px var(--background);
   font-size: 11px;
@@ -30,6 +28,11 @@
   font-weight: 780;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+}
+
+.phone-number[data-personal] {
+  --fill: #d5293d;
+  color: white;
 }
 
 .sidebar.phone-overview {

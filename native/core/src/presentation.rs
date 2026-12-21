@@ -415,6 +415,8 @@ pub struct Choice {
     pub shortcut: Option<String>,
     pub badge: Option<Badge>,
     #[serde(default)]
+    pub waiting: bool,
+    #[serde(default)]
     pub muted: bool,
 }
 
@@ -1385,7 +1387,16 @@ struct NetworkBadges {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct UnreadGroups {
+    pub pinned: bool,
+    pub direct: bool,
+    pub following: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Sidebar {
+    pub unread_groups: UnreadGroups,
     pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
@@ -1419,6 +1430,10 @@ pub struct NetworkSection {
 }
 
 impl Sidebar {
+    pub fn has_unread(&self) -> bool {
+        self.unread_groups.pinned || self.unread_groups.direct || self.unread_groups.following
+    }
+
     pub(super) fn update_badges(&mut self, mut badges: SidebarBadges) {
         self.mentions = badges.mentions;
         self.pinned_badge = badges.pinned_badge;
@@ -1429,12 +1444,6 @@ impl Sidebar {
                 section.server_badge = change.server_badge;
             }
         }
-    }
-
-    /// Whether a room that is not muted has unread messages. Each such room counts toward
-    /// one of the three group totals.
-    pub fn has_unread(&self) -> bool {
-        self.pinned_badge.is_some() || self.direct_badge.is_some() || self.networks_badge.is_some()
     }
 
     pub fn section(&self, id: u64) -> Option<&NetworkSection> {

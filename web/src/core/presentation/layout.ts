@@ -110,6 +110,7 @@ export const toolLabels = {
   direct: "DMs",
   history: "History",
   markAll: "Mark all as read",
+  unread: "Unread",
   emptyDirect: "No direct messages yet.",
   searchMentions: "Search mentions",
   search: "Search history",

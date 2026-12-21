@@ -2,6 +2,8 @@ import { transformStyleAttribute } from "lightningcss"
 import postcss from "postcss"
 import valueParser from "postcss-value-parser"
 
+import { roomColors } from "./rooms.mjs"
+
 export const requiredVariables = [
   "--background",
   "--foreground",
@@ -124,6 +126,14 @@ export function compileTheme({ file, css, scope }) {
   const selector = scope(id)
   const merged = new Map([...light, ...dark])
   const palettes = { light, dark: merged }
+  for (const [mode, palette] of Object.entries(palettes)) {
+    if (scheme !== "both" && scheme !== mode) continue
+    const colors = roomColors(resolve(palette, "--sidebar"), resolve(palette, "--sidebar-foreground"))
+    for (const [name, value] of Object.entries(colors)) {
+      palette.set(name, value)
+      if (mode === "dark") dark.set(name, value)
+    }
+  }
   const swatch = (palette) =>
     Object.fromEntries(
       swatchVariables.map((name) => {
@@ -276,7 +286,7 @@ export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
   return Object.fromEntries(Object.keys(theme.swatch).map((mode) => {
     const values = mode === "light" ? base : new Map([...base, ...dark])
     if (theme.variations.length > 0) values.set("--variation-color", "variation")
-    const colors = requiredVariables.map((name) => {
+    const colors = [...requiredVariables, "--room-read", "--room-unread", "--room-detail"].map((name) => {
       const color = resolve(values, name)
       if (!color || !/^(?:#[a-fA-F0-9]{6}|oklch\([.\d]+ [.\d]+ [.\d]+\)|variation)$/.test(color)) {
         throw new Error(`${file}: add support for ${name} (${String(color)}) in native/desktop/src/theme.rs`)

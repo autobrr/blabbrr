@@ -38,14 +38,32 @@ it("updates the overview count on a live line, a room change and catching up", (
   expect(roomChanges(read, active).sidebar).toMatchObject({ counts: { elsewhere: 0 }, unread: [2] })
 })
 
+it("refreshes every badge on a preference change and follows new mentions incrementally", () => {
+  const state = initial()
+  const next: State = { ...state, preferences: { ...state.preferences, unreadBadges: "mentions" } }
+  const change = roomChanges(next, state)
+  expect(change).toMatchObject({ sidebar: { networksBadge: null, unreadGroups: { following: true }, counts: { elsewhere: 0 } } })
+  if (!("channels" in change)) throw new Error("Missing refreshed channels")
+  expect(change.channels[0]).toMatchObject({ badge: null, waiting: true, unread: 1 })
+  const hit = edit(next, 51, { unread: 12, mentions: 2 })
+  expect(roomChanges(hit, next)).toMatchObject({
+    edits: [{ index: 50, channel: { badge: { label: "2", mention: true } } }],
+    badges: { networksBadge: { label: "2" }, counts: { elsewhere: 2 } },
+  })
+  expect(roomChanges(next, hit)).toMatchObject({
+    edits: [{ index: 50, channel: { badge: null, waiting: true } }],
+    badges: { networksBadge: null, counts: { elsewhere: 0 } },
+  })
+})
+
 it("sends one changed channel without repeating the room list or topic", () => {
   const state = initial()
   const next = edit(state, 51, { newest: 2, unread: 2, mentions: 1 })
   const patch = roomChanges(next, state)
   expect(patch.sidebar).toBeUndefined()
   expect(patch).toMatchObject({
-    edits: [{ index: 50, channel: { newest: 2, badge: { label: "1" }, overviewBadge: { label: "2", mention: true } } }],
-    badges: { mentions: 1, networksBadge: { label: "101" }, sections: { 1: { serverBadge: null } } },
+    edits: [{ index: 50, channel: { newest: 2, badge: { label: "1", mention: true } } }],
+    badges: { mentions: 1, networksBadge: { label: "1", mention: true }, sections: { 1: { serverBadge: null } } },
   })
   expect(JSON.stringify(patch)).not.toContain("News for room")
   expect(JSON.stringify(roomChanges(next, next))).toBe("{}")

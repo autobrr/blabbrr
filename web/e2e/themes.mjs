@@ -23,13 +23,16 @@ const pairs = [
   ["panels", "--popover-foreground", "--popover", 4.5],
   ["failed line", "--danger-ink", "--background", 3],
   ["sidebar text", "--sidebar-foreground", "--sidebar", 4.5],
+  ["read room", "--room-read", "--sidebar", 4.5],
+  ["unread room", "--room-unread", "--sidebar", 4.5],
+  ["room detail", "--room-detail", "--sidebar", 4.5],
 ]
 
 const weakByDesign = new Set(["kanagawa-wave dark: sidebar text", "kanagawa-wave dark: sidebar quiet text"])
 
 const painted = [
   ["open channel", ".room[aria-current='page']", 3],
-  ["mention badge", ".sidebar .badge-mention", 3],
+  ["mention badge", ".sidebar .badge-mention", 4.5],
   ["send button", ".send", 3],
 ]
 

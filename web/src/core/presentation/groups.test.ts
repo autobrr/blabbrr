@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { buffer, networkPhases, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
-import { networkControls, networkMenu, sidebarFor, unreadTarget } from "./sidebar"
+import { networkControls, networkMenu, roomActivity, sidebarFor, unreadTarget } from "./sidebar"
 
 const network = (id: number, muted = false): NetworkStatus => ({ id, name: `net${id}`, phase: "ready", nick: "silt", muted, revision: 1 })
 
@@ -20,6 +20,53 @@ describe("groupNetworks", () => {
 })
 
 describe("sidebarFor", () => {
+  it("prioritizes mentions, caps only the displayed number and keeps muted rooms quiet", () => {
+    const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 1234, unread: 1234, mentions: 0 })
+    const roomBadge = (value: typeof room, mode: "all" | "mentions") => roomActivity(value, network(1), mode).badge
+    expect(roomBadge(room, "all")).toEqual({ label: "999+", title: "1234 unread", mention: false })
+    expect(roomBadge(room, "mentions")).toBeNull()
+    for (const mode of ["all", "mentions"] as const) {
+      expect(roomBadge({ ...room, mentions: 2 }, mode)).toEqual({ label: "2", title: "2 mentions", mention: true })
+      expect(roomBadge({ ...room, unread: 0, mentions: 1 }, mode)).toEqual({ label: "1", title: "1 mention", mention: true })
+      expect(roomBadge({ ...room, mentions: 1123 }, mode)?.label).toBe("999+")
+      expect(roomBadge({ ...room, muted: true, mentions: 2 }, mode)).toBeNull()
+      expect(roomActivity(room, network(1, true), mode)).toEqual({ muted: true, waiting: false, badge: null })
+    }
+  })
+
+  it("keeps conversations waiting when only mentions have numbers", () => {
+    const room = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 30, unread: 12, mentions: 0 })
+    const server = { ...room, id: 4, kind: "server" as const }
+    const rooms = [room, { ...room, id: 2, pinned: true }, { ...room, id: 3, kind: "query" as const, mentions: 2 }, server]
+    const groups = sidebarFor([network(1)], rooms, 1, false, "mentions")
+    expect(groups.overview.counts).toMatchObject({ elsewhere: 2, direct: 2, mentions: 2 })
+    expect(groups.overview.unread).toEqual([1, 2, 3])
+    expect(groups.following[0]?.rooms[0]?.visibleWhenFolded).toBe(true)
+    expect(groups.directBadge).toMatchObject({ label: "2", mention: true })
+    expect(groups.pinnedBadge).toBeNull()
+    expect(groups.networksBadge).toBeNull()
+    expect(groups.following[0]?.serverBadge).toBeNull()
+    expect(groups.unreadGroups).toEqual({ pinned: true, direct: true, following: true })
+    expect(sidebarFor([network(1)], [server], null, false, "mentions").unreadGroups.following).toBe(true)
+    expect(sidebarFor([network(1, true)], rooms, null, false, "all").pinnedBadge).toBeNull()
+  })
+
+  it("prioritizes DMs and mentions on the back button without double-counting either", () => {
+    const channel = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 1200, unread: 1200, mentions: 0 })
+    const dm = { ...channel, id: 2, kind: "query" as const, unread: 2, mentions: 1, pinned: true }
+    const hit = { ...channel, id: 3, unread: 1, mentions: 1 }
+    const rooms = [channel, dm, hit, { ...hit, id: 4, muted: true }, { ...dm, id: 5, network: 2 }, { ...dm, id: 6, closed: true }]
+    const back = (mode: "all" | "mentions", active: number | null, entries = rooms) =>
+      sidebarFor([network(1), network(2, true)], entries, active, false, mode).overview.counts.backBadge
+    expect(back("all", null)).toMatchObject({ count: 3, personal: true })
+    expect(back("mentions", null)).toMatchObject({ count: 2, personal: true })
+    expect(back("all", dm.id)).toMatchObject({ count: 1, personal: true })
+    expect(back("all", hit.id)).toMatchObject({ count: 2, personal: true })
+    expect(back("all", null, [channel])).toMatchObject({ count: 1200, personal: false })
+    expect(back("mentions", null, [channel, { ...dm, mentions: 0 }])).toBeNull()
+    expect(back("all", channel.id, [channel])).toBeNull()
+  })
+
   it("counts unread messages outside the open chat once, even for pinned DMs and mentions", () => {
     const room = buffer.parse({ id: 1, network: 1, name: "#here", kind: "channel", readUpTo: 0, newest: 30, unread: 12, mentions: 1 })
     const rooms = [
@@ -30,7 +77,7 @@ describe("sidebarFor", () => {
     ]
     const overview = (active: number, gather: boolean) => sidebarFor([network(1), network(2, true)], rooms, active, gather).overview
     for (const gather of [false, true]) {
-      expect(overview(1, gather).counts).toEqual({ elsewhere: 26, direct: 2, mentions: 4 })
+      expect(overview(1, gather).counts).toMatchObject({ elsewhere: 26, direct: 2, mentions: 4 })
       expect(overview(1, gather).unread).toEqual([1, 2, 3, 4, 5])
       expect(overview(5, gather).counts.elsewhere).toBe(36)
     }
@@ -57,7 +104,7 @@ describe("sidebarFor", () => {
     expect(groups.overview.directRooms.map(({ buffer }) => buffer.id)).toEqual([3, 2, 9])
     const section = groups.following[1]!
     expect(section.rooms.map(({ buffer }) => buffer.id)).toEqual([1, 6, 10])
-    expect(groups.networksBadge).toMatchObject({ label: "22", mention: true })
+    expect(groups.networksBadge).toEqual({ label: "1", mention: true, title: "1 mention" })
     expect(section.serverBadge?.label).toBe("3")
     expect(section.unread).toEqual([1, 2, 4, 6, 8, 10])
     expect(unreadTarget(networks, rooms, 4, true, false)?.room).toBe(3)

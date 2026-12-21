@@ -52,7 +52,10 @@
     --shadow-xl: 0 12px 28px -6px oklch(0.226 0.021 280 / 0.16);
     --shadow-2xl: 0 24px 48px -12px oklch(0.226 0.021 280 / 0.2);
     --tracking-normal: 0em;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #394c79;
+    --room-unread: #0d1833;
+    --room-detail: #3f527f
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="tokyo-night"]:not([data-scheme="light"]) {
@@ -102,7 +105,10 @@
         --shadow-md: 0 2px 6px -1px oklch(0 0 0 / 0.4);
         --shadow-lg: 0 6px 16px -4px oklch(0 0 0 / 0.44);
         --shadow-xl: 0 12px 28px -6px oklch(0 0 0 / 0.48);
-        --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.55)
+        --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.55);
+        --room-read: #9299bb;
+        --room-unread: #e6eafb;
+        --room-detail: #8b92b2
     }
 }
 [data-theme="tokyo-night"][data-scheme="dark"] {
@@ -152,5 +158,8 @@
     --shadow-md: 0 2px 6px -1px oklch(0 0 0 / 0.4);
     --shadow-lg: 0 6px 16px -4px oklch(0 0 0 / 0.44);
     --shadow-xl: 0 12px 28px -6px oklch(0 0 0 / 0.48);
-    --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.55)
+    --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.55);
+    --room-read: #9299bb;
+    --room-unread: #e6eafb;
+    --room-detail: #8b92b2
 }

@@ -8,7 +8,8 @@ function useGroups() {
   const buffers = useSessionState(state => state.buffers)
   const active = useSessionState(state => state.active)
   const gather = useSessionState(state => state.preferences.gatherMuted)
-  return { networks, buffers, active, gather, groups: sidebarFor(networks, buffers, active, gather) }
+  const unreadBadges = useSessionState(state => state.preferences.unreadBadges)
+  return { networks, buffers, active, gather, unreadBadges, groups: sidebarFor(networks, buffers, active, gather, unreadBadges) }
 }
 
 const SidebarContext = createContext<ReturnType<typeof useGroups> | null>(null)

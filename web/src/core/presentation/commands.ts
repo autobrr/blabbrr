@@ -73,6 +73,7 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean) {
     settings("interface", "muted", "Choose where muted networks go", "muted networks gather end hide group"),
     settings("interface", "network", "Choose what clicking a network’s name does", "network name click collapse fold server messages"),
     settings("interface", "icons", "Show or hide network icons", "network icons favicons website logos names only"),
+    settings("interface", "badges", "Choose which unread badges to show", "unread badges counts mentions only"),
     docking ? toggle("Channels", "channels", docking.channels, "channel list", "sidebar networks panel") : null,
     docking && docking.people !== null ? toggle("People", "people", docking.people, "people list", "members nicks users panel") : null,
   ].filter((item) => item !== null)

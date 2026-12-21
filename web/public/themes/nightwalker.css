@@ -51,7 +51,10 @@
     --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.05), 0px 8px 10px -1px hsl(0 0% 0% / 0.05);
     --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.13);
     --tracking-normal: 0rem;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #4e5463;
+    --room-unread: #060910;
+    --room-detail: #575d6b
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="nightwalker"]:not([data-scheme="light"]) {
@@ -101,7 +104,10 @@
         --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
         --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
         --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
-        --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
+        --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+        --room-read: #b7bdc5;
+        --room-unread: #ffffff;
+        --room-detail: #b0b6be
     }
 }
 [data-theme="nightwalker"][data-scheme="dark"] {
@@ -151,5 +157,8 @@
     --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
     --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
     --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
-    --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
+    --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+    --room-read: #b7bdc5;
+    --room-unread: #ffffff;
+    --room-detail: #b0b6be
 }
