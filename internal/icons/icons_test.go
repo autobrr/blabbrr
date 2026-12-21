@@ -190,6 +190,45 @@ func TestASiteWithNoIconLinkGivesItsFaviconICO(t *testing.T) {
 	}
 }
 
+func squareBMPForICO(side int) []byte {
+	const headerBytes, paletteBytes = 40, 8
+	rowBytes := (side + 31) / 32 * 4
+	bmp := make([]byte, headerBytes+paletteBytes+rowBytes*side)
+	binary.LittleEndian.PutUint32(bmp[0:], headerBytes)
+	binary.LittleEndian.PutUint32(bmp[4:], uint32(side))
+	binary.LittleEndian.PutUint32(bmp[8:], uint32(side*2))
+	binary.LittleEndian.PutUint16(bmp[12:], 1)
+	binary.LittleEndian.PutUint16(bmp[14:], 1)
+	return bmp
+}
+
+func TestTheSizeLimitCountsThePictureInsideAnICO(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		picture []byte
+		fits    bool
+	}{
+		{"PNG at the limit", picture(t, maxSide, maxSide, solid(red)), true},
+		{"PNG over the limit", picture(t, maxSide+1, maxSide+1, solid(red)), false},
+		{"BMP at the limit", squareBMPForICO(maxSide), true},
+		{"BMP over the limit", squareBMPForICO(maxSide + 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetcher, _ := newFakeWeb(t, map[string]http.HandlerFunc{
+				"example.com/":            page(""),
+				"example.com/favicon.ico": serve("image/x-icon", asICO(t, tc.picture)),
+			})
+			_, err := fetcher.Fetch(t.Context(), "example.com")
+			if tc.fits && err != nil {
+				t.Fatalf("got %v, want an icon", err)
+			}
+			if !tc.fits && !errors.Is(err, ErrNoIcon) {
+				t.Fatalf("got %v, want no icon", err)
+			}
+		})
+	}
+}
+
 func TestAPageBehindAChallengeStillGivesItsFavicon(t *testing.T) {
 	fetcher, _ := newFakeWeb(t, map[string]http.HandlerFunc{
 		"example.com/": func(response http.ResponseWriter, _ *http.Request) {
