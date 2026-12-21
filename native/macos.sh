@@ -23,15 +23,18 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/blabbrr.icns"
 install -m 755 "$binary" "$executable"
 install -m 644 "$native/Info.plist" "$app/Contents/Info.plist"
-identity=-
-if [[ $package == true && -n ${BLABBRR__VERSION:-} ]]; then
-    plutil -replace CFBundleVersion -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
-    plutil -insert CFBundleShortVersionString -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
+signature=(--sign -)
+if [[ $package == true ]]; then
+    signature=(--options runtime --sign "${BLABBRR__SIGN_IDENTITY:--}")
+    if [[ -n ${BLABBRR__VERSION:-} ]]; then
+        plutil -replace CFBundleVersion -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
+        plutil -insert CFBundleShortVersionString -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
+    fi
+    if [[ -n ${BLABBRR__SIGN_TEAM:-} ]]; then
+        signature+=(--timestamp)
+    fi
 fi
-if [[ $package == true && -n ${BLABBRR__SIGN_IDENTITY:-} ]]; then
-    identity=$BLABBRR__SIGN_IDENTITY
-fi
-codesign --force --sign "$identity" "$app"
+codesign --force "${signature[@]}" "$app"
 codesign --verify --strict "$app"
 if [[ $package == true ]]; then
     printf '%s\n' "$app"

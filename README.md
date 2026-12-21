@@ -56,7 +56,7 @@ Commands that work on one user's data, such as `storage`, `encryption`, `autobrr
 
 To check for updates, ask your agent to follow [the update-blabbrr skill](.agents/skills/update-blabbrr/SKILL.md). It finds existing servers and Rust desktop apps and asks which to update from `main`, the newest branch or the latest release.
 
-On macOS the desktop app asks for Keychain access again after each update, so choose **Always Allow** to stay signed in. Removing the prompt needs [signing with an Apple developer certificate](https://github.com/autobrr/blabbrr/issues/2).
+On macOS, release builds are signed with an Apple Developer ID and notarized, so macOS can verify them and updates keep you signed in. A build from source asks for Keychain access again after each update, so choose **Always Allow** to stay signed in.
 
 ## Connect to IRC
 

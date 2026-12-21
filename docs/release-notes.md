@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Signed macOS app
+
+The macOS disk image is now signed with an Apple Developer ID and notarized. It opens without the warning that macOS cannot verify it, and later updates keep you signed in without another Keychain prompt.
+
 ### S3-compatible uploads
 
 Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.
