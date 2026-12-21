@@ -215,6 +215,7 @@ impl Window {
         key: &'static str,
         title: &'static str,
         badge: Option<&blabbrr_core::Badge>,
+        waiting: bool,
         contents: impl FnOnce() -> El,
     ) -> El {
         let rem = self.rem();
@@ -233,7 +234,11 @@ impl Window {
             .child(
                 text(title.to_uppercase())
                     .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
-                    .color(sidebar_colors().quiet)
+                    .color(if closed && waiting {
+                        sidebar_colors().unread
+                    } else {
+                        sidebar_colors().quiet
+                    })
                     .grow(1.),
             )
             .on_press(move |s: &mut Window| {
@@ -242,6 +247,8 @@ impl Window {
             });
         if closed && let Some(badge) = badge {
             button = button.child(chrome::sidebar_badge(badge, rem));
+        } else if closed && waiting {
+            button = button.description(layout::TOOL_UNREAD);
         }
         let arrow = if closed {
             &chrome::RIGHT
@@ -270,22 +277,24 @@ impl Window {
             .px(layout::SIDEINSET * rem)
             .gap(0.375 * rem)
             .scroll(ScrollSpec::default());
-        for (key, title, rooms, badge) in [
+        for (key, title, rooms, badge, waiting) in [
             (
                 "pinnedClosed",
                 layout::GROUP_PINNED,
                 &sidebar.pinned,
                 &sidebar.pinned_badge,
+                sidebar.unread_groups.pinned,
             ),
             (
                 "directClosed",
                 layout::GROUP_DIRECT,
                 &sidebar.direct,
                 &sidebar.direct_badge,
+                sidebar.unread_groups.direct,
             ),
         ] {
             if !rooms.is_empty() {
-                list = list.child(self.sidebar_group(key, title, badge.as_ref(), || {
+                list = list.child(self.sidebar_group(key, title, badge.as_ref(), waiting, || {
                     col().w_full().children(
                         rooms
                             .iter()
@@ -299,6 +308,7 @@ impl Window {
                 "networksClosed",
                 layout::GROUP_FOLLOWING,
                 sidebar.networks_badge.as_ref(),
+                sidebar.unread_groups.following,
                 || self.sortable_networks(false, &sidebar.following, &kit),
             ));
         }
@@ -599,6 +609,12 @@ impl Window {
             network,
         );
         rune::memo(format!("room-{id}"), version, || {
+            let colors = sidebar_colors();
+            let detail = if selected {
+                colors.active_fg
+            } else {
+                colors.detail
+            };
             let mut button = group()
                 .key(format!("room-{id}"))
                 .on_hover(move |s: &mut Window| s.chat.warm(id))
@@ -619,31 +635,24 @@ impl Window {
                 .gap(0.5 * rem)
                 .pr(0.5 * rem)
                 .radius(radius_lg(rem))
-                .fill(if selected {
-                    sidebar_colors().active
-                } else {
-                    sidebar_colors().bg
-                })
+                .fill(if selected { colors.active } else { colors.bg })
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx));
             if c.kind == "query" {
                 button = button.child(
-                    rune::icon(chrome::network_icon(NetworkCommand::Chat), 15.)
-                        .color(sidebar_colors().quiet),
+                    rune::icon(chrome::network_icon(NetworkCommand::Chat), 15.).color(detail),
                 );
             }
             button = button.child(
                 label(
                     name,
                     rem,
-                    if c.waiting { 700. } else { 400. },
-                    if selected {
-                        sidebar_colors().active_fg
-                    } else if c.muted {
-                        sidebar_colors().quiet
+                    if c.waiting { 600. } else { 400. },
+                    if selected || c.muted {
+                        detail
                     } else if c.waiting {
-                        sidebar_colors().fg
+                        colors.unread
                     } else {
-                        sidebar_colors().dim
+                        colors.read
                     },
                 )
                 .key(format!("room-{id}-name"))
@@ -652,23 +661,25 @@ impl Window {
                 .truncate(),
             );
             if !selected {
-                button = button.hover(hover());
+                button = button.hover(colors.room_hover);
             }
             if !grouped && c.pinned {
                 button = button.child(
                     rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Pin), 13.)
                         .label("Pinned")
-                        .color(sidebar_colors().dim),
+                        .color(detail),
                 );
             }
             if c.muted {
-                button = button.child(rune::icon(&chrome::MUTE, 14.).color(sidebar_colors().quiet))
+                button = button.child(rune::icon(&chrome::MUTE, 14.).color(detail))
             } else if let Some(badge) = &c.badge {
                 button = button.child(chrome::sidebar_badge(badge, rem))
+            } else if c.waiting {
+                button = button.description(layout::TOOL_UNREAD)
             }
             if let Some(network) = network {
                 button = button.child(
-                    label(network, 0.6875 * rem, 500., sidebar_colors().quiet)
+                    label(network, 0.6875 * rem, 500., detail)
                         .key(format!("room-{id}-network"))
                         .max_w(4.5 * rem)
                         .truncate(),

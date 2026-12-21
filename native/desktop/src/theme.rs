@@ -33,7 +33,10 @@ struct Palette {
 pub struct SidebarColors {
     pub bg: Color,
     pub fg: Color,
-    pub primary: Color,
+    pub read: Color,
+    pub unread: Color,
+    pub detail: Color,
+    pub room_hover: Color,
     pub active: Color,
     pub active_fg: Color,
     pub border: Color,
@@ -427,7 +430,10 @@ pub fn use_theme(
         side: SidebarColors {
             bg: side,
             fg: ink,
-            primary: brand,
+            read: color("room-read"),
+            unread: color("room-unread"),
+            detail: color("room-detail"),
+            room_hover: mix(side, ink, 0.07),
             active,
             active_fg: contrast_text(active),
             border: color("sidebar-border"),

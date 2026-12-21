@@ -59,7 +59,10 @@
     --shadow-xl: 0px 1px 4px 0px hsl(0 0% 0% / 0.05), 0px 8px 10px -1px hsl(0 0% 0% / 0.05);
     --shadow-2xl: 0px 1px 4px 0px hsl(0 0% 0% / 0.13);
     --tracking-normal: 0rem;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #535252;
+    --room-unread: #202026;
+    --room-detail: #5a5857
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="kanagawa-wave"]:not([data-scheme="light"]) {
@@ -115,7 +118,10 @@
         --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
         --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
         --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
-        --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
+        --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+        --room-read: #8f8e8c;
+        --room-unread: #d0d0ce;
+        --room-detail: #888885
     }
 }
 [data-theme="kanagawa-wave"][data-scheme="dark"] {
@@ -171,7 +177,10 @@
     --shadow-md: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 2px 4px -1px hsl(0 0% 0% / 0.10);
     --shadow-lg: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 4px 6px -1px hsl(0 0% 0% / 0.10);
     --shadow-xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.10), 0px 8px 10px -1px hsl(0 0% 0% / 0.10);
-    --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25)
+    --shadow-2xl: 0px 2px 4px 0px hsl(0 0% 0% / 0.25);
+    --room-read: #8f8e8c;
+    --room-unread: #d0d0ce;
+    --room-detail: #888885
 }
 [data-theme="kanagawa-wave"][data-variation="blueish"] {
     --variation-color: var(--variation-blueish)

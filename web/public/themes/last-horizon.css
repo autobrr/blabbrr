@@ -41,7 +41,10 @@
     --ratio-almost: oklch(0.5000 0.0700 312.5900);
     --ratio-good: oklch(0.5000 0.0700 33.3204);
     --ratio-best: oklch(0.5300 0.0700 211.5851);
-    --radius: 0.5rem
+    --radius: 0.5rem;
+    --room-read: #62585a;
+    --room-unread: #141011;
+    --room-detail: #665d5f
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="last-horizon"]:not([data-scheme="light"]) {
@@ -84,7 +87,10 @@
         --ratio-almost: oklch(0.6800 0.0600 312.5900);
         --ratio-good: oklch(0.7016 0.0375 33.3204);
         --ratio-best: oklch(0.7119 0.0385 211.5851);
-        --radius: 0.5rem
+        --radius: 0.5rem;
+        --room-read: #b9baba;
+        --room-unread: #fdfefd;
+        --room-detail: #afb0b0
     }
 }
 [data-theme="last-horizon"][data-scheme="dark"] {
@@ -127,5 +133,8 @@
     --ratio-almost: oklch(0.6800 0.0600 312.5900);
     --ratio-good: oklch(0.7016 0.0375 33.3204);
     --ratio-best: oklch(0.7119 0.0385 211.5851);
-    --radius: 0.5rem
+    --radius: 0.5rem;
+    --room-read: #b9baba;
+    --room-unread: #fdfefd;
+    --room-detail: #afb0b0
 }

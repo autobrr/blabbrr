@@ -33,15 +33,12 @@ impl attention::Button for FakeButton {
 }
 
 fn totals(unread: bool, mentions: u64) -> blabbrr_core::Sidebar {
-    blabbrr_core::Sidebar {
+    let mut sidebar = blabbrr_core::Sidebar {
         mentions,
-        direct_badge: unread.then(|| blabbrr_core::Badge {
-            label: "1".into(),
-            title: "1 unread".into(),
-            mention: mentions > 0,
-        }),
         ..Default::default()
-    }
+    };
+    sidebar.unread_groups.direct = unread;
+    sidebar
 }
 
 #[test]

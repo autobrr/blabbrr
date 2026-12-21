@@ -51,5 +51,8 @@
     --shadow-xl: 4px 4px 0 oklch(0 0 0 / 0.22);
     --shadow-2xl: 6px 6px 0 oklch(0 0 0 / 0.25);
     --tracking-normal: 0em;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #464c56;
+    --room-unread: #07090b;
+    --room-detail: #4e545f
 }

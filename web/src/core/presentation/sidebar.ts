@@ -62,11 +62,18 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
   return { groups, mute, preview, up, down, pinned: !!buffer.pinned }
 }
 
-export function roomBadge(buffer: Buffer, overview = false) {
-  if (buffer.muted || !behind(buffer)) return null
-  if (overview) return totalBadge([buffer])
-  if (buffer.mentions > 0) return { mention: true, label: String(buffer.mentions), title: String(buffer.mentions) + " mentions" }
-  return { mention: false, label: buffer.unread > 999 ? "999+" : String(buffer.unread), title: String(buffer.unread) + " unread" }
+type BadgeMode = Preferences["unreadBadges"]
+
+function badge(unread: number, mentions: number, mode: BadgeMode) {
+  const count = mentions || (mode === "all" ? unread : 0)
+  if (count <= 0) return null
+  const title = mentions ? (mentions === 1 ? "1 mention" : `${mentions} mentions`) : `${unread} unread`
+  return { mention: mentions > 0, label: count > 999 ? "999+" : String(count), title }
+}
+
+export function roomActivity(buffer: Buffer, network: NetworkStatus | undefined, mode: BadgeMode) {
+  const muted = buffer.muted || !!network?.muted
+  return { muted, waiting: !muted && behind(buffer), badge: muted ? null : badge(buffer.unread, buffer.mentions, mode) }
 }
 
 export type NetworkDot = "none" | "problem" | "busy" | "off"
@@ -119,22 +126,20 @@ type SidebarEntry = {
   readonly visibleWhenFolded: boolean
 }
 
-function totalBadge(rooms: readonly Buffer[]) {
-  let total = 0
+function groupActivity(mode: BadgeMode) {
+  let unread = 0
   let mentions = 0
-  for (const room of rooms) {
-    if (!waiting(room)) continue
-    total += Math.max(room.unread, room.mentions)
-    mentions += room.mentions
-  }
-  if (!total) return null
   return {
-    label: total > 999 ? "999+" : String(total), mention: mentions > 0,
-    title: mentions ? `${total} unread, ${mentions} mentions` : `${total} unread`,
+    add(buffer: Buffer) {
+      unread += buffer.unread
+      mentions += buffer.mentions
+    },
+    get waiting() { return unread > 0 || mentions > 0 },
+    get badge() { return badge(unread, mentions, mode) },
   }
 }
 
-export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean) {
+export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, mode: BadgeMode = "all") {
   const { following, quiet } = groupNetworks(networks, gather)
   const byNetwork = new Map<NetworkId, Buffer[]>()
   for (const buffer of buffers) {
@@ -145,8 +150,11 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   }
   const pinned: SidebarEntry[] = []
   const direct: SidebarEntry[] = []
-  const inNetworks: Buffer[] = []
+  const pins = groupActivity(mode)
+  const dms = groupActivity(mode)
+  const inNetworks = groupActivity(mode)
   const counts = { elsewhere: 0, direct: 0, mentions: 0 }
+  let personal = 0
   const unread: BufferId[] = []
   const channelPins: SidebarEntry[] = []
   const directPins: SidebarEntry[] = []
@@ -160,9 +168,14 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
       peers.forEach((buffer, index) => {
         const pending = unreadConversation(buffer, network)
         if (pending) {
-          const messages = Math.max(buffer.unread, buffer.mentions)
+          const messages = mode === "mentions" ? buffer.mentions : Math.max(buffer.unread, buffer.mentions)
+          const group = buffer.pinned ? pins : kind === "query" ? dms : inNetworks
+          group.add(buffer)
           unread.push(buffer.id)
-          if (buffer.id !== active) counts.elsewhere += messages
+          if (buffer.id !== active) {
+            counts.elsewhere += messages
+            personal += kind === "query" ? messages : buffer.mentions
+          }
           if (kind === "query") counts.direct += messages
           counts.mentions += buffer.mentions
         }
@@ -178,15 +191,13 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
         else rooms.push(entry)
       })
     }
-    if (!network.muted) {
-      if (server) inNetworks.push(server)
-      for (const { buffer } of rooms) inNetworks.push(buffer)
-    }
+    const activity = server && roomActivity(server, network, mode)
+    if (server && activity?.waiting) inNetworks.add(server)
     return {
       network, trust: network.phase === "waiting" && network.untrusted ? trustLabel : undefined,
       detail: network.phase === "waiting" ? network.detail : undefined,
       dot: phaseDots[network.phase], tooltip: phaseTooltip(network),
-      server, rooms, serverBadge: server ? roomBadge(server) : null,
+      server, rooms, serverBadge: activity?.badge ?? null,
       unread: own.filter(behind).map((room) => room.id),
       up: group[index - 1]?.id, down: group[index + 1]?.id,
       holdsActive: own.some((room) => room.id === active),
@@ -194,11 +205,13 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   }
   const visible = following.map(section)
   const muted = quiet.map(section)
+  const count = personal || counts.elsewhere
+  const backBadge = count > 0 ? { count, personal: personal > 0 } : null
   return {
     pinned, direct, following: visible, quiet: muted,
-    overview: { counts, unread, channelPins, directPins, directRooms },
-    pinnedBadge: totalBadge(pinned.map(entry => entry.buffer)), directBadge: totalBadge(direct.map(entry => entry.buffer)),
-    networksBadge: totalBadge(inNetworks),
+    overview: { counts: { ...counts, backBadge }, unread, channelPins, directPins, directRooms },
+    unreadGroups: { pinned: pins.waiting, direct: dms.waiting, following: inNetworks.waiting },
+    pinnedBadge: pins.badge, directBadge: dms.badge, networksBadge: inNetworks.badge,
   }
 }
 

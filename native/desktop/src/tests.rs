@@ -709,6 +709,9 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             ("brand", get("brand").text_color.unwrap()),
             ("caption", get("caption").text_color.unwrap()),
             ("sidebar", get("sidebar").fill),
+            ("read", sidebar_colors().read),
+            ("unread", sidebar_colors().unread),
+            ("detail", sidebar_colors().detail),
             ("active", get(&room).fill),
             (
                 "activeText",

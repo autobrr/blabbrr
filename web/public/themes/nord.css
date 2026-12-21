@@ -57,7 +57,10 @@
     --shadow-xl: 0rem 0.25rem 0.5rem 0rem hsl(220 16.3636% 21.5686% / 0.10), 0rem 8px 10px -1px hsl(220 16.3636% 21.5686% / 0.10);
     --shadow-2xl: 0rem 0.25rem 0.5rem 0rem hsl(220 16.3636% 21.5686% / 0.25);
     --tracking-normal: 0em;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #575c66;
+    --room-unread: #121419;
+    --room-detail: #5f636c
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="nord"]:not([data-scheme="light"]) {
@@ -113,7 +116,10 @@
         --shadow-md: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 2px 4px -1px hsl(0 0% 0% / 0.25);
         --shadow-lg: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 4px 6px -1px hsl(0 0% 0% / 0.25);
         --shadow-xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 8px 10px -1px hsl(0 0% 0% / 0.25);
-        --shadow-2xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.63)
+        --shadow-2xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.63);
+        --room-read: #b9bdc3;
+        --room-unread: #ffffff;
+        --room-detail: #b1b5bc
     }
 }
 [data-theme="nord"][data-scheme="dark"] {
@@ -169,5 +175,8 @@
     --shadow-md: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 2px 4px -1px hsl(0 0% 0% / 0.25);
     --shadow-lg: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 4px 6px -1px hsl(0 0% 0% / 0.25);
     --shadow-xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.25), 0rem 8px 10px -1px hsl(0 0% 0% / 0.25);
-    --shadow-2xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.63)
+    --shadow-2xl: 0rem 0.25rem 0.5rem 0rem hsl(0 0% 0% / 0.63);
+    --room-read: #b9bdc3;
+    --room-unread: #ffffff;
+    --room-detail: #b1b5bc
 }

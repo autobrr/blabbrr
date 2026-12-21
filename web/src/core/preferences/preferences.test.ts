@@ -1,12 +1,27 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Preferences } from "@/protocol"
+import { defaultPreferences, preferences, type Preferences } from "@/protocol"
 
 import { answered, asked, emptyBook, heard, replaced, shown } from "./preferences"
 
 const at = (revision: number, statusMessages: Preferences["statusMessages"]): Preferences => ({ ...defaultPreferences, revision, statusMessages })
 
 describe("preferences", () => {
+  it("shows all counts when the server has no supported badge choice", () => {
+    for (const unreadBadges of [undefined, false, null, "none"]) {
+      expect(preferences.parse({ unreadBadges, networkIcons: false })).toMatchObject({ unreadBadges: "all", networkIcons: false })
+    }
+    expect(preferences.parse({ unreadBadges: "mentions" }).unreadBadges).toBe("mentions")
+  })
+
+  it("restores all counts and explains when an older server ignores the badge choice", () => {
+    const pending = asked(emptyBook, { unreadBadges: "mentions" })
+    expect(shown(pending.book).unreadBadges).toBe("mentions")
+    const result = answered(pending.book, { saved: defaultPreferences })
+    expect(shown(result.book).unreadBadges).toBe("all")
+    expect(result.book.problem).toContain("badge")
+  })
+
   it("reports an older server ignoring GIF playback and restores the saved choice", () => {
     const pending = asked(emptyBook, { gifPlayback: "hover-or-tap" })
     expect(shown(pending.book).gifPlayback).toBe("hover-or-tap")

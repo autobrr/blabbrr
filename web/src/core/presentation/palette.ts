@@ -1,7 +1,7 @@
-import type { Buffer, NetworkStatus } from "@/protocol"
+import type { Buffer, NetworkStatus, Preferences } from "@/protocol"
 
 import { actions, placesFor, type Docking, type Score } from "./commands"
-import { roomBadge, unreadConversation } from "./sidebar"
+import { roomActivity, unreadConversation } from "./sidebar"
 
 export function paletteGroups(
   score: Score,
@@ -11,7 +11,9 @@ export function paletteGroups(
   text: string,
   channel: boolean,
   docking: Docking | null,
+  mode: Preferences["unreadBadges"] = "all",
 ) {
+  const byId = new Map(networks.map(network => [network.id, network]))
   const rooms = placesFor(score, buffers, networks, active, text).map(({ buffer, network, title, value }) => ({
     key: value,
     target: "Room" as const,
@@ -20,10 +22,8 @@ export function paletteGroups(
     room: buffer.id,
     detail: network,
     network: buffer.network,
-    muted: buffer.muted,
-    badge: roomBadge(buffer),
+    ...roomActivity(buffer, byId.get(buffer.network), mode),
   }))
-  const byId = new Map(networks.map(network => [network.id, network]))
   const unread = buffers.some(room => unreadConversation(room, byId.get(room.network)))
   const commands = actions(score, text, channel, docking, unread).map(item => ({ ...item, glyph: item.key }))
   return [

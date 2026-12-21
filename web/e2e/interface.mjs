@@ -1,4 +1,4 @@
-import { dismissPanel, openPage, openSettings, writeHeaders } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings, savePreference, writeHeaders } from "./browser.mjs"
 
 const failures = []
 const check = (ok, label, detail = "") => {
@@ -25,10 +25,14 @@ const order = await page.locator(".settings-nav [data-section]").evaluateAll((ro
 check(order[0] === "chat" && order[1] === "interface", "Interface comes right after Chat in Settings", JSON.stringify(order))
 const headings = await page.locator(".settings-section h3").allTextContents()
 check(
-  JSON.stringify(headings) === JSON.stringify(["Text size", "Muted networks", "Clicking a network’s name", "Network icons"]),
+  JSON.stringify(headings) === JSON.stringify(["Text size", "Muted networks", "Clicking a network’s name", "Network icons", "Unread badges"]),
   "Interface holds the text size and the sidebar choices",
   JSON.stringify(headings),
 )
+const all = page.getByRole("radio", { name: "All unread", exact: true })
+const mentions = page.getByRole("radio", { name: "Mentions only", exact: true })
+check(await all.isChecked(), "unread badges default to all unread")
+await savePreference(page, "unreadBadges", "mentions", () => mentions.click())
 const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
 const before = await size()
 await page.getByRole("radio", { name: "Large", exact: true }).click()
@@ -84,6 +88,8 @@ await head.click()
 check(await until(async () => (await where()).tucked === false), "opening the group shows them", JSON.stringify(await where()))
 await head.click()
 await openSettings(page, "interface")
+check(await mentions.isChecked(), "Mentions only survives a reload")
+await savePreference(page, "unreadBadges", "all", () => all.click())
 await page.getByRole("radio", { name: "Left in their place" }).click()
 await dismissPanel(page, "settings")
 check(
@@ -101,6 +107,7 @@ for (const [search, entry] of [
   ["muted networks", "Choose where muted networks go"],
   ["network name", "Choose what clicking a network’s name does"],
   ["network icons", "Show or hide network icons"],
+  ["unread badges", "Choose which unread badges to show"],
 ]) {
   await page.keyboard.press("Control+k")
   await page.keyboard.type(search)

@@ -51,6 +51,11 @@ const definitions = {
     hint: "blabbrr gets each network’s icon from its website about once a month. With names only, blabbrr never visits those websites. This applies on all your devices.",
     choices: { true: "Website icons", false: "Names only" },
   },
+  unreadBadges: {
+    section: "interface", title: "Unread badges",
+    hint: "Unread conversations stay highlighted either way. This applies on all your devices.",
+    choices: { all: "All unread", mentions: "Mentions only" },
+  },
   imageMode: {
     section: "uploads", title: "Default image mode",
     hint: "This mode applies to pastes and drops on all devices. Original resolution saves a full-size lossless PNG.",

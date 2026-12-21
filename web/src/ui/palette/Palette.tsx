@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, type Action, type Docking, type SettingsSection } from "@/core/presentation"
+import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, toolLabels, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, NetworkMark, Panel, useSession, useSessionState } from "../kit"
@@ -38,10 +38,11 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
   const active = useSessionState((state) => state.active)
+  const unreadBadges = useSessionState(state => state.preferences.unreadBadges)
   const marked = useSessionState((state) => state.preferences.networkIcons)
   const [query, setQuery] = useState("")
 
-  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking)
+  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking, unreadBadges)
   const choices = groups.map((group) => group.items).flat()
   const [selected, setSelected] = useState("")
   const current = choices.find((choice) => choice.key === selected) ?? choices[0]
@@ -104,9 +105,14 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
                 else select[item.target]()
               }
               return (
-                <CommandItem key={item.key} value={item.key} onSelect={pick}>
+                <CommandItem
+                  key={item.key}
+                  value={item.key}
+                  onSelect={pick}
+                  aria-description={item.target === "Room" && item.waiting && !item.badge ? toolLabels.unread : undefined}
+                >
                   <Icon aria-hidden />
-                  <span className="truncate">{item.title}</span>
+                  <span className={item.target === "Room" && item.waiting ? "truncate font-semibold" : "truncate"}>{item.title}</span>
                   {item.target === "Room" ? (
                     <>
                       {mark !== undefined && <NetworkMark network={mark} />}

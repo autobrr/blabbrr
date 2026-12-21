@@ -8,22 +8,22 @@ import { IconAction, useSession, useSessionState } from "../kit"
 import { Tabs } from "../primitives"
 import { useSidebar } from "./context"
 
-function UnreadNumber({ value }: { value: number }) {
-  return value > 0 ? <span aria-hidden className="phone-number">{value > 999 ? "999+" : value}</span> : null
+function UnreadNumber({ value, personal }: { value: number; personal: boolean }) {
+  return value > 0 ? <span aria-hidden className="phone-number badge" data-personal={personal ? "" : undefined}>{value > 999 ? "999+" : value}</span> : null
 }
 
 export function PhoneMenu({ onOpen }: { onOpen: (started: number) => void }) {
-  const { elsewhere } = useSidebar().groups.overview.counts
+  const { backBadge } = useSidebar().groups.overview.counts
   return (
     <IconAction
       label="Show networks and channels"
       className="phone-menu"
-      aria-description={elsewhere > 0 ? `${elsewhere} unread in other conversations` : undefined}
+      aria-description={backBadge ? `${backBadge.count} unread in other conversations` : undefined}
       data-pane-toggle=""
       onClick={event => onOpen(event.timeStamp)}
     >
       <Menu aria-hidden />
-      <UnreadNumber value={elsewhere} />
+      {backBadge && <UnreadNumber value={backBadge.count} personal={backBadge.personal} />}
     </IconAction>
   )
 }
@@ -92,7 +92,7 @@ export function PhoneOverview({ current, overview, channels, direct, quietAction
               <Tabs.Trigger key={key} value={key} aria-description={count ? `${count} unread` : undefined}>
                 <span className="overview-icon">
                   <Icon aria-hidden size={20} />
-                  <UnreadNumber value={count} />
+                  <UnreadNumber value={count} personal />
                 </span>
                 <span>{label}</span>
               </Tabs.Trigger>

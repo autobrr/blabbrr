@@ -229,6 +229,7 @@ impl Window {
         let rem = self.rem();
         let key = choice.key.clone();
         let room = choice.room;
+        let weight = if choice.waiting { 600. } else { 400. };
         let mut item = group()
             .key(choice.key.clone())
             .role("option")
@@ -255,7 +256,7 @@ impl Window {
                 label(
                     &choice.title,
                     0.875 * rem,
-                    400.,
+                    weight,
                     if active {
                         selection_ink()
                     } else {
@@ -263,7 +264,7 @@ impl Window {
                     },
                 )
                 .key(format!("jump-name-{i}"))
-                .font(TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem))
+                .font(TextStyle::new(0.875 * rem, weight).lh(1.25 * rem))
                 .min_w(0.)
                 .truncate(),
             );
@@ -283,7 +284,9 @@ impl Window {
         if choice.muted {
             item = item.child(rune::icon(&chrome::MUTE, rem).label("Muted").color(dim()))
         } else if let Some(badge) = &choice.badge {
-            item = item.child(chrome::badge(badge, rem, primary(), edge()))
+            item = item.child(chrome::badge(badge, rem, edge()))
+        } else if choice.waiting {
+            item = item.description(layout::TOOL_UNREAD)
         }
         item.on_press(move |s: &mut Window, tx: &mut Tx| s.pick(&choice, tx))
     }

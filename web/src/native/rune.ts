@@ -868,7 +868,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, preferences.unreadBadges)
   }
   if (!room) return null
   if (request.kind === "gif") {

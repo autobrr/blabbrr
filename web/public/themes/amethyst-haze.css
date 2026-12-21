@@ -51,7 +51,10 @@
     --shadow-xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 8px 10px 0px hsl(0 0% 0% / 0.06);
     --shadow-2xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.15);
     --tracking-normal: 0em;
-    --spacing: 0.25rem
+    --spacing: 0.25rem;
+    --room-read: #5e5c69;
+    --room-unread: #18171f;
+    --room-detail: #63626f
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="amethyst-haze"]:not([data-scheme="light"]) {
@@ -101,7 +104,10 @@
         --shadow-md: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 2px 4px 0px hsl(0 0% 0% / 0.06);
         --shadow-lg: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 4px 6px 0px hsl(0 0% 0% / 0.06);
         --shadow-xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 8px 10px 0px hsl(0 0% 0% / 0.06);
-        --shadow-2xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.15)
+        --shadow-2xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.15);
+        --room-read: #a9a7b7;
+        --room-unread: #f3f2f9;
+        --room-detail: #a19fae
     }
 }
 [data-theme="amethyst-haze"][data-scheme="dark"] {
@@ -151,5 +157,8 @@
     --shadow-md: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 2px 4px 0px hsl(0 0% 0% / 0.06);
     --shadow-lg: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 4px 6px 0px hsl(0 0% 0% / 0.06);
     --shadow-xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.06), 1px 8px 10px 0px hsl(0 0% 0% / 0.06);
-    --shadow-2xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.15)
+    --shadow-2xl: 1px 2px 5px 1px hsl(0 0% 0% / 0.15);
+    --room-read: #a9a7b7;
+    --room-unread: #f3f2f9;
+    --room-detail: #a19fae
 }

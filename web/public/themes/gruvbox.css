@@ -41,7 +41,10 @@
     --ratio-almost: oklch(0.5800 0.1150 77.0419);
     --ratio-good: oklch(0.5000 0.0750 179.1857);
     --ratio-best: oklch(0.5200 0.0900 116.5273);
-    --radius: 0.375rem
+    --radius: 0.375rem;
+    --room-read: #5a554a;
+    --room-unread: #171615;
+    --room-detail: #605b4f
 }
 @media (prefers-color-scheme: dark) {
     [data-theme="gruvbox"]:not([data-scheme="light"]) {
@@ -84,7 +87,10 @@
         --ratio-almost: oklch(0.7558 0.1133 77.0419);
         --ratio-good: oklch(0.7128 0.0546 179.1857);
         --ratio-best: oklch(0.7478 0.1066 116.5273);
-        --radius: 0.375rem
+        --radius: 0.375rem;
+        --room-read: #a5967a;
+        --room-unread: #eee6d7;
+        --room-detail: #a19279
     }
 }
 [data-theme="gruvbox"][data-scheme="dark"] {
@@ -127,5 +133,8 @@
     --ratio-almost: oklch(0.7558 0.1133 77.0419);
     --ratio-good: oklch(0.7128 0.0546 179.1857);
     --ratio-best: oklch(0.7478 0.1066 116.5273);
-    --radius: 0.375rem
+    --radius: 0.375rem;
+    --room-read: #a5967a;
+    --room-unread: #eee6d7;
+    --room-detail: #a19279
 }

@@ -144,6 +144,15 @@ fn open() -> Session {
     assert_eq!(session.chat.active, Some(2), "{}", session.chat.problem);
     session.keep("sync");
     assert!(session.updates["sync"][0]["sidebar"]["quiet"][0]["trust"].is_string());
+    session.chat.frame(
+        "preferences",
+        json!({"revision":1,"unreadBadges":"mentions"}),
+    );
+    session.keep("mentions-only");
+    session
+        .chat
+        .frame("preferences", json!({"revision":2,"unreadBadges":"all"}));
+    session.keep("all-unread");
     let page = session.chat.http("/messages?");
     session.chat.response(
         page,

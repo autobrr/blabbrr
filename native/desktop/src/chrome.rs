@@ -35,11 +35,10 @@ pub fn dot(rem: f32) -> El {
         .pin(None, Some(rem * 0.45), Some(rem * 0.45), None)
 }
 pub fn sidebar_badge(value: &blabbrr_core::Badge, rem: f32) -> El {
-    let side = sidebar_colors();
-    badge(value, rem, side.primary, side.border)
+    badge(value, rem, sidebar_colors().border)
 }
-pub fn badge(value: &blabbrr_core::Badge, rem: f32, accent: Color, border: Color) -> El {
-    let fill = if value.mention { accent } else { border };
+pub fn badge(value: &blabbrr_core::Badge, rem: f32, border: Color) -> El {
+    let fill = if value.mention { primary() } else { border };
     row()
         .min_w(1.35 * rem)
         .h(1.35 * rem)
@@ -248,7 +247,11 @@ pub fn sidebar(s: &Window, jump: bool) -> El {
         mentions = mentions.child(sidebar_badge(
             &blabbrr_core::Badge {
                 label: count.to_string(),
-                title: format!("{count} mentions"),
+                title: if count == 1 {
+                    "1 mention".into()
+                } else {
+                    format!("{count} mentions")
+                },
                 mention: true,
             },
             rem,

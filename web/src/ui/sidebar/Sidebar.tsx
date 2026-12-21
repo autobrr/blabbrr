@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomBadge, roomMenu, roomMoves, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomMenu, roomMoves, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -14,7 +14,7 @@ import {
 } from "lucide-react"
 import { memo, useId, type ReactNode } from "react"
 
-import type { Buffer, BufferId, NetworkId, NetworkStatus } from "@/protocol"
+import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, NetworkMark, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
 import { useNetworkSwitch } from "../networks"
@@ -44,7 +44,7 @@ type Props = {
 
 export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
   const session = useSession()
-  const { networks, buffers, active, gather, groups } = useSidebar()
+  const { networks, buffers, active, gather, unreadBadges, groups } = useSidebar()
   const mentions = mentionCount(buffers)
   const { folded, setFolded } = useFolds()
   const folding = useSessionState((state) => state.preferences.networkClick) === "fold"
@@ -70,7 +70,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       buffer={buffer}
       network={network}
       grouped={grouped}
-      overview={!!overviewSearch}
+      unreadBadges={unreadBadges}
       tucked={tucked}
       active={buffer.id === active}
       linkPreviews={linkPreviews}
@@ -283,13 +283,13 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly buffer: Buffer
   readonly network: NetworkStatus
   readonly grouped: boolean
-  readonly overview: boolean
+  readonly unreadBadges: Preferences["unreadBadges"]
   readonly tucked: boolean
   readonly active: boolean
   readonly linkPreviews: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, overview, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
   const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
   const toggleMute = () => session.mute(mute.target, mute.muted)
@@ -314,8 +314,7 @@ const Room = memo(function Room({ buffer, network, grouped, overview, tucked, ac
     delete: () => onDelete(buffer.id),
   }
   const actions = groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
-  const muted = buffer.muted || (overview && network.muted)
-  const badge = muted ? null : roomBadge(buffer, overview)
+  const { muted, waiting: unread, badge } = roomActivity(buffer, network, unreadBadges)
   return (
     <li className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
       <div className="tuck">
@@ -325,7 +324,8 @@ const Room = memo(function Room({ buffer, network, grouped, overview, tucked, ac
             className="room"
             aria-current={active ? "page" : undefined}
             data-muted={muted ? "" : undefined}
-            data-unread={badge ? "" : undefined}
+            data-unread={unread ? "" : undefined}
+            aria-description={unread && !badge ? toolLabels.unread : undefined}
             onPointerEnter={() => session.warm(buffer.id)}
             onFocus={() => session.warm(buffer.id)}
             onClick={() => onPick(buffer.id)}
@@ -343,21 +343,26 @@ const Room = memo(function Room({ buffer, network, grouped, overview, tucked, ac
   )
 })
 
-function Badge({ value }: { value: ReturnType<typeof roomBadge> }) {
+function Badge({ value }: { value: ReturnType<typeof roomActivity>["badge"] }) {
   return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>
 }
 
 function SidebarGroup({ name, badge, children }: {
   name: keyof typeof sectionFolds
-  badge: ReturnType<typeof roomBadge>
+  badge: ReturnType<typeof roomActivity>["badge"]
   children: ReactNode
 }) {
   const preference = sectionFolds[name]
   const closed = preference.useValue()
+  const unread = useSidebar().groups.unreadGroups[name] && closed
   const id = useId()
   return (
     <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
-      <button className="list-label" type="button" aria-expanded={!closed} aria-controls={id} onClick={() => preference.write(!closed)}>
+      <button
+        className="list-label" type="button" aria-expanded={!closed} aria-controls={id}
+        data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}
+        onClick={() => preference.write(!closed)}
+      >
         <span>{groupLabels[name]}</span>
         {closed && <Badge value={badge} />}
         <ChevronDown size={14} data-state={closed ? "closed" : "open"} aria-hidden />
