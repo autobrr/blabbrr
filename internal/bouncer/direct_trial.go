@@ -163,8 +163,8 @@ func (t *directTrial) missingLocked() error {
 	return fmt.Errorf("%w: could not join %s. Check the channel keys and invites", ErrInvalid, strings.Join(slices.Sorted(maps.Values(t.pending)), ", "))
 }
 
-func (t *directTrial) Members(channel string) {
-	t.accept(held, func(live networkSink) { live.Members(channel) })
+func (t *directTrial) Members(channel string, change domain.NickChange) {
+	t.accept(held, func(live networkSink) { live.Members(channel, change) })
 }
 
 func (t *directTrial) Person(change domain.PersonChange) {

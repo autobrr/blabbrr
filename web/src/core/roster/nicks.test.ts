@@ -26,8 +26,8 @@ describe("a name in a message is found when that person is in the channel", () =
     expect(marked("thanks silt{away}^", ["silt[away]~"])).toEqual(["silt{away}^=silt[away]~"])
   })
 
-  it("skips one-letter names, which would colour ordinary words", () => {
-    expect(marked("a b c", ["a", "b"])).toEqual([])
+  it("only colors names with at least two UTF-16 code units", () => {
+    expect(marked("a ø 林 𐐀 [𐐀]", ["a", "ø", "林", "𐐀"])).toEqual(["𐐀=𐐀", "𐐀=𐐀"])
   })
 
   it("says which name is your own", () => {

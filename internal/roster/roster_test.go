@@ -378,3 +378,21 @@ func TestTheRosterKnowsThePersonFromAllTheirChannelsAtOnce(t *testing.T) {
 		t.Fatalf("after a reset the roster knows the person as %+v", got)
 	}
 }
+
+func TestInlineNicksFollowChannelMembershipAndIRCBoundaries(t *testing.T) {
+	r := joined(t, "silt Maple [afk] afk pine[away]~ A ø 林 𐐀 Cédar")
+	r.Apply(event("JOIN", "Birch", "#elsewhere"))
+	lines := []domain.Message{
+		{Kind: domain.KindMessage, Text: "@maple, [MAPLE] and {afk}, pine{away}^"},
+		{Kind: domain.KindNotice, Text: "A ø 林 𐐀 [𐐀] CÉDAR Birch"},
+		{Kind: domain.KindAction, Text: "sees re-afk and afk_"},
+		{Kind: domain.KindPart, Text: "silt"},
+	}
+	if got := r.InlineNicks("#Chat", lines); !slices.Equal(got, []string{"Cédar", "Maple", "[afk]", "pine[away]~", "𐐀"}) {
+		t.Fatalf("unexpected names %v", got)
+	}
+	r.Apply(event("PART", "[afk]", "#chat"))
+	if got := r.InlineNicks("#chat", lines); !slices.Equal(got, []string{"Cédar", "Maple", "afk", "pine[away]~", "𐐀"}) {
+		t.Fatalf("after leaving %v", got)
+	}
+}

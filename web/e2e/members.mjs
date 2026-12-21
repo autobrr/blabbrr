@@ -185,9 +185,31 @@ const settled = await until(async () => (await myNick()) === "silt", 20_000)
 check(settled, "the demo has given you back the nick silt")
 const tag = `colour${Math.floor(Math.random() * 9000) + 1000}`
 const newcomerNick = [..."bcdefghijklmnop"].map((suffix) => `${visitor}${suffix}`).find((nick) => nickHue(nick) !== nickHue(visitor))
+const beforeMembers = async (run) => {
+  const release = Promise.withResolvers()
+  const path = "**/api/buffers/*/members"
+  const hold = async (route) => {
+    await release.promise
+    await route.continue()
+  }
+  await page.route(path, hold)
+  try {
+    await run()
+  } finally {
+    release.resolve()
+    await page.unrouteAll({ behavior: "wait" })
+  }
+}
 const newcomer = ircVisitor(newcomerNick)
 await newcomer.ready
-newcomer.send("JOIN #lounge")
+await beforeMembers(async () => {
+  newcomer.send("JOIN #lounge")
+  newcomer.send(`PRIVMSG #lounge :arrived as [${newcomerNick}]`)
+  const greeting = page.locator(".row .text").filter({ hasText: `arrived as [${newcomerNick}]` })
+  const name = await greeting.evaluate((row) => row.querySelector(".nick-ref")?.textContent)
+  check(name === newcomerNick, "a new name has color before the next member list arrives")
+  if (shots !== null) await greeting.screenshot({ path: `${shots}/members-live-name.png` })
+})
 await until(() => listedNick(newcomerNick), 10_000)
 guest.send(`PRIVMSG #lounge :${tag} ${visitor.toUpperCase()}, [${newcomerNick}] and ${visitor}s say hi to nobody_here and silt`)
 const named = () =>
@@ -261,9 +283,18 @@ const lined = await panel.evaluate((list) => {
 })
 check(lined.heading !== null && lined.plain === lined.heading, "a person without a role lines up with the group titles, with no gap held for a symbol", JSON.stringify(lined))
 await search.fill("")
-newcomer.close()
-const faded = await until(async () => !((await named()) ?? []).some((ref) => ref.text === newcomerNick), 10_000)
-check(faded, "a name stops being coloured when that person leaves the channel")
+await beforeMembers(async () => {
+  const renamed = `${newcomerNick}x`
+  newcomer.send(`NICK ${renamed}`)
+  newcomer.send(`PRIVMSG #lounge :updated from ${newcomerNick} to ${renamed}`)
+  const line = page.locator(".row .text").filter({ hasText: `updated from ${newcomerNick}` })
+  const names = await line.evaluate((row) => [...row.querySelectorAll(".nick-ref")].map((ref) => ref.textContent))
+  check(names.length === 1 && names[0] === renamed, "a rename replaces the old name before the next member list arrives")
+  check(!((await named()) ?? []).some((ref) => ref.text === newcomerNick), "earlier messages stop highlighting the old name")
+  newcomer.close()
+  const faded = await until(async () => (await line.locator(".nick-ref").count()) === 0, 5_000)
+  check(faded, "a name stops being coloured when that person leaves the channel")
+})
 guest.close()
 const left = await until(async () => !(await listedNick(visitor)), 10_000)
 check(left, "someone who quits leaves the open list without a reload")
@@ -314,6 +345,14 @@ if (shots !== null) {
 
 const plainSpeaker = await page.evaluate(() => [...document.querySelectorAll(".row[data-lead] > .nick")].some((nick) => nick.querySelector(".role") === null))
 check(plainSpeaker, "someone without a role has no mark")
+
+await beforeMembers(async () => {
+  await page.reload({ waitUntil: "domcontentloaded" })
+  const greeting = page.locator(".row .text").filter({ hasText: "zeph: are you here?" }).last()
+  const name = await greeting.evaluate((row) => row.querySelector(".nick-ref")?.textContent)
+  check(name === "zeph", "history gives a name color before the first member list arrives")
+  if (shots !== null) await greeting.screenshot({ path: `${shots}/members-history-name.png` })
+})
 
 await page.click(".room:has-text('#help')")
 await page.waitForFunction(() => document.querySelector(".stage-title h1")?.textContent === "#help")

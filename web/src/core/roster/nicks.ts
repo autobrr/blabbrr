@@ -1,9 +1,10 @@
-import type { Buffer, Member } from "@/protocol"
+import type { Buffer, Member, MembersChanged } from "@/protocol"
 import { folded, sameNick } from "./roster"
 
 export type NickHit = { readonly from: number; readonly to: number; readonly nick: string; readonly self: boolean }
 
-export type TranscriptNames = { readonly index: ReadonlyMap<string, string>; readonly self: string }
+export type NickIndex = Pick<ReadonlyMap<string, string>, "get">
+export type TranscriptNames = { readonly index: NickIndex; readonly self: string }
 
 export type NickFinder = (text: string) => readonly NickHit[]
 
@@ -12,13 +13,59 @@ const wrapping = /^[[{`]*(.*?)[\]}`]*$/u
 const shortest = 2
 const nothing: readonly NickHit[] = []
 
+const emptyIndex = new Map<string, string>()
+
 export const noNicks: NickFinder = () => nothing
 
-export function transcriptNames(room: Pick<Buffer, "kind" | "name"> | null | undefined, members: readonly Member[] | undefined): string[] {
-  return room?.kind === "query" ? [room.name] : members?.map((member) => member.nick) ?? []
+export function transcriptNames(room: Pick<Buffer, "kind" | "name"> | null | undefined, names: NickIndex | undefined): NickIndex {
+  return room?.kind === "query" ? nickIndex([room.name]) : names ?? emptyIndex
 }
 
-export function nickIndex(nicks: Iterable<string>): ReadonlyMap<string, string> {
+export class ChannelNames implements NickIndex {
+  private readonly known: ReadonlyMap<string, string>
+  private readonly changes: ReadonlyMap<string, string | undefined>
+  readonly complete: boolean
+
+  constructor(known: ReadonlyMap<string, string> = emptyIndex, changes: ReadonlyMap<string, string | undefined> = new Map(), complete = false) {
+    this.known = known
+    this.changes = changes
+    this.complete = complete
+  }
+
+  static listed(members: readonly Member[], duringRead: readonly MembersChanged[]) {
+    const known = nickIndex(members.map(member => member.nick))
+    for (const { added, removed } of duringRead) {
+      if (removed) known.delete(folded(removed))
+      if (added && added.length >= shortest) known.set(folded(added), added)
+    }
+    return new ChannelNames(known, undefined, true)
+  }
+
+  get(key: string) {
+    return this.changes.has(key) ? this.changes.get(key) : this.known.get(key)
+  }
+
+  withPage(nicks: readonly string[], departed: ReadonlySet<string>) {
+    const page = nickIndex(nicks)
+    for (const nick of departed) page.delete(folded(nick))
+    const known = new Map(this.known)
+    for (const [key, name] of page) known.set(key, name)
+    return new ChannelNames(known, this.changes)
+  }
+
+  changed({ added, removed }: MembersChanged) {
+    const changes = new Map(this.changes)
+    if (removed) {
+      const key = folded(removed)
+      if (this.known.has(key)) changes.set(key, undefined)
+      else changes.delete(key)
+    }
+    if (added && added.length >= shortest) changes.set(folded(added), added)
+    return new ChannelNames(this.known, changes, this.complete)
+  }
+}
+
+export function nickIndex(nicks: Iterable<string>) {
   const known = new Map<string, string>()
   for (const nick of nicks) {
     if (nick.length >= shortest) {
@@ -33,7 +80,7 @@ export function nickFinder(nicks: Iterable<string>, me = ""): NickFinder {
   return known.size === 0 ? noNicks : matchNicks((key) => known.get(key), me)
 }
 
-export function trackNicks(known: ReadonlyMap<string, string>, me: string) {
+export function trackNicks(known: NickIndex, me: string) {
   const used = new Map<string, string | undefined>()
   const find = matchNicks((key) => {
     const nick = known.get(key)
@@ -44,7 +91,7 @@ export function trackNicks(known: ReadonlyMap<string, string>, me: string) {
 }
 
 function checkNames(used: ReadonlyMap<string, string | undefined>, me: string) {
-  return (next: ReadonlyMap<string, string>, self: string) => {
+  return (next: NickIndex, self: string) => {
     for (const [key, nick] of used) {
       if (next.get(key) !== nick || (me !== self && nick !== undefined && sameNick(nick, me) !== sameNick(nick, self))) return false
     }

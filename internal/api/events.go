@@ -199,9 +199,7 @@ func (w *eventWriter) event(event domain.Event) error {
 	case domain.NetworkChanged:
 		return w.write("network", "", event.Status)
 	case domain.MembersChanged:
-		return w.write("members", "", struct {
-			Buffer domain.BufferID `json:"buffer"`
-		}{event.Buffer})
+		return w.write("members", "", event)
 	case domain.MessagesRevised:
 		return w.write("revised", "", struct {
 			Buffer   domain.BufferID  `json:"buffer"`

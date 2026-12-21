@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 
-import { nickIndex, transcriptNames, type TranscriptNames } from "@/core/roster"
+import { transcriptNames, type TranscriptNames } from "@/core/roster"
 import type { AccountMasks, Buffer, Member, ModerationKind } from "@/protocol"
 
 import { useSession, useSessionState } from "../kit"
@@ -16,18 +16,13 @@ export type Members = {
   readonly retry: () => void
 }
 
-function useRoster(): Members {
-  const { retryMembers: retry } = useSession()
-  const { state, data } = useSessionState((session) => session.roster)
-  return { list: data?.members, may: data?.may ?? nothing, byAccount: data?.byAccount ?? noAccounts, state, retry }
-}
-
 export function useMembers(buffer: Buffer | null, me: string): { members: Members; nicks: TranscriptNames } {
-  const members = useRoster()
-  const { list } = members
+  const { retryMembers: retry } = useSession()
+  const { state, data, names } = useSessionState((session) => session.roster)
+  const members = { list: data?.members, may: data?.may ?? nothing, byAccount: data?.byAccount ?? noAccounts, state, retry }
   const kind = buffer?.kind
   const name = buffer?.name
-  const index = useMemo(() => nickIndex(transcriptNames(kind && name !== undefined ? { kind, name } : null, list)), [kind, name, list])
+  const index = useMemo(() => transcriptNames(kind && name !== undefined ? { kind, name } : null, names), [kind, name, names])
   const nicks = useMemo(() => ({ index, self: me }), [index, me])
   return { members, nicks }
 }

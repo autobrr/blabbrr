@@ -287,7 +287,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, page)
+	respond(w, http.StatusOK, struct {
+		history.Page
+		Nicks []string `json:"nicks,omitempty"`
+	}{page, s.chat.InlineNicks(r.Context(), buffer, page.Messages)})
 }
 
 func (s *Server) send(w http.ResponseWriter, r *http.Request) {

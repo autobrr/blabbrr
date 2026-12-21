@@ -57,7 +57,7 @@ func (r *recorder) Status(status ircconn.Status) {
 	r.signal()
 }
 
-func (r *recorder) Members(channel string) {
+func (r *recorder) Members(channel string, _ domain.NickChange) {
 	r.mu.Lock()
 	r.rosters = append(r.rosters, channel)
 	r.mu.Unlock()
