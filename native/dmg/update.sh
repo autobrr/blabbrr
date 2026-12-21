@@ -14,17 +14,17 @@ tiffutil -cathidpicheck "$work/1.png" "$work/2.png" -out "$work/background.tiff"
 tiffutil -lzw "$work/background.tiff" -out background.tiff
 
 mkdir "$work/blabbrr.app" "$work/mount"
-cat > "$work/settings.py" <<PYTHON
-files = ["$work/blabbrr.app"]
+cat > "$work/settings.py" <<'PYTHON'
+files = [defines["app"]]
 symlinks = {"Applications": "/Applications"}
-background = "$PWD/background.tiff"
+background = "background.tiff"
 window_rect = ((300, 300), (660, 456))
 default_view = "icon-view"
 icon_size = 128
 text_size = 13
 icon_locations = {"blabbrr.app": (180, 148), "Applications": (480, 148), ".background.tiff": (180, 900), ".DS_Store": (480, 900)}
 PYTHON
-uvx dmgbuild@2.0.0 -s "$work/settings.py" blabbrr "$work/layout.dmg"
+uvx dmgbuild@2.0.0 -s "$work/settings.py" -D app="$work/blabbrr.app" blabbrr "$work/layout.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$work/mount" "$work/layout.dmg"
+trap 'hdiutil detach "$work/mount"; rm -rf "$work"' EXIT
 cp "$work/mount/.DS_Store" layout.dsstore
-hdiutil detach "$work/mount"
