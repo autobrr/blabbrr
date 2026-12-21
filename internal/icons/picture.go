@@ -3,6 +3,7 @@ package icons
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 
-	_ "github.com/mat/besticon/v3/ico"
+	"github.com/mat/besticon/v3/ico"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -39,7 +40,10 @@ type Icon struct {
 var errBlank = errors.New("the icon has no visible pixels")
 
 func Picture(data []byte) (Icon, error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err == nil && format == "ico" {
+		config, err = icoPictureConfig(data)
+	}
 	if err != nil {
 		return Icon{}, fmt.Errorf("read the icon: %w", err)
 	}
@@ -66,6 +70,29 @@ func Picture(data []byte) (Icon, error) {
 	}
 	sum := sha256.Sum256(out.Bytes())
 	return Icon{PNG: out.Bytes(), Hash: hex.EncodeToString(sum[:6]), Tone: toneOf(scaled)}, nil
+}
+
+func icoPictureConfig(data []byte) (image.Config, error) {
+	directory, err := ico.ParseIco(bytes.NewReader(data))
+	if err != nil {
+		return image.Config{}, err
+	}
+	entry := directory.FindBestIcon()
+	if entry == nil || int64(entry.Offset) > int64(len(data)) {
+		return image.Config{}, errors.New("the ICO has no picture")
+	}
+	picture := data[entry.Offset:]
+	if config, err := png.DecodeConfig(bytes.NewReader(picture)); err == nil {
+		return config, nil
+	}
+	const bmpHeaderBytes = 40
+	if len(picture) < bmpHeaderBytes {
+		return image.Config{}, errors.New("the picture in the ICO is cut off")
+	}
+	return image.Config{
+		Width:  int(binary.LittleEndian.Uint32(picture[4:])),
+		Height: int(binary.LittleEndian.Uint32(picture[8:]) / 2),
+	}, nil
 }
 
 func visibleBounds(picture image.Image) (image.Rectangle, bool) {
