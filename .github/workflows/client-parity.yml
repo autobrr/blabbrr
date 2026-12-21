@@ -10,6 +10,12 @@ on:
         required: false
       MACOS_SIGNING_PASSWORD:
         required: false
+      MACOS_NOTARY_KEY:
+        required: false
+      MACOS_NOTARY_KEY_ID:
+        required: false
+      MACOS_NOTARY_ISSUER:
+        required: false
 
 permissions:
   contents: read
@@ -49,7 +55,7 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 'release' || '' }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 75 || 40 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 3
@@ -90,6 +96,9 @@ jobs:
         env:
           BLABBRR__MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
           BLABBRR__MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+          BLABBRR__MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          BLABBRR__MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          BLABBRR__MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
         run: bash .github/macos-signing.sh
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh

@@ -42,13 +42,19 @@ EOF
         fi
         export BLABBRR__VERSION=${version%%[-+]*}
         identity=${BLABBRR__SIGN_IDENTITY:-}
-        if [[ ${GITHUB_REF_TYPE:-} == tag && $identity != autobrr ]]; then
-            echo "Release builds must be signed by autobrr" >&2
+        team=${BLABBRR__SIGN_TEAM:-}
+        if [[ ${GITHUB_REF_TYPE:-} == tag && -z $team ]]; then
+            echo "Release builds must be signed with a Developer ID certificate" >&2
             exit 1
         fi
-        bash native/macos.sh --package "$binary"
+        built=$(bash native/macos.sh --package "$binary")
+        if [[ -n $team ]]; then
+            ditto -c -k --keepParent "$built" "$work/blabbrr.zip"
+            bash .github/macos-signing.sh --notarize "$work/blabbrr.zip"
+            xcrun stapler staple "$built"
+        fi
         mkdir "$work/disk" "$work/mount"
-        ditto "$(dirname "$binary")/blabbrr.app" "$work/disk/blabbrr.app"
+        ditto "$built" "$work/disk/blabbrr.app"
         ln -s /Applications "$work/disk/Applications"
         image="$output/blabbrr-macos-arm64.dmg"
         disk() {
@@ -60,12 +66,25 @@ EOF
             hdiutil "$@"
         }
         disk create -volname blabbrr -srcfolder "$work/disk" -format UDZO -ov "$image"
+        if [[ -n $team ]]; then
+            codesign --timestamp --sign "$identity" "$image"
+            bash .github/macos-signing.sh --notarize "$image"
+            xcrun stapler staple "$image"
+        fi
         disk attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
         trap 'hdiutil detach "$work/mount"' EXIT
         app="$work/mount/blabbrr.app"
         codesign --verify --strict "$app"
-        if [[ -n $identity ]]; then
-            signature=$(codesign --display --verbose=2 --requirements - "$app" 2>&1)
+        signature=$(codesign --display --verbose=2 --requirements - "$app" 2>&1)
+        grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z-]+,)*runtime\)' <<< "$signature"
+        if [[ -n $team ]]; then
+            developer_id="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
+            codesign --verify --strict -R="identifier \"org.autobrr.blabbrr\" and $developer_id" "$app"
+            codesign --verify --strict -R="$developer_id" "$image"
+            grep -q '^Timestamp=' <<< "$signature"
+            xcrun stapler validate "$app"
+            xcrun stapler validate "$image"
+        elif [[ -n $identity ]]; then
             grep -Fxq "Authority=$identity" <<< "$signature"
             grep -Eq '^designated => identifier "org\.autobrr\.blabbrr" and certificate leaf = H"[0-9a-f]{40}"$' <<< "$signature"
         fi
