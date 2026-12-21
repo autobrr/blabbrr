@@ -1589,6 +1589,12 @@ fn reconnect_refreshes_hosting_after_a_failed_probe() {
         model: Some(Model::new().unwrap()),
         ..Default::default()
     };
+    let checking_uploads = |chat: &Chat| {
+        let answer = chat.answer(r#"{"kind":"composer","text":"","prefix":null}"#);
+        serde_json::from_str::<Value>(&answer).unwrap()["checkingUploads"]
+            .as_bool()
+            .unwrap()
+    };
     let paperclip = |chat: &mut Chat| {
         matches!(
             chat.composer("", None).unwrap().body,
@@ -1603,14 +1609,17 @@ fn reconnect_refreshes_hosting_after_a_failed_probe() {
     chat.response(me, json!({"username":"fox","uploadLimit":1024}));
     chat.frame("snapshot", snapshot(6));
     assert!(paperclip(&mut chat));
+    assert!(!checking_uploads(&chat));
     for enabled in [false, true] {
         chat.input(json!({"op":"network"}));
         assert!(!paperclip(&mut chat));
+        assert!(checking_uploads(&chat));
         let probe = chat.http("/auth/me");
         chat.http_result(probe, 503, json!(null));
         chat.input(json!({"op":"tick"}));
         chat.frame("snapshot", snapshot(6));
         assert!(!paperclip(&mut chat));
+        assert!(checking_uploads(&chat));
         let refresh = chat.http("/auth/me");
         let hosting = if enabled {
             json!({"status":"enabled","limit":1024,"readBase":"chat"})
@@ -1619,6 +1628,7 @@ fn reconnect_refreshes_hosting_after_a_failed_probe() {
         };
         chat.response(refresh, json!({"username":"fox","localHosting":hosting}));
         assert_eq!(paperclip(&mut chat), enabled);
+        assert!(!checking_uploads(&chat));
         assert_eq!(chat.link, Link::Live);
     }
 }
