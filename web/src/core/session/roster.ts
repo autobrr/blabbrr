@@ -1,6 +1,7 @@
 import type { Buffer, BufferId, MemberList, MembersChanged } from "@/protocol"
 
 import { ChannelNames, type NickIndex } from "../roster"
+import type { Fetch } from "../timeline"
 import type { Api } from "../transport"
 import type { Cancel } from "./session"
 
@@ -8,10 +9,12 @@ export type Roster =
   | { readonly state: "none" | "loading" | "failed"; readonly data?: never; readonly names?: NickIndex }
   | { readonly state: "ready"; readonly data: MemberList; readonly names: NickIndex }
 
-type Cached = { names: ChannelNames; data?: MemberList; expires: number }
+type PendingPage = { fetch: Fetch; departed: Set<string> }
+type Cached = { names: ChannelNames; data?: MemberList; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
 
 const freshMs = 30_000
 const intervalMs = 1_000
+const maxDepartures = 128
 
 export function createRoster(
   read: Api["members"],
@@ -104,11 +107,10 @@ export function createRoster(
     return { state: "loading", names: cached?.names }
   }
 
-  function invalidate(id?: BufferId, refresh: "scheduled" | "now" = "scheduled") {
-    for (const [key, entry] of cache) {
-      if (entry.data && (id === undefined || id === key)) cache.set(key, { names: entry.names, expires: 0 })
-    }
-    if (room !== null && (id === undefined || room === id)) {
+  function invalidate(id: BufferId, refresh: "scheduled" | "now" = "scheduled") {
+    const entry = cache.get(id)
+    if (entry?.data) cache.set(id, { names: entry.names, expires: 0 })
+    if (room === id) {
       if (refresh === "now") cancelRefresh()
       dirty = true
       schedule()
@@ -118,26 +120,38 @@ export function createRoster(
   return {
     select,
     invalidate,
-    preload(id: BufferId) {
-      if (!cache.has(id)) remember(id, { names: new ChannelNames(), expires: 0 })
-    },
     forget(id: BufferId) {
       cache.delete(id)
     },
-    page(id: BufferId, nicks: readonly string[], current: Roster): Roster {
-      if (!nicks.length) return current
-      const previous = cache.get(id)?.names
-      const names = (previous ?? new ChannelNames()).withPage(nicks)
-      if (previous === names) return current
-      remember(id, { names, expires: 0 })
+    requestPage(id: BufferId, fetch: Fetch) {
+      const entry: Cached = cache.get(id) ?? { names: new ChannelNames(), expires: 0 }
+      if (entry.names.complete) return
+      entry.pages ??= new Map()
+      entry.pages.set(fetch.slot, { fetch, departed: new Set() })
+      remember(id, entry)
+    },
+    page(id: BufferId, fetch: Fetch, nicks: readonly string[] | undefined, current: Roster): Roster {
+      const entry = cache.get(id)
+      const page = entry?.pages?.get(fetch.slot)
+      if (!entry || page?.fetch !== fetch) return current
+      entry.pages?.delete(fetch.slot)
+      if (!nicks?.length) return current
+      const names = entry.names.withPage(nicks, page.departed)
+      entry.names = names
       return room === id && current.state !== "ready" ? { ...current, names } : current
     },
     changed(change: MembersChanged, current: Roster) {
       const { buffer } = change
       const entry = cache.get(buffer)
-      if ((change.added || change.removed) && (entry || buffer === room)) {
+      if (change.added || change.removed) {
         const names = (entry?.names ?? new ChannelNames()).changed(change)
-        remember(buffer, { names, expires: 0 })
+        if (entry?.pages && change.removed) {
+          for (const [slot, page] of entry.pages) {
+            page.departed.add(change.removed)
+            if (page.departed.size > maxDepartures) entry.pages.delete(slot)
+          }
+        }
+        remember(buffer, { names, expires: 0, pages: entry?.pages })
         if (buffer === room) {
           if (flight) duringRead.push(change)
           publish({ ...current, names })
@@ -145,9 +159,11 @@ export function createRoster(
       }
       invalidate(buffer)
     },
-    clear() {
+    clear(buffer?: Buffer) {
       cache.clear()
-      return select(undefined, { state: "none" })
+      room = null
+      cancelRefresh()
+      return select(buffer, { state: "none" })
     },
     retry() {
       if (room !== null && !flight && !cancel) {

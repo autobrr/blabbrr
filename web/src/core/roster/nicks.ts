@@ -45,10 +45,11 @@ export class ChannelNames implements NickIndex {
     return this.changes.has(key) ? this.changes.get(key) : this.known.get(key)
   }
 
-  withPage(nicks: readonly string[]) {
-    if (this.complete) return this
+  withPage(nicks: readonly string[], departed: ReadonlySet<string>) {
+    const page = nickIndex(nicks)
+    for (const nick of departed) page.delete(folded(nick))
     const known = new Map(this.known)
-    for (const [key, name] of nickIndex(nicks)) known.set(key, name)
+    for (const [key, name] of page) known.set(key, name)
     return new ChannelNames(known, this.changes)
   }
 
@@ -56,7 +57,7 @@ export class ChannelNames implements NickIndex {
     const changes = new Map(this.changes)
     if (removed) {
       const key = folded(removed)
-      if (!this.complete || this.known.has(key)) changes.set(key, undefined)
+      if (this.known.has(key)) changes.set(key, undefined)
       else changes.delete(key)
     }
     if (added && added.length >= shortest) changes.set(folded(added), added)

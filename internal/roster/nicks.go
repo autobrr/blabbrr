@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -34,10 +35,15 @@ func (r *Roster) InlineNicks(channel string, messages []domain.Message) []string
 				}
 				match = found.members[domain.Fold(inner)]
 			}
-			if match != nil && !seen[match.nick] && utf8.RuneCountInString(match.nick) > 1 {
-				nicks = append(nicks, match.nick)
-				seen[match.nick] = true
+			if match == nil || seen[match.nick] {
+				continue
 			}
+			first, size := utf8.DecodeRuneInString(match.nick)
+			if size == len(match.nick) && utf16.RuneLen(first) < 2 {
+				continue
+			}
+			nicks = append(nicks, match.nick)
+			seen[match.nick] = true
 		}
 	}
 	slices.Sort(nicks)

@@ -401,6 +401,10 @@ export function createSession(options: SessionOptions): Session {
   const access = autobrrAccess((autobrr) => patch({ autobrr }), options.autobrrDialogs !== false)
 
   const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
+  const openChannel = (id: BufferId) => {
+    const buffer = bufferOf(id)
+    return buffer?.kind === "channel" && !buffer.closed
+  }
   const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
@@ -645,8 +649,8 @@ export function createSession(options: SessionOptions): Session {
       const { notification } = state
       const cancelled = event.type === "cancelJump" && notification?.opening &&
         notification.buffer === buffer && notification.message === event.id
-      const members = event.type === "page" && event.page.nicks && bufferOf(buffer)?.closed === false
-        ? roster.page(buffer, event.page.nicks, state.roster)
+      const members = event.type === "page" || event.type === "pageFailed"
+        ? roster.page(buffer, event.fetch, event.type === "page" ? event.page.nicks : undefined, state.roster)
         : state.roster
       patch({ timelines, notification: cancelled ? null : notification, roster: members })
     }
@@ -682,6 +686,7 @@ export function createSession(options: SessionOptions): Session {
 
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
+    if (openChannel(buffer)) roster.requestPage(buffer, fetch)
     const request = api.page(buffer, fetch.cursor, limits.page).then(
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
@@ -739,7 +744,6 @@ export function createSession(options: SessionOptions): Session {
       timelines.delete(stale)
       roster.forget(stale)
     }
-    if (preload && known?.kind === "channel") roster.preload(buffer)
     recency = recency.filter((id) => timelines.has(id))
     patch({ timelines })
     pump(buffer)
@@ -985,19 +989,16 @@ export function createSession(options: SessionOptions): Session {
         patch({ destinations: event.list })
         return
       case "snapshot": {
-        roster.invalidate()
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
         const previous = new Map(state.buffers.map(room => [room.id, room]))
-        for (const buffer of event.snapshot.buffers) {
-          if (buffer.closed) roster.forget(buffer.id)
-          reconcileRead(buffer.id, buffer)
-        }
+        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
+          roster: roster.clear(),
           destinations: event.snapshot.uploads ?? { services: [], destinations: [] },
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
@@ -1040,11 +1041,11 @@ export function createSession(options: SessionOptions): Session {
         return
       case "reset":
         countedUpTo = Math.max(countedUpTo, event.head)
+        patch({ roster: roster.clear(state.active === null ? undefined : bufferOf(state.active)) })
         applyGap(event.head)
-        roster.invalidate()
         return
       case "members":
-        roster.changed(event, state.roster)
+        if (state.timelines.has(event.buffer) && openChannel(event.buffer)) roster.changed(event, state.roster)
         return
       case "revised":
         if (bookmarks) {
