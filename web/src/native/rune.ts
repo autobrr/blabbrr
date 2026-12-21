@@ -900,7 +900,10 @@ function answer(request: QueryInput) {
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
     const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), limit: state.localHosting.limit, progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
-    return { ...panel, error: refusal, reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) } }
+    return {
+      ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
+      reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },
+    }
   }
   if (request.kind === "people" || request.kind === "moderation") {
     if (request.kind === "moderation" && (request.room !== room.id || !roster.data)) return request.draft ? null : []
