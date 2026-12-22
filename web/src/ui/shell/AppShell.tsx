@@ -48,12 +48,23 @@ export function AppNotices() {
     <Toaster
       position="top-center"
       duration={layout.toastMs}
-      toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth } }}
+      toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth }, classNames: { description: "text-muted-foreground!" } }}
       gap={layout.toastGap}
       offset={layout.toastOffset}
       mobileOffset={layout.toastMobileOffset}
     />
   )
+}
+
+export function announceUpdate(reload: () => void) {
+  toast("blabbrr was updated", {
+    id: "update",
+    className: "pointer-events-auto",
+    description: "Reload clears unsaved text.",
+    duration: Infinity,
+    cancel: { label: "Later", onClick: () => undefined },
+    action: { label: "Reload", onClick: reload },
+  })
 }
 
 export function AppShell() {
@@ -72,6 +83,7 @@ function AccountView() {
   const session = useSession()
   const auth = useSessionState((state) => state.auth)
   const [drafts] = useState(() => createDrafts(session))
+  useEffect(() => session.guard(drafts.unsent), [session, drafts])
   switch (auth) {
     case "checking":
       return <main className="gate" aria-busy="true" />

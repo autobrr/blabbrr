@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Drafts during an update
+
+An open browser tab no longer reloads while you have a draft, a message that is still sending or an open dialog. It shows **blabbrr was updated** instead, and you choose when to reload.
+
 ### Versions
 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
