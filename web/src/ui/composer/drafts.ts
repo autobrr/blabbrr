@@ -23,6 +23,10 @@ export function createDrafts(port: Port) {
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
+  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => {
+    const { text, replyTo } = read(id)
+    return text !== "" || replyTo !== null
+  })
 
   function restoreSelection(buffer: BufferId) {
     const field = input.current
@@ -92,7 +96,7 @@ export function createDrafts(port: Port) {
   }
 
   return {
-    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, input, takeFocus, restoreSelection,
+    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, input, takeFocus, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
