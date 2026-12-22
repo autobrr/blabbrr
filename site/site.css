@@ -314,7 +314,7 @@ pre em { color: light-dark(#006a62, #95e7dc); font-style: normal; }
   border-radius: 15px;
 }
 .apps .upcoming { cursor: default; }
-.apps .arrow { margin-left: auto; }
+.apps .arrow { flex-shrink: 0; margin-left: auto; }
 .apps .availability { color: var(--accent); text-align: right; }
 .apps summary::-webkit-details-marker { display: none; }
 .apps small { display: block; color: var(--muted); font-size: 14px; font-weight: 440; }
@@ -438,6 +438,7 @@ dialog button:last-child { margin-left: 16px; }
 
 @media (max-width: 380px) {
   .actions a { padding-inline: 10px; font-size: 14px; }
+  .apps .upcoming, .apps summary, .apps > a { gap: 10px; }
   footer { column-gap: 16px; }
 }
 

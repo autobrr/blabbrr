@@ -215,6 +215,8 @@ test("the footer opens Privacy and a Support section that needs no GitHub accoun
       const { x, right } = item.getBoundingClientRect()
       return { x, right, overflow: item.scrollWidth - item.clientWidth }
     }))
+    const heights = await support.locator("a").evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height))
+    assert.equal(heights[0], heights[1], `the mail address fits on one line at ${width}px`)
     const rows = await page.locator("#footer > a").evaluateAll((links) => links.map((a) => a.getBoundingClientRect().y))
     assert.equal(new Set(rows).size, 1, `the footer links share a row at ${width}px`)
     for (const box of boxes) assert.ok(box.x >= 0 && box.right <= width && box.overflow <= 1, JSON.stringify({ width, box }))
