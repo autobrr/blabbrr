@@ -285,6 +285,11 @@ func start(t *testing.T, options push.Options, answer func(path string, w http.R
 			t.Error("the notifier did not stop")
 		}
 	})
+	select {
+	case <-started.store.listed:
+	case <-time.After(waitLimit):
+		t.Fatal("the notifier did not start")
+	}
 	return started
 }
 

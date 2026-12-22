@@ -283,7 +283,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			Autobrr:         extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews,
 			Websites: presets.Website, InviteEditor: presets.InviteEditor,
 		},
-		Push:        push.Options{Contact: config.PushContact, Version: version},
+		Push:        push.Options{Contact: config.PushContact, Version: version, Confirming: make(chan struct{}, 4)},
 		UploadLimit: limit,
 		Uploads:     policy,
 		Storage:     limits,

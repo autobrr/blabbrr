@@ -74,6 +74,7 @@ type Options struct {
 	Hold         time.Duration
 	Timeout      time.Duration
 	Client       *http.Client
+	Confirming   chan struct{}
 }
 
 type Note struct {
@@ -95,6 +96,7 @@ type Notifier struct {
 	options       Options
 	queue         chan domain.Message
 	alerts        chan domain.Message
+	confirmations confirmations
 }
 
 type held struct {
@@ -128,6 +130,9 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 	if options.Timeout <= 0 {
 		options.Timeout = defaultTimeout
 	}
+	if options.Confirming == nil {
+		options.Confirming = make(chan struct{}, 1)
+	}
 	client := *cmp.Or(options.Client, &http.Client{})
 	version, _, _ := strings.Cut(options.Version, "+")
 	client.Transport = pushTransport{
@@ -143,6 +148,10 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		options: options,
 		queue:   make(chan domain.Message, queueSize),
 		alerts:  make(chan domain.Message, queueSize),
+		confirmations: confirmations{
+			pending: make(map[string]*confirmation),
+			added:   make(chan struct{}, 1),
+		},
 	}, nil
 }
 
@@ -220,7 +229,19 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	if eligible, err := n.options.CheckSession(ctx, device.SessionID); err != nil || !eligible {
 		return errors.Join(cmp.Or(err, ErrSession), n.Forget(ctx, device.Endpoint, device.SessionID))
 	}
-	return n.store.TrimPushDevices(ctx, deviceLimit)
+	if err := n.store.TrimPushDevices(ctx, deviceLimit); err != nil {
+		return err
+	}
+	if n.confirmations.full() {
+		stored, err := n.store.PushDevices(ctx)
+		if err != nil {
+			n.confirmations.addStored()
+			return nil
+		}
+		n.confirmations.keep(stored)
+	}
+	n.confirmations.add(device)
+	return nil
 }
 
 func (n *Notifier) Forget(ctx context.Context, endpoint, sessionID string) error {
@@ -277,7 +298,9 @@ func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
 	}
 	if err := n.store.RenewPushSession(ctx, previous, current); err != nil {
 		n.log.Error().Err(err).Msg("could not renew notifications after the password changed")
+		return
 	}
+	n.confirmations.addStored()
 }
 
 func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
@@ -285,6 +308,7 @@ func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, e
 	var workers sync.WaitGroup
 	workers.Go(func() { n.deliverQueued(ctx) })
 	workers.Go(func() { n.alertQueued(ctx) })
+	workers.Go(func() { n.confirmQueued(ctx) })
 	defer func() { cancel(); workers.Wait() }()
 	for {
 		feed, err := watch(ctx)

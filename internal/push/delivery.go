@@ -60,7 +60,7 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 			n.log.Warn().Msg("too many notifications are waiting for a push service")
 		}
 	}
-	phone := strings.EqualFold(hostOf(job.device.Endpoint), relayHost)
+	phone := onRelay(job.device)
 	retry := func() {
 		defer finish()
 		select {
@@ -130,7 +130,7 @@ func (n *Notifier) send(ctx context.Context, job *delivery) bool {
 	defer cancel()
 	device := job.device
 	note := job.note
-	if strings.EqualFold(hostOf(device.Endpoint), relayHost) {
+	if onRelay(device) {
 		note.Kind = ""
 		if count, err := n.buffers.UnreadMentions(ctx); err == nil {
 			note.Mentions = count

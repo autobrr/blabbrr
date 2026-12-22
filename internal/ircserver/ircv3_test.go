@@ -574,6 +574,11 @@ func TestMarkReadFromAnIRCClientHoldsBackThePhoneButNotTheDesktop(t *testing.T) 
 		stop()
 		ran.Wait()
 	})
+	select {
+	case <-phone.listed:
+	case <-time.After(waitLimit):
+		t.Fatal("the notifier never looked for phones to confirm")
+	}
 
 	client := w.dial(t, "senpai")
 	client.signInSASL("silt", w.token, "draft/read-marker", "draft/chathistory", "server-time")
