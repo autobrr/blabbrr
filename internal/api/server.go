@@ -91,6 +91,7 @@ type site struct {
 	base            Base
 	heartbeat       time.Duration
 	sessions        *scs.SessionManager
+	logins          control.LoginStore
 	pushMu          guard.Mutex
 	public          Public
 	version         string
@@ -117,6 +118,7 @@ func New(parts Parts, config Config) http.Handler {
 		base:            config.Base,
 		heartbeat:       cmp.Or(config.heartbeat, heartbeatInterval),
 		sessions:        sessions,
+		logins:          parts.Logins,
 		public:          config.Public,
 		version:         config.Version,
 		compat:          compat.Read(),

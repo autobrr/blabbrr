@@ -289,7 +289,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		switch {
 		case errors.Is(err, auth.ErrRefused):
 			if pass != "" {
-				if err := s.sessions.Destroy(ctx); err != nil {
+				if err := s.logins.DeleteCtx(ctx, s.sessions.Token(ctx)); err != nil {
 					s.log.Error().Err(err).Msg("ending a stale sign-in failed")
 				}
 			}
