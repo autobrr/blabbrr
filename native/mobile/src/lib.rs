@@ -3,7 +3,7 @@ mod provider;
 
 use blabbrr_core::{
     Attachment, BridgeQuestion, Build, Chat, Event, GateProblem, Login, PendingReply, Picture,
-    QuoteMode, SessionStore, layout, upload_approval,
+    QuoteMode, Script, SessionStore, layout, upload_approval,
 };
 use serde_json::{Value, json};
 use std::{
@@ -245,7 +245,7 @@ impl Worker {
         let login = Login {
             client: std::env::consts::OS,
             autobrr_dialogs: false,
-            trackers: false,
+            script: Script::PHONE,
             server: server.to_owned(),
             store: self.store(command),
             preferred: command["preferred"].as_u64(),
@@ -1081,6 +1081,24 @@ mod tests {
                 .to_string()
                 .contains("Send 1 invite command after signing in.")
         );
+    }
+
+    #[test]
+    fn the_phone_bundle_has_no_tracker_search_and_ignores_invite_examples_in_a_draft() {
+        let (_, client, call) = phone_beside_a_catalog();
+        let list = json!([{"id":"pine","name":"Pine","network":"West Shore"}]);
+        for query in ["", "pine"] {
+            let answer =
+                client.ask(json!({"kind":"trackers","trackers":list,"open":true,"query":query}));
+            assert_eq!(answer, Value::Null);
+        }
+        let login = json!({"address":"soju.example:6697","tls":true,"username":"fox","password":"disposable"});
+        let mut draft = call("reviewSoju", json!([login, "1", "Shore"]));
+        draft["fields"]["direct-stage"] = json!("channels");
+        draft["review"]["templates"] = json!(["Gatekeeper enter #pine USERNAME IRCKEY"]);
+        let panel = client.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+        assert!(!panel["controls"].as_array().unwrap().is_empty());
+        assert_no_catalog(&panel);
     }
 
     #[test]

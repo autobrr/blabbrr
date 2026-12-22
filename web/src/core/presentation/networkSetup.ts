@@ -1,7 +1,7 @@
 import type { Preset, PresetField } from "@/protocol"
 import { fingerprints, pinField } from "./certificates"
 import { inviteDraft, inviteParts, inviteSegments, inviteTemplate, partValue } from "./invite"
-import { trackerWording } from "./wording"
+import type { Wording } from "./wording"
 
 export type Draft = {
   preset: Preset
@@ -105,7 +105,7 @@ export function input<K extends string>(key: K, label: string, required: boolean
   return { kind: "input", key, label, required, secret, placeholder, fallback: "" }
 }
 
-export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) => string, { back } = trackerWording) {
+export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) => string, { back, channels }: Wording) {
   const { preset, fields } = draft
   const unlisted = preset.address === ""
   const invites = preset.fields.filter((field) => field.fill.length && field.name !== announce)
@@ -125,7 +125,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   if (!unlisted) {
     rooms.hint = preset.checked !== undefined && preset.chat.length > 0
       ? `A member checked these on ${checkedDay(preset.checked)}.`
-      : "Your tracker's IRC page lists its chat channels."
+      : channels
   }
   function control(field: PresetField): Control {
     const { name, label, help, secret, fill } = field

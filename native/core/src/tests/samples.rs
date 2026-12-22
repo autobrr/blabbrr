@@ -20,7 +20,7 @@ impl Session {
     fn new() -> Self {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(Script::PHONE).unwrap()),
             ..Default::default()
         };
         let heard = seen.clone();
@@ -138,9 +138,7 @@ fn history() -> Vec<Value> {
 fn open() -> Session {
     let mut session = Session::new();
     let chat = &mut session.chat;
-    chat.input(
-        json!({"op":"start","trackers":false,"preferred":2,"site":"https://chat.example/blabbrr/"}),
-    );
+    chat.input(json!({"op":"start","preferred":2,"site":"https://chat.example/blabbrr/"}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox","uploadLimit":1024}));
     session.keep("start");
@@ -423,7 +421,7 @@ fn questions(session: &mut Session) {
 fn welcome() -> Session {
     let mut session = Session::new();
     let chat = &mut session.chat;
-    chat.input(json!({"op":"start","trackers":false,"preferred":null,"site":"https://chat.example/blabbrr/"}));
+    chat.input(json!({"op":"start","preferred":null,"site":"https://chat.example/blabbrr/"}));
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox"}));
     chat.frame("snapshot", json!({"head":0,"networks":[],"buffers":[]}));
@@ -441,7 +439,7 @@ fn locked() -> Session {
     let mut session = Session::new();
     session
         .chat
-        .input(json!({"op":"start","trackers":false,"preferred":null,"site":"https://chat.example/blabbrr/"}));
+        .input(json!({"op":"start","preferred":null,"site":"https://chat.example/blabbrr/"}));
     let me = session.chat.http("/auth/me");
     session.chat.http_result(me, 401, json!(null));
     let check = session.chat.http("/auth/check-setup");

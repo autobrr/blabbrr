@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
-import { createStorageEditor, storagePanel } from "@/core/presentation"
+import { createStorageEditor, storagePanel, trackerWording } from "@/core/presentation"
 
 import { TextInput, useLookups, useSession } from "../kit"
 import { DeleteConversation } from "../networks"
@@ -23,7 +23,7 @@ export function StorageSettings() {
   const state = useSyncExternalStore(editor.subscribe, editor.get)
   const [deleting, setDeleting] = useState<number | null>(null)
   const { dispatch } = editor
-  const { busy, problem, unavailable, retry, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state), [state])
+  const { busy, problem, unavailable, retry, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state, trackerWording), [state])
   const back = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const status = useRef<HTMLElement>(null)

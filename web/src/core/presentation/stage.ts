@@ -1,7 +1,6 @@
 import type { BufferId } from "@/protocol"
 
 import { toolLabels } from "./layout"
-import { trackerWording } from "./wording"
 
 type StageState = {
   readonly active: BufferId | null
@@ -14,7 +13,6 @@ type StageState = {
 const welcome = {
   kind: "welcome",
   title: "Pull up a chair.",
-  description: trackerWording.welcome,
   action: toolLabels.add,
 } as const
 const conversation = { kind: "conversation" } as const

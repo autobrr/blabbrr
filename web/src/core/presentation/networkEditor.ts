@@ -3,7 +3,7 @@ import type { NetworkSettings } from "@/protocol"
 import { fingerprints, pinField, trustLabel, verifyCertificate } from "./certificates"
 import { secretLabel, secretReference, secretReferences, validSecretName } from "./invite"
 import { type ConnectDraft, connectChange, connectChanged, connectFields, connectResets, initialConnect, invalidConnect } from "./onConnect"
-import { trackerWording } from "./wording"
+import type { Wording } from "./wording"
 
 export { connectValue } from "./onConnect"
 
@@ -152,7 +152,7 @@ function invitesChanged(settings: NetworkSettings, draft: Draft) {
     invites.some(({ id, text }, i) => id !== before[i]?.id || (text !== undefined && text !== before[i]?.template))
 }
 
-export function panel(settings: NetworkSettings, draft: Draft, saving: boolean, wording = trackerWording) {
+export function panel(settings: NetworkSettings, draft: Draft, saving: boolean, wording: Wording) {
   const edit = change(draft)
   const reconnects = edit.pins.join() !== draft.pinBase.join() || edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
     edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft) || connectChanged(settings.onConnect, edit.onConnect)
