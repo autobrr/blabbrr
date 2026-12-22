@@ -3,6 +3,7 @@
  * @lightOnly: false
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/premium/cs_office.css. */
 [data-theme="cs-office"] {
+    --font-display: var(--font-sans);
     --ss-grid-line: oklch(0.9 0.002 90);
     --ss-gutter-bg: oklch(0.965 0.002 90);
     --ss-gutter-fg: oklch(0.45 0.005 260);

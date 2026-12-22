@@ -231,7 +231,7 @@ pub fn brand(rem: f32, ink: Color) -> El {
         .child(
             text("blabbrr")
                 .key("brand")
-                .font(TextStyle::new(size, 800.).lh(size).tracking(-0.02 * size))
+                .font(theme::display(size, 800.).lh(size).tracking(-0.02 * size))
                 .color(ink),
         )
 }
@@ -369,7 +369,7 @@ pub fn header(s: &Window, sides: layout::SidePanels) -> El {
     let sidebar = &s.chat.sidebar;
     let title = col().grow(1.).min_w(0.).gap(1.).px(0.4 * rem);
     let name = text(sidebar.place.clone())
-        .font(TextStyle::new(1.125 * rem, 750.).lh(1.35 * rem))
+        .font(theme::display(1.125 * rem, 750.).lh(1.35 * rem))
         .color(foreground())
         .truncate();
     let Some(c) = s.chat.channel() else {
@@ -502,6 +502,7 @@ pub fn people(s: &Window, room: u64, panel: PeoplePanel) -> El {
     } else {
         head.child(
             label(name, 1.125 * rem, 750., foreground())
+                .font(theme::display(1.125 * rem, 750.))
                 .key("people-title")
                 .h(1.125 * rem * layout::LINEHEIGHT)
                 .grow(1.)

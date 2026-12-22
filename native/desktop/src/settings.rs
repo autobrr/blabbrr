@@ -502,7 +502,9 @@ pub(super) fn body_text(value: &str, size: f32, weight: f32, color: Color) -> El
 }
 
 pub(super) fn title(value: &str, rem: f32) -> El {
-    body_text(value, 1.125 * rem, 750., foreground())
+    let size = 1.125 * rem;
+    body_text(value, size, 750., foreground())
+        .font(theme::display(size, 750.).lh(size * layout::LINEHEIGHT))
 }
 
 fn setting(i: usize, name: &str, hint: &str, rem: f32) -> El {

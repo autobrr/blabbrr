@@ -50,7 +50,6 @@
     --ratio-almost: oklch(0.6920 0.2041 42.4293);
     --ratio-good: oklch(0.6250 0.1772 140.4448);
     --ratio-best: oklch(0.6820 0.1448 235.3822);
-    --font-sans: "Montserrat Variable", Montserrat, sans-serif;
     --font-serif: Georgia, serif;
     --font-mono: "Fira Code Variable", Fira Code, monospace;
     --radius: 0.35rem;
@@ -114,7 +113,6 @@
         --ratio-almost: oklch(0.8237 0.1015 52.6294);
         --ratio-good: oklch(0.8577 0.1092 142.7153);
         --ratio-best: oklch(0.7871 0.1187 304.77);
-        --font-sans: "Montserrat Variable", Montserrat, sans-serif;
         --font-serif: Georgia, serif;
         --font-mono: "Fira Code Variable", Fira Code, monospace;
         --radius: 0.35rem;
@@ -176,7 +174,6 @@
     --ratio-almost: oklch(0.8237 0.1015 52.6294);
     --ratio-good: oklch(0.8577 0.1092 142.7153);
     --ratio-best: oklch(0.7871 0.1187 304.77);
-    --font-sans: "Montserrat Variable", Montserrat, sans-serif;
     --font-serif: Georgia, serif;
     --font-mono: "Fira Code Variable", Fira Code, monospace;
     --radius: 0.35rem;

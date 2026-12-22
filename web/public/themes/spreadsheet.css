@@ -2,6 +2,7 @@
  * @description: The most boring screen in the office. Pairs well with incognito mode.
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/premium/spreadsheet.css. */
 [data-theme="spreadsheet"] {
+    --font-display: var(--font-sans);
     --background: oklch(1 0 0);
     --foreground: oklch(0.27 0.005 260);
     --card: oklch(0.99 0.001 90);

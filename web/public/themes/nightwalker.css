@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.2077 0.0398 265.7549);
     --sidebar-border: oklch(0.9288 0.0126 255.5078);
     --sidebar-ring: oklch(0.6231 0.1880 259.8145);
-    --font-sans: "Inter Variable", Inter, sans-serif;
     --font-serif: serif;
     --font-mono: "JetBrains Mono Variable", JetBrains Mono, monospace;
     --radius: 0.25rem;
@@ -93,7 +92,6 @@
         --sidebar-accent-foreground: oklch(0.9842 0.0034 247.8575);
         --sidebar-border: oklch(0.4455 0.0374 257.2808);
         --sidebar-ring: oklch(0.6231 0.1880 259.8145);
-        --font-sans: "Inter Variable", Inter, sans-serif;
         --font-serif: serif;
         --font-mono: "JetBrains Mono Variable", JetBrains Mono, monospace;
         --radius: 0.25rem;
@@ -146,7 +144,6 @@
     --sidebar-accent-foreground: oklch(0.9842 0.0034 247.8575);
     --sidebar-border: oklch(0.4455 0.0374 257.2808);
     --sidebar-ring: oklch(0.6231 0.1880 259.8145);
-    --font-sans: "Inter Variable", Inter, sans-serif;
     --font-serif: serif;
     --font-mono: "JetBrains Mono Variable", JetBrains Mono, monospace;
     --radius: 0.25rem;

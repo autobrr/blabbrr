@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.2050 0 0);
     --sidebar-border: oklch(0.9150 0 0);
     --sidebar-ring: oklch(0.4900 0.2170 262.00);
-    --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", Inter, "Segoe UI", system-ui, Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
     --font-serif: ui-serif, "New York", Georgia, Cambria, "Times New Roman", Times, serif;
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
     --radius: 0.5rem;
@@ -93,7 +92,6 @@
         --sidebar-accent-foreground: oklch(0.9300 0 0);
         --sidebar-border: oklch(0.2750 0 0);
         --sidebar-ring: oklch(0.7200 0.1450 262.00);
-        --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", Inter, "Segoe UI", system-ui, Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
         --font-serif: ui-serif, "New York", Georgia, Cambria, "Times New Roman", Times, serif;
         --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
         --radius: 0.5rem;
@@ -146,7 +144,6 @@
     --sidebar-accent-foreground: oklch(0.9300 0 0);
     --sidebar-border: oklch(0.2750 0 0);
     --sidebar-ring: oklch(0.7200 0.1450 262.00);
-    --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", Inter, "Segoe UI", system-ui, Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
     --font-serif: ui-serif, "New York", Georgia, Cambria, "Times New Roman", Times, serif;
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
     --radius: 0.5rem;

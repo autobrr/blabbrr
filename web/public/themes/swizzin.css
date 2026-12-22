@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.3092 0 0);
     --sidebar-border: oklch(0.8975 0 0);
     --sidebar-ring: oklch(0.4580 0.0732 250.9460);
-    --font-sans: "Inter Variable", Inter, sans-serif;
     --font-serif: serif;
     --font-mono: "Roboto Mono Variable", Roboto Mono, monospace;
     --radius: 0.5rem;
@@ -93,7 +92,6 @@
         --sidebar-accent-foreground: oklch(1.0000 0 0);
         --sidebar-border: oklch(0.3867 0 0);
         --sidebar-ring: oklch(0.6531 0.1347 242.6867);
-        --font-sans: "Inter Variable", Inter, sans-serif;
         --font-serif: serif;
         --font-mono: "Roboto Mono Variable", Roboto Mono, monospace;
         --radius: 0.5rem;
@@ -146,7 +144,6 @@
     --sidebar-accent-foreground: oklch(1.0000 0 0);
     --sidebar-border: oklch(0.3867 0 0);
     --sidebar-ring: oklch(0.6531 0.1347 242.6867);
-    --font-sans: "Inter Variable", Inter, sans-serif;
     --font-serif: serif;
     --font-mono: "Roboto Mono Variable", Roboto Mono, monospace;
     --radius: 0.5rem;

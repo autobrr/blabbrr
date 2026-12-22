@@ -39,15 +39,21 @@ export const requiredVariables = [
 
 export const hostedFonts = {
   "Inter": "Inter Variable",
-  "Montserrat": "Montserrat Variable",
-  "Outfit": "Outfit Variable",
-  "Geist": "Geist Variable",
-  "Poppins": "Poppins",
   "JetBrains Mono": "JetBrains Mono Variable",
   "Fira Code": "Fira Code Variable",
   "Roboto Mono": "Roboto Mono Variable",
   "Source Code Pro": "Source Code Pro Variable",
 }
+
+export const themesWithTheirOwnFont = new Set([
+  "cs-office",
+  "napster",
+  "perpetuity",
+  "phosphor",
+  "spreadsheet",
+  "spreadsheet-classic",
+  "the-matrix",
+])
 
 export const swatchVariables = ["--background", "--foreground", "--primary", "--sidebar"]
 
@@ -81,7 +87,8 @@ export function compileTheme({ file, css, scope }) {
     fail("a theme cannot be both @lightOnly and @darkOnly")
   }
 
-  const light = new Map()
+  const ownFont = themesWithTheirOwnFont.has(id)
+  const light = new Map(ownFont ? [["--font-display", "var(--font-sans)"]] : [])
   const dark = new Map()
   const dropped = []
   for (const node of root.nodes) {
@@ -99,6 +106,9 @@ export function compileTheme({ file, css, scope }) {
       }
       const value = declaration.value.trim()
       if (value === `var(${declaration.prop})`) {
+        continue
+      }
+      if (declaration.prop === "--font-sans" && !ownFont) {
         continue
       }
       block.set(declaration.prop, fontVariables.has(declaration.prop) ? hostFonts(value) : value)
@@ -304,11 +314,12 @@ export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
         throw new Error(`${file}: cannot render ${name} for ${mode}`, { cause })
       }
     }
-    const font = (name) => nativeFonts(fontNames(resolve(values, name) ?? defaults.get(name)))
+    const families = (name) => fontNames(resolve(values, name) ?? defaults.get(name))
     return [mode, {
       ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
       shadows: { md: shadow("--shadow-md"), lg: shadow("--shadow-lg") },
-      sans: font("--font-sans"), mono: font("--font-mono"),
+      sans: nativeFonts(families("--font-sans")), mono: nativeFonts(families("--font-mono")),
+      display: nativeFonts(families("--font-display").slice(0, 1)),
     }]
   }))
 }

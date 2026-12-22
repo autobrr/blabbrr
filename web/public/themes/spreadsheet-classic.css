@@ -3,6 +3,7 @@
  * @lightOnly: true
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/premium/spreadsheet_classic.css. */
 [data-theme="spreadsheet-classic"] {
+    --font-display: var(--font-sans);
     --background: oklch(1 0 0);
     --foreground: oklch(0.15 0 0);
     --card: oklch(0.96 0.015 258);

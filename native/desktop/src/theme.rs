@@ -28,6 +28,7 @@ struct Palette {
     side: SidebarColors,
     shadow_md: &'static [Layer],
     shadow_lg: &'static [Layer],
+    display: &'static str,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SidebarColors {
@@ -151,6 +152,11 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let a = a.to_oklab();
     let b = b.to_oklab();
     Color::from_oklab(std::array::from_fn(|i| a[i] + t * (b[i] - a[i])))
+}
+pub fn display(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight)
+        .family(rune::Family::Named(THEME.get().display))
+        .variations("'CASL' 1")
 }
 pub fn hover() -> Color {
     mix(panel(), foreground(), 0.08)
@@ -296,28 +302,17 @@ fn sans(colors: &'static Value) -> &'static str {
     #[cfg(target_os = "linux")]
     {
         static APPLE: OnceLock<Option<String>> = OnceLock::new();
-        static SYSTEM: OnceLock<Option<String>> = OnceLock::new();
-        let family = |tool: &str, options: &[&str]| {
-            let output = std::process::Command::new(tool)
-                .args(["-f", "%{family[0]}"])
-                .args(options)
-                .output()
-                .ok()?;
-            let name = String::from_utf8(output.stdout).ok()?;
-            (output.status.success() && !name.is_empty()).then_some(name)
-        };
         if names.starts_with("-apple-system,") {
             return APPLE
                 .get_or_init(|| {
-                    family("fc-pattern", &["-c", "--", r"\-apple\-system"])
-                        .filter(|name| name != "-apple-system")
+                    let output = std::process::Command::new("fc-pattern")
+                        .args(["-c", "-f", "%{family[0]}", "--", r"\-apple\-system"])
+                        .output()
+                        .ok()?;
+                    let name = String::from_utf8(output.stdout).ok()?;
+                    (output.status.success() && !name.is_empty() && name != "-apple-system")
+                        .then_some(name)
                 })
-                .as_deref()
-                .unwrap_or(names);
-        }
-        if names.starts_with("ui-sans-serif,") {
-            return SYSTEM
-                .get_or_init(|| family("fc-match", &["sans"]))
                 .as_deref()
                 .unwrap_or(names);
         }
@@ -408,6 +403,7 @@ pub fn use_theme(
         accent_id: choice.map_or("", |v| string(&v["id"])),
         shadow_md,
         shadow_lg,
+        display: string(&colors["display"]),
         light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),

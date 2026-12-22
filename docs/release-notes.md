@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### One text font for the themes
+
+Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name and large headings. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.
+
 ### Versions
 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.

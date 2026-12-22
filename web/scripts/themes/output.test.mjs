@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest"
 
 import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
 import { catalog } from "../../src/core/presentation/catalog.gen.ts"
-import { hostedFonts } from "./compile.mjs"
+import { hostedFonts, themesWithTheirOwnFont } from "./compile.mjs"
 
 const web = path.resolve(import.meta.dirname, "..", "..")
 const sheets = fs.readdirSync(path.join(web, "public", "themes")).filter((name) => name.endsWith(".css"))
@@ -60,7 +60,12 @@ describe("the built-in themes", () => {
     }
   })
 
-  test("every font that a theme asks blabbrr for is one that blabbrr ships", () => {
+  test("only the themes on the list bring a text font", () => {
+    const withFont = sheets.filter((name) => fs.readFileSync(path.join(web, "public", "themes", name), "utf8").includes("--font-sans:"))
+    expect(withFont.map((name) => path.basename(name, ".css")).sort()).toEqual([...themesWithTheirOwnFont].sort())
+  })
+
+  test("blabbrr ships every font that a theme or the page asks it for, and no other", () => {
     const imports = [...fs.readFileSync(path.join(web, "src", "app", "fonts.ts"), "utf8").matchAll(/import "([^"]+)"/g)].map((match) => match[1])
     const shipped = new Set(
       imports.flatMap((specifier) => [...fs.readFileSync(path.join(web, "node_modules", specifier), "utf8").matchAll(/font-family: '([^']+)'/g)].map((match) => match[1])),
@@ -69,16 +74,16 @@ describe("the built-in themes", () => {
     for (const family of Object.values(hostedFonts)) {
       expect(shipped, family).toContain(family)
     }
+    const windowsFont = "Segoe UI Variable"
     const asked = new Set()
-    for (const name of sheets) {
-      for (const match of fs.readFileSync(path.join(web, "public", "themes", name), "utf8").matchAll(/--font-(?:sans|mono): "([^"]+ Variable)"/g)) {
-        asked.add(match[1])
+    for (const name of ["src/app/styles.css", ...sheets.map((sheet) => `public/themes/${sheet}`)]) {
+      for (const [, stack] of fs.readFileSync(path.join(web, name), "utf8").matchAll(/--font-(?:sans|mono|display): ([^;]+);/g)) {
+        for (const [, family] of stack.matchAll(/"([^"]+ Variable)"/g)) {
+          if (family !== windowsFont) asked.add(family)
+        }
       }
     }
-    expect(asked.size).toBeGreaterThan(0)
-    for (const family of asked) {
-      expect(shipped, family).toContain(family)
-    }
+    expect([...shipped].sort()).toEqual([...asked].sort())
   })
 })
 

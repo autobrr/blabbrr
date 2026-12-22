@@ -31,7 +31,7 @@ export default defineConfig({
       injectRegister: null,
       devOptions: { enabled: false },
       workbox: {
-        globPatterns: ["*.{js,html,svg,png}", "assets/*.{js,css}", "assets/recursive-*.woff2"],
+        globPatterns: ["*.{js,html,svg,png}", "assets/*.{js,css}", "assets/{inter,recursive}-*.woff2"],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => {
