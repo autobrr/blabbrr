@@ -42,6 +42,7 @@ type relayRun struct {
 	unlisted  atomic.Bool
 	ended     atomic.Pointer[string]
 	listings  atomic.Int64
+	failing   atomic.Int64
 
 	unlistedAfterSave bool
 	quiet             atomic.Bool
@@ -105,7 +106,7 @@ func (r *relayRun) start(t *testing.T, turns chan struct{}, devices ...domain.Pu
 }
 
 func (r *relayRun) PushDevices(ctx context.Context) ([]domain.PushDevice, error) {
-	if r.unlisted.Load() {
+	if r.failing.Add(-1) == 0 || r.unlisted.Load() {
 		return nil, errors.New("the devices cannot be read")
 	}
 	r.listings.Add(1)

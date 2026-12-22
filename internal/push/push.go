@@ -221,6 +221,13 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	}
 	n.registrations.Lock()
 	defer n.registrations.Unlock()
+	if n.confirmations.full() {
+		stored, err := n.store.PushDevices(ctx)
+		if err != nil {
+			return err
+		}
+		n.confirmations.keep(stored)
+	}
 	if err := n.store.SavePushDevice(ctx, device, domain.UnixMilli(time.Now().UnixMilli()), 0); err != nil {
 		return err
 	}
@@ -231,14 +238,6 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	}
 	if err := n.store.TrimPushDevices(ctx, deviceLimit); err != nil {
 		return err
-	}
-	if n.confirmations.full() {
-		stored, err := n.store.PushDevices(ctx)
-		if err != nil {
-			n.confirmations.addStored()
-			return nil
-		}
-		n.confirmations.keep(stored)
 	}
 	n.confirmations.add(device)
 	return nil

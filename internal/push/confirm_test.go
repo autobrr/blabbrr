@@ -249,8 +249,8 @@ func TestOnlyTheStoredPhonesWaitForAConfirmation(t *testing.T) {
 			if seen := r.confirmations(); len(seen) != 16 {
 				t.Fatalf("got %d confirmations, want one for each of the 16 phones that are left", len(seen))
 			}
-			if got := r.listings.Load(); got != 16 {
-				t.Fatalf("%d confirmations waited after %d registrations, want 16", got, registered)
+			if got := r.listings.Load(); got > 17 {
+				t.Fatalf("%d confirmations waited after %d registrations, want at most 17", got, registered)
 			}
 		})
 	}
@@ -299,9 +299,11 @@ func TestARegisteredBrowserConfirmsNoPhone(t *testing.T) {
 			r.unlisted.Store(false)
 			r.always = http.StatusMethodNotAllowed
 			refuseAndRemovePhones(t, r, 16)
+			r.unlistedAfterSave = true
 			if err := r.notifier.Register(t.Context(), newPhone(t).device("https://browser.invalid/send")); err != nil {
 				t.Fatal(err)
 			}
+			r.unlisted.Store(false)
 			if seen := r.confirmations(); len(seen) != 0 {
 				t.Fatalf("a browser led to %d confirmations", len(seen))
 			}
@@ -318,22 +320,79 @@ func TestARegisteredBrowserConfirmsNoPhone(t *testing.T) {
 }
 
 func TestAPhoneSavedBeforeAFailedReadIsConfirmedLater(t *testing.T) {
+	for name, address := range map[string]string{"new": relayAddress, "waiting for a retry": relayAddress + "/0"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &relayRun{always: http.StatusMethodNotAllowed}
+				r.start(t, nil)
+				defer r.stop()
+				registerPhones(t, r, 16)
+				advance(t, 2*time.Hour)
+				r.confirmations()
+				r.unlistedAfterSave = true
+				if err := r.notifier.Register(t.Context(), newPhone(t).device(address)); err != nil {
+					t.Fatal(err)
+				}
+				if seen := r.confirmations(); len(seen) != 0 {
+					t.Fatalf("got %d confirmations while the phones cannot be read", len(seen))
+				}
+				r.unlisted.Store(false)
+				advance(t, time.Minute)
+				if seen := r.confirmations(); len(seen) != 1 || seen[0].path != address {
+					t.Fatalf("got %+v, want one confirmation of the phone that was saved", seen)
+				}
+			})
+		})
+	}
+}
+
+func TestARegistrationThatCannotReadThePhonesChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := &relayRun{always: http.StatusMethodNotAllowed}
 		r.start(t, nil)
 		defer r.stop()
-		refuseAndRemovePhones(t, r, 16)
-		r.unlistedAfterSave = true
-		if err := r.notifier.Register(t.Context(), newPhone(t).device(relayAddress)); err != nil {
-			t.Fatal(err)
+		registerPhones(t, r, 16)
+		r.confirmations()
+		registered := slices.Clone(r.devices)
+		r.failing.Store(2)
+		if err := r.notifier.Register(t.Context(), newPhone(t).device(relayAddress)); err == nil {
+			t.Fatal("the phone was told that it is registered")
 		}
-		if seen := r.confirmations(); len(seen) != 0 {
-			t.Fatalf("got %d confirmations while the phones cannot be read", len(seen))
+		if !slices.Equal(r.devices, registered) {
+			t.Fatalf("the refused registration left %+v", r.devices)
 		}
-		r.unlisted.Store(false)
 		advance(t, time.Minute)
-		if seen := r.confirmations(); len(seen) != 1 || seen[0].path != relayAddress {
-			t.Fatalf("got %+v, want one confirmation of the phone that was saved", seen)
+		if seen := r.confirmations(); len(seen) != 16 {
+			t.Fatalf("got %d confirmations, want one for each of the 16 phones", len(seen))
+		}
+	})
+}
+
+func TestFailedReadsDoNotLetRemovedPhonesPileUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &relayRun{always: http.StatusMethodNotAllowed}
+		r.start(t, nil)
+		defer r.stop()
+		registerPhones(t, r, 16)
+		r.unlistedAfterSave = true
+		owner := newPhone(t)
+		for i := range 200 {
+			if err := r.notifier.Register(t.Context(), owner.device(fmt.Sprintf("%s/later/%d", relayAddress, i))); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			r.unlisted.Store(false)
+			r.notifier.RenewSession(t.Context(), "other", "another")
+			synctest.Wait()
+		}
+		r.confirmations()
+		r.listings.Store(0)
+		advance(t, time.Minute)
+		if seen := r.confirmations(); len(seen) != 16 {
+			t.Fatalf("got %d confirmations, want one for each of the 16 phones that are left", len(seen))
+		}
+		if got := r.listings.Load(); got > 17 {
+			t.Fatalf("%d confirmations waited, want at most 17", got)
 		}
 	})
 }
@@ -359,6 +418,14 @@ func TestALateListingLeavesWaitingRetriesAlone(t *testing.T) {
 		advance(t, time.Second)
 		if seen := r.confirmations(); len(seen) != 1 {
 			t.Fatalf("got %d confirmations after a minute, want 1", len(seen))
+		}
+		advance(t, 10*time.Minute-time.Second)
+		if seen := r.confirmations(); len(seen) != 0 {
+			t.Fatalf("the late listing started the retries over: %d confirmations", len(seen))
+		}
+		advance(t, time.Second)
+		if seen := r.confirmations(); len(seen) != 1 {
+			t.Fatalf("got %d confirmations after ten more minutes, want 1", len(seen))
 		}
 	})
 }
