@@ -45,12 +45,19 @@ func (t *throttle) begin(key string, now time.Time) (attempt, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	limiter := t.limiter(key, now)
-	reservation := limiter.ReserveN(now, 1)
-	if !reservation.OK() || reservation.DelayFrom(now) > 0 {
-		reservation.CancelAt(now)
+	if limiter.TokensAt(now) < 1 {
 		return attempt{}, ErrThrottled
 	}
-	return attempt{reservation: reservation, at: now}, nil
+	return attempt{reservation: limiter.ReserveN(now, 1), at: now}, nil
+}
+
+func (t *throttle) check(key string, now time.Time) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if limiter, ok := t.keys[key]; ok && limiter.TokensAt(now) < 1 {
+		return ErrThrottled
+	}
+	return nil
 }
 
 // end keeps the reserved failure when the attempt failed and returns it

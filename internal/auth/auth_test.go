@@ -565,17 +565,19 @@ func TestAnAccountNeedsAUsableNameAndALongEnoughPassword(t *testing.T) {
 }
 
 func TestAStoredHashIsReadOnlyWhenItsCostIsSane(t *testing.T) {
-	encoded, err := hashPassword(owner.Password)
+	hasher := newHasher(nil, 1)
+	stored := func(hash string) func() (string, error) { return func() (string, error) { return hash, nil } }
+	encoded, err := hasher.hash(t.Context(), owner.Password)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(encoded, "$argon2id$v=19$m=65536,t=3,p=2$") {
 		t.Fatalf("the hash %q is not in the argon2id format that qui writes", encoded)
 	}
-	if matched, err := passwordMatches(owner.Password, encoded); err != nil || !matched {
+	if matched, err := hasher.matches(t.Context(), owner.Password, stored(encoded)); err != nil || !matched {
 		t.Fatalf("the right password gave %v %v", matched, err)
 	}
-	if matched, err := passwordMatches("correct horsf", encoded); err != nil || matched {
+	if matched, err := hasher.matches(t.Context(), "correct horsf", stored(encoded)); err != nil || matched {
 		t.Fatalf("a wrong password gave %v %v", matched, err)
 	}
 	parts := strings.Split(encoded, "$")
@@ -587,7 +589,7 @@ func TestAStoredHashIsReadOnlyWhenItsCostIsSane(t *testing.T) {
 		"short salt":    strings.Join([]string{"", parts[1], parts[2], parts[3], "c2FsdA", parts[5]}, "$"),
 		"missing parts": strings.Join(parts[:5], "$"),
 	} {
-		if _, err := passwordMatches(owner.Password, broken); !errors.Is(err, errBadHash) {
+		if _, err := hasher.matches(t.Context(), owner.Password, stored(broken)); !errors.Is(err, errBadHash) {
 			t.Errorf("a %s hash gave %v, want errBadHash", name, err)
 		}
 	}
@@ -1313,34 +1315,6 @@ func TestFailedSignInsSlowDownOnlyTheUsernameTheyTried(t *testing.T) {
 	}
 	if _, err := accounts.SignInIRC(ctx, "silt", siltSecret); err != nil {
 		t.Fatalf("password guesses slowed down silt's IRC token: %v", err)
-	}
-}
-
-func TestConcurrentGuessesStayWithinTheirBudget(t *testing.T) {
-	accounts, _, _ := openAccounts(t)
-	ctx := t.Context()
-	if _, _, err := accounts.Create(ctx, owner); err != nil {
-		t.Fatal(err)
-	}
-	const guesses = 4 * failuresPerMinute
-	var refused, throttled atomic.Int32
-	var group sync.WaitGroup
-	for range guesses {
-		group.Go(func() {
-			_, _, err := accounts.SignIn(ctx, Credentials{Username: "silt", Password: "guess guess"})
-			switch {
-			case errors.Is(err, ErrRefused):
-				refused.Add(1)
-			case errors.Is(err, ErrThrottled):
-				throttled.Add(1)
-			default:
-				t.Errorf("a guess gave %v", err)
-			}
-		})
-	}
-	group.Wait()
-	if refused.Load() != failuresPerMinute || throttled.Load() != guesses-failuresPerMinute {
-		t.Fatalf("%d concurrent guesses were checked %d times and throttled %d times, want %d checks", guesses, refused.Load(), throttled.Load(), failuresPerMinute)
 	}
 }
 

@@ -152,6 +152,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, auth.ErrRefused) || errors.Is(err, auth.ErrThrottled) {
 			s.log.Warn().Str("remote", r.RemoteAddr).Err(err).Msg("sign-in refused")
 		}
+		if errors.Is(err, auth.ErrBusy) {
+			s.busyLog.Warn().Msg("too many sign-ins at once, some people are told to try again")
+		}
 		s.fail(w, err)
 		return
 	}
