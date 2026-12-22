@@ -5,6 +5,7 @@ use reqwest::{
     Url,
     blocking::{Client, Response},
     cookie::{CookieStore, Jar},
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::json;
 use std::{
@@ -51,7 +52,10 @@ pub trait SessionStore: Send + Sync {
     fn save(&self, api: &str, cookie: Option<&str>) -> bool;
 }
 
+const CLIENT_HEADER: &str = "blabbrr-client";
+
 pub struct Login {
+    pub client: &'static str,
     pub autobrr_dialogs: bool,
     pub server: String,
     pub store: Option<Arc<dyn SessionStore>>,
@@ -120,6 +124,7 @@ impl Source {
 
 pub(crate) struct Connection {
     client: Client,
+    name: HeaderValue,
     api: String,
     notify: Arc<Notify>,
     timer: mpsc::Sender<Option<u64>>,
@@ -284,7 +289,13 @@ impl Connection {
         let api = endpoint(&login.server)?;
         let site = format!("{}/", api.strip_suffix("/api").expect("validated API path"));
         let jar = Arc::new(Jar::default());
+        let name = HeaderValue::from_str(&format!("{}/{}", login.client, crate::VERSION))
+            .map_err(|_| "Couldn’t read this build’s version")?;
         let client = Client::builder()
+            .default_headers(HeaderMap::from_iter([(
+                HeaderName::from_static(CLIENT_HEADER),
+                name.clone(),
+            )]))
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(jar.clone())
@@ -298,6 +309,7 @@ impl Connection {
         thread::spawn(move || clock(rx, target));
         let connection = Self {
             client,
+            name,
             api: api.clone(),
             notify,
             jar: jar.clone(),
@@ -608,6 +620,7 @@ impl Connection {
                 let mut request = self
                     .uploader
                     .post(url.clone())
+                    .header(CLIENT_HEADER, self.name.clone())
                     .header("X-Requested-With", "blabbrr")
                     .header(reqwest::header::CONTENT_TYPE, media_type);
                 if let Some(cookie) = self.jar.cookies(&url) {
@@ -840,11 +853,13 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn upload_connection() -> (Connection, mpsc::Receiver<(u64, i32, String)>) {
         let (send, received) = mpsc::channel();
         let connection = Connection::connect(
             Login {
+                client: "test",
                 autobrr_dialogs: false,
                 server: "http://127.0.0.1/".into(),
                 store: None,
@@ -1100,6 +1115,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut connection = Connection::connect(
             Login {
+                client: "test",
                 autobrr_dialogs: false,
                 server,
                 store: None,
@@ -1121,6 +1137,101 @@ mod tests {
         assert!(
             matches!(event, Event::Input(Input::Frames { id: 7, kind, .. }) if kind == "error")
         );
+    }
+
+    #[test]
+    fn only_the_users_own_server_learns_the_name_and_version_of_the_client() {
+        use std::{io::Write, net::TcpListener};
+
+        fn host(requests: usize) -> (String, mpsc::Receiver<Vec<String>>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let (heads, seen) = mpsc::channel();
+            thread::spawn(move || {
+                for mut client in listener.incoming().take(requests).flatten() {
+                    let mut reader = BufReader::new(client.try_clone().unwrap());
+                    let mut head = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() < 3 {
+                            break;
+                        }
+                        head.push(line.trim_end().to_ascii_lowercase());
+                    }
+                    let length = head
+                        .iter()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .map_or(0, |length| length.parse().unwrap());
+                    std::io::copy(&mut reader.take(length), &mut std::io::sink()).unwrap();
+                    client
+                        .write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                    heads.send(head).unwrap();
+                }
+            });
+            (url, seen)
+        }
+
+        let (mut connection, _received) = upload_connection();
+        let (own, asked) = host(5);
+        let (service, uploaded) = host(4);
+        connection.api = format!("{own}/api");
+        let version = format!("/{}", crate::VERSION).to_ascii_lowercase();
+        let names = |seen: &mpsc::Receiver<Vec<String>>, request: &str| {
+            let head = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(head[0].starts_with(request), "{head:?}");
+            head.into_iter()
+                .filter(|line| line.contains("blabbrr-client") || line.contains(&version))
+                .collect::<Vec<_>>()
+        };
+        let named = [format!("blabbrr-client: test{version}")];
+
+        connection.perform(
+            serde_json::from_value(json!({
+                "kind":"http", "id":1, "method":"POST", "path":"/api/auth/login",
+                "body":{}, "timeoutMs":5000,
+            }))
+            .unwrap(),
+        );
+        assert_eq!(names(&asked, "post /api/auth/login "), named);
+        connection.perform(Effect::Stream {
+            id: 2,
+            path: "/api/events".into(),
+        });
+        assert_eq!(names(&asked, "get /api/events "), named);
+        connection.picture(crate::Picture::Icon(1, "a".into()), |_| {});
+        assert_eq!(names(&asked, "get /api/networks/1/icon?v=a "), named);
+        connection.picture(crate::Picture::Preview("b".into()), |_| {});
+        assert_eq!(names(&asked, "get /api/previews/b "), named);
+
+        let mut upload = |path: &str, provider: Value| {
+            connection.hold(
+                "file".into(),
+                Attachment::Bytes {
+                    name: "a.txt".into(),
+                    bytes: vec![1],
+                },
+            );
+            connection.upload(
+                3,
+                "file".into(),
+                path,
+                Some(1),
+                (None, serde_json::from_value(provider).unwrap()),
+                Duration::from_secs(5),
+            );
+        };
+        upload("/api/uploads", Value::Null);
+        assert_eq!(names(&asked, "post /api/uploads "), named);
+        upload(&format!("{service}/put"), json!({"disposition":"inline"}));
+        assert!(names(&uploaded, "put /put ").is_empty());
+        for header in [json!("X-API-Key"), json!("Authorization"), Value::Null] {
+            upload(
+                &format!("{service}/form"),
+                json!({"header":header, "key":"key", "name":"a.txt"}),
+            );
+            assert!(names(&uploaded, "post /form ").is_empty());
+        }
     }
 
     #[test]

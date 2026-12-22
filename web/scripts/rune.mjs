@@ -19,6 +19,10 @@ await writeFile(resolve(process.argv[2], "../dates.rs"),
   '#[derive(serde::Deserialize,Clone,Copy,Debug,PartialEq,Eq,Hash)] #[serde(rename_all="lowercase")] pub enum DateFormat {' + styles.join(",") + "}\n" +
   "#[cfg(test)] const DATE_FORMATS: &[DateFormat] = &[" + styles.map((name) => "DateFormat::" + name).join(",") + "];")
 
+const { minimumServerVersion } = JSON.parse(await readFile("../internal/compat/compat.json", "utf8"))
+if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(minimumServerVersion)) throw new Error("Set minimumServerVersion in internal/compat/compat.json to a release such as 1.2.0")
+await writeFile(resolve(process.argv[2], "../compat.rs"), "pub const MINIMUM_SERVER_VERSION:&str=" + JSON.stringify(minimumServerVersion) + ";")
+
 const { calls } = await import("../src/native/calls.ts")
 const { quoteModes } = await import("../src/protocol/wire.ts")
 const variants = []

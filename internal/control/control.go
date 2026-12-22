@@ -107,6 +107,7 @@ type Session struct {
 	Stamp    string
 	Method   domain.SignInMethod
 	Identity domain.SignInIdentity
+	Client   string
 	Expiry   time.Time
 }
 
@@ -203,6 +204,8 @@ type ControlStore interface {
 	Logins() LoginStore
 	SaveSession(ctx context.Context, session NewSession) error
 	Session(ctx context.Context, id string) (Session, error)
+	SetSessionClient(ctx context.Context, id, client string) error
+	Clients(ctx context.Context, now time.Time) (map[string][]string, error)
 	EndSession(ctx context.Context, id string) (EndedSession, error)
 	EndSessions(ctx context.Context, end func(Session) bool) ([]EndedSession, error)
 	EndExpired(ctx context.Context, now time.Time) ([]EndedSession, error)

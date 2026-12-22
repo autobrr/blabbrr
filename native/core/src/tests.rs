@@ -1379,6 +1379,7 @@ fn check_session_storage(writable: bool) {
         let (tx, rx) = mpsc::channel();
         let mut chat = Chat::connect(
             Login {
+                client: "test",
                 autobrr_dialogs: false,
                 server: server.clone(),
                 store: Some(store.clone()),

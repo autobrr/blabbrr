@@ -38,6 +38,7 @@ import {
   replyPlan,
   searchResult,
   sendResult,
+  serverVersion,
   setupState,
   sojuImport,
   sojuReview,
@@ -70,6 +71,7 @@ import {
   type ReplyPlan,
   type SearchResult,
   type SendResult,
+  type ServerVersion,
   type SetupState,
   type SojuNetwork,
   type SojuReview,
@@ -186,6 +188,7 @@ export type Api = {
   readonly secure: () => boolean
   readonly me: () => Promise<Account>
   readonly setupState: (retry?: boolean) => Promise<SetupState>
+  readonly serverVersion: () => Promise<ServerVersion>
   readonly setUp: (credentials: Credentials) => Promise<Account>
   readonly signIn: (signIn: SignIn) => Promise<Account>
   readonly signOut: () => Promise<undefined>
@@ -459,6 +462,7 @@ export function createApi(options: ApiOptions = {}): Api {
     secure,
     me: () => request("GET", "/api/auth/me", account),
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
+    serverVersion: () => request("GET", "/api/version", serverVersion),
     setUp: async (credentials) => {
       checkPassword("create your account", ", or run “blabbrr create-user” on the server")
       return request("POST", "/api/auth/setup", account, { session: "save", body: credentials })

@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN client TEXT NOT NULL DEFAULT '';

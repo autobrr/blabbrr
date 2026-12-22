@@ -237,6 +237,7 @@ impl Worker {
     fn connect(&mut self, command: &Value) {
         let server = text(command, "server").trim();
         let login = Login {
+            client: std::env::consts::OS,
             autobrr_dialogs: false,
             server: server.to_owned(),
             store: self.store(command),
@@ -572,6 +573,35 @@ mod tests {
 
         client.send(json!({"op":"picture","id":7}));
         host.wait("picture", |seen| seen == &json!({"id":7,"found":false}));
+    }
+
+    #[test]
+    fn names_itself_and_its_version_to_the_server() {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::start(Recorder::default(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        let (heads, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let head: Vec<_> = BufReader::new(stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            heads.send(head).unwrap();
+        });
+        let named = format!(
+            "blabbrr-client: {}/{}",
+            std::env::consts::OS,
+            blabbrr_core::VERSION
+        );
+        let head = seen.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(
+            head.iter().any(|line| line.eq_ignore_ascii_case(&named)),
+            "{head:?}"
+        );
     }
 
     #[test]

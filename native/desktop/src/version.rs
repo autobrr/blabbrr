@@ -1,7 +1,5 @@
-const VERSION: &str = match option_env!("BLABBRR__VERSION") {
-    Some(version) if !version.is_empty() => version,
-    _ => "dev",
-};
+use blabbrr_core::VERSION;
+
 const COMMIT: &str = match option_env!("BLABBRR__COMMIT") {
     None => "",
     Some(commit) => commit,

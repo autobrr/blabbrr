@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type checkout struct {
@@ -163,5 +169,84 @@ func TestVersionFlag(t *testing.T) {
 	}
 	if version != "dev" {
 		t.Fatalf("an unstamped build is %q, want dev", version)
+	}
+}
+
+func TestAnUnstampedServerReportsDevAndListsTheClientsThatSignIn(t *testing.T) {
+	data := t.TempDir()
+	if _, err := runBlabbrr(t, "", "create-user", "--data-dir", data, "--username", "silt", "--password", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	listClients := func() string {
+		t.Helper()
+		out, err := runBlabbrr(t, "", "list-users", "--data-dir", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heading, row, _ := strings.Cut(strings.TrimSpace(out), "\n")
+		if !strings.HasSuffix(heading, "NATIVE CLIENTS") {
+			t.Fatalf("list-users said %q, want the native clients last", out)
+		}
+		fields := strings.Fields(row)
+		return fields[len(fields)-1]
+	}
+	if clients := listClients(); clients != "-" {
+		t.Fatalf("list-users shows %q before anyone signed in, want -", clients)
+	}
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := http.Client{Jar: jar, Timeout: 10 * time.Second}
+	call := func(ctx context.Context, method, path, body string) (string, error) {
+		request, err := http.NewRequestWithContext(ctx, method, "http://"+address+"/api/"+path, strings.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Requested-With", "blabbrr-test")
+		request.Header.Set("Blabbrr-Client", "rune/1.2.0")
+		response, err := client.Do(request)
+		if err != nil {
+			return "", err
+		}
+		defer response.Body.Close()
+		answer, err := io.ReadAll(response.Body)
+		return string(answer), err
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	var reported string
+	var asking error
+	err = run(ctx, settings{DataDir: data, Listen: address, BaseURL: "/", UploadLimit: "0"}, hooks{alongside: func(ctx context.Context) {
+		defer stop()
+		for {
+			if _, asking = call(ctx, http.MethodPost, "auth/login", `{"username":"silt","password":"correct horse"}`); asking == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		reported, asking = call(ctx, http.MethodGet, "version", "")
+	}})
+	if err != nil || asking != nil {
+		t.Fatalf("the server ended with %v after answering %v", err, asking)
+	}
+	if !strings.Contains(reported, `"version":"dev"`) {
+		t.Fatalf("an unstamped server reports %s, want dev", reported)
+	}
+	if clients := listClients(); clients != "rune/1.2.0" {
+		t.Fatalf("list-users shows %q, want rune/1.2.0", clients)
 	}
 }

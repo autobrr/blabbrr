@@ -44,7 +44,7 @@ In Rune, change the saved server address with **Change server** on its sign-in s
 Each user's data sits in its own folder, `data/users/<id>/`, with its own `blabbrr.db`, key file and uploads. Users, sign-ins, linked provider identities and IRC tokens live in `data/auth.db`.
 
 - `./blabbrr create-user` adds a user. Pass `--admin` to let them manage the server. The first user is always an admin. Usernames cannot contain `/`, because IRC clients sign in as `user/network`.
-- `./blabbrr list-users` lists the users with their role and sign-in method.
+- `./blabbrr list-users` lists the users with their role, sign-in method and the versions of Rune and the phone clients they are signed in with. The apps send only their name and version, and the server stores them in `data/auth.db` with the sign-in and deletes them with it.
 - `./blabbrr reset-password --username NAME` sets a new password, signs out that user's devices and revokes their autobrr grants. `change-password` is the same command.
 - `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first. If the folder cannot be removed, blabbrr retries at its next start. No later user gets a deleted user's folder.
 - `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. See [Use your own IRC client](#use-your-own-irc-client).

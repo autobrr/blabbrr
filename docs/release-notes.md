@@ -14,6 +14,8 @@ An open browser tab no longer reloads while you have a draft, a message that is 
 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
 
+`blabbrr list-users` now also shows which versions of Rune and the phone clients each user is signed in with. The apps send only their name and version, and the server stores them in `data/auth.db` with the sign-in and deletes them with it.
+
 ### Refused commands
 
 When an IRC server refuses a command, its server messages now show which command it refused and the server’s own reason, for example `NICK: Nickname is reserved`. Before, you saw a number and a general sentence from blabbrr.

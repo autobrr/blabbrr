@@ -48,7 +48,7 @@ jobs:
             .github/workflows/{client-parity,release}.yml)
           desktop=false
           macos=false
-          if changed "${packaging[@]}" native web ':(exclude)web/*.go'; then
+          if changed "${packaging[@]}" native web internal/compat/compat.json ':(exclude)web/*.go'; then
             desktop=true
           fi
           if changed "${packaging[@]}" native web/scripts web/public/icon-mac.png web/package.json web/pnpm-lock.yaml \
