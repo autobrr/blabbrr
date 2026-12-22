@@ -243,6 +243,35 @@ it.each([
   expect(state().buffers.find(entry => entry.id === 1)?.previews).toBe("kind" in unknown ? undefined : "unknown")
 })
 
+it("keeps a newer preview choice from the stream over an older answer it cannot read", async () => {
+  const first = Promise.withResolvers<Reply>()
+  const { session, state, emit, requests, settle } = await started({
+    answer: (method, path) => method === "PUT" && path.endsWith("/previews") ? first.promise : undefined,
+  })
+  session.choosePreviews(1, "off")
+  await emit("buffer", { ...room, previews: "on" })
+  first.resolve({ status: 200, payload: { ...room, previews: "private" } })
+  await settle()
+  expect(requests).toHaveLength(1)
+  expect(state().buffers.find(entry => entry.id === 1)?.previews).toBe("on")
+})
+
+it("drops a queued preview choice when the answer to a mute has one it cannot read", async () => {
+  const first = Promise.withResolvers<Reply>()
+  const { session, state, requests, settle } = await started({
+    answer: (method, path) => method !== "PUT" ? undefined : path.endsWith("/previews") ? first.promise
+      : { status: 200, payload: { ...room, muted: true, previews: "private" } },
+  })
+  session.choosePreviews(1, "off")
+  session.choosePreviews(1, undefined)
+  session.mute({ buffer: 1 }, true)
+  await settle()
+  first.resolve({ status: 200, payload: { ...room, previews: "off" } })
+  await settle()
+  expect(requests.map(request => request.path)).toEqual(["/api/buffers/1/previews", "/api/buffers/1/muted"])
+  expect(state().buffers.find(entry => entry.id === 1)?.previews).toBe("unknown")
+})
+
 it.each(["mute", "pause"] as const)("reads what an answer to %s says about a room before the stream returns", async change => {
   const ask = (session: Awaited<ReturnType<typeof started>>["session"]) => change === "mute" ? session.mute({ buffer: 2 }, true) : session.pause(2, 60)
   let payload: object = { ...room, id: 2, name: "#help", previews: "private" }

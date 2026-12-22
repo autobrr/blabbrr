@@ -423,6 +423,8 @@ export function createSession(options: SessionOptions): Session {
       if (connection !== stream || !room || heardRooms.get(id) !== heard) return
       if (reply === null) drop(new Set([id]), room.network)
       else if (reply.previews === "unknown") {
+        const save = previewSaves.get(id)
+        if (save) save.saved = "unknown"
         patch({ buffers: state.buffers.map(entry => entry.id === id ? { ...entry, previews: "unknown" } : entry) })
       }
     }
@@ -1770,17 +1772,18 @@ export function createSession(options: SessionOptions): Session {
         previewSaves.set(buffer, result)
         const refused = requestFailure()
         const check = checkRoom(buffer)
-        const failure = await api.choosePreviews(buffer, requested).then(room => {
+        const answer = await api.choosePreviews(buffer, requested).then(room => {
           check(room)
-          if (!room || room.previews === "unknown") result.saved = "unknown"
-          return null
-        }, (error: unknown) => ({ error }))
+          return { unreadable: !room || room.previews === "unknown" }
+        }, (error: unknown) => ({ error, unreadable: false }))
+        const { unreadable } = answer
+        const failure = "error" in answer ? answer : null
         if (previewSaves.get(buffer) !== result) return
         if (failure && refused(failure.error)) return
         previewSaves.delete(buffer)
-        if (!failure && !result.confirmed && result.saved !== "unknown") result.saved = requested
+        if (!failure && !result.confirmed && !unreadable && result.saved !== "unknown") result.saved = requested
         const latest = state.pendingPreviews.get(buffer)
-        if (latest !== requested && result.saved !== "unknown" && state.auth === "open" && bufferOf(buffer)) {
+        if (latest !== requested && !unreadable && result.saved !== "unknown" && state.auth === "open" && bufferOf(buffer)) {
           void save(latest, result.saved)
           return
         }
