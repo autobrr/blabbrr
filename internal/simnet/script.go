@@ -323,8 +323,8 @@ var changes = []string{
 }
 
 var wanted = []string{
-	"docs translation testing",
-	"design icons accessibility",
-	"packaging testing reviews",
+	"docs, translation, testing",
+	"design, icons, accessibility",
+	"packaging, testing, reviews",
 	"first issues, mentors available",
 }
