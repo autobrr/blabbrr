@@ -42,6 +42,7 @@ type Panel =
   | null
 
 const noticeToast = "session-notice"
+const updateToast = "update"
 
 export function AppNotices() {
   return (
@@ -54,6 +55,18 @@ export function AppNotices() {
       mobileOffset={layout.toastMobileOffset}
     />
   )
+}
+
+export function announceUpdate(reload: () => void) {
+  toast("blabbrr was updated.", {
+    id: updateToast,
+    className: "pointer-events-auto",
+    classNames: { title: "font-semibold!", description: "text-popover-foreground!" },
+    description: "Reload clears unsaved text.",
+    duration: Infinity,
+    cancel: <Button type="button" variant="outline" onClick={() => toast.dismiss(updateToast)}>Later</Button>,
+    action: <Button type="button" onClick={reload}>Reload</Button>,
+  })
 }
 
 export function AppShell() {
@@ -72,6 +85,7 @@ function AccountView() {
   const session = useSession()
   const auth = useSessionState((state) => state.auth)
   const [drafts] = useState(() => createDrafts(session))
+  useEffect(() => session.guard(() => drafts.unsent(session.getState().buffers)), [session, drafts])
   switch (auth) {
     case "checking":
       return <main className="gate" aria-busy="true" />

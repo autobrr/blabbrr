@@ -195,6 +195,7 @@ export function createComposer(port: ComposerPort) {
 
   return {
     state, edited, submit, recall,
+    running: () => [...states.values()].some(({ running }) => running),
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

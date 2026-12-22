@@ -1,1 +1,1 @@
-export { AppNotices, AppShell } from "./AppShell"
+export { announceUpdate, AppNotices, AppShell } from "./AppShell"

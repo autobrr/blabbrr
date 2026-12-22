@@ -1,7 +1,7 @@
 const dialogs = "[role='dialog'], [role='alertdialog']"
 const openers = new WeakMap<Element, { trigger: HTMLElement; parent: HTMLElement | null; root: HTMLElement }>()
 
-function dialogOf(element: Element | null): HTMLElement | null {
+export function dialogOf(element: Element | null): HTMLElement | null {
   return element instanceof HTMLElement ? element.closest<HTMLElement>(dialogs) : null
 }
 

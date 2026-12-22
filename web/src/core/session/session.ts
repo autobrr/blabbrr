@@ -184,6 +184,8 @@ export type MuteTarget = { readonly buffer: BufferId } | { readonly network: Net
 type InterruptedSends = readonly (readonly [BufferId, readonly Pending[]])[]
 
 export type Session = {
+  readonly unsaved: () => boolean
+  readonly guard: (unsaved: () => boolean) => Cancel
   readonly interruptedSends: () => InterruptedSends
   readonly restoreSends: (sends: InterruptedSends) => void
   readonly subscribe: (listener: () => void) => Cancel
@@ -327,6 +329,7 @@ export function createSession(options: SessionOptions): Session {
 
   const listeners = new Set<() => void>()
   const resumes = new Set<() => void>()
+  const guards = new Set<() => boolean>()
   const resume = () => {
     for (const listener of [...resumes]) listener()
   }
@@ -996,6 +999,7 @@ export function createSession(options: SessionOptions): Session {
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
       timelines.delete(buffer)
+      parked.delete(buffer)
       roster.forget(buffer)
       reads.get(buffer)?.cancel?.()
       reads.delete(buffer)
@@ -1465,6 +1469,11 @@ export function createSession(options: SessionOptions): Session {
       disconnect()
       patch({ roster: roster.clear() })
       updateLink("idle")
+    },
+    unsaved: () => interruptedSends().length > 0 || state.uploads.size > 0 || [...guards].some(unsaved => unsaved()),
+    guard(unsaved) {
+      guards.add(unsaved)
+      return () => guards.delete(unsaved)
     },
     interruptedSends,
     restoreSends(sends) {

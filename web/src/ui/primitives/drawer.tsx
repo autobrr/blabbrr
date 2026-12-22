@@ -2,6 +2,7 @@ import type * as React from "react"
 import { Drawer as DrawerPrimitive } from "vaul"
 
 import { cn } from "./cn"
+import { keepUnderNotices } from "./notices"
 
 function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
   return <DrawerPrimitive.Root data-slot="drawer" {...props} />
@@ -15,6 +16,7 @@ function DrawerContent({ className, children, ...props }: React.ComponentProps<t
         data-slot="drawer-content"
         className={cn("fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-1.5rem)] flex-col rounded-t-xl border-t bg-background outline-none", className)}
         {...props}
+        onInteractOutside={keepUnderNotices(props.onInteractOutside)}
       >
         <div aria-hidden className="mx-auto mt-2.5 h-1.5 w-12 shrink-0 rounded-full bg-muted" />
         {children}

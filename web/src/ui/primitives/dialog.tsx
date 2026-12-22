@@ -1,5 +1,6 @@
 import type * as React from "react"
 import { cn } from "./cn"
+import { keepUnderNotices } from "./notices"
 import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
@@ -63,6 +64,7 @@ function DialogContent({
           className
         )}
         {...props}
+        onInteractOutside={keepUnderNotices(props.onInteractOutside)}
       >
         {children}
         {showCloseButton && (
@@ -143,7 +145,7 @@ function DialogDescription({
 }
 
 function DialogFrame({ ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
-  return <DialogPrimitive.Content data-slot="dialog-content" {...props} />
+  return <DialogPrimitive.Content data-slot="dialog-content" {...props} onInteractOutside={keepUnderNotices(props.onInteractOutside)} />
 }
 
 export {

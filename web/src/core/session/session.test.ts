@@ -1174,6 +1174,25 @@ describe("session", () => {
     expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed", error: "The server took too long to answer." })
   })
 
+  it("has something unsaved while a send is out, failed or held for sign-in", async () => {
+    const built = await started([])
+    expect(built.session.unsaved()).toBe(false)
+    built.session.send(1, { text: "first", quote: "auto" })
+    expect(built.session.unsaved()).toBe(true)
+    built.sends[0]?.reject(new ApiError("rejected", "refused", 400))
+    await built.flush()
+    expect(built.session.unsaved()).toBe(true)
+    built.session.discard(1, "tag-1")
+    expect(built.session.unsaved()).toBe(false)
+    built.session.send(1, { text: "second", quote: "auto" })
+    built.sends[1]?.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", timelines: new Map() })
+    expect(built.session.unsaved()).toBe(true)
+    await built.session.signOut()
+    expect(built.session.unsaved()).toBe(false)
+  })
+
   it("marks a rejected line as failed with the server's reason and keeps it until discarded", async () => {
     const built = await started([])
     built.session.send(1, { text: "/whois zeph", quote: "auto" })
@@ -4169,6 +4188,38 @@ describe("uploads", () => {
     renewal.resolve({ username: "silt", uploadLimit })
     await changed
     expect(built.session.getState().auth).toBe("open")
+  })
+
+  it("has nothing unsaved in a conversation that was deleted while signed out", async () => {
+    const built = await started([])
+    built.session.send(2, { text: "for a room that goes away", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    expect(built.session.unsaved()).toBe(true)
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    await built.flush()
+    expect(built.session.unsaved()).toBe(false)
+  })
+
+  it("has something unsaved during an upload and while any guard says so", async () => {
+    const built = await started([])
+    const done = built.session.attach(1, [file("a.txt")], () => undefined)
+    await built.flush()
+    expect(built.session.unsaved()).toBe(true)
+    built.uploads[0]?.resolve({ url: "https://chat.example/a.txt" } as Uploaded)
+    await done
+    expect(built.session.unsaved()).toBe(false)
+    let typing = true
+    const release = built.session.guard(() => typing)
+    built.session.guard(() => false)
+    expect(built.session.unsaved()).toBe(true)
+    typing = false
+    expect(built.session.unsaved()).toBe(false)
+    typing = true
+    release()
+    expect(built.session.unsaved()).toBe(false)
   })
 
   it("stops at an expired sign-in and asks for a new one", async () => {
