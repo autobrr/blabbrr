@@ -405,7 +405,7 @@ linters:
         linters:
           - forbidigo
         text: take guard\.Mutex or guard\.RWMutex
-      - path: ^cmd/blabbrr/main\.go$|^internal/presets/gen/main\.go$|_test\.go$
+      - path: ^cmd/(blabbrr|simnet)/main\.go$|^internal/presets/gen/main\.go$|_test\.go$
         linters:
           - forbidigo
         text: take the context of the caller

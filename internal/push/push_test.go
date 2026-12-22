@@ -1,6 +1,7 @@
 package push_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -152,7 +153,7 @@ func (p phone) device(endpoint string) domain.PushDevice {
 	}
 }
 
-func (p phone) read(t *testing.T, body []byte) push.Note {
+func (p phone) open(t *testing.T, body []byte) []byte {
 	t.Helper()
 	if len(body) < 21 {
 		t.Fatalf("the push body has %d bytes, too few for a header", len(body))
@@ -192,12 +193,17 @@ func (p phone) read(t *testing.T, body []byte) push.Note {
 	if err != nil {
 		t.Fatalf("the phone cannot decrypt the notification: %v", err)
 	}
-	plain = []byte(strings.TrimRight(string(plain), "\x00"))
+	plain = bytes.TrimRight(plain, "\x00")
+	return plain[:len(plain)-1]
+}
+
+func (p phone) read(t *testing.T, body []byte) push.Note {
+	t.Helper()
 	var note struct {
 		push.Note
 		Session string `json:"session"`
 	}
-	if err := json.Unmarshal(plain[:len(plain)-1], &note); err != nil {
+	if err := json.Unmarshal(p.open(t, body), &note); err != nil {
 		t.Fatal(err)
 	}
 	if note.Session != push.SessionTag("signed in") {

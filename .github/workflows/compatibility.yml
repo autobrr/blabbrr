@@ -1,0 +1,66 @@
+name: Compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the releases to compare
+        id: releases
+        run: |
+          tested=(cmd internal go.mod go.sum compat .github/version.sh .github/workflows/compatibility.yml
+            web/embed.go web/src/{core,native,protocol} web/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,patches})
+          if [[ $GITHUB_EVENT_NAME == pull_request ]] && git diff --quiet HEAD^1 HEAD -- "${tested[@]}" ':(exclude)*.md'; then
+            echo "Nothing that these tests run has changed."
+            exit
+          fi
+          node --test compat/rules.test.mjs
+          node compat/run.mjs releases
+      - name: Find the builds of the releases
+        id: builds
+        if: steps.releases.outputs.builds != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/blabbrr/compat
+          key: compatibility-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.builds }}
+          lookup-only: ${{ github.event_name == 'push' }}
+      - name: Decide whether to build
+        id: work
+        if: steps.releases.outputs.builds != '' && (github.event_name == 'pull_request' || steps.builds.outputs.cache-hit != 'true')
+        run: echo "needed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.work.outputs.needed == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - if: steps.work.outputs.needed == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 11.1.2
+      - if: steps.work.outputs.needed == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build the releases for the next pull requests
+        if: steps.work.outputs.needed == 'true' && github.event_name == 'push'
+        run: node compat/run.mjs prepare
+      - name: Compare this pull request with the releases
+        if: steps.work.outputs.needed == 'true' && github.event_name == 'pull_request'
+        run: make compat
