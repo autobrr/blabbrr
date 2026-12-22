@@ -129,6 +129,19 @@ impl Rig {
         rig
     }
 
+    fn behind_proxy() -> Self {
+        let mut rig = Self::new();
+        let proxy: SocketAddr = "127.0.0.1:9876".parse().unwrap();
+        let now = rig.now.clone();
+        let mut relay = Relay::with_clock(&rig.db(), rig.provider.clone(), move || {
+            now.load(Ordering::SeqCst)
+        })
+        .unwrap();
+        relay.configure(Some(proxy.ip()), None).unwrap();
+        rig.app = relay.router().layer(Extension(ConnectInfo(proxy)));
+        rig
+    }
+
     fn db(&self) -> std::path::PathBuf {
         self.root.path().join("relay.sqlite")
     }
@@ -174,10 +187,18 @@ impl Rig {
     async fn register(&self, body: Value) -> Reply {
         self.request(
             Request::post("/v1/devices")
+                .header("X-Real-IP", "192.0.2.55")
                 .body(Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
+    }
+
+    async fn add_phone(&self, account: &Account, server: &str) -> (Phone, Reply) {
+        self.advance(2);
+        let phone = self.phone(google(&account.at(self))).await;
+        let reply = self.confirm_from(server, &phone, &account.at(self)).await;
+        (phone, reply)
     }
 
     async fn phone(&self, body: Value) -> Phone {
@@ -219,6 +240,32 @@ impl Rig {
         .await
     }
 
+    async fn confirm(&self, phone: &Phone, sample: &Sample) -> Reply {
+        self.confirm_from("192.0.2.55", phone, sample).await
+    }
+
+    async fn confirm_from(&self, source: &str, phone: &Phone, sample: &Sample) -> Reply {
+        self.request(
+            Request::patch(&phone.path)
+                .header("X-Real-IP", source)
+                .header(header::AUTHORIZATION, &sample.headers["Authorization"][0])
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+
+    fn allowance(&self, account: &Account) -> (u64, u64, u64, Vec<u8>) {
+        rusqlite::Connection::open(self.db())
+            .unwrap()
+            .query_row(
+                "SELECT day, accepted, second, buckets FROM accounts WHERE public_key = ?",
+                [&account.at(self).public_key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap()
+    }
+
     async fn health(&self) -> Reply {
         self.request(Request::get("/health").body(Body::empty()).unwrap())
             .await
@@ -247,25 +294,41 @@ fn google(s: &Sample) -> Value {
     json!({"platform":"google","token":"test-phone-token","publicKey":s.public_key})
 }
 
+struct Account(EcdsaKeyPair);
+
+impl Account {
+    fn new() -> Self {
+        Self(EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).unwrap())
+    }
+
+    fn sign(&self, aud: &str, expires: u64) -> Sample {
+        let mut request = sample();
+        let header = URL.encode(br#"{"alg":"ES256","typ":"JWT"}"#);
+        let claims = URL.encode(json!({"aud":aud,"exp":expires}).to_string());
+        let signed = format!("{header}.{claims}");
+        let signature = self
+            .0
+            .sign(&SystemRandom::new(), signed.as_bytes())
+            .unwrap();
+        request.public_key = URL.encode(self.0.public_key().as_ref());
+        request.headers.insert(
+            "Authorization".into(),
+            vec![format!(
+                "vapid t={signed}.{}, k={}",
+                URL.encode(signature.as_ref()),
+                request.public_key
+            )],
+        );
+        request
+    }
+
+    fn at(&self, rig: &Rig) -> Sample {
+        self.sign(ORIGIN, rig.now.load(Ordering::SeqCst) + 3600)
+    }
+}
+
 fn signed(aud: &str, lifetime: u64) -> Sample {
-    let mut request = sample();
-    let private = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).unwrap();
-    let header = URL.encode(br#"{"alg":"ES256","typ":"JWT"}"#);
-    let claims = URL.encode(json!({"aud":aud,"exp":request.time+lifetime}).to_string());
-    let signed = format!("{header}.{claims}");
-    let signature = private
-        .sign(&SystemRandom::new(), signed.as_bytes())
-        .unwrap();
-    request.public_key = URL.encode(private.public_key().as_ref());
-    request.headers.insert(
-        "Authorization".into(),
-        vec![format!(
-            "vapid t={signed}.{}, k={}",
-            URL.encode(signature.as_ref()),
-            request.public_key
-        )],
-    );
-    request
+    Account::new().sign(aud, sample().time + lifetime)
 }
 
 #[tokio::test]
@@ -726,6 +789,271 @@ async fn gone_tokens_and_expired_rows_are_forgotten() {
     r.advance(59 * 86400);
     assert_eq!(r.change(&used, "GET", Value::Null).await.status, 404);
     assert_eq!(stats(&r.db()).unwrap()["phones"], 0);
+}
+
+#[tokio::test]
+async fn a_confirmed_phone_outlives_a_day_without_alerts() {
+    let r = Rig::new();
+    let a = Account::new();
+    let quiet = r.phone(apple(&a.at(&r))).await;
+    let unconfirmed = r.phone(google(&a.at(&r))).await;
+    assert_eq!(r.confirm(&quiet, &a.at(&r)).await.status, 204);
+    r.advance(86400);
+    assert_eq!(r.push(&unconfirmed, &a.at(&r)).await.status, 404);
+    assert_eq!(r.push(&quiet, &a.at(&r)).await.status, 201);
+}
+
+#[tokio::test]
+async fn a_confirmation_lasts_sixty_days_and_the_next_one_starts_them_again() {
+    let r = Rig::new();
+    let a = Account::new();
+    let once = r.phone(apple(&a.at(&r))).await;
+    let again = r.phone(google(&a.at(&r))).await;
+    for phone in [&once, &again] {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+    let midnight = 86400 - r.now.load(Ordering::SeqCst) % 86400;
+    r.advance(59 * 86400 + midnight - 5);
+    assert_eq!(r.confirm(&again, &a.at(&r)).await.status, 204);
+    r.advance(10);
+    assert_eq!(stats(&r.db()).unwrap()["phones"], 2);
+    assert_eq!(r.confirm(&once, &a.at(&r)).await.status, 404);
+    assert_eq!(r.confirm(&again, &a.at(&r)).await.status, 204);
+    r.advance(59 * 86400);
+    assert_eq!(r.push(&once, &a.at(&r)).await.status, 404);
+    assert_eq!(r.push(&again, &a.at(&r)).await.status, 201);
+}
+
+#[tokio::test]
+async fn refused_confirmations_look_alike_and_keep_nothing() {
+    let r = Rig::new();
+    let a = Account::new();
+    let blocked = Account::new();
+    let other = Account::new();
+    let phone = r.phone(apple(&a.at(&r))).await;
+    let quiet = r.phone(google(&blocked.at(&r))).await;
+    let removed = r.phone(google(&a.at(&r))).await;
+    assert_eq!(r.change(&removed, "DELETE", Value::Null).await.status, 204);
+    set_blocked(&r.db(), &blocked.at(&r).public_key, true).unwrap();
+    let unknown = Phone {
+        path: "/v1/push/missing".into(),
+        secret: String::new(),
+    };
+    let refused = [
+        (&phone, &other),
+        (&unknown, &a),
+        (&removed, &a),
+        (&quiet, &blocked),
+    ];
+    for (phone, account) in refused {
+        let reply = r.confirm(phone, &account.at(&r)).await;
+        assert_eq!((reply.status, reply.body), (404, json!("unknown device")));
+    }
+    for path in [&phone, &unknown] {
+        for forged in [
+            a.sign("https://example.invalid", sample().time + 30),
+            a.sign(ORIGIN, sample().time),
+            a.sign(ORIGIN, sample().time + 86_401),
+        ] {
+            assert_eq!(r.confirm(path, &forged).await.status, 403);
+        }
+        let mut stolen = other.at(&r);
+        let key = [other.at(&r).public_key, a.at(&r).public_key];
+        let header = &mut stolen.headers.get_mut("Authorization").unwrap()[0];
+        *header = header.replace(&key[0], &key[1]);
+        assert_eq!(r.confirm(path, &stolen).await.status, 403);
+        let request = Request::patch(&path.path);
+        let bare = r.request(request.body(Body::empty()).unwrap()).await;
+        assert_eq!(bare.status, 403);
+    }
+    assert_eq!(stats(&r.db()).unwrap()["phones"], 2);
+    set_blocked(&r.db(), &blocked.at(&r).public_key, false).unwrap();
+    r.advance(86400 - 5);
+    let late = r.phone(google(&other.at(&r))).await;
+    r.advance(5);
+    assert_eq!(stats(&r.db()).unwrap()["phones"], 3);
+    for (phone, account) in [(&phone, &a), (&quiet, &blocked)] {
+        assert_eq!(r.confirm(phone, &account.at(&r)).await.status, 404);
+    }
+    assert_eq!(r.confirm(&late, &other.at(&r)).await.status, 204);
+}
+
+#[tokio::test]
+async fn an_older_request_that_lands_later_takes_no_day_away() {
+    let r = Rig::new();
+    let a = Account::new();
+    r.advance(86400 - r.now.load(Ordering::SeqCst) % 86400 - 5);
+    let confirmed = r.phone(apple(&a.at(&r))).await;
+    let alerted = r.phone(google(&a.at(&r))).await;
+    r.advance(10);
+    for phone in [&confirmed, &alerted] {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+    let latest = r.now.fetch_sub(10, Ordering::SeqCst);
+    assert_eq!(r.confirm(&confirmed, &a.at(&r)).await.status, 204);
+    assert_eq!(r.push(&alerted, &a.at(&r)).await.status, 201);
+    r.now
+        .store((latest / 86400 + 60) * 86400 - 1, Ordering::SeqCst);
+    for phone in [&confirmed, &alerted] {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+}
+
+#[tokio::test]
+async fn a_confirmation_reaches_no_provider_and_uses_no_alerts() {
+    let r = Rig::new();
+    let a = Account::new();
+    let phone = r.phone(google(&a.at(&r))).await;
+    for _ in 0..70 {
+        assert_eq!(r.confirm(&phone, &a.at(&r)).await.status, 204);
+    }
+    let body = Request::patch(&phone.path)
+        .header(header::AUTHORIZATION, &a.at(&r).headers["Authorization"][0])
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(r.request(body).await.status, 400);
+    assert!(r.provider.0.lock().unwrap().bodies.is_empty());
+    let health = r.health().await.body;
+    assert!(health["google"]["lastSuccessSecondsAgo"].is_null());
+    let totals = stats(&r.db()).unwrap();
+    assert_eq!(
+        (&totals["daily"], &totals["active"]),
+        (&json!([]), &json!([]))
+    );
+    assert!(r.change(&phone, "GET", Value::Null).await.body["pause"].is_null());
+    for _ in 0..60 {
+        assert_eq!(r.push(&phone, &a.at(&r)).await.status, 201);
+    }
+    assert_eq!(r.push(&phone, &a.at(&r)).await.status, 429);
+    r.advance(60);
+    let quiet = r.phone(apple(&a.at(&r))).await;
+    let used = r.allowance(&a);
+    for phone in [&quiet, &phone] {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+    assert_eq!(r.allowance(&a), used);
+    let totals = stats(&r.db()).unwrap();
+    assert_eq!(totals["daily"][0]["accepted"], 60);
+    assert_eq!(totals["active"][0]["accounts"], 1);
+}
+
+#[tokio::test]
+async fn one_key_keeps_twenty_new_phones_an_hour_from_any_source() {
+    let r = Rig::behind_proxy();
+    let a = Account::new();
+    let (first, reply) = r.add_phone(&a, "192.0.2.0").await;
+    assert_eq!(reply.status, 204);
+    for i in 1..20 {
+        let (_, reply) = r.add_phone(&a, &format!("192.0.2.{i}")).await;
+        assert_eq!(reply.status, 204);
+    }
+    let (extra, refused) = r.add_phone(&a, "192.0.2.99").await;
+    assert_eq!((refused.status, refused.retry), (429, Some(3560)));
+    assert_eq!(
+        refused.body,
+        json!({"reason":"confirmations","until":sample().time + 3602})
+    );
+    assert_eq!(r.confirm(&extra, &a.at(&r)).await.status, 429);
+    assert_eq!(r.confirm(&first, &a.at(&r)).await.status, 204);
+    let (_, other) = r.add_phone(&Account::new(), "192.0.2.99").await;
+    assert_eq!(other.status, 204);
+    let hidden = r.phone(apple(&Account::new().at(&r))).await;
+    assert_eq!(r.confirm(&hidden, &a.at(&r)).await.status, 404);
+    let b = Account::new();
+    for _ in 0..20 {
+        assert_eq!(r.confirm(&hidden, &b.at(&r)).await.status, 404);
+    }
+    let (_, own) = r.add_phone(&b, "192.0.2.99").await;
+    assert_eq!(own.status, 204);
+    r.advance(3556);
+    assert_eq!(r.confirm(&extra, &a.at(&r)).await.status, 204);
+}
+
+#[tokio::test]
+async fn phones_kept_for_longer_have_limits_apart_from_new_phones() {
+    let r = Rig::behind_proxy();
+    let a = Account::new();
+    let mut phones = Vec::new();
+    for _ in 0..20 {
+        phones.push(r.add_phone(&a, "192.0.2.55").await.0);
+    }
+    r.advance(3600);
+    let (waiting, reply) = r.add_phone(&a, "192.0.2.55").await;
+    assert_eq!(reply.status, 204);
+    r.advance(86400);
+    for phone in &phones {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+    for _ in 0..2 {
+        let refused = r.confirm(&waiting, &a.at(&r)).await;
+        assert_eq!((refused.status, refused.retry), (429, Some(3600)));
+    }
+    assert_eq!(r.confirm(&phones[0], &a.at(&r)).await.status, 204);
+    let (_, new) = r.add_phone(&a, "192.0.2.55").await;
+    assert_eq!(new.status, 204);
+    r.advance(3600);
+    assert_eq!(r.confirm(&waiting, &a.at(&r)).await.status, 204);
+}
+
+#[tokio::test]
+async fn a_blocked_account_keeps_no_phone_that_it_confirmed_before() {
+    let r = Rig::new();
+    let a = Account::new();
+    let phone = r.phone(apple(&a.at(&r))).await;
+    let other = r.phone(google(&a.at(&r))).await;
+    for phone in [&phone, &other] {
+        assert_eq!(r.confirm(phone, &a.at(&r)).await.status, 204);
+    }
+    set_blocked(&r.db(), &a.at(&r).public_key, true).unwrap();
+    for _ in 0..2 {
+        assert_eq!(r.confirm(&phone, &a.at(&r)).await.status, 404);
+        r.advance(86400);
+    }
+    set_blocked(&r.db(), &a.at(&r).public_key, false).unwrap();
+    assert_eq!(r.confirm(&other, &a.at(&r)).await.status, 204);
+    r.advance(58 * 86400);
+    assert_eq!(r.confirm(&phone, &a.at(&r)).await.status, 404);
+    assert_eq!(r.confirm(&other, &a.at(&r)).await.status, 204);
+}
+
+#[tokio::test]
+async fn one_source_keeps_a_hundred_new_phones_an_hour_with_any_keys() {
+    for (sources, same, other) in [
+        (
+            ["2001:db8:0:1::1", "2001:db8:0:1:ffff::1"],
+            "2001:db8:0:1::9",
+            "2001:db8:0:2::1",
+        ),
+        (["192.0.2.4", "::ffff:192.0.2.4"], "192.0.2.4", "192.0.2.5"),
+    ] {
+        let r = Rig::behind_proxy();
+        for i in 0..100 {
+            let (_, reply) = r.add_phone(&Account::new(), sources[i % 2]).await;
+            assert_eq!(reply.status, 204);
+        }
+        let a = Account::new();
+        let (phone, refused) = r.add_phone(&a, same).await;
+        assert_eq!(refused.status, 429);
+        assert_eq!(r.confirm_from(other, &phone, &a.at(&r)).await.status, 204);
+    }
+}
+
+#[tokio::test]
+async fn all_servers_together_keep_five_hundred_new_phones_an_hour() {
+    let r = Rig::behind_proxy();
+    let a = Account::new();
+    let (first, _) = r.add_phone(&a, "192.0.2.0").await;
+    for i in 1..500 {
+        let source = format!("192.0.2.{}", i / 100);
+        let (_, reply) = r.add_phone(&Account::new(), &source).await;
+        assert_eq!(reply.status, 204);
+    }
+    let b = Account::new();
+    let (extra, refused) = r.add_phone(&b, "192.0.2.99").await;
+    assert_eq!(refused.status, 429);
+    assert_eq!(r.confirm(&first, &a.at(&r)).await.status, 204);
+    r.advance(refused.retry.unwrap());
+    assert_eq!(r.confirm(&extra, &b.at(&r)).await.status, 204);
 }
 
 #[tokio::test]
