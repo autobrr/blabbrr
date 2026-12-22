@@ -107,7 +107,7 @@ export class ApiError extends Error {
 const updateMessage = "Update or reload blabbrr to use this."
 const unsupportedMessage = "Update the blabbrr server to use this."
 const unreachableMessage = "The server cannot be reached."
-const unknownEndpoint = "no such endpoint"
+const missingEndpoint = JSON.stringify({ error: "no such endpoint" })
 const versionTimeoutMs = 5_000
 
 export type { PageCursor }
@@ -473,10 +473,11 @@ export function createApi(options: ApiOptions = {}): Api {
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
     support: features.support,
     awaitSupport: features.awaitSupport,
-    serverVersion: () => request("GET", "/api/version", serverVersion, { timeoutMs: versionTimeoutMs }).catch((error: unknown) => {
-      if (error instanceof ApiError && error.status === 404 && error.message === unknownEndpoint) return null
-      throw error
-    }),
+    serverVersion: async () => {
+      const answer = await exchange("GET", "/api/version", {}, versionTimeoutMs)
+      if (answer.status === 404 && JSON.stringify(answer.payload) === missingEndpoint) return null
+      return send(() => Promise.resolve(answer), "GET", "/api/version", serverVersion)
+    },
     setUp: async (credentials) => {
       checkPassword("create your account", ", or run “blabbrr create-user” on the server")
       return request("POST", "/api/auth/setup", account, { session: "save", body: credentials })

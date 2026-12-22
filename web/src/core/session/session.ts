@@ -1283,7 +1283,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const track = (work: Promise<void>) => {
-    const tracked: Promise<void> = work.finally(() => {
+    const tracked: Promise<unknown> = Promise.allSettled([comparison, work]).then(() => {
       if (comparison === tracked) comparison = undefined
     })
     comparison = tracked
@@ -1293,7 +1293,7 @@ export function createSession(options: SessionOptions): Session {
   const compareIfDue = () => comparisonDue ? comparison ?? track(compare(() => {})) : undefined
   const hold = () => renewal?.request ?? compareIfDue()
   const compared = async () => {
-    while (comparison || comparisonDue) await (comparison ?? compareIfDue())?.catch(() => {})
+    while (comparison || comparisonDue) await (comparison ?? compareIfDue())
   }
 
   const onStatus = (status: StreamStatus) => {
@@ -1302,6 +1302,7 @@ export function createSession(options: SessionOptions): Session {
       forgetComparison()
       if (options.build) {
         comparisonDue = true
+        accountProbe = undefined
         api.awaitSupport()
       }
       hostingRetry?.()
@@ -1332,11 +1333,18 @@ export function createSession(options: SessionOptions): Session {
     stream ??= options.openStream({ onEvent, onStatus, hold })
   }
 
-  const admit = async (account: Account) => {
+  const admit = async (request: Promise<Account>) => {
+    const account = await request
     await compare(() => connect(account), account)
     if (state.auth === "locked" || state.auth === "setup") {
       throw new ApiError("unauthorized", "The server ended this sign-in. Try again.", 401)
     }
+  }
+
+  const enterWith = (request: Promise<Account>) => {
+    const entering = admit(request)
+    void track(entering)
+    return entering
   }
 
   const arrive = () => {
@@ -1361,7 +1369,8 @@ export function createSession(options: SessionOptions): Session {
     const connection = stream
     const sender = accountRevision
     if (pending === undefined) return
-    if (connection === null || comparisonDue) {
+    if (connection === null || (options.build && state.link === "reconnecting")) {
+      if (pending.status === "failed") dispatch(buffer, { type: "resend", tag })
       resends.set(tag, { buffer, attempt, cancel: null })
       return
     }
@@ -1599,7 +1608,7 @@ export function createSession(options: SessionOptions): Session {
       parked = new Map(sends)
     },
     async setUp(credentials) {
-      await track(api.setUp(credentials).then(admit))
+      await enterWith(api.setUp(credentials))
     },
     async retryProvider() {
       if (state.auth !== "locked" || state.access.retrying) return
@@ -1608,7 +1617,7 @@ export function createSession(options: SessionOptions): Session {
     },
     async signIn(signIn) {
       if (leaving) await leaving
-      await track(api.signIn(signIn).then(admit))
+      await enterWith(api.signIn(signIn))
     },
     signOut() {
       if (transfers.mayBePublic()) patch({ notice: "Signing out stops uploads. A file may already be public." })

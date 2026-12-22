@@ -4665,7 +4665,7 @@ describe("the version check of a native client", () => {
     expect(built.sends[1]!.body.clientTag).not.toBe(built.sends[2]!.body.clientTag)
   })
 
-  it("sends nothing to a conversation that left the list while a reconnect was checked", async () => {
+  it.each(["before", "after"])("sends nothing to a conversation that left the list when the retry was due %s the check ended", async (moment) => {
     const built = checked()
     await built.open()
     built.session.send(1, { text: "too late", quote: "auto" })
@@ -4673,8 +4673,10 @@ describe("the version check of a native client", () => {
     await built.flush()
     built.link("reconnecting")
     void built.hold()
-    built.runTimers()
+    if (moment === "before") built.runTimers()
     await built.answer(inStep)
+    built.runTimers()
+    await built.flush()
     built.link("live")
     built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(2)], head: 0, preferences: defaultPreferences } })
     await built.flush()
@@ -4694,7 +4696,7 @@ describe("the version check of a native client", () => {
   })
 
   it("leaves chat unread while the update screen covers it", async () => {
-    const built = checked({}, [message(5)])
+    const built = checked({}, [message(5), message(6)])
     await built.open()
     built.session.attend(false)
     built.link("reconnecting")
@@ -4712,6 +4714,42 @@ describe("the version check of a native client", () => {
     await built.flush()
     expect(built.reads).toHaveLength(before)
     expect(built.session.getState().buffers[0]).toMatchObject({ unread: 1, mentions: 1 })
+  })
+
+  it.each([["succeeds", inStep], ["fails", olderServer]] as const)("sends a message once when Try again was pressed during a check that %s", async (_, first) => {
+    const built = checked()
+    await built.open()
+    built.session.send(1, { text: "again", quote: "auto" })
+    built.sends[0]!.reject(new ApiError("rejected", "No."))
+    await built.flush()
+    const tag = built.sends[0]!.body.clientTag
+    built.link("reconnecting")
+    void built.hold()
+    built.session.resend(1, tag)
+    await built.answer(first)
+    if (first === inStep) built.session.resend(1, tag)
+    else {
+      built.session.recheck()
+      await built.flush()
+      await built.answer(inStep)
+    }
+    expect(built.sends).toHaveLength(1)
+    await built.snapshot()
+    expect(built.sends.map((entry) => entry.body.clientTag)).toEqual([tag, tag])
+  })
+
+  it("ignores an expired sign-in reported to an earlier connection", async () => {
+    const late = Promise.withResolvers<never>()
+    let answers = 0
+    const built = checked({ me: () => ++answers === 2 ? late.promise : Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }) })
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    built.link("reconnecting")
+    void built.hold()
+    late.reject(unauthorized())
+    await built.flush()
+    expect(built.session.getState().auth).toBe("open")
   })
 
   it("ignores a sign-in check that answers after a later Try again", async () => {
@@ -4870,5 +4908,21 @@ describe("the version check of a native client", () => {
     if (auth === "outdated") await built.answer(olderServer)
     await Promise.all([entering, waiting])
     expect(built.session.getState().auth).toBe(auth)
+  })
+
+  it("keeps a push registration waiting for the first sign-in when a second one is refused", async () => {
+    const logins = [Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }), Promise.reject(unauthorized())]
+    const built = checked({ me: () => Promise.reject(unauthorized()), signIn: () => logins.shift()! })
+    built.session.start()
+    await built.flush()
+    const enter = () => built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true }).catch(() => {})
+    const entering = [enter(), enter()]
+    let settled = false
+    const waiting = built.session.compared().then(() => { settled = true })
+    await built.flush()
+    expect(settled).toBe(false)
+    await built.answer(olderServer)
+    await Promise.all([...entering, waiting])
+    expect(built.session.getState().auth).toBe("outdated")
   })
 })

@@ -100,7 +100,7 @@ describe("reading the version of a server", () => {
     expect(await answering(404, { error: "no such endpoint" })).toBeNull()
   })
 
-  it.each([[404, null], [404, { error: "not found" }], [502, null], [504, null], [401, { error: "no such endpoint" }], [200, {}]])("makes no claim about the version on %s %j", async (status, payload) => {
+  it.each([[404, null], [404, { error: "not found" }], [404, { error: "no such endpoint", service: "gateway" }], [502, null], [504, null], [401, { error: "no such endpoint" }], [200, {}]])("makes no claim about the version on %s %j", async (status, payload) => {
     await expect(answering(status, payload)).rejects.toMatchObject({ name: "ApiError" })
   })
 })
