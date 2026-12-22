@@ -18,6 +18,10 @@ If you cannot change it there because you forgot your password or sign in throug
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### Names from a relay
+
+In a wide chat, a small icon now marks a name that comes through a relay, so “via” and the relay’s name no longer cut the name short. Point at the icon to see which relay it is.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.

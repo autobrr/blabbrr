@@ -7831,14 +7831,43 @@ fn role_marks() {
             assert_eq!(name.text.as_deref(), Some(nick));
             compare_ink(name.text_color.unwrap(), &row["name"], nick);
             if let Some(relay) = row["relay"].as_object() {
-                let via = find(&format!("via-{id}")).unwrap();
-                assert_eq!(via.text.as_deref(), relay["text"].as_str());
-                compare_ink(via.text_color.unwrap(), &relay["ink"], "relay");
-                let gap = via.rect[0] - name.rect[0] - name.rect[2];
-                assert!(
-                    (gap - relay["gap"].as_f64().unwrap() as f32).abs() <= 1.,
-                    "via gap {gap}"
-                );
+                let via = find(&format!("via-{id}"));
+                let mark = find(&format!("via-mark-{id}"));
+                if let Some(expected) = relay["mark"].as_object() {
+                    assert!(via.is_none());
+                    let number = |field: &str| expected[field].as_f64().unwrap() as f32;
+                    let mark = mark.unwrap();
+                    assert_eq!(mark.label.as_deref(), relay["text"].as_str());
+                    let [left, top, width, height] = mark.rect;
+                    let row_top = find(&format!("line-{id}")).unwrap().rect[1];
+                    for (field, actual, expected) in [
+                        ("width", width, number("size") + number("gap")),
+                        ("end", left + width, name.rect[0]),
+                        ("middle", top + height / 2. - row_top, number("middle")),
+                    ] {
+                        assert!(
+                            (actual - expected).abs() <= 1.,
+                            "relay mark {field}: {actual} vs {expected}"
+                        );
+                    }
+                    rt.pointer_move(left + 3., top + height / 2.);
+                    rt.frame(0.016);
+                    rt.frame(1.);
+                    assert_eq!(
+                        rt.help_tooltip().map(|(title, _)| title),
+                        expected["title"].as_str()
+                    );
+                } else {
+                    assert!(mark.is_none());
+                    let via = via.unwrap();
+                    assert_eq!(via.text.as_deref(), relay["text"].as_str());
+                    compare_ink(via.text_color.unwrap(), &relay["ink"], "relay");
+                    let gap = via.rect[0] - name.rect[0] - name.rect[2];
+                    assert!(
+                        (gap - relay["gap"].as_f64().unwrap() as f32).abs() <= 1.,
+                        "via gap {gap}"
+                    );
+                }
             }
             let action_id = id + 6;
             if width == 1140. {

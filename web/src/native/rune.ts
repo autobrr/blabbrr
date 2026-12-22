@@ -778,7 +778,11 @@ export function answer(request: QueryInput) {
   if (request.kind === "interruptedSends") return session.interruptedSends()
   if (request.kind === "beginCopy") return copies.begin(request.id)
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
-  if (request.kind === "copySelection") return copySelection(request.parts)
+  if (request.kind === "copySelection") {
+    const { active, timelines } = session.getState()
+    const timeline = active === null ? undefined : timelines.get(active)
+    return copySelection(request.parts, (id) => timeline && messagesOf(timeline).find((message) => message.id === id)?.via)
+  }
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionTrigger") return mentionTrigger(request.text, request.caret)
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)

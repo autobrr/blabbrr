@@ -89,19 +89,43 @@ check(relayed !== null && wrong.length === 0, "each relayed line shows under the
 check(relayed !== null && relayed.every((line) => !line.text.startsWith("[")), "the name in brackets is gone from the relayed words", JSON.stringify(relayed?.slice(-2)))
 const kept = await page.evaluate((marked) => [...document.querySelectorAll(".row[data-row]")].filter((row) => marked.includes(row.dataset.row) && row.dataset.probe !== "kept").length, marked)
 check(kept === 0, "the lines change in place, without reloading the channel", `${kept} rows were rebuilt`)
-const headerFit = await page.evaluate(() => {
-  const via = [...document.querySelectorAll(".row[data-lead] .nick .via")].at(-1)
-  const row = via?.closest(".row")
-  const time = row?.querySelector("time")
-  if (via === undefined || time === null || time === undefined) {
+const header = () => page.evaluate(() => {
+  const name = [...document.querySelectorAll(".row[data-lead] .nick:has(.via)")].at(-1)
+  if (name === undefined) {
     return null
   }
+  const via = name.querySelector(".via")
+  const mark = name.querySelector(".via-mark")
+  const nick = document.createRange()
+  nick.selectNode(via.previousSibling)
   return {
-    sameLine: Math.abs(via.getBoundingClientRect().top - time.getBoundingClientRect().top) < 6,
-    smaller: parseFloat(getComputedStyle(via).fontSize) < parseFloat(getComputedStyle(via.parentElement).fontSize),
+    mark: mark.getBoundingClientRect().width > 0,
+    leads: mark.getBoundingClientRect().right <= nick.getBoundingClientRect().left + 0.5,
+    title: mark.title,
+    whole: name.scrollWidth <= name.clientWidth,
+    written: via.getBoundingClientRect().width > 1,
+    sameLine: Math.abs(via.getBoundingClientRect().top - name.closest(".row").querySelector("time").getBoundingClientRect().top) < 6,
+    smaller: parseFloat(getComputedStyle(via).fontSize) < parseFloat(getComputedStyle(name).fontSize),
   }
 })
-check(headerFit?.sameLine === true && headerFit.smaller, "the via label sits in the row's header beside the time, smaller than the name", JSON.stringify(headerFit))
+const columns = await header()
+check(columns?.mark === true && columns.leads && columns.title === `via ${bridge}` && columns.whole && !columns.written, "a mark before the name stands for the relay where names have a column", JSON.stringify(columns))
+const lastNick = page.locator(".row[data-lead] .nick:has(.via)").last()
+const hoverTitle = async (width) => {
+  await page.evaluate((width) => document.querySelector(".timeline .content").style.setProperty("--nick-width", width), width)
+  await page.mouse.move(0, 0)
+  await lastNick.hover()
+  return lastNick.getAttribute("title")
+}
+const cut = await hoverTitle("3rem")
+const nickText = await lastNick.evaluate((name) => name.querySelector(".via").previousSibling.textContent)
+const fits = await hoverTitle("")
+check(cut === nickText && !fits, "pointing at a name shows all of it only when it is cut short", JSON.stringify({ cut, nickText, fits }))
+await page.setViewportSize({ width: 1140, height: 900 })
+await page.waitForFunction(() => document.querySelector(".scroller").clientWidth < 736)
+const narrow = await header()
+check(narrow !== null && !narrow.mark && narrow.written && narrow.sameLine && narrow.smaller, "a narrow chat writes the relay's name beside the time, smaller than the name", JSON.stringify(narrow))
+await page.setViewportSize({ width: 1440, height: 900 })
 
 if (relayed !== null) {
   const offered = await choose(relayed.at(-1).nick, `${bridge} is not a relay`)
