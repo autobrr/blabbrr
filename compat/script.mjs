@@ -33,8 +33,8 @@ function kindOf(value) {
   return Array.isArray(value) ? "array" : typeof value
 }
 
-function messageKind(value) {
-  if (typeof value.kind !== "string" || typeof value.nick !== "string" || !("text" in value)) return ""
+function variantOf(value) {
+  if (typeof value.kind !== "string") return ""
   return "<" + [value.kind, value.self && "self", value.reply && "reply"].filter(Boolean).join(" ") + ">"
 }
 
@@ -51,7 +51,7 @@ function recorder() {
     note(fields, path, kind)
     if (kind === "array") for (const entry of value) add(name, entry, path + "[]")
     if (kind !== "object") return
-    const variant = messageKind(value)
+    const variant = variantOf(value)
     if (variant) note(fields, path += variant, kind)
     const keys = Object.keys(value).map((key) => /^\d+$/.test(key) ? "*" : key)
     const known = (objects[name] ??= {})[path]
@@ -155,7 +155,12 @@ async function neighbour(nick, address) {
 }
 
 export async function play({ root, irc, version }) {
-  const { answers, record } = recorder()
+  const { answers, record: note } = recorder()
+  const heard = new Set()
+  const record = (name, value) => {
+    note(name, value)
+    if (name === "event message") heard.add(value.text)
+  }
   const unreadable = []
   const calls = new Map()
   const wire = network(record, unreadable)
@@ -211,6 +216,13 @@ export async function play({ root, irc, version }) {
     return until(() => newest().then((messages) => messages.some((message) => message.text === text), () => false), "the server to store the line: " + text)
   }
   const line = (text, step) => until(() => lines().find((message) => message.text === text), step)
+  const chat = async (text) => {
+    await settled()
+    peer.say(text)
+    await line(text, "a line of a neighbour in the open channel: " + text)
+    await until(() => heard.has(text), "the event of a line: " + text)
+    await settled()
+  }
 
   try {
     await until(() => state().auth === "setup", "a server without an account")
@@ -233,7 +245,7 @@ export async function play({ root, irc, version }) {
     session.open(room().id)
     await line("line " + chatter, "the lines of a neighbour")
     await members()
-    await settled()
+    await chat("still there?")
 
     session.stop()
     ;({ api, session } = start())
@@ -252,9 +264,10 @@ export async function play({ root, irc, version }) {
     session.send(room().id, { text: "an answer", quote: "never", replyTo: { to: first.id, nick: first.nick, snippet: first.text } })
     await delivered((message) => message.reply?.to === first.id, "a reply")
     peer.say("silt: did you find it?")
-    await until(() => alerts.length, "the alert for a mention")
+    await until(() => alerts.length === 1, "the alert for a mention")
     peer.say("only for you", "silt")
     await until(() => state().buffers.find((buffer) => buffer.kind === "query"), "a private conversation")
+    await until(() => alerts.length === 2, "the alert for a private message")
 
     await until(() => room().readUpTo >= sent.id && answers["PUT /api/buffers/*/read 200"], "the read marker")
     const { hits } = await api.search("needle", room().id, null)
@@ -266,7 +279,7 @@ export async function play({ root, irc, version }) {
     assert.equal(state().preferencesProblem, null)
     await until(() => answers["event preferences"], "the event for the saved preference")
 
-    await settled()
+    await chat("back in a minute")
     wire.connect(false)
     wake()
     await until(() => state().link !== "live", "the connection to drop")
@@ -281,7 +294,7 @@ export async function play({ root, irc, version }) {
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
     assert.equal(state().savedPreferences.emoticons, emoticons, "The reconnect lost the saved preference")
 
-    await settled()
+    await chat("good night")
     assert.deepEqual(refused(), [], "The server turned a request down")
     assert.deepEqual(unreadable, [], "The client hid a failure")
     wire.leave()

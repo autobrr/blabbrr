@@ -6,7 +6,9 @@ import (
 	"os"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/push"
 )
 
@@ -18,17 +20,23 @@ func TestContractPushAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	started.say(t, mention(41, 1, "zeph", "silt: hello"))
-	alerts["browser"] = alertFields(t, browser.open(t, started.next(t).body))
+	alerts["browser about a mention"] = alertFields(t, browser.open(t, started.next(t).body))
+	started.say(t, mention(42, 2, "zeph", "hello"))
+	alerts["browser about a private message"] = alertFields(t, browser.open(t, started.next(t).body))
 	synctest.Test(t, func(t *testing.T) {
 		r := relay(t, 201)
 		defer r.stop()
 		owner := newPhone(t)
 		r.mentions.Store(3)
+		r.buffers[2] = domain.Buffer{ID: 2, Name: "zeph", Kind: domain.BufferQuery}
 		r.send(t, owner, "zeph", "silt: hello")
-		if len(r.requests) != 1 {
-			t.Fatalf("the relay got %d alerts, want 1", len(r.requests))
+		r.events <- mention(2, 2, "zeph", "hello")
+		advance(t, 3*time.Second)
+		if len(r.requests) != 2 {
+			t.Fatalf("the relay got %d alerts, want 2", len(r.requests))
 		}
-		alerts["phone"] = alertFields(t, owner.open(t, r.requests[0].body))
+		alerts["phone about a mention"] = alertFields(t, owner.open(t, r.requests[0].body))
+		alerts["phone about a private message"] = alertFields(t, owner.open(t, r.requests[1].body))
 	})
 	for device, fields := range alerts {
 		for _, want := range []string{"title", "body", "buffer", "message", "session"} {
