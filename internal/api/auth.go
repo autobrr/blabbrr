@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	passKey = "pass"
-	userKey = "user"
+	passKey    = "pass"
+	userKey    = "user"
+	lastingKey = "lasting"
 )
 
 type (
@@ -66,10 +67,15 @@ func (s loginStore) CommitCtx(ctx context.Context, token string, data []byte, ex
 	return s.accounts.StartSession(ctx, token, user, auth.Pass(pass), data, expiry)
 }
 
+type stay struct {
+	RememberMe bool `json:"rememberMe"`
+	Lasting    bool `json:"lasting"`
+}
+
 type credentialsBody struct {
-	Username   string `json:"username"`
-	Password   string `json:"password"`
-	RememberMe bool   `json:"rememberMe"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	stay
 }
 
 type signInReply struct {
@@ -132,7 +138,8 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info().Str("username", holder.Username).Msg("account created")
-	s.startSession(w, r, holder, pass, true, http.StatusCreated)
+	body.RememberMe = true
+	s.startSession(w, r, holder, pass, body.stay, http.StatusCreated)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -148,42 +155,50 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.startSession(w, r, holder, pass, body.RememberMe, http.StatusOK)
+	s.startSession(w, r, holder, pass, body.stay, http.StatusOK)
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder auth.Holder, pass auth.Pass, remember bool, status int) {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, holder auth.Holder, pass auth.Pass, wanted stay, status int) {
 	view, err := s.as(r.Context(), holder.UserID)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if !s.signInAgain(w, r, holder.UserID, pass) {
+	if !s.signInAgain(w, r, holder.UserID, pass, wanted) {
 		return
 	}
-	s.sessions.RememberMe(r.Context(), remember)
 	respond(w, status, view.holder(holder, domain.Password))
 }
 
 // signInAgain ends the sign-in that this browser held before, so its tenant
 // drops the notification devices bound to it, and holds pass under a new
 // token. A password change renews with holdPass instead, which keeps them.
-func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass) bool {
+func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass, wanted stay) bool {
 	if token := s.sessions.Token(r.Context()); token != "" {
 		if err := s.accounts.RevokeSession(r.Context(), auth.SessionID(token)); err != nil {
 			s.fail(w, err)
 			return false
 		}
 	}
-	return s.holdPass(w, r, user, pass)
+	if !s.holdPass(w, r, user, pass, wanted.Lasting && wanted.RememberMe && !fromBrowser(r)) {
+		return false
+	}
+	s.sessions.RememberMe(r.Context(), wanted.RememberMe)
+	return true
 }
 
-func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass) bool {
+func fromBrowser(r *http.Request) bool {
+	return len(r.Header.Values("Origin")) > 0 || len(r.Header.Values("Sec-Fetch-Site")) > 0
+}
+
+func (s *Server) holdPass(w http.ResponseWriter, r *http.Request, user string, pass auth.Pass, lasting bool) bool {
 	ctx := r.Context()
 	if err := s.sessions.RenewToken(ctx); err != nil {
 		s.fail(w, errors.Join(err, s.sessions.Destroy(ctx)))
 		return false
 	}
-	s.sessions.SetDeadline(ctx, s.accounts.SessionDeadline())
+	s.sessions.SetDeadline(ctx, s.accounts.SessionDeadline(lasting))
+	s.sessions.Put(ctx, lastingKey, lasting)
 	s.sessions.Put(ctx, userKey, user)
 	s.sessions.Put(ctx, passKey, string(pass))
 	return true
@@ -255,7 +270,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info().Str("username", session.Username).Msg("password changed, every other sign-in ended")
-	if s.holdPass(w, r, session.UserID, pass) {
+	if s.holdPass(w, r, session.UserID, pass, s.sessions.GetBool(r.Context(), lastingKey)) {
 		// Writing the response commits the replacement session through scs.
 		respond(w, http.StatusOK, s.holder(session.Holder, session.Method))
 		s.notifier.RenewSession(context.WithoutCancel(r.Context()), session.SessionID, auth.SessionID(s.sessions.Token(r.Context())))
@@ -274,7 +289,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		switch {
 		case errors.Is(err, auth.ErrRefused):
 			if pass != "" {
-				if err := s.sessions.Destroy(ctx); err != nil {
+				if err := s.logins.DeleteCtx(ctx, s.sessions.Token(ctx)); err != nil {
 					s.log.Error().Err(err).Msg("ending a stale sign-in failed")
 				}
 			}

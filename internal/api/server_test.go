@@ -323,9 +323,17 @@ type answer struct {
 
 func (b browser) call(method, path, body string, headers ...string) answer {
 	b.t.Helper()
-	request, err := http.NewRequestWithContext(b.t.Context(), method, b.server.URL+b.base+path, strings.NewReader(body))
+	got, err := b.send(method, path, body, headers...)
 	if err != nil {
 		b.t.Fatal(err)
+	}
+	return got
+}
+
+func (b browser) send(method, path, body string, headers ...string) (answer, error) {
+	request, err := http.NewRequestWithContext(b.t.Context(), method, b.server.URL+b.base+path, strings.NewReader(body))
+	if err != nil {
+		return answer{}, err
 	}
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
@@ -340,11 +348,11 @@ func (b browser) call(method, path, body string, headers ...string) answer {
 	}
 	response, err := b.client.Do(request)
 	if err != nil {
-		b.t.Fatal(err)
+		return answer{}, err
 	}
 	defer response.Body.Close()
 	read, _ := io.ReadAll(response.Body)
-	return answer{status: response.StatusCode, cookies: response.Cookies(), body: string(read)}
+	return answer{status: response.StatusCode, cookies: response.Cookies(), body: string(read)}, nil
 }
 
 func (b browser) expect(name, method, path, body string, want int, headers ...string) string {
