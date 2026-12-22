@@ -52,6 +52,11 @@ func TestAStillDemoLeavesTheChannelToYou(t *testing.T) {
 		}
 		server.mu.Lock()
 		answering := server.heard != nil
+		for _, role := range demoRoles {
+			if server.channelLocked(role.channel).roles[domain.Fold(role.nick)] == "" {
+				t.Errorf("still %t: %s has no %s in %s", still, role.nick, role.change, role.channel)
+			}
+		}
 		server.mu.Unlock()
 		if answering == still || slices.Contains(members, "silt") == still {
 			t.Errorf("still %t: answering %t and your nick held %t, want members that answer you and hold your nick only when the demo is not still", still, answering, slices.Contains(members, "silt"))

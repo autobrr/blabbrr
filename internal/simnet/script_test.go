@@ -160,15 +160,26 @@ func TestDemoChatSaysEachLineOnceBeforeItRepeats(t *testing.T) {
 		}
 		speakers[line] = nick
 		before, repeated := said[line]
+		if repeated && index < backlog+200 {
+			t.Fatalf("%q returns %d lines into the live chat, want lines that the backlog does not have", line, index-backlog)
+		}
 		said[line] = position[talk.Channel]
-		if !repeated || strings.HasPrefix(line, "silt: ") && index >= backlog {
+		if !repeated || strings.HasPrefix(line, "silt: ") {
 			continue
 		}
-		if since := position[talk.Channel] - before; index < backlog || since < script[talk.Channel]*3/4 {
+		if since := position[talk.Channel] - before; since < script[talk.Channel]*3/4 {
 			t.Fatalf("%q returns after %d lines of %s, want most of its %d lines in between", line, since, talk.Channel, script[talk.Channel])
 		}
 	}
 	if want := all + len(asides); len(speakers) < want {
 		t.Fatalf("got %d different lines, want all %d", len(speakers), want)
+	}
+}
+
+func TestDemoBacklogWithoutANickMentionsNobody(t *testing.T) {
+	for _, conversation := range NewCorpus(42).Backlog("") {
+		if text := conversation[1].Text; strings.HasPrefix(text, ":") {
+			t.Fatalf("%s says %q to nobody", conversation[1].Nick, text)
+		}
 	}
 }

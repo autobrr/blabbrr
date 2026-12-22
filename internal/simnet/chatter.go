@@ -48,7 +48,7 @@ type room struct {
 	channel  string
 	waiting  []talk
 	open     talk
-	lastNick string
+	last     speaker
 	lastText string
 }
 
@@ -118,7 +118,7 @@ func (c *Corpus) Next(mention string) Talk {
 		if mention != "" && c.random.IntN(80) == 0 {
 			waiting = &c.asides
 		}
-		in.open = take(waiting, in.lastNick)
+		in.open = take(waiting, in.last.nick)
 	}
 	return c.say(in, mention, opening)
 }
@@ -136,6 +136,9 @@ func (c *Corpus) Announcement() Talk {
 
 func (c *Corpus) Backlog(mention string) [][]Talk {
 	lounge, help, aside := len(c.lounge.waiting)*3/4, len(c.help.waiting)*3/4, len(c.asides)*3/4
+	if mention == "" {
+		aside = 0
+	}
 	conversations := make([][]Talk, 0, lounge+help+aside)
 	for lounge+help+aside > 0 {
 		in, waiting, left := &c.lounge, &c.lounge.waiting, &lounge
@@ -146,7 +149,7 @@ func (c *Corpus) Backlog(mention string) [][]Talk {
 			in, waiting, left = &c.help, &c.help.waiting, &help
 		}
 		*left--
-		in.open = take(waiting, in.lastNick)
+		in.open = take(waiting, in.last.nick)
 		conversation := []Talk{c.Announcement(), c.say(in, mention, true)}
 		for len(in.open.lines) > 0 {
 			conversation = append(conversation, c.say(in, mention, false))
@@ -170,16 +173,16 @@ func (c *Corpus) say(in *room, mention string, opening bool) Talk {
 	switch reply := c.random.IntN(1000); {
 	case opening:
 	case reply < 360, by.bridged && reply < 620:
-		text = in.lastNick + ": " + text
-	case !by.bridged && reply < 440 && !strings.Contains(in.lastText, `"`):
+		text = in.last.nick + ": " + text
+	case !by.bridged && !in.last.bridged && reply < 440 && !strings.Contains(in.lastText, `"`):
 		quote := in.lastText
 		if len(quote) > 40 {
 			quote, _, _ = strings.CutLast(quote[:41], " ")
 			quote += "..."
 		}
-		text = in.lastNick + `: re "` + quote + `" - ` + text
+		text = in.last.nick + `: re "` + quote + `" - ` + text
 	}
-	in.lastNick, in.lastText = by.nick, text
+	in.last, in.lastText = by, text
 	if by.bridged {
 		return Talk{Channel: in.channel, Nick: BridgeBot, Text: "[" + by.nick + "] " + text}
 	}
@@ -237,7 +240,8 @@ func RunChatter(ctx context.Context, server *Server, corpus *Corpus, options Cha
 	for _, nick := range regulars {
 		server.SignIn(nick, strings.ToLower(nick))
 		server.Join(nick, LoungeChannel)
-		if corpus.random.IntN(3) == 0 {
+		helps := slices.ContainsFunc(demoRoles, func(role demoRole) bool { return role.channel == HelpChannel && role.nick == nick })
+		if helps || corpus.random.IntN(3) == 0 {
 			server.Join(nick, HelpChannel)
 		}
 	}

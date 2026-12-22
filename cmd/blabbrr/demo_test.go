@@ -147,24 +147,16 @@ func TestFreshDemoReadsLikeOneChat(t *testing.T) {
 			t.Fatalf("%s says %q, which %s said before", message.Nick, message.Text, nick)
 		}
 		speakers[message.Text] = message.Nick
-		body := message.Text
-		if message.Nick == simnet.BridgeBot {
-			_, body, _ = strings.Cut(body, "] ")
-		}
-		reference, found := replies.Detect(body)
+		reference, found := replies.Detect(message.Text)
 		if !found || reference.QuotePrefix == "" {
 			continue
 		}
 		quotes++
-		if message.Reply != nil && message.Reply.To != quoted.ID {
-			t.Fatalf("%q links to message %d, want %q", message.Text, message.Reply.To, quoted.Text)
+		if quoted.Nick != reference.Nick || !strings.HasPrefix(quoted.Text, reference.QuotePrefix) {
+			t.Fatalf("%q quotes %s, but the history shows %q from %s", message.Text, reference.Nick, quoted.Text, quoted.Nick)
 		}
-		nick, text := quoted.Nick, quoted.Text
-		if nick == simnet.BridgeBot {
-			nick, text, _ = strings.Cut(strings.TrimPrefix(text, "["), "] ")
-		}
-		if nick != reference.Nick || !strings.HasPrefix(text, reference.QuotePrefix) {
-			t.Fatalf("%q quotes %s, but the history shows %q from %s", message.Text, reference.Nick, text, nick)
+		if message.Reply == nil || message.Reply.To != quoted.ID {
+			t.Fatalf("%q does not link to the line it quotes", message.Text)
 		}
 	}
 	if quotes == 0 {
