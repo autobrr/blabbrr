@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 const (
@@ -345,11 +347,12 @@ func (r *replier) hear(ctx context.Context, heard Heard) {
 		}
 	}
 	r.sayAfter(ctx, soon, first, heard.Target, heard.From+": "+text)
-	if waiting := r.second[heard.From]; waiting != nil {
+	person := domain.Fold(heard.From)
+	if waiting := r.second[person]; waiting != nil {
 		waiting.Stop()
 	}
 	nick, text := r.corpus.Second(heard.From, first)
-	r.second[heard.From] = r.sayAfter(ctx, r.between(15*time.Second, 25*time.Second), nick, heard.Target, text)
+	r.second[person] = r.sayAfter(ctx, r.between(15*time.Second, 25*time.Second), nick, heard.Target, text)
 }
 
 func (r *replier) between(from, to time.Duration) time.Duration {
@@ -357,7 +360,9 @@ func (r *replier) between(from, to time.Duration) time.Duration {
 }
 
 func (r *replier) sayAfter(ctx context.Context, delay time.Duration, nick, target, text string) *time.Timer {
-	timer := time.AfterFunc(delay, func() { r.say(nick, target, text) })
-	context.AfterFunc(ctx, func() { timer.Stop() })
-	return timer
+	return time.AfterFunc(delay, func() {
+		if ctx.Err() == nil {
+			r.say(nick, target, text)
+		}
+	})
 }

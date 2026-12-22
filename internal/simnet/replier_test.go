@@ -14,7 +14,7 @@ type reply struct {
 	nick, target, text string
 }
 
-func hearReplies(t *testing.T, write func(hear func(text string)), target string) []reply {
+func hearReplies(t *testing.T, write func(hear func(from, text string)), target string) []reply {
 	t.Helper()
 	var said []reply
 	synctest.Test(t, func(t *testing.T) {
@@ -25,8 +25,8 @@ func hearReplies(t *testing.T, write func(hear func(text string)), target string
 		answering := newReplier(NewCorpus(uint64(len(target))), func(nick, target, text string) {
 			heard <- reply{time.Since(started), nick, target, text}
 		})
-		write(func(text string) {
-			answering.hear(ctx, Heard{From: "silt", Command: "PRIVMSG", Target: target, Text: text})
+		write(func(from, text string) {
+			answering.hear(ctx, Heard{From: from, Command: "PRIVMSG", Target: target, Text: text})
 		})
 		<-time.After(time.Minute)
 		synctest.Wait()
@@ -40,13 +40,13 @@ func hearReplies(t *testing.T, write func(hear func(text string)), target string
 
 func TestDemoMentionsYouAgainAfterTheQuickAnswer(t *testing.T) {
 	for _, text := range []string{"hello from my phone", "ZEPH: are you around?"} {
-		said := hearReplies(t, func(hear func(string)) { hear(text) }, LoungeChannel)
+		said := hearReplies(t, func(hear func(from, text string)) { hear("silt", text) }, LoungeChannel)
 		if len(said) != 2 {
 			t.Fatalf("%q gets %v, want a quick answer and one more mention", text, said)
 		}
 		first, second := said[0], said[1]
-		if first.after < 900*time.Millisecond || first.after > 3*time.Second {
-			t.Errorf("%q is answered after %s, want 1 to 3 seconds", text, first.after)
+		if first.after < 900*time.Millisecond || first.after > 2700*time.Millisecond {
+			t.Errorf("%q is answered after %s, want 0.9 to 2.7 seconds", text, first.after)
 		}
 		if second.after < 15*time.Second || second.after > 25*time.Second {
 			t.Errorf("%q is mentioned again after %s, want 15 to 25 seconds", text, second.after)
@@ -67,12 +67,12 @@ func TestDemoMentionsYouAgainAfterTheQuickAnswer(t *testing.T) {
 
 func TestDemoMentionsYouAgainOnceABurst(t *testing.T) {
 	const gap = 10 * time.Second
-	said := hearReplies(t, func(hear func(string)) {
-		for index := range 4 {
+	said := hearReplies(t, func(hear func(from, text string)) {
+		for index, nick := range []string{"silt", "Silt", "SILT", "silt"} {
 			if index > 0 {
 				<-time.After(gap)
 			}
-			hear("one more thing")
+			hear(nick, "one more thing")
 		}
 	}, HelpChannel)
 	last := said[len(said)-1]
@@ -82,7 +82,7 @@ func TestDemoMentionsYouAgainOnceABurst(t *testing.T) {
 }
 
 func TestDemoAnswersAPrivateMessageOnce(t *testing.T) {
-	said := hearReplies(t, func(hear func(string)) { hear("hi") }, "zeph")
+	said := hearReplies(t, func(hear func(from, text string)) { hear("silt", "hi") }, "zeph")
 	if len(said) != 1 || said[0].nick != "zeph" || said[0].target != "silt" {
 		t.Fatalf("a private message to zeph gets %v, want one answer from zeph", said)
 	}
