@@ -1045,6 +1045,21 @@ mod tests {
     }
 
     #[test]
+    fn a_network_added_by_hand_on_the_phone_still_gets_its_icon() {
+        let (host, client, call) = phone_beside_a_catalog();
+        let preset = call("presets", json!([]))["custom"].clone();
+        let mut draft = client.ask(json!({"kind":"initialSetup","preset":preset}));
+        draft["fields"]["address"] = json!("irc.shore.example:6697");
+        call("addNetwork", json!([draft]));
+        let update = host.wait("update", |update| {
+            update["networks"][0]["icon"] == "a1b2c3d4e5f6"
+        });
+        assert_eq!(update["networks"][0]["name"], "irc.shore.example");
+        client.send(json!({"op":"picture","id":7,"network":1,"hash":"a1b2c3d4e5f6"}));
+        assert_eq!(host.wait("picture", |v| v["id"] == 7)["found"], true);
+    }
+
+    #[test]
     fn moving_a_network_in_the_catalog_shows_no_invite_examples_on_the_phone() {
         let (_, client, call) = phone_beside_a_catalog();
         let login = json!({"address":"soju.example:6697","tls":true,"username":"fox","password":"disposable"});
@@ -1117,8 +1132,21 @@ mod tests {
                  "effective":{"days":0,"count":0,"includeEarlier":false},"source":"default","closed":false},
                 {"id":3,"network":1,"name":"#chat","kind":"channel","type":"auto","detectedBy":"","rule":null,
                  "effective":{"days":0,"count":0,"includeEarlier":false},"source":"default","closed":false}]}"##;
-        let server = fixture(|line, _| match line {
+        let server = fixture(|line, body| match line {
             _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("POST /api/networks ") => {
+                let sent: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(sent["preset"], "custom");
+                assert_eq!(sent["address"], "irc.shore.example:6697");
+                assert_eq!(sent.get("website"), None);
+                (
+                    "201 Created",
+                    r#"{"id":1,"name":"irc.shore.example","phase":"ready","nick":"fox","icon":"a1b2c3d4e5f6","iconTone":"dark","revision":1}"#,
+                )
+            }
+            _ if line.starts_with("GET /api/networks/1/icon?v=a1b2c3d4e5f6 ") => {
+                ("200 OK", "the picture")
+            }
             _ if line.starts_with("GET /api/presets ") => (
                 "200 OK",
                 r##"{"source":"test",
