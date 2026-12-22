@@ -4,7 +4,7 @@ export const phoneWording: Wording = {
   welcome: "Add a network and blabbrr connects, signs in and joins its channels. It stays connected while you are away, so you come back to what you missed.",
   back: "Back to Add a network",
   website: "example.org",
-  invites: "Copy one of these examples into the invite command field. Replace the words in capitals before sending.",
+  invites: "Copy one of these examples into the invite command field. Replace the placeholders before sending.",
   announces: () => "Auto treats this channel as announcements.",
 }
 
