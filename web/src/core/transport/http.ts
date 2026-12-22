@@ -183,6 +183,7 @@ export type Credentials = { readonly username: string; readonly password: string
 export type SignIn = (Credentials | { readonly code: string; readonly verifier: string }) & { readonly rememberMe: boolean }
 
 export type Api = {
+  readonly secure: () => boolean
   readonly me: () => Promise<Account>
   readonly setupState: (retry?: boolean) => Promise<SetupState>
   readonly setUp: (credentials: Credentials) => Promise<Account>
@@ -246,7 +247,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown, options: { reportInput: true }): T }
 
@@ -437,24 +438,41 @@ function previewLookup(exchange: Exchange): Api["linkPreview"] {
 export function createApi(options: ApiOptions = {}): Api {
   const exchange = options.exchange ?? browserExchange(options)
   const request = <T>(method: string, path: string, parser: Parser<T>, extra?: RequestOptions) => send(exchange, method, path, parser, extra)
+  const site = () => {
+    const page = options.site?.()
+    if (options.exchange) return page ?? ""
+    const path = (options.root ?? "") + "/api"
+    return URL.canParse(path, page) ? new URL(path, page).origin : ""
+  }
+  const secure = () => /^(?:https:\/\/|http:\/\/(?:127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$))/.test(site())
   const checkTransport = (action: string) => {
-    let site = options.site?.()
-    if (!options.exchange) {
-      const path = (options.root ?? "") + "/api"
-      site = URL.canParse(path, site) ? new URL(path, site).origin : ""
-    }
-    if (site?.startsWith("https://")) return
-    if (site && /^http:\/\/(?:127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$)/.test(site)) return
-    throw new ApiError("rejected", `Connect to blabbrr over HTTPS before ${action}.`)
+    if (!secure()) throw new ApiError("rejected", `Connect to blabbrr over HTTPS before ${action}.`)
+  }
+  const checkPassword = (action: string, instead = "") => {
+    if (secure()) return
+    throw new ApiError("rejected", /^http:\/\/localhost(?::\d+)?(?:\/|$)/.test(site())
+      ? `Use 127.0.0.1 instead of localhost to ${action}.`
+      : `Connect over HTTPS to ${action}${instead}. See “Access from other devices” in the README.`)
   }
   const checkOperatorTransport = () => checkTransport("signing in as an IRC operator")
   return {
+    secure,
     me: () => request("GET", "/api/auth/me", account),
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
-    setUp: (credentials) => request("POST", "/api/auth/setup", account, { session: "save", body: credentials }),
-    signIn: (signIn) => request("POST", "code" in signIn ? "/api/auth/oidc/rune/redeem" : "/api/auth/login", account, { session: "save", body: signIn }),
+    setUp: async (credentials) => {
+      checkPassword("create your account", ", or run “blabbrr create-user” on the server")
+      return request("POST", "/api/auth/setup", account, { session: "save", body: credentials })
+    },
+    signIn: async (signIn) => {
+      if ("code" in signIn) return request("POST", "/api/auth/oidc/rune/redeem", account, { session: "save", body: signIn })
+      checkPassword("sign in with a password")
+      return request("POST", "/api/auth/login", account, { session: "save", body: signIn })
+    },
     signOut: () => request("POST", "/api/auth/logout", nothing, { session: "clear" }),
-    changePassword: (currentPassword, newPassword) => request("PUT", "/api/auth/password", account, { session: "save", body: { currentPassword, newPassword } }),
+    changePassword: async (currentPassword, newPassword) => {
+      checkPassword("change your password")
+      return request("PUT", "/api/auth/password", account, { session: "save", body: { currentPassword, newPassword } })
+    },
     page: (buffer, cursor, limit, signal) => request("GET", `/api/buffers/${buffer}/messages?${cursorQuery(cursor, limit)}`, page, { signal }),
     send: (buffer, body) => request("POST", `/api/buffers/${buffer}/messages`, sendResult, { body, timeoutMs: sendTimeoutMs }),
     markMentionsRead: (buffer, mentionsUpTo, readVersion) => request("PUT", `/api/buffers/${buffer}/read`, readState, { body: { mentionsUpTo, readVersion } }),

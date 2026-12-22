@@ -2,7 +2,7 @@ import { useId, useState, type SubmitEvent } from "react"
 
 import { accountPanel, checkPassword, layout } from "@/core/presentation"
 
-import { useSession, useSessionState } from "../kit"
+import { useLookups, useSession, useSessionState } from "../kit"
 import { Button, toast } from "../primitives"
 import { Field, useWork } from "./fields"
 
@@ -10,6 +10,7 @@ const empty = { current: "", next: "", again: "" }
 
 export function AccountSettings() {
   const session = useSession()
+  const { secure } = useLookups()
   const username = useSessionState((state) => state.username)
   const passwordId = useId()
   const deviceId = useId()
@@ -32,7 +33,12 @@ export function AccountSettings() {
       }
       const check = checkPassword(lengths, next === again)
       if (check.kind === "invalid") throw new Error(check.reason)
-      await session.submitForm(session.changePassword(current, next))
+      try {
+        await session.submitForm(session.changePassword(current, next))
+      } catch (error) {
+        if (!secure()) setDraft(empty)
+        throw error
+      }
       setDraft(empty)
       toast.success(check.success, { duration: layout.toastMs })
     })

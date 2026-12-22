@@ -15,6 +15,7 @@ import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
 import { measureNotice } from "./notices.mjs"
+import { passwordServer, refusedPasswords } from "./passwords.mjs"
 import { measureGifs } from "./preview-cards.mjs"
 
 const today = new Date().setHours(12, 0, 0, 0)
@@ -5035,6 +5036,7 @@ try {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
   await signOutOffline()
+  await run("passwords::refused_over_http", url => refusedPasswords(url, advance), passwordServer)
   await run("passwordless_account", url => closedGate(url, "Sign-in is unavailable."), () => lockedOut("none"))
   await run("newer::sign_in", url => closedGate(url, "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr."), () => lockedOut("passkey"))
   await run("newer::chat", newerServer, newerStream, newerLines)

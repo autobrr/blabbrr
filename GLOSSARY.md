@@ -48,6 +48,12 @@ An IRC program, such as irssi or WeeChat, that signs in to blabbrr's IRC listene
 
 _Avoid_ downstream (except in code that also speaks to the network upstream)
 
+**Secure chat connection**
+
+A connection from a client to the blabbrr server over HTTPS, or over HTTP to a loopback address. Clients send the account password, the IRC operator password and upload destination keys only over a secure chat connection.
+
+_Avoid_ secure server, TLS mode
+
 ### Files and uploads
 
 **Built-in file hosting**

@@ -9,6 +9,7 @@ mod direct;
 mod emoji;
 mod gifs;
 mod newer;
+mod passwords;
 mod provider;
 mod sidebar;
 mod storage;

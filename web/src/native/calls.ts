@@ -25,7 +25,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
+type Internal = "secure" | "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
 type PhoneMethod = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal>
 
