@@ -116,6 +116,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const session = useSession()
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
   const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string }>({ kind: "idle" })
+  const [more, setMore] = useState(false)
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
@@ -198,8 +199,10 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
     >
       <p className="setup-hint">{panel.hint}</p>
       {panel.main.map(control)}
-      <details>
-        <summary>{panel.summary}</summary>
+      <details open={more || panel.keepOpen} onToggle={(event) => setMore(event.currentTarget.open)}>
+        <summary aria-disabled={panel.keepOpen || undefined} onClick={(event) => { if (panel.keepOpen) event.preventDefault() }}>
+          {panel.summary}
+        </summary>
         {panel.more.map(control)}
       </details>
     </SheetForm>

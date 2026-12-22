@@ -108,15 +108,15 @@ impl Window {
         for control in panel.main {
             body = body.child(self.setup_control(control, small));
         }
-        let more = self.form.on("more");
-        let summary = row()
+        let more = panel.keep_open || self.form.on("more");
+        let mut summary = row()
             .center_y()
             .key("more")
             .role("button")
             .label(&panel.summary)
             .focusable(true)
             .expanded(more)
-            .cursor(Cursor::Pointer)
+            .aria_disabled(panel.keep_open)
             .gap(0.)
             .child(
                 rune::icon(
@@ -125,8 +125,12 @@ impl Window {
                 )
                 .color(foreground()),
             )
-            .child(body_text(&panel.summary, 0.875 * rem, 400., foreground()))
-            .on_press(|s: &mut Window| s.form.flip("more"));
+            .child(body_text(&panel.summary, 0.875 * rem, 400., foreground()));
+        if !panel.keep_open {
+            summary = summary
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut Window| s.form.flip("more"));
+        }
         body =
             body.child(
                 row()

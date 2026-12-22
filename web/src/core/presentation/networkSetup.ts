@@ -110,16 +110,15 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   const unlisted = preset.address === ""
   const invites = preset.fields.filter((field) => field.fill.length && field.name !== announce)
   const asked = new Set(invites.filter((field) => fields[whole(field.name)] === undefined).flatMap((field) => field.fill))
-  const server: Control[] = [
-    input("address", "Server", true, false, "irc.example.net:6697"),
-    { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" },
-  ]
-  if (draft.tls || fields.pinText) server.push({ ...input(pinField.key, pinField.label, false), ...pinField })
+  const address = input("address", "Server", true, false, "irc.example.net:6697")
+  if (unlisted) address.hint = "Include the port after a colon. The usual port is 6697 with TLS or 6667 without it."
+  const server: Control[] = [address, { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" }]
+  const pins: Control[] = draft.tls || fields.pinText ? [{ ...input(pinField.key, pinField.label, false), ...pinField }] : []
   const named: Control = {
-    ...input(nameKey, "Name", false),
-    hint: "What blabbrr calls this network. Leave it empty to use the server's address.",
+    ...input(nameKey, "Name (optional)", false, false, "My hiking group"),
+    hint: "Only you see this name. Leave it empty to use the server address without the port.",
   }
-  const main: Control[] = unlisted ? [...server, named] : []
+  const main: Control[] = unlisted ? [...server] : []
   const more: Control[] = []
   const rooms = input("setup-channels", "Channels", false, false, "#channel, #another")
   if (!unlisted) {
@@ -130,7 +129,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   function control(field: PresetField): Control {
     const { name, label, help, secret, fill } = field
     const required = field.required || name === announce
-    if (!fill.length) return { ...input(plain(name), label, required, secret), hint: help }
+    if (!fill.length) return { ...input(plain(name), label, required, secret, unlisted && name === "nick" ? "mossjay7" : ""), hint: help }
     if (fields[whole(name)] !== undefined) {
       return { ...input(whole(name), label, required, secret), hint: help, parts: "Fill in the parts instead" }
     }
@@ -153,7 +152,9 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
     if (!field.fill.length && field.name !== announce) (field.required ? main : more).push(control(field))
   }
   main.push(rooms, ...invites.map(control))
-  if (!unlisted) more.push(...server)
+  if (unlisted) main.push(named)
+  else more.push(...server)
+  more.push(...pins)
   if (preset.announce.length) {
     more.push({ kind: "check", key: "joinAnnounce", label: `Also join ${preset.announce.join(", ")}, muted. These are bot feeds, not chat.` })
   }
@@ -166,7 +167,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
     ? { field: "tls", reason: "Remove the certificate fingerprints before turning off TLS." }
     : fingerprints(fields.pinText).invalid
   return {
-    main, more, title: title(preset), summary: "More options", back,
+    main, more, keepOpen: unlisted && !!fields.pinText, title: title(preset), summary: "More options", back,
     action: saving ? "Connecting" : unlisted ? "Connect" : title(preset),
     invalid: missing ? { field: missing.key, reason: `${missing.label} is required` } : pinError,
     hint: invites.some((field) => field.name !== "once_command")

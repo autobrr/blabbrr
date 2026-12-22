@@ -1645,6 +1645,7 @@ pub struct SetupDraft {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetupPanel {
     pub title: String,
     pub back: String,
@@ -1653,6 +1654,7 @@ pub struct SetupPanel {
     pub hint: String,
     pub main: Vec<SetupControl>,
     pub more: Vec<SetupControl>,
+    pub keep_open: bool,
     pub invalid: Option<MissingField>,
 }
 

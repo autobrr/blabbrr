@@ -2970,6 +2970,10 @@
     border-radius: var(--radius-sm);
   }
 
+  .sheet-fields summary[aria-disabled] {
+    cursor: default;
+  }
+
   .alerts,
   .pings {
     display: grid;
