@@ -89,6 +89,7 @@ type Heard struct {
 	Text    string
 	Tags    map[string]string
 	ID      string
+	by      *client
 }
 
 type Server struct {
@@ -147,6 +148,7 @@ type client struct {
 	realname   string
 	lists      int
 	aways      int
+	again      *time.Timer
 	// capture collects what the server says to this client while it answers
 	// a labeled command.
 	capture *[]string
@@ -1053,7 +1055,7 @@ func (s *Server) privmsgLocked(c *client, message ircmsg.Message) (Heard, func(H
 		case service != nil:
 			services = append(services, service)
 		case delivered:
-			heard, notify = Heard{From: c.nick, Command: message.Command, Target: target, Text: message.Params[1], Tags: stamp.client, ID: stamp.msgid}, s.heard
+			heard, notify = Heard{From: c.nick, Command: message.Command, Target: target, Text: message.Params[1], Tags: stamp.client, ID: stamp.msgid, by: c}, s.heard
 		}
 	}
 	s.answerLocked(c, label, answers...)
@@ -1264,6 +1266,13 @@ func newChannel(name string) *channel {
 		name: name, members: make(map[string]string), roles: make(map[string]string), invited: make(map[string]bool),
 		access: make(map[string]string), lists: make(map[byte][]string),
 	}
+}
+
+func (s *Server) nickOf(c *client) (nick string, connected bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, connected = s.clients[c]
+	return c.nick, connected
 }
 
 func (s *Server) clientLocked(nick string) *client {

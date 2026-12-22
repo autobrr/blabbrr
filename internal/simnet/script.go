@@ -1929,6 +1929,25 @@ var asides = []string{
 	"how many people am I making pancakes for?",
 }
 
+var seconds = []string{
+	"oh hey, good to see you",
+	"just caught up with the scrollback",
+	"you caught me on my tea break",
+	"how's your day going?",
+	"hello from the back row",
+	"nearly said hello in the wrong window",
+	"mind if I pull up a chair?",
+	"good timing, I just sat back down",
+	"you've got my undivided attention until the toast pops",
+	"are you around for a bit?",
+	"just popping out of hiding to say hi",
+	"the dog sends her regards",
+	"glad I stuck around for another minute",
+	"nice to have some company",
+	"typing with one thumb today, hi",
+	"just waved at the screen, for all the good that does",
+}
+
 var answers = []string{
 	"same here",
 	"works for me",

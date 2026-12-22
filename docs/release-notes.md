@@ -16,6 +16,8 @@ If you cannot change it there because you forgot your password or sign in throug
 
 `blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. Each chat message appears once in the history of a new demo, so a search finds different messages. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
 
+To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
