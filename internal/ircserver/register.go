@@ -269,7 +269,7 @@ func (s *server) authenticate(c *client, state *registering, params []string) bo
 	signed, err := s.signIn(c.ctx, login, secret)
 	if err != nil {
 		s.refuse(c, err, "904")
-		return s.saslFailed(c, state)
+		return errors.Is(err, auth.ErrBusy) || s.saslFailed(c, state)
 	}
 	state.signed = &signed
 	nick := c.currentNick()

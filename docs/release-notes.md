@@ -12,9 +12,9 @@ A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a 
 
 If you cannot change it there because you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices. Because blabbrr asks an OpenID Connect provider only at sign-in, removing or blocking a person at the provider does not sign out a Rune or phone client that is already signed in.
 
-### Many sign-ins at once no longer stop the server
+### Sign-ins take turns on a busy server
 
-blabbrr now checks two sign-in passwords at a time and lets the others wait up to 5 seconds, so many attempts at once can no longer use up the server's memory. If you see "server busy, try again in a few seconds", blabbrr has not checked your password yet, so sign in again.
+blabbrr now checks two sign-in passwords at a time and lets the others wait up to 5 seconds. Before, many attempts at once could use up the server's memory. If you see "server busy, try again in a few seconds", blabbrr has not checked your password yet, so sign in again.
 
 ### Everyday chat in the demo
 
