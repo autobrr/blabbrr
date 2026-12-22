@@ -14,6 +14,8 @@ const maxRefusalLength = 512
 
 type commandError struct {
 	names    int
+	optional bool
+	mode     bool
 	fallback string
 }
 
@@ -34,16 +36,16 @@ var commandErrors = map[string]commandError{
 	"441": {names: 2, fallback: "That user is not in the channel."},
 	"442": {names: 1, fallback: "You are not in that channel."},
 	"443": {names: 2, fallback: "That user is already in the channel."},
-	"451": {names: 1, fallback: "You have not registered."},
+	"451": {names: 1, optional: true, fallback: "You have not registered."},
 	"461": {names: 1, fallback: "Not enough parameters."},
 	"462": {fallback: "You are already registered."},
 	"464": {fallback: "The server rejected the password."},
-	"472": {names: 1, fallback: "Unknown mode."},
+	"472": {names: 1, mode: true, fallback: "Unknown mode."},
 	"481": {fallback: "Permission denied. IRC operator privileges required."},
 	"482": {names: 1, fallback: "Channel operator privileges required."},
 	"483": {fallback: "You cannot disconnect a server."},
 	"491": {fallback: "Operator sign-in is unavailable from this host."},
-	"501": {names: 1, fallback: "Unknown user mode."},
+	"501": {names: 1, optional: true, mode: true, fallback: "Unknown user mode."},
 	"502": {fallback: "You cannot change another user's modes."},
 }
 
@@ -70,7 +72,13 @@ func (s *Session) serverReply(m ircmsg.Message) {
 		if m.Command == "FAIL" {
 			line.Kind = domain.KindError
 		}
-		line.Text, line.Style = refusal(m.Params[:2], m.Params[len(m.Params)-1])
+		code, reason := plainNames(m.Params[1:2], false), m.Params[len(m.Params)-1]
+		if blank(reason) {
+			reason = code
+		} else if code != "" {
+			reason = strings.TrimSpace(reason) + string(rune(codeReset)) + " (" + code + ")"
+		}
+		line.Text, line.Style = refusal(plainNames(m.Params[:1], false), reason)
 	case "303":
 		line.Text = "None of those nicknames are online."
 		if online := strings.TrimSpace(strings.Join(m.Params[1:], " ")); online != "" {
@@ -94,32 +102,37 @@ func (s *Session) serverReply(m ircmsg.Message) {
 	}
 }
 
-func (e commandError) read(params []string) (names []string, reason string) {
-	names = params
-	if last := len(params) - 1; last >= e.names || last >= 0 && strings.Contains(params[last], " ") {
+func (e commandError) read(params []string) (name, reason string) {
+	required := e.names
+	if e.optional {
+		required = 0
+	}
+	names := params
+	if last := len(params) - 1; last >= required || last >= 0 && strings.Contains(params[last], " ") {
 		names, reason = params[:last], params[last]
 	}
 	if blank(reason) {
 		reason = e.fallback
 	}
-	return names[:min(len(names), e.names)], reason
+	return plainNames(names[:min(len(names), e.names)], e.mode), reason
+}
+
+func plainNames(params []string, mode bool) string {
+	var names []string
+	for _, param := range params {
+		if words := strings.Fields(Plain(param)); len(words) > 0 && (mode || words[0] != "*") {
+			names = append(names, words[0])
+		}
+	}
+	return strings.Join(names, " ")
 }
 
 func blank(raw string) bool { return strings.TrimSpace(Plain(raw)) == "" }
 
-func refusal(names []string, reason string) (string, []domain.Span) {
-	var parts []string
-	for _, name := range names {
-		if name = strings.TrimSpace(Plain(name)); name != "" && name != "*" {
-			parts = append(parts, name)
-		}
-	}
-	raw := strings.Join(parts, " ")
-	switch {
-	case raw == "":
-		raw = strings.TrimSpace(reason)
-	case !blank(reason):
-		raw += ": " + strings.TrimSpace(reason)
+func refusal(name, reason string) (string, []domain.Span) {
+	raw := strings.TrimSpace(reason)
+	if name != "" {
+		raw = name + ": " + raw
 	}
 	text, style := Styled(raw)
 	return shortened(text, style, maxRefusalLength)

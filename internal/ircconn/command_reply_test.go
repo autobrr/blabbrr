@@ -46,12 +46,19 @@ func TestARefusedCommandShowsWhatTheServerSaid(t *testing.T) {
 		{"nothing but the nick", "481 silt", shown{domain.KindError, "Permission denied. IRC operator privileges required."}},
 		{"arguments sent back", "400 silt IDENTIFY hunter2 :Not now", shown{domain.KindError, "IDENTIFY: Not now"}},
 		{"an argument where no name belongs", "464 silt hunter2 :Wrong password", shown{domain.KindError, "Wrong password"}},
-		{"a failure", "FAIL JOIN ACCOUNT_REQUIRED #lounge :Sign in to join", shown{domain.KindError, "JOIN ACCOUNT_REQUIRED: Sign in to join"}},
-		{"a failure with arguments sent back", "FAIL REGISTER WEAK_PASSWORD silt hunter2 :Pick a longer one", shown{domain.KindError, "REGISTER WEAK_PASSWORD: Pick a longer one"}},
-		{"a failure without a description", "FAIL JOIN ACCOUNT_REQUIRED :", shown{domain.KindError, "JOIN ACCOUNT_REQUIRED"}},
-		{"a failure outside any command", "FAIL * INVALID_UTF8 :Send UTF-8", shown{domain.KindError, "INVALID_UTF8: Send UTF-8"}},
-		{"a warning", "WARN REHASH CERTS_EXPIRED :The certificate has expired", shown{domain.KindNotice, "REHASH CERTS_EXPIRED: The certificate has expired"}},
-		{"a note", "NOTE OPER REHASHING :Reading the configuration", shown{domain.KindNotice, "OPER REHASHING: Reading the configuration"}},
+		{"an argument behind a tab", "421 silt IDENTIFY\thunter2 :Unknown command", shown{domain.KindError, "IDENTIFY: Unknown command"}},
+		{"an argument behind a tab in a failure", "FAIL IDENTIFY\thunter2 UNKNOWN_COMMAND :Never heard of it", shown{domain.KindError, "IDENTIFY: Never heard of it (UNKNOWN_COMMAND)"}},
+		{"a one-word reason where a name is rare", "501 silt :Denied", shown{domain.KindError, "Denied"}},
+		{"an unknown user mode", "501 silt x :is not a user mode here", shown{domain.KindError, "x: is not a user mode here"}},
+		{"a star as a mode", "472 silt * :is an unknown mode", shown{domain.KindError, "*: is an unknown mode"}},
+		{"a star for no command", "400 silt * :Something went wrong", shown{domain.KindError, "Something went wrong"}},
+		{"a failure", "FAIL JOIN ACCOUNT_REQUIRED #lounge :Sign in to join", shown{domain.KindError, "JOIN: Sign in to join (ACCOUNT_REQUIRED)"}},
+		{"a failure with arguments sent back", "FAIL REGISTER WEAK_PASSWORD silt hunter2 :Pick a longer one", shown{domain.KindError, "REGISTER: Pick a longer one (WEAK_PASSWORD)"}},
+		{"a failure without a description", "FAIL JOIN ACCOUNT_REQUIRED :", shown{domain.KindError, "JOIN: ACCOUNT_REQUIRED"}},
+		{"a failure outside any command", "FAIL * INVALID_UTF8 :Send UTF-8", shown{domain.KindError, "Send UTF-8 (INVALID_UTF8)"}},
+		{"a failure without a code", "FAIL JOIN * :Not now", shown{domain.KindError, "JOIN: Not now"}},
+		{"a warning", "WARN REHASH CERTS_EXPIRED :The certificate has expired", shown{domain.KindNotice, "REHASH: The certificate has expired (CERTS_EXPIRED)"}},
+		{"a note", "NOTE OPER REHASHING :Reading the configuration", shown{domain.KindNotice, "OPER: Reading the configuration (REHASHING)"}},
 	}
 	replies := []string{"@label=other :sim.blabbrr.test 400 silt NICK :An answer to something blabbrr asked"}
 	for _, row := range rows {
@@ -76,9 +83,10 @@ func TestARefusalKeepsItsLookAndHasALimit(t *testing.T) {
 		":sim.blabbrr.test 400 silt \x0304NICK :Held for \x02mira\x02 now",
 		":sim.blabbrr.test 400 silt NICK :Held for \x02" + long + "\x02 now",
 		":sim.blabbrr.test FAIL NICK HELD :" + long,
+		":sim.blabbrr.test FAIL NICK HELD :Held for \x02mira",
 	})
-	if len(lines) != 3 {
-		t.Fatalf("three refusals gave %+v", lines)
+	if len(lines) != 4 {
+		t.Fatalf("four refusals gave %+v", lines)
 	}
 	if want := []domain.Span{{Text: "NICK: Held for "}, {Text: "mira", Bold: true}, {Text: " now"}}; lines[0].Text != "NICK: Held for mira now" || !slices.Equal(lines[0].Style, want) {
 		t.Errorf("a styled reason gave %q %+v, want %+v", lines[0].Text, lines[0].Style, want)
@@ -88,7 +96,10 @@ func TestARefusalKeepsItsLookAndHasALimit(t *testing.T) {
 	if want := []domain.Span{{Text: start}, {Text: cut, Bold: true}}; lines[1].Text != start+cut || !slices.Equal(lines[1].Style, want) {
 		t.Errorf("a long styled reason gave %q %+v, want it cut inside the bold part", lines[1].Text, lines[1].Style)
 	}
-	if text := lines[2].Text; utf8.RuneCountInString(text) != limit || !strings.HasPrefix(text, "NICK HELD: é") || !strings.HasSuffix(text, "é…") || lines[2].Style != nil {
+	if text := lines[2].Text; utf8.RuneCountInString(text) != limit || !strings.HasPrefix(text, "NICK: é") || !strings.HasSuffix(text, "é…") || lines[2].Style != nil {
 		t.Errorf("a long description gave %q, want %d characters", text, limit)
+	}
+	if want := []domain.Span{{Text: "NICK: Held for "}, {Text: "mira", Bold: true}, {Text: " (HELD)"}}; !slices.Equal(lines[3].Style, want) {
+		t.Errorf("a description that ends in bold gave %+v, want %+v", lines[3].Style, want)
 	}
 }
