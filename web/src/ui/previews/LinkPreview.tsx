@@ -60,8 +60,8 @@ function Fetched({ buffer, message, link }: Row & { readonly link: string }) {
     retry: false,
   })
   const preview = read.data
-  const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
-  if (preview === undefined || hidden) return null
+  const hidden = useSessionState((state) => !!preview && hiddenSite(state.preferences, preview))
+  if (!preview || hidden) return null
   return <Card buffer={buffer} message={message} link={link} preview={preview} />
 }
 
@@ -73,11 +73,11 @@ function Card({ buffer, message, link, preview }: Row & { readonly link: string;
   const cardRef = useRef<HTMLAnchorElement>(null)
   const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
-  if (!chat) return null
+  const menu = chat && previewOptions({ linkPreviews }, chat, preview.site)
+  if (!menu) return null
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
   const viewer = look === "picture" ? imageViewer(preview) : undefined
-  const menu = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })

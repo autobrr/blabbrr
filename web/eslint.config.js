@@ -6,6 +6,7 @@ import { defineConfig, globalIgnores } from "eslint/config"
 import globals from "globals"
 import tseslint from "typescript-eslint"
 
+import { fixedValues } from "./scripts/lint/fixed-values.mjs"
 import { modules, testPackages } from "./scripts/lint/graph.mjs"
 import { moduleGraph } from "./scripts/lint/module-graph.mjs"
 import { noComments } from "./scripts/lint/no-comments.mjs"
@@ -106,6 +107,11 @@ export default defineConfig([
   {
     files: ["src/**/*.test.{ts,tsx}"],
     rules: { "@typescript-eslint/no-non-null-assertion": "off" },
+  },
+  {
+    files: ["src/protocol/**/*.ts"],
+    ignores: ["src/protocol/values.ts", "src/protocol/providers.ts", "**/*.test.ts"],
+    rules: { "no-restricted-syntax": [...previewPictures, fixedValues] },
   },
   {
     files: ["src/ui/**/*.tsx"],

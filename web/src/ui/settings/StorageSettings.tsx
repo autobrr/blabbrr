@@ -23,7 +23,7 @@ export function StorageSettings() {
   const state = useSyncExternalStore(editor.subscribe, editor.get)
   const [deleting, setDeleting] = useState<number | null>(null)
   const { dispatch } = editor
-  const { busy, problem, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state), [state])
+  const { busy, problem, unavailable, retry, saved, paused, usage, warning, scope, draft, picker, review, logging, cleanup, progress, canClean, clean, labels } = useMemo(() => storagePanel(state), [state])
   const back = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const status = useRef<HTMLElement>(null)
@@ -65,8 +65,9 @@ export function StorageSettings() {
         {usage && <p className="settings-hint">{usage}</p>}
         {warning && <p role="status" className="text-sm text-destructive">{warning}</p>}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        {unavailable && <p role="status" className="settings-hint">{unavailable}</p>}
         {(busy ?? saved) && <p role="status" className="text-sm">{busy ?? saved}</p>}
-        {!scope && !busy && <Button variant="outline" onClick={() => dispatch({ kind: "enter" })}>{labels.retry}</Button>}
+        {retry && <Button variant="outline" onClick={() => dispatch({ kind: "enter" })}>{labels.retry}</Button>}
         {progress && !review && !picker && (
           <>
             <p className="text-sm" role="status">{progress.title} · {progress.detail}</p>

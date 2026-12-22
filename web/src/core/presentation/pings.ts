@@ -221,6 +221,10 @@ export function createPingEditor(port: Port) {
 export type PingEditor = ReturnType<typeof createPingEditor>
 
 export function pingPanel(state: State, networks: readonly NetworkStatus[], buffers: readonly Buffer[]) {
+  const hits = state.hits.flatMap(({ message, before, match, after }) => {
+    const room = buffers.find((entry) => entry.id === message.buffer)
+    return room ? [{ id: message.id, buffer: message.buffer, nick: message.nick, where: placeName(room, networks), before, match, after }] : []
+  })
   return {
     labels: pingLabels,
     ready: state.ready,
@@ -230,11 +234,8 @@ export function pingPanel(state: State, networks: readonly NetworkStatus[], buff
     words: state.words.map((word) => ({ word, remove: `Stop pinging on “${word}”` })),
     undo: state.removed === null ? null : `“${state.removed.word}” no longer pings you.`,
     problem: state.problem,
-    summary: state.summary,
+    summary: hits.length < state.hits.length ? null : state.summary,
     loading: state.loading,
-    hits: state.hits.map(({ message, before, match, after }) => {
-      const room = buffers.find((entry) => entry.id === message.buffer)
-      return { id: message.id, buffer: message.buffer, nick: message.nick, where: room ? placeName(room, networks) : "", before, match, after }
-    }),
+    hits,
   }
 }

@@ -48,17 +48,19 @@ export function replyExplanation(value: string | undefined) {
   return prefix ? { before: "The channel sees ", prefix, after: " before your text." } : null
 }
 
+export type ComposerUploads = { readonly access: "ready" | "setup" | "off"; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null }
+
 export function composerPanel(
   buffer: Pick<Buffer, "kind" | "name" | "closed">,
   network: Pick<NetworkStatus, "name" | "phase"> | null,
   text: string,
   running: boolean,
-  uploads: { readonly access?: "ready" | "setup" | "off"; readonly limit: number; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null } = { limit: 0, progress: null },
+  uploads: ComposerUploads = { access: "off", progress: null },
 ) {
   const phase = network?.phase ?? "connecting"
   const name = network?.name ?? "This network"
   const progress = uploads.progress
-  const ready = uploads.access === "ready" || uploads.limit > 0
+  const ready = uploads.access === "ready"
   const transfer = progress === null ? null : "failure" in progress
     ? {
         note: uploadNote(progress), stop: "Dismiss", attempt: progress.attempt,
@@ -99,7 +101,7 @@ export function composerPanel(
 }
 
 type ComposerPort = {
-  send(room: BufferId, draft: Draft): void
+  send(room: BufferId, draft: Draft): boolean
   command(room: BufferId, text: string): Promise<boolean>
   setConnected(network: NetworkId, connected: boolean): Promise<void>
 }
@@ -165,7 +167,7 @@ export function createComposer(port: ComposerPort) {
       if (!draft) return
       if (!panel.command) {
         edited(room)
-        port.send(room, draft)
+        if (!port.send(room, draft)) return
         remember(buffer, text)
         clear()
         return

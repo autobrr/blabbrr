@@ -59,3 +59,16 @@ it("warns before sign-out without showing a filename or carrying anything into t
   expect(account.signedIn).toContain("Files may stay public after you sign out.")
   expect(accountPanel("mira", "password", "password", 0).signedIn).not.toContain("public")
 })
+
+it("asks for an update instead of showing a form for an unknown sign-in mode", () => {
+  for (const mode of ["locked", "setup"] as const) {
+    const panel = gatePanel(mode, false, { mode: "unknown", oidcAvailable: true })
+    expect(panel).toMatchObject({ fields: [], action: undefined, remember: undefined, oidc: undefined })
+    expect(panel.hint).toBe("This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr.")
+  }
+})
+
+it("hides the password form when it cannot tell how you signed in", () => {
+  expect(accountPanel("silt", "unknown", "both")).toMatchObject({ fields: [], signedIn: "You are signed in as silt.", logout: "Sign out" })
+  expect(accountPanel("silt", "password", "unknown")).toMatchObject({ fields: [], signedIn: "You are signed in as silt with your password." })
+})

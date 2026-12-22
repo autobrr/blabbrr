@@ -45,6 +45,8 @@ pub struct StoragePanel {
     pub labels: Labels,
     pub busy: Option<String>,
     pub problem: Option<String>,
+    pub unavailable: Option<String>,
+    pub retry: bool,
     pub saved: Option<String>,
     pub usage: Option<String>,
     pub warning: Option<String>,

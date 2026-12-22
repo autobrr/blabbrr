@@ -1,6 +1,6 @@
 import { gofileRead, gofileUpload, validAddress, type Destination, type DestinationChange, type DestinationList, type UploadVersion } from "@/protocol"
 
-import { builtIn, receivingAddress, routeDetails, usable, type Hosting, uploadService, uploadServices } from "../uploads"
+import { builtIn, receivingAddress, routeDetails, unreadable, usable, type Hosting, uploadService, uploadServices } from "../uploads"
 
 export type DestinationDraft = {
   saved?: Destination
@@ -94,6 +94,8 @@ function destinationFields({ id, form }: typeof uploadServices[number]): Destina
   return fields
 }
 
+const outdated = "Update or reload blabbrr to use this"
+
 type DestinationRow = {
   name: string
   draft?: DestinationDraft
@@ -113,17 +115,17 @@ function destinationRows(list: DestinationList, local?: Hosting) {
       target: { id: builtIn, configuration: local.configuration, credential: "" },
     })
   }
-  if (local?.status === "full" || local?.status === "unavailable") {
+  if (local?.status === "full" || local?.status === "unavailable" || local?.status === "unknown") {
     rows.push({
       name: "Built-in hosting", editable: false, selected: current === builtIn,
-      status: local.status === "full" ? "Storage full" : "Unavailable",
+      status: { full: "Storage full", unavailable: "Unavailable", unknown: outdated }[local.status],
     })
   }
   for (const saved of list.destinations) {
     const service = uploadService(saved.service)
     const editable = saved.allowed && !!service && list.services.includes(saved.service)
     const ready = usable(list, saved)
-    const problem = !editable ? "Disabled by server" : saved.credential === "none" ? service.form.missing
+    const problem = !service && list.services.includes(saved.service) ? outdated : !editable ? "Disabled by server" : saved.credential === "none" ? service.form.missing
       : saved.credential === "unreadable" ? service.form.unreadable : "Unavailable"
     rows.push({
       name: saved.name, draft: destinationDraft(saved.service, saved), editable,
@@ -136,7 +138,7 @@ function destinationRows(list: DestinationList, local?: Hosting) {
   return rows
 }
 
-function destinationHint(rows: DestinationRow[], current?: string) {
+function destinationHint(rows: DestinationRow[], unsure: boolean, current?: string) {
   const ready = rows.filter(row => row.target)
   if (current && !ready.some(row => row.selected)) {
     return ready.length ? "Your default destination is unavailable. Choose a new default or pick a destination each time."
@@ -146,11 +148,17 @@ function destinationHint(rows: DestinationRow[], current?: string) {
   if (current === undefined) return "Each service sets file limits and expiry."
   if (!ready.length) return "No destinations are ready to receive files."
   if (current) return "Pasted and dropped files use the default on all your devices. The paperclip lets you choose once."
-  if (ready.length === 1) return "With no default, pasted and dropped files use the only available destination. Set a default to keep using it when you add others."
+  if (ready.length === 1 && !unsure) return "With no default, pasted and dropped files use the only available destination. Set a default to keep using it when you add others."
   return "Choose where pasted and dropped files go on all your devices. Until you set a default, blabbrr asks each time."
 }
 
-export function destinationPanel(list: DestinationList, local?: Hosting) {
+const labels = {
+  title: "Destinations", serviceLabel: "Upload service", edit: "Edit", remove: "Remove", confirm: "Remove destination?",
+  cancel: "Cancel", save: "Save", setDefault: "Set as default", selected: "Default",
+}
+
+export function destinationPanel(list: DestinationList | null, local?: Hosting) {
+  if (!list) return { ...labels, newTitle: "", forms: [], add: null, rows: [], hint: "Uploads are off. Update or reload blabbrr to read your destinations." }
   const forms = uploadServices.filter(service => list.services.includes(service.id)).map(service => {
     const { id, label, form } = service
     return {
@@ -163,12 +171,11 @@ export function destinationPanel(list: DestinationList, local?: Hosting) {
   })
   const rows = destinationRows(list, local)
   if (!forms.length && !rows.length && !list.default) return null
-  const hint = destinationHint(rows, list.default)
+  const hint = destinationHint(rows, local?.status === "unknown" || list.destinations.some(saved => unreadable(list, saved)), list.default)
   return {
-    title: "Destinations", newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
-    forms, serviceLabel: "Upload service", add: forms.length ? "Add a destination" : null,
+    ...labels, newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
+    forms, add: forms.length ? "Add a destination" : null,
     hint: rows.some(row => row.editable) && list.default !== undefined ? hint + " External services set their own limits and expiry." : hint,
-    edit: "Edit", remove: "Remove", confirm: "Remove destination?", cancel: "Cancel", save: "Save",
-    setDefault: "Set as default", selected: "Default", rows,
+    rows,
   }
 }

@@ -2,7 +2,7 @@ import type { Attachment, BufferId, ImageMode, OptimizedImage, UploadProgress, U
 
 import { alternatives, imageJob, originalMedia, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
-import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, type Route } from "../uploads"
+import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, unreadable, type Route } from "../uploads"
 import { available, routes } from "./routes"
 import type { Session, SessionOptions, SessionState } from "./session"
 
@@ -116,7 +116,7 @@ export function createUploads(
   }
 
   function reconcile(routesChanged: boolean) {
-    const { buffers, localHosting } = state()
+    const { buffers, destinations, localHosting } = state()
     const refused = routesChanged && [...rooms.values()].some(queue => queue.items[0]?.phase.kind === "changed")
     const stillValid = (route: Route) => !(refused && route.local) && available(route, state())
     for (const [room, queue] of rooms) {
@@ -133,7 +133,7 @@ export function createUploads(
         if (batches.size) {
           const before = queue.items.length
           queue.items = queue.items.filter(item => {
-            if (item.phase.kind === "changed") {
+            if (item.phase.kind === "changed" && destinations) {
               if (localHosting.limit > 0) {
                 const route = { local: localHosting }
                 item.batch = { route, choices: [route] }
@@ -242,9 +242,9 @@ export function createUploads(
           name: route.external?.name ?? "Built-in hosting",
           address: route.external && receivingAddress(route.external),
           detail: routeDetails(route),
-          selected: routeId(route) === state().destinations.default ? "Default" : undefined,
+          selected: routeId(route) === state().destinations?.default ? "Default" : undefined,
         }))
-        const missing = !!state().destinations.default && !choices.some(choice => choice.selected)
+        const missing = !!state().destinations?.default && !choices.some(choice => choice.selected)
         const id = item.phase.kind === "route" ? item.phase.prompt.id : ++attempt
         item.phase = { kind: "route", prompt: { id, kind: "route", choices, missing } }
         publish(room, queue)
@@ -320,6 +320,8 @@ export function createUploads(
         if (refused(error)) return
         if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) {
           patch({ notice: uploadProblem(file.name, error) })
+        } else if (route.external && error instanceof ApiError && error.failure === "outdated") {
+          patch({ notice: `${file.name} was not uploaded. Update or reload blabbrr to use this destination.` })
         } else {
           const failure = error instanceof ApiError && error.failure === "publicUrlMismatch" ? "publicUrlMismatch" : "unconfirmed"
           queue.failures.push({ route, progress: { attempt: ++attempt, name: item.file.name, failure } })
@@ -336,7 +338,7 @@ export function createUploads(
       for (const file of files) file.release?.()
       if (files.length && auth === "open" && !choices.length) {
         const disabled = localHosting.status === "disabled" || localHosting.status === "legacy"
-        patch({ notice: localHosting.status === "checking" ? "Uploads are unavailable right now." : destinations.services.length ? "Set up an upload destination in Settings." : disabled ? "Uploads are turned off on this server." : "Uploads are unavailable right now." })
+        patch({ notice: !destinations || localHosting.status === "unknown" ? "Uploads are off. Update or reload blabbrr." : localHosting.status === "checking" ? "Uploads are unavailable right now." : destinations.services.length ? "Set up an upload destination in Settings." : disabled ? "Uploads are turned off on this server." : "Uploads are unavailable right now." })
       }
       return
     }
@@ -354,9 +356,10 @@ export function createUploads(
     rooms.set(room, queue)
     const idle = queue.items.length === 0
     const previous = retry === undefined ? undefined : queue.failures[0]?.route
-    const preferred = choices.find(choice => routeId(choice) === destinations.default)
-    const missing = !!destinations.default && !preferred
-    const single = choices.length === 1 && !missing && (!previous || available(previous, state()))
+    const preferred = choices.find(choice => routeId(choice) === destinations?.default)
+    const missing = !!destinations?.default && !preferred
+    const unsure = localHosting.status === "unknown" || !!destinations?.destinations.some(destination => unreadable(destinations, destination))
+    const single = choices.length === 1 && !missing && !unsure && (!previous || available(previous, state()))
     const route = single ? choices[0] : picked || previous ? undefined : preferred
     const batch: Batch = { choices, route }
     const done = files.map(file => new Promise<void>(resolve => {

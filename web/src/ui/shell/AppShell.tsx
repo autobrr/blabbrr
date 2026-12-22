@@ -155,11 +155,10 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   })
   const mentions = useSessionState((state) => mentionCount(state.buffers))
   const access = useSessionState(uploadAccess)
-  const uploadLimit = useSessionState((state) => state.localHosting.limit)
   const uploading = useSessionState((state) => (state.active === null ? null : (state.uploads.get(state.active) ?? null)))
   const menu = useSessionState(state => state.attachmentMenu)
   const mode = useSessionState(state => state.imageMode)
-  const uploads = useMemo(() => ({ access, limit: uploadLimit, progress: uploading, mode }), [access, uploadLimit, uploading, mode])
+  const uploads = useMemo(() => ({ access, progress: uploading, mode }), [access, uploading, mode])
   const { members, nicks } = useMembers(buffer, network?.nick ?? "")
 
   const close = useCallback(() => {

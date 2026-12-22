@@ -390,7 +390,7 @@ impl Window {
                             .on_press(move |s: &mut Window| s.mute_room(&menu.mute)),
                     );
                 }
-                if c.kind != "server" {
+                if c.kind != "server" && c.previews != "unknown" {
                     let mut options = group();
                     for (choice, title) in [("", "Default"), ("on", "On"), ("off", "Off")] {
                         options = options.child(

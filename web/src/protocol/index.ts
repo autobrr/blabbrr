@@ -1,3 +1,5 @@
 export * from "./wire.ts"
 export { guardDraft, operatorCommand, operatorHint, operatorName } from "./operator.ts"
 export * from "./destinations.ts"
+export * from "./providers.ts"
+export { needsUpdate } from "./values.ts"

@@ -36,6 +36,21 @@ it("offers only ready defaults and keeps excluded destinations for removal", () 
   expect(full?.hint).toContain("unavailable")
 })
 
+it("shows built-in hosting it cannot read and never promises the only other destination", () => {
+  const saved = {
+    version: { id: "p", configuration: "one", credential: "two" },
+    service: "zipline", name: "Photos", credential: "saved" as const, allowed: true,
+    uploadBase: "https://up.test/", readBase: "https://public.test/",
+  }
+  const list = { services: ["zipline"], destinations: [saved], default: "" }
+  expect(destinationPanel(list, { status: "disabled", limit: 0 })?.hint).toContain("use the only available destination")
+  const panel = destinationPanel(list, { status: "unknown", limit: 0 })
+  expect(panel?.rows[0]).toEqual({ name: "Built-in hosting", editable: false, selected: false, status: "Update or reload blabbrr to use this" })
+  expect(panel?.hint).toContain("asks each time")
+  const newer = destinationPanel({ ...list, services: ["zipline", "tape"], destinations: [{ ...saved, service: "tape" }] })
+  expect(newer?.rows[0]).toMatchObject({ editable: false, target: undefined, status: "tape · Update or reload blabbrr to use this" })
+})
+
 it("replaces S3 credentials together and requires separate setup after a move", () => {
   const panel = destinationPanel({ services: ["s3"], destinations: [] })
   const initial = panel!.forms[0]!.initial
@@ -61,4 +76,20 @@ it("offers a Gofile name with fixed addresses and no key, then an explicit reset
   expect(change).toEqual({ name: "Quick share", service: "gofile", uploadBase: "https://upload.gofile.io/", readBase: "https://gofile.io/d/" })
   const saved = { ...change, name: draft.name, version: { id: "guest", configuration: "fixed", credential: "one" }, credential: "saved" as const, allowed: true }
   expect(destinationChange({ ...draft, saved, clear: true })).toMatchObject({ version: saved.version, apiKey: "" })
+})
+
+it("says that blabbrr asks each time when it cannot read one of the destinations", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  const saved = { service: "chibisafe", version: { id: "p", configuration: "a", credential: "b" }, name: "Photos", uploadBase: "https://put.test/", readBase: "https://read.test/", allowed: true }
+  const hint = (credential: "none" | "unreadable") => destinationPanel({ services: ["chibisafe"], destinations: [{ ...saved, credential }], default: "" }, local)?.hint
+  expect(hint("none")).toContain("use the only available destination")
+  expect(hint("unreadable")).toContain("blabbrr asks each time")
+})
+
+it("explains that uploads are off when it cannot read the destinations", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  expect(destinationPanel(null, local)).toMatchObject({
+    title: "Destinations", forms: [], rows: [], add: null,
+    hint: "Uploads are off. Update or reload blabbrr to read your destinations.",
+  })
 })

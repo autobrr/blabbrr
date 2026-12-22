@@ -321,7 +321,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         const result = await searchPage(before, cursor => {
           reads++
           return api.search(text, scope, cursor)
-        }, () => searchVersion !== version, refreshReads)
+        }, () => session.getState().buffers, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
         const names = new Map(buffers.map((room) => [room.id, placeName(room, networks)]))
@@ -341,6 +341,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       },
       linkPreview: async (id, url) => {
         const preview = await api.linkPreview(id, url)
+        if (!preview) return null
         const state = session.getState()
         const room = state.buffers.find((buffer) => buffer.id === id)
         if (!canLoadPreviews(state, room) || hiddenSite(state.preferences, preview)) return null
@@ -901,7 +902,7 @@ function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), limit: state.localHosting.limit, progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
     return {
       ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
       reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },

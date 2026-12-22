@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, Paperclip, SendHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 
-import { closedEmojiAt, emojiAt, type EmojiAction, completeNick, completionNames, insertMention, composerPanel, composerPaste, draftReply, replyBar, replyExplanation, mentionAt, mentionTrigger, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type UploadProgress } from "@/core/presentation"
+import { closedEmojiAt, emojiAt, type EmojiAction, completeNick, completionNames, insertMention, composerPanel, composerPaste, draftReply, replyBar, replyExplanation, mentionAt, mentionTrigger, activeMention, createMentionPicker, steerMention, type MentionPoint, recentSpeakers, replyTarget, type Completion, type ComposerUploads } from "@/core/presentation"
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
@@ -29,7 +29,7 @@ type Props = {
   readonly network: NetworkStatus | null
   readonly timeline: Timeline | null
   readonly onSetupUploads?: () => void
-  readonly uploads: { readonly limit: number; readonly progress: UploadProgress | null }
+  readonly uploads: ComposerUploads
 }
 
 export function Composer({ drafts, buffer, members, network, timeline, uploads, onSetupUploads }: Props) {

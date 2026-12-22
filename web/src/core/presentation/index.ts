@@ -16,7 +16,7 @@ export { appendMention, insertMention, mentionAt, mentionTrigger, activeMention,
 export { delivery } from "./pending"
 export { composerPaste } from "./paste"
 export { insertLink, uploadDialog, type UploadProgress } from "./upload"
-export { createComposer, composerPanel, draftReply, replyBar, replyExplanation, recentSpeakers, replyTarget, completionNames } from "./composer"
+export { createComposer, composerPanel, type ComposerUploads, draftReply, replyBar, replyExplanation, recentSpeakers, replyTarget, completionNames } from "./composer"
 export { paletteGroups } from "./palette"
 export { quietPanel, quietTitle } from "./quiet"
 export { panelKeys, shortcuts, shortcutsTitle, jumpTitle, jumpPlaceholder, type Action, type Docking } from "./commands"

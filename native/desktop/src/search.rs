@@ -32,6 +32,15 @@ impl Window {
     }
 
     pub(super) fn history_changed(&mut self, tx: &mut Tx) {
+        let rooms = &self.chat.channels;
+        if let Some(hits) = self.form.data.get_mut("hits").and_then(Value::as_array_mut) {
+            hits.retain(|hit| {
+                rooms
+                    .iter()
+                    .any(|room| Some(room.id) == hit["buffer"].as_u64())
+            });
+            self.form.selected = self.form.selected.min(hits.len().saturating_sub(1));
+        }
         if self.form.deferred.is_some() || (self.form.data.is_null() && self.form.busy.is_none()) {
             return;
         }

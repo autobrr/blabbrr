@@ -91,26 +91,28 @@ function progress(next?: number): SearchResult {
   }
 }
 
+const rooms = () => [{ ...room, id: 3 }]
+
 it("returns the first progress response while typing and looks through empty pages on request", async () => {
   const match = progress(1)
   match.hits.push({ id: 2, buffer: 3, kind: "message", nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
   const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
     .mockResolvedValueOnce(progress(10)).mockResolvedValueOnce(progress(6))
     .mockResolvedValueOnce(progress(4)).mockResolvedValueOnce(match)
-  expect((await searchPage(null, read, () => false)).next).toBe(10)
+  expect((await searchPage(null, read, rooms, () => false)).next).toBe(10)
   expect(read).toHaveBeenCalledTimes(1)
-  expect(await searchPage(10, read, () => false)).toBe(match)
+  expect(await searchPage(10, read, rooms, () => false)).toEqual(match)
   expect(read.mock.calls).toEqual([[null], [10], [6], [4]])
 })
 
 it("stops at the oldest row, on cancellation and on a cursor that makes no progress", async () => {
   const read = vi.fn((before: number | null) => Promise.resolve(progress(before !== null && before > 1 ? before - 1 : undefined)))
-  expect(await searchPage(3, read, () => false)).toEqual(progress())
+  expect(await searchPage(3, read, rooms, () => false)).toEqual(progress())
   expect(read.mock.calls).toEqual([[3], [2], [1]])
   read.mockClear()
-  expect(await searchPage(30, read, () => read.mock.calls.length >= 2)).toEqual(progress(28))
+  expect(await searchPage(30, read, rooms, () => read.mock.calls.length >= 2)).toEqual(progress(28))
   expect(read.mock.calls).toEqual([[30], [29]])
-  await expect(searchPage(4, () => Promise.resolve(progress(4)), () => false)).rejects.toThrow("same search range")
+  await expect(searchPage(4, () => Promise.resolve(progress(4)), rooms, () => false)).rejects.toThrow("same search range")
 })
 
 it("refreshes the loaded pages together and stops before the next page", async () => {
@@ -119,7 +121,7 @@ it("refreshes the loaded pages together and stops before the next page", async (
   })
   const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
     .mockResolvedValueOnce(result(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(result(3))
-  const page = await searchPage(null, read, () => false, 3)
+  const page = await searchPage(null, read, rooms, () => false, 3)
   expect(page.hits.map(hit => hit.id)).toEqual([9, 3])
   expect(page.next).toBe(3)
   expect(read.mock.calls).toEqual([[null], [9], [6]])
@@ -128,7 +130,31 @@ it("refreshes the loaded pages together and stops before the next page", async (
 it("stops a refresh at the loaded range when all older matches were deleted", async () => {
   const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
     .mockResolvedValueOnce(progress(9)).mockResolvedValueOnce(progress(6)).mockResolvedValueOnce(progress())
-  const page = await searchPage(null, read, () => false, 2)
+  const page = await searchPage(null, read, rooms, () => false, 2)
   expect(page.next).toBe(6)
   expect(read.mock.calls).toEqual([[null], [9]])
+})
+
+it("leaves out earlier matches when their conversation goes away during a refresh", async () => {
+  const hit = (id: number, buffer: number) => ({ id, buffer, kind: "message" as const, nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
+  let listed = [...rooms(), ...rooms().map(room => ({ ...room, id: 8 }))]
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce({ ...progress(9), hits: [hit(9, 8)] })
+    .mockImplementationOnce(() => {
+      listed = rooms()
+      return Promise.resolve({ ...progress(4), hits: [hit(5, 3)] })
+    })
+  const page = await searchPage(null, read, () => listed, () => false, 2)
+  expect(page.hits.map(({ id }) => id)).toEqual([5])
+})
+
+it("leaves out matches in a conversation this client does not show and keeps looking for older ones", async () => {
+  const hit = (id: number, buffer: number) => ({ id, buffer, kind: "message" as const, nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce({ ...progress(9), hits: [hit(9, 8)] })
+    .mockResolvedValueOnce({ ...progress(4), hits: [hit(6, 8), hit(5, 3), hit(4, 8)] })
+  const page = await searchPage(12, read, rooms, () => false)
+  expect(page.hits.map(({ id }) => id)).toEqual([5])
+  expect(page.next).toBe(4)
+  expect(read.mock.calls).toEqual([[12], [9]])
 })
