@@ -9,6 +9,9 @@ export const trackerWording = {
       : "Its icon shows beside the network’s name. blabbrr could not tell the site from the server, so add it here.",
   }),
   announces: (source: string) => `Auto detects announcements using ${source}.`,
+  invites: "Invite examples from the matching tracker. Replace the placeholders before sending.",
+  channels: "Your tracker's IRC page lists its chat channels.",
 }
 
-export type Wording = typeof trackerWording
+type Catalog = "invites" | "channels"
+export type Wording = Omit<typeof trackerWording, Catalog> & Partial<Pick<typeof trackerWording, Catalog>>

@@ -3,7 +3,7 @@ mod provider;
 
 use blabbrr_core::{
     Attachment, BridgeQuestion, Build, Chat, Event, GateProblem, Login, PendingReply, Picture,
-    QuoteMode, SessionStore, layout, upload_approval,
+    QuoteMode, Script, SessionStore, layout, upload_approval,
 };
 use serde_json::{Value, json};
 use std::{
@@ -245,7 +245,7 @@ impl Worker {
         let login = Login {
             client: std::env::consts::OS,
             autobrr_dialogs: false,
-            trackers: false,
+            script: Script::PHONE,
             server: server.to_owned(),
             store: self.store(command),
             preferred: command["preferred"].as_u64(),

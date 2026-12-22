@@ -1,4 +1,4 @@
-import { directMove } from "@/core/presentation"
+import { directMove, trackerWording } from "@/core/presentation"
 
 import { CertificateNotice, SheetForm } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
@@ -14,7 +14,7 @@ type Props = {
 
 export function DirectMove({ draft, working, error, onChange, onSubmit }: Props) {
   const { fields, review } = draft
-  const panel = directMove.panel(draft, working)
+  const panel = directMove.panel(draft, working, trackerWording)
   const stage = fields["direct-stage"]
 
   const set = (key: string, value: string) => {

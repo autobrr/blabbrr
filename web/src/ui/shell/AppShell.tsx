@@ -1,7 +1,7 @@
 import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { autobrrDialog, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels } from "@/core/presentation"
+import { autobrrDialog, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -477,7 +477,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       ) : content.kind === "welcome" ? (
         <section className="welcome">
           <h2>{content.title}</h2>
-          <p>{content.description}</p>
+          <p>{trackerWording.welcome}</p>
           <Button type="button" onClick={() => setPanel({ kind: "setup" })}>
             {content.action}
           </Button>

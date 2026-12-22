@@ -2,7 +2,7 @@ import type { Buffer, NetworkStatus, Preferences } from "@/protocol"
 
 import { actions, placesFor, type Docking, type Score } from "./commands"
 import { roomActivity, unreadConversation } from "./sidebar"
-import { trackerWording } from "./wording"
+import type { Wording } from "./wording"
 
 export function paletteGroups(
   score: Score,
@@ -12,8 +12,8 @@ export function paletteGroups(
   text: string,
   channel: boolean,
   docking: Docking | null,
+  wording: Wording,
   mode: Preferences["unreadBadges"] = "all",
-  wording = trackerWording,
 ) {
   const byId = new Map(networks.map(network => [network.id, network]))
   const rooms = placesFor(score, buffers, networks, active, text).map(({ buffer, network, title, value }) => ({

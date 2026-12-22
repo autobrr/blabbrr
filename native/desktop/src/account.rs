@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{Login, OutdatedSide, SessionStore};
+use blabbrr_core::{Login, OutdatedSide, Script, SessionStore};
 use rune::credentials::Credentials;
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -209,7 +209,7 @@ impl Window {
         let login = Login {
             client: "rune",
             autobrr_dialogs: true,
-            trackers: true,
+            script: Script::DESKTOP,
             server: server.clone(),
             preferred: if known {
                 self.settings["active"].as_u64()

@@ -117,7 +117,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
   const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string }>({ kind: "idle" })
   const saving = state.kind === "saving"
-  const panel = networkSetup.panel(draft, saving, checkedDay)
+  const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
   const submit = () => {
     if (saving) return

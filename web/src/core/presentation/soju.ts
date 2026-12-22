@@ -1,8 +1,8 @@
 import type { SojuNetwork } from "@/protocol"
 
 import { input } from "./networkSetup"
-import { trackerPanel } from "./trackerPicker"
-import { trackerWording } from "./wording"
+import { sojuTitle } from "./trackerPicker"
+import type { Wording } from "./wording"
 
 export const initialSojuLogin = { address: "", tls: true, username: "", password: "" }
 
@@ -13,9 +13,9 @@ const fields = [
   input("password", "Password", true, true),
 ] as const
 
-export function sojuLogin(working: boolean, { back } = trackerWording) {
+export function sojuLogin(working: boolean, { back }: Wording) {
   return {
-    title: trackerPanel.soju, back, kind: "login", fields, tls: initialSojuLogin.tls,
+    title: sojuTitle, back, kind: "login", fields, tls: initialSojuLogin.tls,
     hint: "Find your networks, then keep using soju or move one network at a time to direct IRC.",
     action: working ? "Asking soju" : "Find networks", disabled: working,
   }
@@ -29,7 +29,7 @@ export function importedNetworks(count: number) {
   return `Imported ${countNetworks(count)}`
 }
 
-export function sojuPicker(networks: readonly SojuNetwork[], username: string, skipped: ReadonlySet<string>, working: boolean, { back } = trackerWording) {
+export function sojuPicker(networks: readonly SojuNetwork[], username: string, skipped: ReadonlySet<string>, working: boolean, { back }: Wording) {
   const rows = networks.map(({ name, host, state, added, id, direct }) => ({
     name, host, added, id, move: id && !direct ? "Move to direct IRC" : "",
     checked: added || !skipped.has(name),
@@ -42,7 +42,7 @@ export function sojuPicker(networks: readonly SojuNetwork[], username: string, s
       ? "blabbrr already has every network that soju has."
       : `Keep using soju by importing the checked networks as ${username.trim()}/network@blabbrr. Or review one to connect directly.`
   return {
-    title: trackerPanel.soju, back, kind: "picker", rows, names, hint,
+    title: sojuTitle, back, kind: "picker", rows, names, hint,
     list: "Networks in soju", another: "Use another soju login",
     action: working ? "Importing" : `Import ${countNetworks(names.length)}`,
     disabled: working || names.length === 0,
