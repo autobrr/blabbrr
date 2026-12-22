@@ -245,7 +245,7 @@ await page.mouse.move(1, 1)
 
 await openRoom(page, "#announce")
 await page.waitForTimeout(1500)
-check(!asked.some((link) => link?.includes("tracker.test")) && (await page.locator(".link-preview").count()) === 0, "announce links stay plain and are never opened")
+check(!asked.some((link) => /(releases|projects)\.test/.test(link)) && (await page.locator(".link-preview").count()) === 0, "announce links stay plain and are never opened")
 await openRoom(page, "#lounge")
 
 await roomMenu(page, "#lounge", "Hide link previews")

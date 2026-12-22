@@ -26,18 +26,18 @@ const bot = ircVisitor("ColourBot")
 try {
   await bot.ready
   bot.send("JOIN #announce")
-  bot.send(`PRIVMSG #announce :\x02\x0307New Torrent:\x0f \x0309Harbor.${tag}\x03 \x0314-\x03 Size: \x03052 GB\x03 \x0314-\x03 \x0312https://tracker.test/t/42\x03`)
-  bot.send(`PRIVMSG #announce :\x0309,12New Request: \x0313,12'River.${tag}' \x0309,12- \x0300,12https://tracker.test/requests/42 \x0309,12- \x0300,12adventure action fantasy`)
-  const torrent = rows.filter({ hasText: `Harbor.${tag}` })
-  const request = rows.filter({ hasText: `River.${tag}` })
-  await torrent.waitFor()
-  await request.waitFor()
-  const live = await torrent.evaluate((row) => ({
+  bot.send(`PRIVMSG #announce :\x02\x0307New release:\x0f \x0309Harbor ${tag}\x03 \x0314-\x03 Changes: \x0305a new manual\x03 \x0314-\x03 \x0312https://releases.test/harbor/42\x03`)
+  bot.send(`PRIVMSG #announce :\x0309,12Help wanted: \x0313,12'River ${tag}' \x0309,12- \x0300,12https://projects.test/river \x0309,12- \x0300,12docs translation testing`)
+  const release = rows.filter({ hasText: `Harbor ${tag}` })
+  const wanted = rows.filter({ hasText: `River ${tag}` })
+  await release.waitFor()
+  await wanted.waitFor()
+  const live = await release.evaluate((row) => ({
     coloured: row.querySelectorAll(".irc[data-fg]").length,
     bold: row.querySelector(".irc[data-bold]")?.textContent ?? null,
   }))
-  check(live.coloured >= 3 && live.bold === "New Torrent:", "an announce line that arrives while you watch shows its colours and bold", JSON.stringify(live))
-  check((await request.locator(".irc[data-bg]").count()) > 0, "a line with a background colour from the bot shows up")
+  check(live.coloured >= 3 && live.bold === "New release:", "an announce line that arrives while you watch shows its colours and bold", JSON.stringify(live))
+  check((await wanted.locator(".irc[data-bg]").count()) > 0, "a line with a background colour from the bot shows up")
 } finally {
   bot.close()
 }
@@ -96,8 +96,8 @@ const facts = () =>
         const [l, c] = (style.backgroundColor.match(/oklch\(([\d.]+) ([\d.]+)/) ?? []).slice(1).map(Number)
         return { text: span.textContent.slice(0, 24), raw: span.style.getPropertyValue("--irc-bg"), fill: style.backgroundColor, l, c, ratio: contrast(style.color, style.backgroundColor) }
       })
-    const link = rows.map((text) => text.querySelector("a[href^='https://tracker.test/t/']")).find((found) => found !== null)
-    const lead = rows.flatMap((text) => [...text.querySelectorAll(".irc[data-bold]")]).find((span) => span.textContent === "New Torrent:")
+    const link = rows.map((text) => text.querySelector("a[href^='https://releases.test/']")).find((found) => found !== null)
+    const lead = rows.flatMap((text) => [...text.querySelectorAll(".irc[data-bold]")]).find((span) => span.textContent === "New release:")
     return {
       rows: rows.length,
       controls: rows.filter((text) => /\p{Cc}/u.test(text.textContent)).length,
@@ -115,7 +115,7 @@ for (const scheme of ["dark", "light"]) {
   const seen = await facts()
   if (scheme === "dark") {
     check(seen.rows > 0 && seen.controls === 0, "announce lines show their words with no stray formatting codes", JSON.stringify({ rows: seen.rows, controls: seen.controls }))
-    check(seen.lead?.text === "New Torrent:" && Number(seen.lead.weight) >= 700, "bold text from the bot is bold", JSON.stringify(seen.lead))
+    check(seen.lead?.text === "New release:" && Number(seen.lead.weight) >= 700, "bold text from the bot is bold", JSON.stringify(seen.lead))
     check(seen.link?.coloured === true && seen.link.href === seen.link.text, "a coloured link still opens the whole address", JSON.stringify(seen.link))
     check(seen.darkest < 3, "the bot sends colours that would be hard to read on this theme as they are", seen.darkest.toFixed(2))
   }

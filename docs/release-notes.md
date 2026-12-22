@@ -12,6 +12,10 @@ A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a 
 
 If you cannot change it there because you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices. Because blabbrr asks an OpenID Connect provider only at sign-in, removing or blocking a person at the provider does not sign out a Rune or phone client that is already signed in.
 
+### Everyday chat in the demo
+
+`blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.

@@ -4,9 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"unicode"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
@@ -57,5 +62,49 @@ func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 	}
 	if head, err := store.Reader().Head(t.Context()); err != nil || head != 51 {
 		t.Fatalf("got head %d, want all 51 messages: %v", head, err)
+	}
+}
+
+func TestDemoHistoryStoresAnnouncementsWithTheirColors(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := seedDemo(t.Context(), store, "127.0.0.1:16710", "silt", 200); err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err := store.Reader().Since(t.Context(), 0, 200)
+	if err != nil || len(messages) != 200 {
+		t.Fatalf("got %d messages, want 200: %v", len(messages), err)
+	}
+	bold := func(span domain.Span) bool { return span.Bold && span.Fg != "" && span.Text == "New release:" }
+	filled := func(span domain.Span) bool { return span.Bg != "" && span.Fg != "" }
+	releases, calls := 0, 0
+	for _, message := range messages {
+		if strings.ContainsFunc(message.Text, unicode.IsControl) {
+			t.Fatalf("%s shows raw formatting codes in %q", message.Nick, message.Text)
+		}
+		if message.Nick != simnet.AnnounceBot {
+			if message.Style != nil {
+				t.Fatalf("%s has a style on the plain line %q", message.Nick, message.Text)
+			}
+			continue
+		}
+		switch {
+		case slices.ContainsFunc(message.Style, bold):
+			releases++
+		case slices.ContainsFunc(message.Style, filled):
+			calls++
+		default:
+			t.Fatalf("the announcement %q lost its colors", message.Text)
+		}
+	}
+	if releases == 0 || calls == 0 {
+		t.Fatalf("got %d releases and %d calls for help, want both kinds", releases, calls)
 	}
 }

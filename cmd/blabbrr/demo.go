@@ -17,6 +17,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/mentions"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
@@ -119,7 +120,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 				InviteOnly: true, TopicLocked: true, Access: map[string]string{nick: "o"},
 			},
 			{Name: simnet.HelpChannel, Topic: "Ask here, wait for an answer.", TopicBy: "ops", TopicLocked: true, Access: map[string]string{nick: "v"}},
-			{Name: simnet.AnnounceChannel, Topic: "New uploads.", TopicBy: "ops"},
+			{Name: simnet.AnnounceChannel, Topic: "New releases from open source projects.", TopicBy: "ops"},
 		},
 		Motd: []string{
 			"\x02Welcome to Simnet\x02, the network blabbrr's demo runs on.",
@@ -129,7 +130,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 			"  2. Ask in #help, then give people a while to answer.",
 			"  3. No spoilers in #lounge.",
 			"",
-			"New uploads are announced in #announce. Mute it if it gets loud.",
+			"New open source releases are announced in #announce. Mute it if it gets loud.",
 			"Rules in full: https://simnet.test/rules",
 		},
 		MotdOnAsk: true,
@@ -209,21 +210,23 @@ func seedHistory(ctx context.Context, store *history.Store, byName map[string]do
 	for index := range total {
 		talk := corpus.Next(nick)
 		moment = moment.Add(step)
-		_, mentioned := nickOnly.Find(talk.Text, nick)
+		text, style := ircconn.Styled(talk.Text)
+		_, mentioned := nickOnly.Find(text, nick)
 		draft := history.Draft{
 			Buffer:    byName[talk.Channel],
 			Time:      domain.UnixMilli(moment.UnixMilli()),
 			Kind:      domain.KindMessage,
 			Nick:      talk.Nick,
-			Text:      talk.Text,
+			Text:      text,
+			Style:     style,
 			Highlight: mentioned,
 		}
-		if reference, found := replies.Detect(talk.Text); found && talk.Channel != simnet.AnnounceChannel {
+		if reference, found := replies.Detect(text); found && talk.Channel != simnet.AnnounceChannel {
 			draft.Reply = history.ReplyTarget{
 				Nick:        reference.Nick,
 				QuotePrefix: reference.QuotePrefix,
 				Within:      6 * time.Hour,
-				Lead:        len(talk.Text) - len(replies.Body(talk.Text)),
+				Lead:        len(text) - len(replies.Body(text)),
 			}
 		}
 		drafts = append(drafts, draft)
