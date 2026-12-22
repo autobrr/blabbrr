@@ -33,10 +33,13 @@ test("each minimum version limits its own side", () => {
 
 test("a missing tag fails once a stable tag exists", () => {
   assert.throws(() => supportedReleases(history, { ...none, minimumServerVersion: "1.3.0" }, now), /v1\.3\.0 .*missing/)
-  assert.throws(() => requireTags(["v1.0.0"], ["v1.0.0", "v1.1.0"]), /v1\.1\.0/)
-  assert.throws(() => requireTags([], ["v1.0.0"]), /v1\.0\.0/)
-  requireTags(["v1.0.0", "v2.0.0"], ["v1.0.0", "v2.0.0-rc.1"])
-  requireTags([], ["v1.0.0-rc.1", "nightly"])
+  const tags = (commits) => Object.entries(commits).map(([name, commit]) => ({ name, commit }))
+  assert.throws(() => requireTags(tags({ "v1.0.0": "a" }), tags({ "v1.0.0": "a", "v1.1.0": "b" })), /missing from this checkout: v1\.1\.0/)
+  assert.throws(() => requireTags([], tags({ "v1.0.0": "a" })), /missing from this checkout: v1\.0\.0/)
+  assert.throws(() => requireTags(tags({ "v1.0.0": "b" }), tags({ "v1.0.0": "a" })), /differ from origin: v1\.0\.0/)
+  assert.throws(() => requireTags(tags({ "v1.0.0": "a", "v2.0.0": "b" }), tags({ "v1.0.0": "a" })), /differ from origin: v2\.0\.0/)
+  requireTags(tags({ "v1.0.0": "a", "v2.0.0-rc.2": "c" }), tags({ "v1.0.0": "tag", "v1.0.0^{}": "a", "v2.0.0-rc.1": "b" }))
+  requireTags([], tags({ "v1.0.0-rc.1": "a", nightly: "b" }))
 })
 
 const contract = {
@@ -56,6 +59,9 @@ test("a route or a push field that is gone or changed fails, and an added one pa
     "The push alert for a phone no longer has mentions",
   ])
   assert.deepEqual(contractChanges(contract, { ...contract, routes: ["GET /api/me", "PUT /api/rooms/{room:[0-9]}/read"] }), ["The route PUT /api/rooms/{room}/read is gone"])
+  const constrained = (name, letters) => ({ ...contract, routes: ["GET /api/files/{" + name + ":\\p{" + letters + "}{2}}/{page}"] })
+  assert.deepEqual(contractChanges(constrained("token", "L"), constrained("key", "L")), [])
+  assert.deepEqual(contractChanges(constrained("token", "L"), constrained("token", "N")), ["The route GET /api/files/{token:\\p{L}{2}}/{page} is gone"])
   assert.deepEqual(contractChanges(contract, { ...contract, push: {} }), ["The push alert for a phone is gone"])
 })
 

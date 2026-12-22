@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -36,8 +37,9 @@ func TestContractRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(routes)
-	for _, want := range []string{"GET /api/events", "GET /api/version", "POST /api/auth/oidc/rune/redeem", "POST /api/uploads", "POST /api/upload-destinations", "GET /uploads/{token}/{name}"} {
-		if !slices.Contains(routes, want) {
+	parameter := regexp.MustCompile(`\{\w+`)
+	for _, want := range []string{"GET /api/events", "GET /api/version", "POST /api/auth/oidc/rune/redeem", "POST /api/uploads", "POST /api/upload-destinations", "GET /uploads/{}/{}"} {
+		if !slices.ContainsFunc(routes, func(route string) bool { return parameter.ReplaceAllString(route, "{") == want }) {
 			t.Errorf("the contract lacks %s", want)
 		}
 	}

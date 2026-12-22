@@ -17,7 +17,7 @@ function ends(tags, minimum, now) {
   return [...new Set([supported[0], supported.at(-1)])]
 }
 
-export const isStable = (name) => stable.test(name)
+const isStable = (name) => stable.test(name)
 
 export function supportedReleases(tags, { minimumClientVersion, minimumServerVersion }, now) {
   const releases = tags.filter((tag) => isStable(tag.name)).sort((left, right) => byVersion(left.name, right.name))
@@ -32,11 +32,16 @@ export function supportedReleases(tags, { minimumClientVersion, minimumServerVer
 }
 
 export function requireTags(local, remote) {
-  const missing = remote.filter((name) => isStable(name) && !local.includes(name))
+  const [here, there] = [local, remote].map((tags) => new Map(tags.map(({ name, commit }) => [name, commit])))
+  const published = (name) => there.get(name + "^{}") ?? there.get(name)
+  const names = (found) => [...found].filter(isStable)
+  const missing = names(there.keys()).filter((name) => !here.has(name))
   assert.deepEqual(missing, [], "Release tags are missing from this checkout: " + missing.join(", ") + ". Run git fetch --tags.")
+  const different = names(here.keys()).filter((name) => here.get(name) !== published(name))
+  assert.deepEqual(different, [], "Release tags of this checkout differ from origin: " + different.join(", ") + ". Compare with the published releases.")
 }
 
-const anyName = (route) => route.replace(/\{[a-z_]\w*/gi, "{")
+const anyName = (route) => route.replace(/\{[^{}:]*((?::(?:[^{}]|\{[^{}]*\})*)?\})/g, "{$1")
 
 function fieldChanges(name, released, current) {
   if (!current) return [name + " is gone"]
@@ -61,7 +66,7 @@ export function answerChanges(released, current) {
   return Object.entries(released).flatMap(([name, fields]) => {
     const gone = Object.keys(fields).filter((field) => !current[name]?.[field])
     const topmost = Object.fromEntries(Object.entries(fields).filter(([field]) =>
-      !gone.some((other) => other !== "" && field !== other && [".", "["].some((next) => field.startsWith(other + next)))))
+      !gone.some((other) => other !== "" && field !== other && [".", "[", "<"].some((next) => field.startsWith(other + next)))))
     return fieldChanges("The answer of " + name, topmost, current[name])
   })
 }

@@ -33,6 +33,11 @@ function kindOf(value) {
   return Array.isArray(value) ? "array" : typeof value
 }
 
+function messageKind(value) {
+  if (typeof value.kind !== "string" || typeof value.nick !== "string" || !("text" in value)) return ""
+  return "<" + [value.kind, value.self && "self", value.reply && "reply"].filter(Boolean).join(" ") + ">"
+}
+
 function recorder() {
   const answers = {}
   const objects = {}
@@ -46,6 +51,8 @@ function recorder() {
     note(fields, path, kind)
     if (kind === "array") for (const entry of value) add(name, entry, path + "[]")
     if (kind !== "object") return
+    const variant = messageKind(value)
+    if (variant) note(fields, path += variant, kind)
     const keys = Object.keys(value).map((key) => /^\d+$/.test(key) ? "*" : key)
     const known = (objects[name] ??= {})[path]
     for (const key of known ?? []) if (!keys.includes(key)) note(fields, path + "." + key, "missing")
@@ -56,13 +63,17 @@ function recorder() {
   return { answers, record: (name, value) => add(name, value, "") }
 }
 
-function watched(api, failures) {
+function watched(api, { online, failures, calls }) {
   return Object.fromEntries(Object.entries(api).map(([name, method]) => [name, (...args) => {
+    const connected = online()
     const result = method(...args)
-    if (result instanceof Promise) result.catch((error) => {
-      const expected = error.failure === "offline" || (name === "me" && error.failure === "unauthorized")
-      if (error.failure && !expected) failures.push(name + ": " + error.message)
-    })
+    if (result instanceof Promise) {
+      const call = result.catch((error) => {
+        const cut = error.failure === "offline" && !(connected && online())
+        if (error.failure && !cut && !(name === "me" && error.failure === "unauthorized")) failures.push(name + ": " + error.message)
+      }).finally(() => calls.delete(call))
+      calls.set(call, name)
+    }
     return result
   }]))
 }
@@ -85,8 +96,8 @@ function network(record, failures) {
   const jar = new Map()
   const streams = []
   let connected = true
-  const request = async (input, init = {}) => {
-    const url = new URL(input)
+  let leaving = false
+  const request = async (url, init = {}) => {
     const headers = new Headers(init.headers)
     headers.set("Blabbrr-Client", "rune/" + build.version)
     if (jar.size) headers.set("Cookie", [...jar].map((pair) => pair.join("=")).join("; "))
@@ -96,11 +107,12 @@ function network(record, failures) {
       if (value) jar.set(name, value)
       else jar.delete(name)
     }
-    return { url, response }
+    return response
   }
   const recorded = async (input, init = {}) => {
     if (!connected) throw new TypeError("The script is offline")
-    const { url, response } = await request(input, init)
+    const url = new URL(input)
+    const response = await request(url, init)
     const query = [...url.searchParams.keys()].sort().join("&")
     const name = (init.method ?? "GET") + " " + url.pathname.replace(/\/\d+(?=\/|$)/g, "/*") + (query && "?" + query) + " " + response.status
     if (response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
@@ -110,10 +122,17 @@ function network(record, failures) {
       return new Response(body, response)
     }
     const text = await response.text()
-    record(name, text ? JSON.parse(text) : null)
+    if (leaving && !url.pathname.startsWith("/api/auth/")) return new Response(text || null, response)
+    let value = null
+    try {
+      if (text) value = JSON.parse(text)
+    } catch {
+      failures.push("The answer of " + name + " is not JSON")
+    }
+    record(name, value)
     return new Response(text || null, response)
   }
-  return { streams, connect: (online) => { connected = online }, fetch: recorded, unrecorded: request }
+  return { streams, online: () => connected, connect: (online) => { connected = online }, leave: () => { leaving = true }, fetch: recorded, unrecorded: request }
 }
 
 async function neighbour(nick, address) {
@@ -135,9 +154,10 @@ async function neighbour(nick, address) {
   return { say: (text, target = channel) => send("PRIVMSG " + target + " :" + text), close: () => socket.destroy() }
 }
 
-export async function play({ root, irc }) {
+export async function play({ root, irc, version }) {
   const { answers, record } = recorder()
   const unreadable = []
+  const calls = new Map()
   const wire = network(record, unreadable)
   const warn = console.warn
   console.warn = (...parts) => unreadable.push(parts.join(" "))
@@ -151,7 +171,7 @@ export async function play({ root, irc }) {
     onNetworkChange: (listener) => { wake = listener; return () => {} },
   }
   const start = () => {
-    const api = watched(createApi({ root, fetch: wire.fetch }), unreadable)
+    const api = watched(createApi({ root, fetch: wire.fetch }), { online: wire.online, failures: unreadable, calls })
     const session = createSession({
       api, build,
       uploadDevice: { site: root + "/", approval: () => false },
@@ -172,12 +192,31 @@ export async function play({ root, irc }) {
     const timeline = room() && state().timelines.get(room().id)
     return timeline?.status === "ready" ? messagesOf(timeline) : []
   }
+  const settled = async () => {
+    try {
+      await until(() => !calls.size, "the answers of the server")
+    } catch (error) {
+      error.message += ": " + [...calls.values()].join(", ")
+      throw error
+    }
+  }
+  const members = () => until(() => state().roster.state === "ready", "the members of the channel")
+  const delivered = (wanted, name) => until(() => {
+    const sent = lines().find((message) => message.self && wanted(message))
+    return !state().timelines.get(room().id).pending.length && sent
+  }, "the server's copy of " + name + " to replace the waiting one")
+  const stored = (text) => {
+    const signal = AbortSignal.timeout(stepLimitMs)
+    const newest = async () => (await (await wire.unrecorded(root + "/api/buffers/" + room().id + "/messages?limit=5", { signal })).json()).messages
+    return until(() => newest().then((messages) => messages.some((message) => message.text === text), () => false), "the server to store the line: " + text)
+  }
   const line = (text, step) => until(() => lines().find((message) => message.text === text), step)
 
   try {
     await until(() => state().auth === "setup", "a server without an account")
     await session.setUp({ ...account, lasting: true })
     await live()
+    await settled()
     await session.signOut()
     await until(() => state().auth === "locked", "the sign-in form")
     await session.signIn({ ...account, rememberMe: true, lasting: true })
@@ -190,24 +229,28 @@ export async function play({ root, irc }) {
     await until(() => state().networks[0]?.phase === "ready" && room() && !room().closed, "the channel")
     peer = await neighbour("zeph", irc)
     for (let count = 1; count <= chatter; count++) peer.say("line " + count)
+    await stored("line " + chatter)
     session.open(room().id)
     await line("line " + chatter, "the lines of a neighbour")
+    await members()
+    await settled()
 
     session.stop()
     ;({ api, session } = start())
     await live()
-    assert(await api.serverVersion(), "The server did not report its version")
+    assert.equal((await api.serverVersion())?.version, version, "The server did not report its version")
     session.open(room().id)
     await line("line " + chatter, "the newest page")
+    await members()
     assert(!lines().some((message) => message.text === "line 1"), "The first page already holds every line, so paging proves nothing")
     session.pageOnce(room().id, "older")
     const first = await line("line 1", "the earlier page")
     session.follow(room().id, true)
 
     session.send(room().id, { text: "a needle in the haystack", quote: "never" })
-    const sent = await until(() => lines().find((message) => message.text === "a needle in the haystack" && message.self), "the server's copy of a sent line")
+    const sent = await delivered((message) => message.text === "a needle in the haystack", "a sent line")
     session.send(room().id, { text: "an answer", quote: "never", replyTo: { to: first.id, nick: first.nick, snippet: first.text } })
-    await until(() => lines().some((message) => message.reply?.to === first.id && message.self), "the server's copy of a reply")
+    await delivered((message) => message.reply?.to === first.id, "a reply")
     peer.say("silt: did you find it?")
     await until(() => alerts.length, "the alert for a mention")
     peer.say("only for you", "silt")
@@ -223,26 +266,28 @@ export async function play({ root, irc }) {
     assert.equal(state().preferencesProblem, null)
     await until(() => answers["event preferences"], "the event for the saved preference")
 
+    await settled()
     wire.connect(false)
     wake()
     await until(() => state().link !== "live", "the connection to drop")
     peer.say("said while you were away")
-    await until(async () => {
-      const { response } = await wire.unrecorded(root + "/api/buffers/" + room().id + "/messages?limit=5")
-      return (await response.json()).messages.some((message) => message.text === "said while you were away")
-    }, "the server to hear a line on its own")
+    await stored("said while you were away")
     session.send(room().id, { text: "written offline", quote: "never" })
     wire.connect(true)
     wake()
     await line("said while you were away", "the missed line")
-    await until(() => lines().some((message) => message.text === "written offline" && message.self), "the line that waited for the reconnect")
+    await delivered((message) => message.text === "written offline", "a line that waited for the reconnect")
     await live()
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
     assert.equal(state().savedPreferences.emoticons, emoticons, "The reconnect lost the saved preference")
 
+    await settled()
     assert.deepEqual(refused(), [], "The server turned a request down")
     assert.deepEqual(unreadable, [], "The client hid a failure")
+    wire.leave()
     await session.signOut()
+    await until(() => state().auth === "locked", "the sign-in form after the last sign-out")
+    await settled()
     return answers
   } catch (error) {
     error.message += [...new Set([...refused().map((name) => "The server answered " + name), ...unreadable])].map((text) => "\n  " + text).join("")

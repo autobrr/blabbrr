@@ -24,7 +24,7 @@ jobs:
       - name: Find the releases to compare
         id: releases
         run: |
-          tested=(cmd internal go.mod go.sum compat .github/version.sh .github/workflows/compatibility.yml
+          tested=(Makefile cmd internal go.mod go.sum compat .github/version.sh .github/workflows/compatibility.yml
             web/embed.go web/src/{core,native,protocol} web/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,patches})
           if [[ $GITHUB_EVENT_NAME == pull_request ]] && git diff --quiet HEAD^1 HEAD -- "${tested[@]}" ':(exclude)*.md'; then
             echo "Nothing that these tests run has changed."

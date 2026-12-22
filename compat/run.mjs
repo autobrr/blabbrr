@@ -38,9 +38,11 @@ function supported() {
 const releaseDirectory = ({ name, commit }) => join(cache, name + "-" + commit + "-" + process.platform + "-" + process.arch)
 const distinct = ({ clients, servers }) => [...new Set([...clients, ...servers])]
 
+const versionOf = (directory) => output(join(directory, "blabbrr"), ["--version"]).replace("blabbrr version ", "")
+
 async function buildServer(directory, version) {
   await run("go", ["build", "-ldflags", "-X main.version=" + version, "-o", join(directory, "blabbrr"), "./cmd/blabbrr"])
-  assert.equal(output(join(directory, "blabbrr"), ["--version"]), "blabbrr version " + version)
+  assert.equal(versionOf(directory), version)
   await run("go", ["test", "-count=1", "-run", "^TestContract", "./internal/api", "./internal/push"], { env: { BLABBRR__CONTRACT: directory } })
 }
 
@@ -71,7 +73,7 @@ async function buildReleases(releases) {
       await run("git", ["-c", "advice.detachedHead=false", "checkout", "--quiet", release.commit], { cwd: checkout })
       await run("git", ["update-ref", "refs/tags/" + release.name, "HEAD"], { cwd: checkout })
       await run("node", ["compat/run.mjs", "build", join(work, "built")], { cwd: checkout })
-      assert.equal(output(join(work, "built", "blabbrr"), ["--version"]), "blabbrr version " + release.name.slice(1), "The build of " + release.name + " carries another version")
+      assert.equal(versionOf(join(work, "built")), release.name.slice(1), "The build of " + release.name + " carries another version")
       renameSync(join(work, "built"), directory)
     } finally {
       rmSync(work, { recursive: true, force: true })
@@ -114,12 +116,12 @@ async function playAgainst(simulator, server, client) {
     const origin = "http://127.0.0.1:" + port
     const child = start(join(server, "blabbrr"), ["serve", "--listen", "127.0.0.1:" + port, "--data-dir", data])
     const deadline = Date.now() + 30_000
-    while (!await fetch(origin + "/api/auth/check-setup").then((answer) => answer.ok, () => false)) {
+    while (!await fetch(origin + "/api/auth/check-setup", { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) }).then((answer) => answer.ok, () => false)) {
       assert(child.exitCode === null && Date.now() < deadline, "The server did not start")
       await sleep(50)
     }
     const { play } = await import(pathToFileURL(join(client, "script.mjs")).href)
-    return await play({ root: origin, irc })
+    return await play({ root: origin, irc, version: versionOf(server) })
   } catch (error) {
     console.error(log)
     throw error
@@ -173,8 +175,10 @@ async function compare() {
 
 function list() {
   const { tags, ...sides } = supported()
-  const remote = output("git", ["ls-remote", "--tags", "--refs", "origin"]).split("\n").filter(Boolean).map((line) => line.split("refs/tags/")[1])
-  requireTags(tags.map((tag) => tag.name), remote)
+  requireTags(tags, output("git", ["ls-remote", "--tags", "origin"]).split("\n").filter(Boolean).map((line) => {
+    const [commit, ref] = line.split("\t")
+    return { name: ref.slice("refs/tags/".length), commit }
+  }))
   const releases = distinct(sides)
   console.log(releases.length ? "Comparing with " + releases.map((tag) => tag.name).join(" and ") : "There is no stable release yet, so there is nothing to compare.")
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "builds=" + releases.map((tag) => tag.name + "-" + tag.commit).join("-") + "\n")
