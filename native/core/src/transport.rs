@@ -564,7 +564,6 @@ impl Connection {
                     _ => None,
                 };
                 thread::spawn(move || {
-                    let _finished = finished;
                     if let Some(earlier) = earlier {
                         let _ = earlier.recv();
                     }
@@ -578,6 +577,7 @@ impl Connection {
                         }
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
+                    drop(finished);
                     let removed = removal.is_none_or(|(started, rx)| {
                         rx.recv_timeout(timeout.saturating_sub(started.elapsed())) == Ok(true)
                     });
@@ -1154,7 +1154,22 @@ mod tests {
     fn a_sign_out_ends_the_session_that_a_pending_password_change_renewed() {
         use std::{io::Write, net::TcpListener};
 
+        struct StalledKeyring(Mutex<mpsc::Receiver<()>>);
+        impl SessionStore for StalledKeyring {
+            fn load(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save(&self, _: &str, _: Option<&str>) -> bool {
+                let _ = self.0.lock().unwrap().recv();
+                true
+            }
+        }
+
         let (mut connection, _received) = upload_connection();
+        let (_stalled, keyring) = mpsc::channel();
+        connection.store = Some(SessionWriter::new(Arc::new(StalledKeyring(Mutex::new(
+            keyring,
+        )))));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         connection.api = format!("http://{}/api", listener.local_addr().unwrap());
         connection.jar.add_cookie_str(
