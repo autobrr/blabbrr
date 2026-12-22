@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ const (
 	sealBytes  = 103
 	retryDelay = 5 * time.Second
 	relayHost  = "push.blabbrr.app"
-	userAgent  = "blabbrr/dev (" + runtime.GOOS + " " + runtime.GOARCH + ")"
 )
 
 type delivery struct {
@@ -98,11 +96,14 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 	}
 }
 
-type pushTransport struct{ transport http.RoundTripper }
+type pushTransport struct {
+	transport http.RoundTripper
+	agent     string
+}
 
 func (c pushTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	request := r.Clone(r.Context())
-	request.Header.Set("User-Agent", userAgent)
+	request.Header.Set("User-Agent", c.agent)
 	return c.transport.RoundTrip(request)
 }
 

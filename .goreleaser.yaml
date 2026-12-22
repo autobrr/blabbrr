@@ -6,9 +6,15 @@ builds:
     binary: blabbrr
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
-    ldflags: [-s -w]
+    ldflags: ["-s -w -X main.version={{ .Env.BLABBRR__VERSION }}"]
     goos: [linux]
     goarch: [amd64, arm64]
+    hooks:
+      post:
+        - sh -c 'test "$1" != amd64 || test "$("$2" --version)" = "blabbrr version $3"' check {{ .Arch }} {{ .Path }} {{ .Version }}
+
+snapshot:
+  version_template: "{{ .Env.BLABBRR__VERSION }}"
 
 archives:
   - formats: [binary]

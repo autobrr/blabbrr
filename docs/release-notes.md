@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Versions
+
+Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
+
 ### Signed macOS app
 
 The macOS disk image is now signed with an Apple Developer ID and notarized. It opens without the warning that macOS cannot verify it, and later updates keep you signed in without another Keychain prompt.

@@ -2216,6 +2216,7 @@ async function openMention(url) {
     const badge = page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge")
     assert.equal(await badge.textContent(), "2")
     await page.getByRole("button", { name: "Show mentions of you" }).click()
+    await page.locator(".hit-unread").nth(1).waitFor()
     assert.equal(await page.locator(".hit-unread").count(), 2)
     await page.locator(".hit", { hasText: "Line 50" }).click()
     await badge.filter({ hasText: /^1$/ }).waitFor()

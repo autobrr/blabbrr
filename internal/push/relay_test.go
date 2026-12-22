@@ -62,6 +62,7 @@ func relay(t *testing.T, answers ...int) *relayRun {
 		DoNotDisturb: r.quiet.Load,
 		CheckSession: func(context.Context, string) (bool, error) { return !r.signedOut.Load(), nil },
 		Client:       &http.Client{Transport: transportFunc(r.reply)},
+		Version:      "0.3.1-nightly.20261218153000+8d548ba",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +324,7 @@ func TestRelayRecord(t *testing.T) {
 			t.Fatal("missing sample")
 		}
 		request := r.requests[0]
-		if len(request.body) != 2048 || binary.BigEndian.Uint32(request.body[16:20]) != 2048 || request.header.Get("User-Agent") != "blabbrr/dev ("+runtime.GOOS+" "+runtime.GOARCH+")" {
+		if len(request.body) != 2048 || binary.BigEndian.Uint32(request.body[16:20]) != 2048 || request.header.Get("User-Agent") != "blabbrr/0.3.1-nightly.20261218153000 ("+runtime.GOOS+" "+runtime.GOARCH+")" {
 			t.Fatal("wrong record size or user agent")
 		}
 		request.header.Set("User-Agent", "blabbrr/dev (linux amd64)")

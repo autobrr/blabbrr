@@ -517,8 +517,8 @@ func TestALineThatIsReadInTimeDoesNotNotify(t *testing.T) {
 	}
 	started.say(t, mention(9, 3, "zeph", "silt: read from search"))
 	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 3, MentionsUpTo: 9}})
-	started.say(t, mention(12, 3, "zeph", "silt: read on screen"))
-	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 3, ReadMentions: []domain.MessageID{12}}})
+	started.say(t, mention(12, 10, "zeph", "silt: read on screen"))
+	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 10, ReadMentions: []domain.MessageID{12}}})
 	started.say(t, mention(10, 1, "zeph", "silt: you are reading this already"))
 	started.say(t, domain.ReadChanged{State: domain.ReadState{Buffer: 1, ReadUpTo: 10}})
 	started.say(t, mention(11, 2, "zeph", "a private message that is not read"))

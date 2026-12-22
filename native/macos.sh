@@ -27,8 +27,9 @@ signature=(--sign -)
 if [[ $package == true ]]; then
     signature=(--options runtime --sign "${BLABBRR__SIGN_IDENTITY:--}")
     if [[ -n ${BLABBRR__VERSION:-} ]]; then
-        plutil -replace CFBundleVersion -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
-        plutil -insert CFBundleShortVersionString -string "$BLABBRR__VERSION" "$app/Contents/Info.plist"
+        build=$(git -C "$native" -c log.showSignature=false log -1 --format=%ct)
+        plutil -replace CFBundleVersion -string "$build" "$app/Contents/Info.plist"
+        plutil -insert CFBundleShortVersionString -string "${BLABBRR__VERSION%%[-+]*}" "$app/Contents/Info.plist"
     fi
     if [[ -n ${BLABBRR__SIGN_TEAM:-} ]]; then
         signature+=(--timestamp)
