@@ -42,44 +42,42 @@
     <main class="policy">
       <div class="policy-head">
         <h1>Privacy Policy</h1>
-        <p class="lead">Covers the blabbrr app for iPhone and iPad and the push relay at <code>push.blabbrr.app</code>.</p>
-        <p class="meta">Effective date: <span class="placeholder">[Effective date]</span> · Draft pending approval</p>
+        <p class="lead">This policy covers the blabbrr app for iPhone and iPad and the push relay at <code>push.blabbrr.app</code>.</p>
+        <p class="meta">Effective date: <span class="placeholder">[Effective date]</span>. This draft is pending maintainer approval.</p>
       </div>
 
       <section id="summary">
         <h2>In short</h2>
         <ul>
-          <li><strong>We don’t host your chat.</strong> Each server belongs to its host; we never see your messages.</li>
-          <li><strong>No ads, tracking, or analytics.</strong> No tracking, ad, or crash SDKs.</li>
-          <li><strong>Minimal phone storage.</strong> Server address, settings, and—when used—cookie and push keys, never passwords.</li>
-          <li><strong>Encrypted push alerts.</strong> Our relay in Germany (behind Cloudflare) sends encrypted alerts to Apple; none can read them.</li>
-          <li><strong>Delete anytime.</strong> Turn off notifications to clear relay data and push keys; sign out to clear sign-in; uninstall to clear settings.</li>
+          <li>Each blabbrr server belongs to the person who hosts it, and the blabbrr project never receives your messages.</li>
+          <li>The app includes no advertising, tracking, analytics or crash-reporting SDKs.</li>
+          <li>Your phone keeps your server address, your settings and, when you use them, your sign-in cookie and push keys, never your password.</li>
+          <li>While notifications are on, requests pass through Cloudflare to our relay in Germany, which forwards encrypted alerts directly to Apple, and neither Cloudflare, the relay nor Apple can read your messages.</li>
+          <li>You can turn off notifications to remove your relay registration and push keys, sign out to clear your saved sign-in and uninstall the app to clear local settings.</li>
         </ul>
       </section>
 
       <section id="on-your-phone">
-        <h2>On your phone</h2>
-        <ul>
-          <li><strong>Keychain (this device only).</strong> Session cookie if you stay signed in, plus—with notifications on—decryption keys, server push key, session tag, and relay address and secret (shared with the notification extension). No passwords.</li>
-          <li><strong>Local storage.</strong> Server address, username, notification choices, settings (theme, text size), local alert IDs, approved upload hosts, temp upload copies.</li>
-          <li><strong>Memory only.</strong> History, drafts, previews stay in memory. Alerts go to iOS until cleared; photos, files, clipboard are read only when picked or pasted.</li>
-        </ul>
+        <h2>What stays on your phone</h2>
+        <p>If you stay signed in, the app saves your session cookie in the iOS Keychain on this device only, without syncing to iCloud. While notifications are on, it also stores your decryption keys, server public push key and relay address and management secret in device-only Keychain storage shared with the notification extension so alerts decrypt while the app is closed. The app never saves your password.</p>
+        <p>Local storage keeps your server address, username, notification choices, local alert identifiers, settings such as theme and text size, approved upload hosts and temporary copies of uploaded files until cleanup runs. Chat history, drafts and link previews stay in memory only. Decrypted alerts go to iOS until cleared, and the app reads photos, files and the clipboard only when you pick, drop or paste them.</p>
       </section>
 
       <section id="your-server">
-        <h2>Your server and other services</h2>
-        <p>Each server belongs to its host and sends messages to your IRC networks under their rules; we do not host it or see its messages. Chat data (credentials, cookie, messages, settings, searches, previews) goes straight to your server. It logs your IP on failed logins and saves platform and app version for admins (not sent to the relay or external hosts). With notifications on, it gets your relay address, public key, and auth secret to encrypt alerts (never your relay secret or private key).</p>
-        <p><strong>Sign-in providers.</strong> OpenID Connect uses a system browser sheet (sharing cookies) with your server and its provider, giving your server your account ID and verified email (if supplied).</p>
-        <p><strong>Uploads.</strong> Files go straight to built-in or approved external hosts under their policies (external hosts get no cookie or version); your server gets saved credentials, size, media type, and needed filenames or guest tokens. Pasted images auto-upload once a default is approved; files can become public before Send and stay public after failure, cancel, or sign-out (built-in uploads never auto-expire). Originals keep metadata like location unless optimized.</p>
-        <p><strong>Link previews.</strong> Links open in your browser. In-chat previews are fetched and cached by your server (which may contact linked sites or embed providers).</p>
+        <h2>What goes to your server and other services</h2>
+        <p>All chat traffic goes directly from your phone to the server you chose, which forwards messages to the IRC networks you configure under their rules. Your server logs your IP address on failed password sign-ins and saves your platform and app version for administrators. The app never sends that version to the push relay or to external upload hosts. While notifications are on, your server receives your relay address, your public encryption key and an authentication secret to encrypt alerts, never your relay management secret or private decryption key.</p>
+        <p>If your server uses OpenID Connect, signing in opens a system browser sheet that shares cookies with your server and its provider, which passes your account identifier and verified email, if supplied, to your server.</p>
+        <p>Attached files go straight to the server or external host you chose under its policy, and external hosts see your IP address without your session cookie or app version. Pasting or dropping an image can upload it automatically to an approved host. An uploaded file can become public before you send the message and stay public if you cancel or sign out, built-in uploads do not expire on their own, and original photos can keep location data unless you send a cleaned copy.</p>
+        <p>Tapping a link opens it in your browser, while in-chat previews are fetched and cached by your server from the linked site or embed providers.</p>
       </section>
 
       <section id="push-relay">
         <h2>Push notifications and the relay</h2>
-        <p>Used only with notifications on (or retrying removal). The blabbrr project runs <code>push.blabbrr.app</code> on a server in Germany for Apple (and Google, for a future Android app). Your phone sends its Apple token and account public key, and gets a random push address and management secret (to check pauses, update, or delete). Your decryption key stays on your phone.</p>
-        <p>For an alert, your server encrypts sender, room, preview, unread count, and session tag. The relay sees arrival time, encrypted size, priority, lifetime, a grouping code exposing your server’s numeric room ID (not its name), public signing key (linking phones on one account), server IP, version, OS, and CPU, and—when set—the operator’s contact address (ignored, not stored). <strong>The relay cannot read the sender, room name, or message.</strong></p>
-        <p>Your server sends empty confirmations (after registration, password change, and startup, after checking sign-in) so quiet phones don’t expire in 24 hours. They carry push address, signing key (no operator contact), server IP, time, and server version, OS, and CPU—no alert, grouping code, or provider call.</p>
-        <p>Apple gets device token, app ID, delivery settings, grouping code, encrypted alert, and fallback text (“blabbrr” / “Someone mentioned you.”), shown only if decryption fails, times out, or has no active session. Apple cannot read alerts; phone settings control lock-screen previews.</p>
+        <p>The blabbrr project runs <code>push.blabbrr.app</code> on a server in Germany to forward encrypted alerts to Apple’s push service, and it also supports Google’s push service for a future Android app. The app contacts the relay only while notifications are on or when retrying a removal.</p>
+        <p>Your phone gives the relay its Apple delivery token and your account’s public push key, and gets back a random push address and management secret to check pauses, update tokens or remove its registration. Your decryption key stays on your phone.</p>
+        <p>When an alert is sent, your server encrypts the sender, conversation, preview and unread mention count. The relay sees the arrival time, encrypted size, priority, delivery lifetime and a grouping code exposing your server’s numeric conversation ID, not its name. It sees your account’s public signing key (letting it tell which phones share an account), the server’s IP address, its software version, operating system and processor type and, when set, the operator’s contact address, which the relay ignores and does not store. <strong>The relay cannot read the sender’s nickname, the conversation name or the message.</strong></p>
+        <p>To keep a quiet phone from expiring after 24 hours, your server sends empty confirmations after registration, after a password change and on startup once it confirms the phone is still signed in. Confirmations carry no alert, grouping code or operator contact address, and contact neither Apple nor Google.</p>
+        <p>Apple receives the device token, app identifier, delivery settings, grouping code, encrypted alert and generic fallback text (“blabbrr” and “Someone mentioned you.”), which appears only if decryption fails, times out or has no matching sign-in. Apple cannot read encrypted alerts, and your phone’s settings control lock-screen previews.</p>
         <p>Every request to the relay passes through Cloudflare, which ends the encrypted connection before the relay. Cloudflare sees what the relay sees, plus the IP address of each phone and server that connects. It sees the device token when a phone registers. It cannot read alerts, because they stay encrypted for your phone.</p>
 
         <table>
@@ -91,44 +89,42 @@
           </thead>
           <tbody>
             <tr>
-              <td>Address ID, secret hash, platform, token, public key, creation time, revision, last-used UTC day</td>
-              <td>Delivers alerts and manages rows. Last-used day marks latest accepted alert or confirmation (all written for a confirmation). Deleted on removal or when invalid/unregistered (other refusals keep it); else after <strong>24 hours</strong> unused or <strong>60 UTC days</strong> inactive. Cleanup runs at startup and hourly.</td>
+              <td>A registration holds a random address ID, a hash of the management secret, platform, delivery token, account public key, creation time, revision number and last-used UTC day.</td>
+              <td>This lets the relay deliver alerts and lets your phone update or remove its registration. The last-used day marks the latest accepted alert or confirmation without saying which, and is all the relay writes for a confirmation. The relay deletes it on a removal request or when the provider reports the token invalid or unregistered, while other refusals leave it in place. Otherwise it expires after <strong>24 hours</strong> if never used or confirmed, or after <strong>60 UTC days</strong> without a new one. Cleanup runs at startup and hourly.</td>
             </tr>
             <tr>
-              <td>Account public key, last active UTC day, daily count, last-minute time and counts, block status</td>
-              <td>Enforces limits. New accepted alerts replace time and minute counts. With no phones left, unblocked keys delete after the last active day and next UTC day; blocked keys stay until unblocked.</td>
+              <td>An account entry holds the public push key, last active UTC day, daily count, last-minute timestamp and counts and block status.</td>
+              <td>These counters enforce limits, and new accepted alerts replace the timestamp and minute counts. After the last phone leaves, an unblocked key is deleted once the last active UTC day and the next UTC day pass. A blocked key stays until unblocked, then follows the same rule.</td>
             </tr>
             <tr>
-              <td>Phone registration IP and count</td>
-              <td>Limits registrations. In memory up to ~<strong>2 minutes</strong>, or until restart.</td>
+              <td>Memory holds each phone’s registration IP address and attempt count.</td>
+              <td>This limits registrations for at most about <strong>two minutes</strong>, or until restart.</td>
             </tr>
             <tr>
-              <td>Server IP (IPv6 /64), public key, confirmation count</td>
-              <td>Limits confirmations (first on a UTC day without an accepted alert). In memory up to ~<strong>1 hour</strong>, or until restart.</td>
+              <td>Memory holds the server’s IP address (the first half of an IPv6 address), the account public key and confirmation counts.</td>
+              <td>Noted on a registration’s first confirmation of a UTC day without an accepted alert, this limits confirmations for at most about <strong>an hour</strong>, or until restart.</td>
             </tr>
             <tr>
-              <td>Daily totals (accepted, refused, failed) and active keys by version and country</td>
-              <td>Plans capacity (counted on first accepted alert of the UTC day). No key, phone, address, or IP; kept indefinitely.</td>
+              <td>The relay keeps daily totals of accepted alerts, refusals and failures, plus active counts by server version and country.</td>
+              <td>These plan capacity, counting an account on its first accepted alert of the UTC day. They contain no key, phone, address or IP address and stay indefinitely.</td>
             </tr>
           </tbody>
         </table>
 
-        <p>On storage errors, the relay pauses sends and holds unfinished counter updates (no alert or token) in memory until recovery or restart; provider health times stay in memory. On alerts only, it looks up server country in memory (<code>ZZ</code> if unmatched). No IPs, alerts, or send logs go to disk; the proxy keeps no access/error logs, the tunnel logs no paths, and the relay logs nothing while running. One encrypted daily backup is kept up to <strong>7 days</strong> on a server in the Netherlands (no provider keys), so deleted rows can stay up to 7 days.</p>
+        <p>On alerts only, the relay looks up the server’s country in memory and uses <code>ZZ</code> if it has no match. It writes no IP addresses, alerts or send logs to disk. The proxy keeps no access or error logs, the tunnel logs no request paths and the relay writes nothing to its log while it works. One encrypted daily backup is kept for up to <strong>7 days</strong> on a server in the Netherlands without push provider keys, so a deleted registration can remain in backups for up to 7 days.</p>
       </section>
 
       <section id="delete">
         <h2>How to delete your data</h2>
-        <ul>
-          <li><strong>Relay.</strong> Turn off <strong>Settings → Notifications</strong> or sign out in <strong>Settings → Account</strong>. Decryption keys delete at once, alerts clear, and removal goes to your server and relay (keeping address and secret in Keychain to retry offline). Else rows expire in 24 hours unused or 60 UTC days inactive (sooner if invalid/unregistered), backups in 7 days.</li>
-          <li><strong>Phone.</strong> Sign out in <strong>Settings → Account</strong> before uninstalling to clear sign-in and push keys from Keychain (turning off notifications keeps your cookie). Uninstalling clears settings, upload approvals, and temp files.</li>
-          <li><strong>Server and uploads.</strong> Set retention or clean past events in <strong>Settings → Storage</strong> (protects bookmarks, mentions, and your messages). Delete rooms or accounts on your server; sign-out leaves uploaded files.</li>
-        </ul>
+        <p>To remove your relay registration, turn off <strong>Settings → Notifications</strong> or sign out in <strong>Settings → Account</strong>. The app deletes your decryption keys at once, clears delivered alerts and sends a removal request to your server and the relay, keeping only the push address and management secret in Keychain to retry if offline. If removal never reaches the relay, the registration expires as described above, and backups expire within 7 days.</p>
+        <p>Sign out in <strong>Settings → Account</strong> before uninstalling so your sign-in cookie and push keys leave Keychain, since turning off notifications alone keeps your cookie. Uninstalling clears local settings, upload approvals and temporary upload copies.</p>
+        <p>You can set history retention limits or clean up past events in <strong>Settings → Storage</strong>, while full conversation or account deletion is handled on your server. Signing out does not delete files already uploaded.</p>
       </section>
 
       <section id="contact">
         <h2>Contact</h2>
-        <p>Maintained by the blabbrr project (<a href="mailto:support@blabbrr.app">support@blabbrr.app</a>). We cannot read your server’s messages or look up a relay row by name or email. You can also complain to the data protection authority where you live.</p>
-        <p class="source-note">Source: <a href="https://github.com/autobrr/blabbrr/blob/main/relay/README.md">relay code and protocol</a>.</p>
+        <p>This policy is maintained by the blabbrr project, which you can reach at <a href="mailto:support@blabbrr.app">support@blabbrr.app</a>. Because we do not host your server and relay registrations contain no name, email address or server address, we cannot read your messages or look up a registration by name or email. You can also file a complaint with the data protection authority where you live.</p>
+        <p class="source-note">You can inspect the <a href="https://github.com/autobrr/blabbrr/blob/main/relay/README.md">relay code and protocol</a> in the public repository.</p>
       </section>
     </main>
 
