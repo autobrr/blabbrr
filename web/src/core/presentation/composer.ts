@@ -101,7 +101,7 @@ export function composerPanel(
 }
 
 type ComposerPort = {
-  send(room: BufferId, draft: Draft): void
+  send(room: BufferId, draft: Draft): boolean
   command(room: BufferId, text: string): Promise<boolean>
   setConnected(network: NetworkId, connected: boolean): Promise<void>
 }
@@ -167,7 +167,7 @@ export function createComposer(port: ComposerPort) {
       if (!draft) return
       if (!panel.command) {
         edited(room)
-        port.send(room, draft)
+        if (!port.send(room, draft)) return
         remember(buffer, text)
         clear()
         return

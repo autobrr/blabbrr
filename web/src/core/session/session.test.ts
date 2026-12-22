@@ -181,6 +181,16 @@ async function started(log: Message[], snapshot: Partial<Snapshot> = {}, api: Pa
   return built
 }
 
+function reconnect(built: Rig) {
+  built.link("reconnecting")
+  built.link("live")
+  built.emit({
+    type: "snapshot",
+    resumed: true,
+    snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: built.log.at(-1)?.id ?? 0, preferences: defaultPreferences },
+  })
+}
+
 function shown(built: Pick<Rig, "session">, target = 1): number[] {
   const timeline = built.session.getState().timelines.get(target)
   return timeline === undefined ? [] : messagesOf(timeline).map((entry) => entry.id)
@@ -1060,8 +1070,7 @@ describe("session", () => {
     await built.flush()
     expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "waiting", error: "The server cannot be reached." })
     expect(built.probes.count).toBe(1)
-    built.link("reconnecting")
-    built.link("live")
+    reconnect(built)
     expect(built.sends).toHaveLength(2)
     expect(built.sends[1]?.body.clientTag).toBe("tag-1")
     expect(built.timers.filter((timer) => timer.delayMs === 1500 && !timer.cancelled)).toEqual([])
@@ -1073,8 +1082,7 @@ describe("session", () => {
     built.session.send(1, { text: "hold on", quote: "never" })
     built.sends[0]?.reject(new ApiError("offline", "Connection lost"))
     await built.flush()
-    built.link("reconnecting")
-    built.link("live")
+    reconnect(built)
     expect(built.sends[1]?.body).toEqual(built.sends[0]?.body)
     built.session.send(1, { text: "next line", quote: "never" })
     const echo = message(2, { self: true, clientTag, text: "hold on" })
@@ -1094,8 +1102,7 @@ describe("session", () => {
     built.session.send(1, { text: "confirmed", quote: "never" })
     built.sends[0]?.reject(new ApiError("offline", "Lost connection"))
     await built.flush()
-    built.link("reconnecting")
-    built.link("live")
+    reconnect(built)
     built.log.push(message(2, { self: true, clientTag: "tag-1", text: "confirmed" }))
     built.emit({ type: "reset", head: 2 })
     await built.flush()
@@ -1114,8 +1121,7 @@ describe("session", () => {
     built.session.send(1, { text: "before", quote: "auto" })
     built.sends[0]?.reject(new ApiError("offline", "Connection lost"))
     await built.flush()
-    built.link("reconnecting")
-    built.link("live")
+    reconnect(built)
     const echo = message(2, { self: true, clientTag: "tag-1", text: "before" })
     built.log.push(echo, ...Array.from({ length: 200 }, (_, i) => message(3 + i)))
     built.emit({ type: "reset", head: 202 })

@@ -47,6 +47,8 @@ it("shows built-in hosting it cannot read and never promises the only other dest
   const panel = destinationPanel(list, { status: "unknown", limit: 0 })
   expect(panel?.rows[0]).toEqual({ name: "Built-in hosting", editable: false, selected: false, status: "Update or reload blabbrr to use this" })
   expect(panel?.hint).toContain("asks each time")
+  const newer = destinationPanel({ ...list, services: ["zipline", "tape"], destinations: [{ ...saved, service: "tape" }] })
+  expect(newer?.rows[0]).toMatchObject({ editable: false, target: undefined, status: "tape · Update or reload blabbrr to use this" })
 })
 
 it("replaces S3 credentials together and requires separate setup after a move", () => {

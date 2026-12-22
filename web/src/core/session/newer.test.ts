@@ -31,6 +31,7 @@ async function started({ account = {}, snapshot = {}, answer }: {
   const requests: { method: string; path: string; body: unknown }[] = []
   const pages: string[] = []
   const listeners = new Map<string, (frame: StreamFrame) => void>()
+  let dropLink = () => {}
   const api = createApi({
     site: () => "https://chat.example/",
     exchange: (method, path, { body }) => {
@@ -47,7 +48,8 @@ async function started({ account = {}, snapshot = {}, answer }: {
     api, newTag: () => "tag", uploadDevice: { site: "https://chat.example/", approval: () => true },
     openStream: handlers => openStream(handlers, {
       open: () => ({ addEventListener: (type, listener) => { listeners.set(type, listener) }, close: () => undefined }),
-      visible: () => true, onShow: () => () => undefined, onNetworkChange: () => () => undefined,
+      visible: () => true, onShow: () => () => undefined,
+      onNetworkChange: changed => { dropLink = changed; return () => undefined },
     }),
   })
   const settle = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -59,7 +61,7 @@ async function started({ account = {}, snapshot = {}, answer }: {
   session.start()
   await settle()
   await emit("snapshot", { networks: [network], buffers: [room, { ...room, id: 2, name: "#help" }], head: 8, preferences: defaultPreferences, ...snapshot })
-  return { session, requests, pages, warnings, emit, deliver, settle, state: session.getState }
+  return { session, requests, pages, warnings, emit, deliver, settle, dropLink: () => dropLink(), state: session.getState }
 }
 
 it("opens chat for a saved sign-in with an unknown mode and an unknown method", async () => {
@@ -107,13 +109,15 @@ it.each([
   ["a saved key in an unknown state", "Built-in hosting", enabled, { ...photos, credential: "vaulted" }],
   ["no saved key state", "Built-in hosting", enabled, { ...photos, credential: undefined }],
   ["an unknown upload service", "Built-in hosting", enabled, { ...photos, service: "tape" }],
+  ["an unknown upload service without a saved key", "Built-in hosting", enabled, { ...photos, service: "tape", credential: "none" }],
+  ["a Gofile address it does not know", "Built-in hosting", enabled, { ...photos, service: "gofile", credential: "none" }],
   ["an unknown bucket address style", "Built-in hosting", enabled, { ...bucket, addressing: "accelerate" }],
   ["an unknown status", "Photos", { status: "metered", limit: 256, readBase: "chat" }, photos],
   ["an unknown public address", "Photos", { ...enabled, readBase: "proxy" }, photos],
 ])("asks where to upload when the other destination has %s", async (_, only, localHosting, destination) => {
   const { session, state, requests, emit } = await started({
     account: { localHosting },
-    snapshot: { uploads: { services: ["chibisafe", "s3", "tape"], destinations: [destination], default: "" } },
+    snapshot: { uploads: { services: ["chibisafe", "gofile", "s3", "tape"], destinations: [destination], default: "" } },
   })
   const waiting = session.attach(1, [notes], () => {})
   await emit("preferences", defaultPreferences)
@@ -176,10 +180,66 @@ it("sends nothing to a conversation whose kind became unknown", async () => {
   session.open(2)
   await emit("buffer", { ...room, id: 2, name: "#help", kind: "thread" })
   pages.length = 0
-  session.send(2, { text: "late line", quote: "auto" })
+  expect(session.send(2, { text: "late line", quote: "auto" })).toBe(false)
   expect(await session.command(2, "/topic late")).toBe(false)
+  await session.attach(2, [notes], () => {})
+  session.mute({ buffer: 2 }, true)
+  session.pause(2, 60)
+  session.markUnread(2, 1)
+  session.choosePreviews(2, "on")
+  await expect(session.deleteConversation(2)).rejects.toThrow("no longer available")
+  await expect(session.moderate(2, { kind: "op", nick: "zeph" })).rejects.toThrow("no longer available")
+  await expect(session.setRelay(2, "zeph", true)).rejects.toThrow("no longer available")
   expect(state().timelines.has(2)).toBe(false)
   expect([...requests, ...pages]).toEqual([])
+})
+
+it.each([
+  { kind: "thread", sent: 1 },
+  { kind: "channel", sent: 2 },
+])("sends a waiting message $sent time(s) when the room comes back as a $kind", async ({ kind, sent }) => {
+  const { session, state, dropLink, emit, requests, settle } = await started({
+    answer: (method, path) => method === "POST" && path.endsWith("/messages") ? { status: 503, payload: {} } : undefined,
+  })
+  session.send(2, { text: "hold on", quote: "auto" })
+  await settle()
+  expect(state().timelines.get(2)?.pending[0]?.status).toBe("waiting")
+  dropLink()
+  await settle()
+  await emit("snapshot", { networks: [network], buffers: [room, { ...room, id: 2, name: "#help", kind }], head: 8, preferences: defaultPreferences })
+  expect(requests).toHaveLength(sent)
+  session.stop()
+})
+
+it("closes the question about leaving a conversation whose kind became unknown", async () => {
+  const { session, state, emit, requests, settle } = await started({
+    answer: (method, path) => method === "POST" && path.endsWith("/messages")
+      ? { status: 409, payload: { code: "autobrr_revoke", network: "Simnet", revision: "A".repeat(32) } } : undefined,
+  })
+  const leaving = session.command(2, "/part")
+  await settle()
+  expect(state().autobrr).toMatchObject({ kind: "leave" })
+  await emit("buffer", { ...room, id: 2, name: "#help", kind: "thread" })
+  expect(state().autobrr).toBeNull()
+  session.answerAutobrr(true)
+  expect(await leaving).toBe(false)
+  expect(requests).toHaveLength(1)
+})
+
+it.each([
+  ["preview choice", { previews: "private" }],
+  ["kind", { kind: "thread" }],
+])("drops a queued preview choice when the first answer has an unknown %s", async (_, unknown) => {
+  const first = Promise.withResolvers<Reply>()
+  const { session, state, requests, settle } = await started({
+    answer: (method, path) => method === "PUT" && path.endsWith("/previews") ? first.promise : undefined,
+  })
+  session.choosePreviews(1, "off")
+  session.choosePreviews(1, undefined)
+  first.resolve({ status: 200, payload: { ...room, previews: "off", ...unknown } })
+  await settle()
+  expect(requests).toHaveLength(1)
+  expect(state()).toMatchObject({ pendingPreviews: new Map(), buffers: [{ previews: "unknown" }, {}] })
 })
 
 it("never writes a preview choice over one it cannot read", async () => {

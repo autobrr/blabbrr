@@ -94,6 +94,8 @@ function destinationFields({ id, form }: typeof uploadServices[number]): Destina
   return fields
 }
 
+const outdated = "Update or reload blabbrr to use this"
+
 type DestinationRow = {
   name: string
   draft?: DestinationDraft
@@ -116,14 +118,14 @@ function destinationRows(list: DestinationList, local?: Hosting) {
   if (local?.status === "full" || local?.status === "unavailable" || local?.status === "unknown") {
     rows.push({
       name: "Built-in hosting", editable: false, selected: current === builtIn,
-      status: { full: "Storage full", unavailable: "Unavailable", unknown: "Update or reload blabbrr to use this" }[local.status],
+      status: { full: "Storage full", unavailable: "Unavailable", unknown: outdated }[local.status],
     })
   }
   for (const saved of list.destinations) {
     const service = uploadService(saved.service)
     const editable = saved.allowed && !!service && list.services.includes(saved.service)
     const ready = usable(list, saved)
-    const problem = !editable ? "Disabled by server" : saved.credential === "none" ? service.form.missing
+    const problem = !service && list.services.includes(saved.service) ? outdated : !editable ? "Disabled by server" : saved.credential === "none" ? service.form.missing
       : saved.credential === "unreadable" ? service.form.unreadable : "Unavailable"
     rows.push({
       name: saved.name, draft: destinationDraft(saved.service, saved), editable,
