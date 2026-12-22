@@ -219,7 +219,7 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
         shown(&rt, "gate-error"),
         "This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here."
     );
-    assert_eq!(versions(&rt), ["This app: 1.5.0", "Server: 1.0.0"]);
+    assert_eq!(versions(&rt), ["This app: 1.5.0"]);
     assert!(rt.find("change-server").is_some());
     assert_eq!(rt.state.form.get("server"), server.address);
     assert!(rt.state.form.get("password").is_empty());

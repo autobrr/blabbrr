@@ -9,7 +9,7 @@ describe("the panel for versions that are too far apart", () => {
     expect(outdatedPanel(older)).toEqual({
       side: "server",
       message: "This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here.",
-      versions: [{ label: "This app", version: "1.5.0" }, { label: "Server", version: "1.0.0" }],
+      versions: [{ label: "This app", version: "1.5.0" }],
       retry: "Try again", checking: false, signOut: "Sign out", problem: null,
     })
   })
@@ -29,10 +29,10 @@ describe("the panel for versions that are too far apart", () => {
     })
   })
 
-  it("keeps the commit of a nightly out of the sentence", () => {
+  it("names the commit of a nightly server below the sentence", () => {
     const { message, versions } = outdatedPanel({ ...older, server: "0.3.1-nightly.20261218153000+8d548ba", needs: "0.4.0+1234567" })
     expect(message).toContain("This server runs 0.3.1-nightly.20261218153000. This version of blabbrr needs 0.4.0 or newer.")
-    expect(versions[1]?.version).toBe("0.3.1-nightly.20261218153000+8d548ba")
+    expect(versions).toEqual([{ label: "This app", version: "1.5.0" }, { label: "Server", version: "0.3.1-nightly.20261218153000+8d548ba" }])
   })
 
   it("offers Sign out only to someone who is signed in", () => {

@@ -884,7 +884,7 @@ mod tests {
             json!({
                 "side":"server",
                 "message":"This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here.",
-                "versions":[{"label":"This app","version":"1.5.0"},{"label":"Server","version":"1.0.0"}],
+                "versions":[{"label":"This app","version":"1.5.0"}],
                 "retry":"Try again","checking":false,"signOut":"Sign out","problem":null,
             })
         );
