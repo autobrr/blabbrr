@@ -1375,6 +1375,8 @@ func TestTheOtherDeviceSeesBookmarksReadMarkersAndConversationSettings(t *testin
 		}
 	}
 	phone.expect("conflicting mention and room positions", http.MethodPut, path+"read", `{"upTo":1,"mentionsUpTo":1}`, http.StatusBadRequest)
+	phone.expect("conflicting mentions and room position", http.MethodPut, path+"read", `{"upTo":1,"mentions":[1]}`, http.StatusBadRequest)
+	read(`{"mentions":[`+message+`],"readVersion":0}`, 0, 0)
 	read(`{"mentionsUpTo":`+message+`,"readVersion":0}`, 0, 0)
 	read(`{"upTo":`+message+`}`, 0, 0)
 	read(`{"from":`+message+`}`, 1, 1)

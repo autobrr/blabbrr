@@ -52,6 +52,8 @@ function nearestRows(blocks: RowBlock[], start?: string, end?: string): PageBloc
   return blocks
 }
 
+const mentionRatios = [0, 0.25, 0.5, 0.75, 0.99]
+
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
   let low = 0
   let high = rows.length
@@ -295,6 +297,29 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
     observer.observe(line)
     return () => observer.disconnect()
   }, [divider, unreadSeen])
+
+  const mentioned = buffer.mentions > 0
+  useEffect(() => {
+    const box = scroller.current
+    if (!mentioned || !box) return
+    const rows = box.querySelectorAll("article[data-highlight]")
+    if (!rows.length) {
+      session.showMentions(bufferId, [])
+      return
+    }
+    const seen = new Set<MessageId>()
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target: row, intersectionRatio, intersectionRect, rootBounds } of entries) {
+        const id = Number(row.getAttribute("data-row")?.slice(1))
+        const covers = rootBounds !== null && rootBounds.height > 0 && intersectionRect.height >= rootBounds.height / 2
+        if (intersectionRatio >= 0.99 || covers) seen.add(id)
+        else seen.delete(id)
+      }
+      session.showMentions(bufferId, Array.from(seen).sort((a, b) => a - b))
+    }, { root: box, threshold: mentionRatios })
+    for (const row of rows) observer.observe(row)
+    return () => observer.disconnect()
+  }, [session, bufferId, mentioned, shape])
 
   const jump = useCallback((id: MessageId) => session.jump(bufferId, id), [session, bufferId])
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])

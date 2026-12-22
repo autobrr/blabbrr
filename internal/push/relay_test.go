@@ -40,6 +40,7 @@ type relayRun struct {
 	quiet     atomic.Bool
 	buffers   rooms
 	mentions  atomic.Int64
+	seen      atomic.Bool
 	waitRelay <-chan struct{}
 	requests  []delivery
 	times     []time.Time
@@ -81,6 +82,10 @@ func (r *relayRun) BufferMeta(ctx context.Context, id domain.BufferID) (domain.B
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.buffers.BufferMeta(ctx, id)
+}
+
+func (r *relayRun) MentionRead(context.Context, domain.MessageID) (bool, error) {
+	return r.seen.Load(), nil
 }
 
 func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
@@ -151,7 +156,7 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 		{"oversize", 413, "", 1}, {"limit", 429, "", 1}, {"other error", 500, "", 1},
 		{"signed out", 503, "session", 1}, {"unregistered", 502, "drop", 1}, {"new device", 0, "rotate", 1},
 		{"newer mention", 502, "replace", 2},
-		{"read", 502, "read", 1}, {"muted", 502, "mute", 1}, {"do not disturb", 502, "dnd", 1},
+		{"read", 502, "read", 1}, {"mention read", 502, "seen", 1}, {"muted", 502, "mute", 1}, {"do not disturb", 502, "dnd", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -168,6 +173,8 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 				switch tc.change {
 				case "session":
 					r.signedOut.Store(true)
+				case "seen":
+					r.seen.Store(true)
 				case "drop", "rotate":
 					if err := r.notifier.Forget(t.Context(), relayAddress, "signed in"); err != nil {
 						t.Fatal(err)

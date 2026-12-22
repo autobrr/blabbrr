@@ -4,6 +4,7 @@ import {
   operatorCommand,
   operatorHint,
   operatorName,
+  unreadMentions,
   type AutobrrPrompt,
   type Buffer,
   type BufferId,
@@ -49,6 +50,7 @@ const keptTimelines = 6
 const maxPreloads = 2
 const unreadCap = 1000
 const readDelayMs = 400
+const mentionDwellMs = 500
 const streamBatchMs = 16
 const sendAttempts = 6
 const firstResendMs = 1_500
@@ -136,6 +138,7 @@ export type SessionOptions = {
     | "send"
     | "markMentionsRead"
     | "markRead"
+    | "readMentions"
     | "markUnread"
     | "bookmark"
     | "muteBuffer"
@@ -227,6 +230,7 @@ export type Session = {
   readonly markMentionsRead: () => void
   readonly markAllRead: (ids: readonly BufferId[]) => void
   readonly markRead: (buffer: BufferId) => void
+  readonly showMentions: (buffer: BufferId, ids: readonly MessageId[]) => void
   readonly bookmark: (message: MessageId, saved: boolean) => void
   readonly markUnread: (buffer: BufferId, from: MessageId) => void
   readonly pause: (buffer: BufferId | null, minutes: number) => void
@@ -347,6 +351,8 @@ export function createSession(options: SessionOptions): Session {
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
+  let onScreen: { readonly buffer: BufferId; readonly ids: readonly MessageId[] } | null = null
+  let mentionDwell: Cancel | null = null
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
   let streaming = false
@@ -567,6 +573,8 @@ export function createSession(options: SessionOptions): Session {
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
+    mentionDwell?.()
+    mentionDwell = null
     if (state.markingMentions || state.markingAll) patch({ markingMentions: false, markingAll: false })
   }
 
@@ -802,6 +810,27 @@ export function createSession(options: SessionOptions): Session {
     }, readDelayMs)
   }
 
+  const mentionsInView = () => {
+    if (!onScreen || !attending || heldUnread === onScreen.buffer || state.active !== onScreen.buffer) return null
+    const room = bufferOf(onScreen.buffer)
+    if (!room || room.mentions === 0) return null
+    const ids = onScreen.ids.filter(unreadMentions(room))
+    return ids.length ? { room, ids } : null
+  }
+
+  const watchMentions = () => {
+    mentionDwell?.()
+    mentionDwell = null
+    if (!mentionsInView()) return
+    mentionDwell = later(() => {
+      mentionDwell = null
+      const shown = mentionsInView()
+      if (!shown || state.link !== "live") return
+      const refused = requestFailure()
+      api.readMentions(shown.room.id, shown.ids, shown.room.readVersion ?? 0).catch(refused)
+    }, mentionDwellMs)
+  }
+
   const reconcileRead = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
     const known = bufferOf(id)
     const version = next.readVersion ?? 0
@@ -826,7 +855,7 @@ export function createSession(options: SessionOptions): Session {
     reconcileRead(read.buffer, read)
     patch({
       buffers: state.buffers.map((entry) => entry.id === read.buffer
-        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, mentionsUpTo: read.mentionsUpTo, unread: read.unread, mentions: read.mentions }
+        ? { ...entry, readVersion: read.readVersion, readUpTo: read.readUpTo, mentionsUpTo: read.mentionsUpTo, readMentions: read.readMentions, unread: read.unread, mentions: read.mentions }
         : entry),
     })
   }
@@ -922,7 +951,7 @@ export function createSession(options: SessionOptions): Session {
     if (buffer.closed) roster.forget(buffer.id)
     reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
-      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, unread: was.unread, mentions: was.mentions }
+      buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, readMentions: was.readMentions, unread: was.unread, mentions: was.mentions }
     }
     patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
     refreshHistory(was, buffer, countedUpTo)
@@ -1025,6 +1054,7 @@ export function createSession(options: SessionOptions): Session {
             open(start.id)
           }
         }
+        watchMentions()
         return
       }
       case "message":
@@ -1566,7 +1596,10 @@ export function createSession(options: SessionOptions): Session {
         roster.resume()
         resume()
       }
-      attending = next
+      if (attending !== next) {
+        attending = next
+        watchMentions()
+      }
       if (next && state.active !== null) {
         considerRead(state.active)
       }
@@ -1618,6 +1651,11 @@ export function createSession(options: SessionOptions): Session {
     markAllRead(ids) {
       const requested = new Set(ids)
       markBatch(state.buffers.filter(room => requested.has(room.id) && room.readUpTo < room.newest), "markingAll")
+    },
+    showMentions(buffer, ids) {
+      if (mentionDwell && onScreen?.buffer === buffer && sameOrder(ids, onScreen.ids)) return
+      onScreen = { buffer, ids }
+      watchMentions()
     },
     markRead(buffer) {
       if (heldUnread === buffer) heldUnread = null

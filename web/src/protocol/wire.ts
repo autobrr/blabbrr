@@ -70,6 +70,7 @@ export const buffer = z.object({
   closed: z.boolean().default(false),
   readUpTo: id,
   mentionsUpTo: id.optional(),
+  readMentions: z.array(id).optional(),
   readVersion: id.optional(),
   historyVersion: id.optional(),
   expiredThrough: id.optional(),
@@ -181,7 +182,7 @@ export const sojuReview = z.object({
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
-export const readState = z.object({ buffer: id, readUpTo: id, mentionsUpTo: id.optional(), readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
+export const readState = z.object({ buffer: id, readUpTo: id, mentionsUpTo: id.optional(), readMentions: z.array(id).optional(), readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
 
 export const networkClicks = ["messages", "fold"] as const
 
@@ -498,6 +499,10 @@ export type QuoteMode = (typeof quoteModes)[number]
 
 export function isConversational(kind: MessageKind): boolean {
   return kind === "message" || kind === "action" || kind === "notice"
+}
+
+export function unreadMentions({ readUpTo, mentionsUpTo = 0, readMentions = [] }: Pick<Buffer, "readUpTo" | "mentionsUpTo" | "readMentions">) {
+  return (id: MessageId) => id > readUpTo && id > mentionsUpTo && !readMentions.includes(id)
 }
 
 const retention = z.object({ days: id, count: id, includeEarlier: z.boolean() })

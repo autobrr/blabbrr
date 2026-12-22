@@ -71,6 +71,12 @@ const BREATHE: &[Beat] = &[
     Beat::new(1.8).opacity(0.35).easing(Easing::EASE_IN_OUT),
 ];
 
+fn message_rows(chat: &Chat, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let offset = usize::from(chat.history.before.is_some());
+    let index = |i: usize| i.saturating_sub(offset).min(chat.rows.len());
+    index(range.start)..index(range.end)
+}
+
 fn skeleton(widths: &[u8], rem: f32) -> El {
     col()
         .w_full()
@@ -220,11 +226,23 @@ pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
         )
         .virtual_rows_version((s.session, s.chat.active, s.chat.row_version()))
         .virtual_rows_append_only()
+        .on_visible_rows_detail(|s: &mut Window, range| {
+            let shown = if range.fully_visible.is_empty() {
+                range.overlapping
+            } else {
+                range.fully_visible
+            };
+            let mentions = s.chat.rows[message_rows(&s.chat, shown)]
+                .iter()
+                .map(|row| &s.chat.lines[row.first])
+                .filter(|line| line.highlight)
+                .map(|line| line.id)
+                .collect();
+            s.chat.show_mentions(mentions);
+            false
+        })
         .on_visible_rows(|s: &mut Window, range| {
-            let offset = usize::from(s.chat.history.before.is_some());
-            let rows = s.chat.rows.len();
-            let index = |i: usize| i.saturating_sub(offset).min(rows);
-            let visible = index(range.start)..index(range.end);
+            let visible = message_rows(&s.chat, range);
             let loading = s.paging.observe(&mut s.chat, visible);
             s.load_media();
             loading

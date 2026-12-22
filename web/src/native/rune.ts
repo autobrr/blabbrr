@@ -273,6 +273,7 @@ type Input =
   | { op: "latest" | "retry" | "dismiss" }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "step"; older: boolean }
+  | { op: "showMentions"; room: number; ids: number[] }
   | { op: "read"; following: boolean; attending: boolean }
   | { op: "resume" | "edited" }
   | { op: "send"; text: string; reply: PendingReply | null; quote: QuoteMode }
@@ -545,6 +546,7 @@ export function input(raw: string) {
     case "mark":
       for (const room of event.rooms) session.markRead(room)
       return
+    case "showMentions": session.showMentions(event.room, event.ids); return
     case "warm": { session.warm(event.room); return; }
     case "open": { session.open(event.room); return; }
     case "travel": { session.travel(event.back); return; }

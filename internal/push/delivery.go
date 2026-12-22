@@ -76,7 +76,7 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 		check, cancel := context.WithTimeout(ctx, n.options.Timeout)
 		defer cancel()
 		buffer, err := n.buffers.BufferMeta(check, job.note.Buffer)
-		if err == nil && !buffer.Closed && !buffer.Muted && max(buffer.ReadUpTo, buffer.MentionsUpTo) < job.note.Message && current() {
+		if err == nil && !buffer.Closed && !buffer.Muted && !n.read(check, buffer, job.note.Message) && current() {
 			n.send(ctx, job)
 		}
 	}

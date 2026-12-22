@@ -812,6 +812,7 @@ pub struct Chat {
     roster_version: u64,
     header_version: u64,
     attending: Option<bool>,
+    shown_mentions: (u64, Vec<u64>),
     composer_cache: std::cell::RefCell<Option<presentation::CachedComposer>>,
     emoji_cache: std::cell::RefCell<Option<presentation::CachedEmoji>>,
     uploads: u64,
@@ -940,6 +941,15 @@ impl Chat {
     pub fn page_history(&mut self, older: bool) {
         if !self.loading && (older || self.has_newer) {
             self.apply(json!({"op":"step","older":older}));
+        }
+    }
+    pub fn show_mentions(&mut self, ids: Vec<u64>) {
+        let Some(room) = self.active else {
+            return;
+        };
+        if self.shown_mentions.0 != room || self.shown_mentions.1 != ids {
+            self.apply(json!({"op":"showMentions","room":room,"ids":ids}));
+            self.shown_mentions = (room, ids);
         }
     }
     pub fn read(&mut self, following: bool, attending: bool) {

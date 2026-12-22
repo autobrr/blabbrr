@@ -8043,6 +8043,34 @@ fn read_mentions() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies two unread mentions among unread chat"]
+fn open_mention() {
+    let mut rt = focused_window((1280., 800.));
+    let counts = |rt: &Runtime<Window>| {
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .find(|room| room.id == 4)
+            .map(|room| (room.unread, room.mentions))
+    };
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    assert_eq!(counts(&rt), Some((79, 2)));
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-250").is_some());
+    click(&mut rt, "hit-250");
+    wait_until(&mut rt, |rt| counts(rt) == Some((78, 1)));
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-210").is_some());
+    assert!(rt.find("hit-unread-250").is_none());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    wait_until(&mut rt, |rt| rt.state.screen == Screen::None);
+    rt.wheel_event(rune::WheelEvent::new(0., 5000.).at(820., 400.));
+    wait_until(&mut rt, |rt| counts(rt) == Some((77, 0)));
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds search replies during history cleanup"]
 fn search_cleanup() {
     let mut rt = focused_window((1280., 800.));

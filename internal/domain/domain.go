@@ -261,6 +261,7 @@ type Buffer struct {
 	Closed         bool          `json:"closed,omitzero"`
 	ReadVersion    int64         `json:"readVersion,omitzero"`
 	MentionsUpTo   MessageID     `json:"mentionsUpTo,omitzero"`
+	ReadMentions   []MessageID   `json:"readMentions,omitempty"`
 	ReadUpTo       MessageID     `json:"readUpTo"`
 	Newest         MessageID     `json:"newest"`
 	Unread         int           `json:"unread"`
@@ -313,19 +314,21 @@ type NetworkStatus struct {
 }
 
 type ReadChange struct {
-	MentionsUpTo MessageID `json:"mentionsUpTo,omitzero"`
-	UpTo         MessageID `json:"upTo,omitzero"`
-	From         MessageID `json:"from,omitzero"`
-	ReadVersion  *int64    `json:"readVersion,omitzero"`
+	Mentions     []MessageID `json:"mentions,omitempty"`
+	MentionsUpTo MessageID   `json:"mentionsUpTo,omitzero"`
+	UpTo         MessageID   `json:"upTo,omitzero"`
+	From         MessageID   `json:"from,omitzero"`
+	ReadVersion  *int64      `json:"readVersion,omitzero"`
 }
 
 type ReadState struct {
-	ReadVersion  int64     `json:"readVersion,omitzero"`
-	Buffer       BufferID  `json:"buffer"`
-	MentionsUpTo MessageID `json:"mentionsUpTo,omitzero"`
-	ReadUpTo     MessageID `json:"readUpTo"`
-	Unread       int       `json:"unread"`
-	Mentions     int       `json:"mentions"`
+	ReadVersion  int64       `json:"readVersion,omitzero"`
+	Buffer       BufferID    `json:"buffer"`
+	MentionsUpTo MessageID   `json:"mentionsUpTo,omitzero"`
+	ReadMentions []MessageID `json:"readMentions,omitempty"`
+	ReadUpTo     MessageID   `json:"readUpTo"`
+	Unread       int         `json:"unread"`
+	Mentions     int         `json:"mentions"`
 }
 
 type Event interface{ event() }

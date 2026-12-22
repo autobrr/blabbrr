@@ -16,6 +16,8 @@ describe("history and mentions", () => {
     expect(panel("mentions").unread).toEqual([9])
     expect(panel("mentions").markMentions?.label).toBe("Mark all mentions as read")
     expect(panel("everywhere").unread).toEqual([9])
+    rooms[0] = { ...room, readMentions: [9] }
+    expect(panel("mentions").unread).toEqual([5, 4])
     expect(panel("everywhere").markMentions).toBeNull()
   })
 
