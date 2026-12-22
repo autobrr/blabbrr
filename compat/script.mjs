@@ -261,9 +261,8 @@ export async function play({ root, irc, version }) {
     await members()
     assert(!lines().some((message) => message.text === "line 1"), "The first page already holds every line, so paging proves nothing")
     const first = await until(() => {
-      const found = lines().find((message) => message.text === "line 1")
-      if (!found) session.pageOnce(room().id, "older")
-      return found
+      if (!state().timelines.get(room().id).hasOlder) return lines().find((message) => message.text === "line 1")
+      session.pageOnce(room().id, "older")
     }, "the earlier pages")
     session.follow(room().id, true)
 
@@ -273,6 +272,7 @@ export async function play({ root, irc, version }) {
     await delivered((message) => message.reply?.to === first.id, "a reply")
     peer.say("silt: did you find it?")
     await until(() => alerts.length === 1, "the alert for a mention")
+    await until(() => room().readUpTo >= sent.id && answers["PUT /api/buffers/*/read 200"], "the read marker")
     peer.say("only for you", "silt")
     const conversation = () => state().buffers.find((buffer) => buffer.kind === "query")
     await until(() => conversation()?.unread, "a private conversation")
@@ -280,7 +280,6 @@ export async function play({ root, irc, version }) {
     await api.markRead(conversation().id, conversation().newest, conversation().readVersion ?? 0)
     await until(() => conversation().unread === 0, "a conversation that another device read")
 
-    await until(() => room().readUpTo >= sent.id && answers["PUT /api/buffers/*/read 200"], "the read marker")
     const { hits } = await api.search("needle", room().id, null)
     assert.deepEqual(hits.map((hit) => hit.id), [sent.id], "Search did not find the sent line")
 
