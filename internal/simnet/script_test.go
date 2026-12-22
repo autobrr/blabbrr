@@ -18,8 +18,8 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 	shapes := make(map[string]int)
 	last, lastText := make(map[string]string), make(map[string]string)
 	for range 1_000 {
-		if answer := corpus.Answer(); private.MatchString(answer) {
-			t.Fatalf("a member answers you with %q", answer)
+		if nick, answer := corpus.Answer(); private.MatchString(answer) {
+			t.Fatalf("%s answers you with %q", nick, answer)
 		}
 	}
 	for range 20_000 {
@@ -98,5 +98,76 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 		if shapes[shape] == 0 {
 			t.Errorf("no %s in the demo chat", shape)
 		}
+	}
+}
+
+type demoChat struct {
+	last map[string]string
+}
+
+func (c *demoChat) read(t *testing.T, talk Talk) (nick, line string) {
+	t.Helper()
+	nick, line = talk.Nick, talk.Text
+	if nick == BridgeBot {
+		var found bool
+		nick, line, found = strings.Cut(strings.TrimPrefix(line, "["), "] ")
+		if !found {
+			t.Fatalf("the bridge says %q, want [nick] and the line", talk.Text)
+		}
+	}
+	line = strings.TrimPrefix(replies.Body(line), c.last[talk.Channel]+": ")
+	c.last[talk.Channel] = nick
+	return nick, strings.ToLower(strings.TrimRight(line, ".!?"))
+}
+
+func TestDemoChatSaysEachLineOnceBeforeItRepeats(t *testing.T) {
+	corpus := NewCorpus(42)
+	chat, speakers, lines := demoChat{last: make(map[string]string)}, make(map[string]string), make(map[string]int)
+	mentions := 0
+	for _, conversation := range corpus.Once("silt") {
+		if conversation[0].Channel != AnnounceChannel {
+			t.Fatalf("the conversation starts with %q, want an announcement", conversation[0].Text)
+		}
+		for _, talk := range conversation[1:] {
+			nick, line := chat.read(t, talk)
+			if before, repeated := speakers[line]; repeated {
+				t.Fatalf("%s says %q, which %s said before", nick, line, before)
+			}
+			speakers[line] = nick
+			lines[talk.Channel]++
+			if strings.HasPrefix(line, "silt: ") {
+				mentions++
+			}
+		}
+	}
+	want := map[string]int{LoungeChannel: 0, HelpChannel: 0}
+	for _, talk := range loungeTalks {
+		want[LoungeChannel] += len(talk)
+	}
+	for _, talk := range helpTalks {
+		want[HelpChannel] += len(talk)
+	}
+	if got, all := lines[LoungeChannel]+lines[HelpChannel], want[LoungeChannel]+want[HelpChannel]+len(asides); got != all || mentions != len(asides) {
+		t.Fatalf("got %d lines and %d mentions, want all %d lines and %d mentions", got, mentions, all, len(asides))
+	}
+
+	said, position := make(map[string]int), make(map[string]int)
+	for range 20_000 {
+		talk := corpus.Next("silt")
+		if talk.Channel == AnnounceChannel {
+			continue
+		}
+		nick, line := chat.read(t, talk)
+		position[talk.Channel]++
+		if by, known := speakers[line]; known && by != nick {
+			t.Fatalf("%s says %q, which is a line of %s", nick, line, by)
+		}
+		speakers[line] = nick
+		if before, repeated := said[line]; repeated && !strings.HasPrefix(line, "silt: ") {
+			if since := position[talk.Channel] - before; since < want[talk.Channel]*3/4 {
+				t.Fatalf("%q returns after %d lines of %s, want most of its %d lines in between", line, since, talk.Channel, want[talk.Channel])
+			}
+		}
+		said[line] = position[talk.Channel]
 	}
 }

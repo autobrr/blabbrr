@@ -11,6 +11,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 	"github.com/s0up4200/blabbrr/internal/tenant"
 )
 
@@ -244,7 +245,7 @@ func TestPasswordlessStartupAndConsoleRecovery(t *testing.T) {
 	}
 	start()
 	store := open()
-	if err := seedDemo(ctx, store, "127.0.0.1:1", "silt", 51); err != nil {
+	if err := seedDemo(ctx, store, simnet.NewCorpus(demoSeed), "127.0.0.1:1", "silt", 51, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveMentionWords(ctx, []string{"maple"}); err != nil {

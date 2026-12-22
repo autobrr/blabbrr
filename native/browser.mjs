@@ -33,7 +33,7 @@ async function check(name, variant, env = {}) {
   const demo = ["bash", "native/demo.sh"]
   if (variant === "--auto") demo.push("--base")
   if (options.has(name)) demo.push(options.get(name))
-  if (!large.has(name) && name !== "account") demo.push("--small")
+  if (name !== "account") demo.push(large.has(name) ? "--long-chat" : "--small")
   if (name === "images") env = { ...env, BLABBRR__UPLOAD_LIMIT: "1" }
   if (name === "phone") env = { ...env, BLABBRR__EXTERNAL_UPLOADS_ENABLED: "true" }
   const command = [...demo, "bash", "native/check.sh", "browser", name]

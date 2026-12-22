@@ -39,11 +39,15 @@ type speaker struct {
 	bridged bool
 }
 
-type conversation struct {
-	channel  string
-	waiting  [][]line
-	unsaid   []line
+type talk struct {
 	speakers [speakersPerTalk]speaker
+	lines    []line
+}
+
+type room struct {
+	channel  string
+	waiting  []talk
+	open     talk
 	lastNick string
 	lastText string
 }
@@ -51,19 +55,46 @@ type conversation struct {
 type Corpus struct {
 	random   *rand.Rand
 	released string
-	lounge   conversation
-	help     conversation
+	lounge   room
+	help     room
+	asides   []talk
 }
 
 func NewCorpus(seed uint64) *Corpus {
 	corpus := &Corpus{random: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
 	corpus.released = corpus.release(pick(corpus.random, projects))
-	corpus.lounge = conversation{channel: LoungeChannel, waiting: slices.Clone(loungeTalks)}
-	corpus.help = conversation{channel: HelpChannel, waiting: slices.Clone(helpTalks)}
-	for _, talks := range [][][]line{corpus.lounge.waiting, corpus.help.waiting} {
+	addressed := make([][]line, len(asides))
+	for index, aside := range asides {
+		addressed[index] = []line{{text: mentionMark + ": " + aside}}
+	}
+	corpus.lounge = room{channel: LoungeChannel, waiting: cast(loungeTalks, 4)}
+	corpus.help = room{channel: HelpChannel, waiting: cast(helpTalks, 0)}
+	corpus.asides = cast(addressed, 0)
+	for _, talks := range [][]talk{corpus.lounge.waiting, corpus.help.waiting, corpus.asides} {
 		corpus.random.Shuffle(len(talks), func(i, j int) { talks[i], talks[j] = talks[j], talks[i] })
 	}
 	return corpus
+}
+
+func cast(script [][]line, bridgedOneIn int) []talk {
+	random := rand.New(rand.NewPCG(uint64(bridgedOneIn), 0x9e3779b97f4a7c15))
+	talks := make([]talk, len(script))
+	for index, lines := range script {
+		talks[index].lines = lines
+		var taken []string
+		for seat := range talks[index].speakers {
+			by, crowd := speaker{bridged: bridgedOneIn > 0 && random.IntN(bridgedOneIn) == 0}, regulars
+			if by.bridged {
+				crowd = siteUsers
+			}
+			for by.nick = pick(random, crowd); slices.Contains(taken, by.nick); {
+				by.nick = pick(random, crowd)
+			}
+			talks[index].speakers[seat] = by
+			taken = append(taken, by.nick)
+		}
+	}
+	return talks
 }
 
 func (c *Corpus) Regulars() []string { return regulars }
@@ -74,73 +105,95 @@ func (c *Corpus) release(project string) string {
 
 func (c *Corpus) Next(mention string) Talk {
 	roll := c.random.IntN(100)
-	project := pick(c.random, projects)
-	switch {
-	case roll < 5:
-		link := "https://projects.test/" + strings.ToLower(project)
-		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x0309,12Help wanted: \x0313,12'" + project + "' \x0309,12- \x0300,12" + link + " \x0309,12- \x0300,12" + pick(c.random, wanted)}
-	case roll < 25:
-		c.released = c.release(project)
-		link := "https://releases.test/" + strings.ToLower(strings.ReplaceAll(c.released, " ", "/"))
-		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x02\x0307New release:\x0f \x0309" + c.released + "\x03 \x0314-\x03 Changes: \x0305" + pick(c.random, changes) + "\x03 \x0314-\x03 \x0312" + link + "\x03"}
-	case roll < 40:
-		return c.chat(&c.help, mention)
-	default:
-		return c.chat(&c.lounge, mention)
+	if roll < 25 {
+		return c.Announcement()
 	}
+	in := &c.lounge
+	if roll < 40 {
+		in = &c.help
+	}
+	opening := len(in.open.lines) == 0
+	if opening {
+		waiting := &in.waiting
+		if mention != "" && c.random.IntN(80) == 0 {
+			waiting = &c.asides
+		}
+		in.open = take(waiting, in.lastNick)
+	}
+	return c.say(in, mention, opening)
 }
 
-func (c *Corpus) chat(talk *conversation, mention string) Talk {
-	opening := len(talk.unsaid) == 0
-	if opening {
-		c.open(talk, mention)
+func (c *Corpus) Announcement() Talk {
+	project := pick(c.random, projects)
+	if c.random.IntN(5) == 0 {
+		link := "https://projects.test/" + strings.ToLower(project)
+		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x0309,12Help wanted: \x0313,12'" + project + "' \x0309,12- \x0300,12" + link + " \x0309,12- \x0300,12" + pick(c.random, wanted)}
 	}
-	by, text := talk.speakers[talk.unsaid[0].speaker], strings.ReplaceAll(talk.unsaid[0].text, releaseMark, c.released)
-	talk.unsaid = talk.unsaid[1:]
+	c.released = c.release(project)
+	link := "https://releases.test/" + strings.ToLower(strings.ReplaceAll(c.released, " ", "/"))
+	return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x02\x0307New release:\x0f \x0309" + c.released + "\x03 \x0314-\x03 Changes: \x0305" + pick(c.random, changes) + "\x03 \x0314-\x03 \x0312" + link + "\x03"}
+}
+
+func (c *Corpus) Once(mention string) [][]Talk {
+	lounge, help, aside := len(c.lounge.waiting), len(c.help.waiting), len(c.asides)
+	conversations := make([][]Talk, 0, lounge+help+aside)
+	for lounge+help+aside > 0 {
+		in, waiting, left := &c.lounge, &c.lounge.waiting, &lounge
+		switch roll := c.random.IntN(lounge + help + aside); {
+		case roll < aside:
+			waiting, left = &c.asides, &aside
+		case roll < aside+help:
+			in, waiting, left = &c.help, &c.help.waiting, &help
+		}
+		avoid := in.lastNick
+		if *left == 1 {
+			avoid = ""
+		}
+		*left--
+		in.open = take(waiting, avoid)
+		conversation := []Talk{c.Announcement(), c.say(in, mention, true)}
+		for len(in.open.lines) > 0 {
+			conversation = append(conversation, c.say(in, mention, false))
+		}
+		conversations = append(conversations, conversation)
+	}
+	return conversations
+}
+
+func take(waiting *[]talk, avoid string) talk {
+	index := max(0, slices.IndexFunc(*waiting, func(next talk) bool { return next.speakers[0].nick != avoid }))
+	next := (*waiting)[index]
+	*waiting = append(slices.Delete(*waiting, index, index+1), next)
+	return next
+}
+
+func (c *Corpus) say(in *room, mention string, opening bool) Talk {
+	next := in.open.lines[0]
+	in.open.lines = in.open.lines[1:]
+	by, text := in.open.speakers[next.speaker], strings.NewReplacer(releaseMark, c.released, mentionMark, mention).Replace(next.text)
 	switch reply := c.random.IntN(1000); {
 	case opening:
 	case reply < 360, by.bridged && reply < 620:
-		text = talk.lastNick + ": " + text
-	case !by.bridged && reply < 440 && !strings.Contains(talk.lastText, `"`):
-		quote := talk.lastText
+		text = in.lastNick + ": " + text
+	case !by.bridged && reply < 440 && !strings.Contains(in.lastText, `"`):
+		quote := in.lastText
 		if len(quote) > 40 {
 			quote, _, _ = strings.CutLast(quote[:41], " ")
 			quote += "..."
 		}
-		text = talk.lastNick + `: re "` + quote + `" - ` + text
+		text = in.lastNick + `: re "` + quote + `" - ` + text
 	}
-	talk.lastNick, talk.lastText = by.nick, text
+	in.lastNick, in.lastText = by.nick, text
 	if by.bridged {
-		return Talk{Channel: talk.channel, Nick: BridgeBot, Text: "[" + by.nick + "] " + text}
+		return Talk{Channel: in.channel, Nick: BridgeBot, Text: "[" + by.nick + "] " + text}
 	}
-	return Talk{Channel: talk.channel, Nick: by.nick, Text: text}
+	return Talk{Channel: in.channel, Nick: by.nick, Text: text}
 }
 
-func (c *Corpus) open(talk *conversation, mention string) {
-	aside := mention != "" && c.random.IntN(80) == 0
-	taken := []string{talk.lastNick}
-	for index := range talk.speakers {
-		by := speaker{bridged: talk.channel == LoungeChannel && !aside && c.random.IntN(4) == 0}
-		crowd := regulars
-		if by.bridged {
-			crowd = siteUsers
-		}
-		for by.nick = pick(c.random, crowd); slices.Contains(taken, by.nick); {
-			by.nick = pick(c.random, crowd)
-		}
-		talk.speakers[index] = by
-		taken = append(taken, by.nick)
-	}
-	if aside {
-		talk.unsaid = []line{{text: mention + ": " + pick(c.random, asides)}}
-		return
-	}
-	talk.unsaid = talk.waiting[0]
-	half := len(talk.waiting) / 2
-	talk.waiting = slices.Insert(talk.waiting[1:], half+c.random.IntN(half), talk.unsaid)
+func (c *Corpus) Answer() (nick, text string) {
+	index := c.random.IntN(len(answers))
+	return regulars[index], answers[index]
 }
-
-func (c *Corpus) Answer() string { return pick(c.random, answers) }
 
 func pick[T any](random *rand.Rand, items []T) T {
 	return items[random.IntN(len(items))]
@@ -184,8 +237,7 @@ type ChatterOptions struct {
 	Still     bool
 }
 
-func RunChatter(ctx context.Context, server *Server, options ChatterOptions) {
-	corpus := NewCorpus(uint64(time.Now().UnixNano()))
+func RunChatter(ctx context.Context, server *Server, corpus *Corpus, options ChatterOptions) {
 	for _, nick := range regulars {
 		server.SignIn(nick, strings.ToLower(nick))
 		server.Join(nick, LoungeChannel)
@@ -254,14 +306,13 @@ func churn(server *Server, corpus *Corpus) {
 }
 
 func respond(ctx context.Context, server *Server, corpus *Corpus, heard Heard) {
-	responder := pick(corpus.random, regulars)
+	responder, text := corpus.Answer()
 	target := heard.Target
 	if !strings.HasPrefix(target, "#") {
 		responder, target = heard.Target, heard.From
 	} else if addressed, _, found := strings.Cut(heard.Text, ":"); found && isRegular(addressed) {
 		responder = addressed
 	}
-	text := corpus.Answer()
 	if strings.HasPrefix(target, "#") {
 		text = heard.From + ": " + text
 	}

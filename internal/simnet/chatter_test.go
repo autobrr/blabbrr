@@ -45,7 +45,7 @@ func TestAStillDemoLeavesTheChannelToYou(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		RunChatter(stopped, server, ChatterOptions{UserNick: "silt", HoldNick: time.Hour, Still: still})
+		RunChatter(stopped, server, NewCorpus(1), ChatterOptions{UserNick: "silt", HoldNick: time.Hour, Still: still})
 		members := server.Members(LoungeChannel)
 		if !slices.Contains(members, regulars[0]) || !slices.Contains(members, BridgeBot) {
 			t.Errorf("still %t: %s holds %v, want the regulars and the relay in it", still, LoungeChannel, members)

@@ -39,7 +39,7 @@ trap 'exit 130' INT TERM
 
 if [[ ${1:-} == --with-history ]]; then
     shift
-    ./blabbrr demo --seed-only --data-dir "$data/history" --sim-listen "127.0.0.1:$sim_port"
+    ./blabbrr demo --seed-only --repeat-chat --data-dir "$data/history" --sim-listen "127.0.0.1:$sim_port"
     export BLABBRR__PARITY_HISTORY="$data/history"
     [[ -s $BLABBRR__PARITY_HISTORY/blabbrr.db && ! -s $BLABBRR__PARITY_HISTORY/blabbrr.db-wal ]]
     [[ -s $BLABBRR__PARITY_HISTORY/blabbrr.key ]]
@@ -64,8 +64,12 @@ else
     if [[ ${1:-} == --small ]]; then
         shift
         seed=5000
-    elif [[ -n ${BLABBRR__PARITY_HISTORY:-} ]]; then
-        cp "$BLABBRR__PARITY_HISTORY"/blabbrr.{db,key} "$data/"
+    elif [[ ${1:-} == --long-chat ]]; then
+        shift
+        demo+=(--repeat-chat)
+        if [[ -n ${BLABBRR__PARITY_HISTORY:-} ]]; then
+            cp "$BLABBRR__PARITY_HISTORY"/blabbrr.{db,key} "$data/"
+        fi
     fi
     printf '%s\n' "$password" | ./blabbrr create-user --oidc-enabled=false --data-dir "$data" --username demo
 fi
