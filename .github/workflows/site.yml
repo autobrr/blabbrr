@@ -34,8 +34,10 @@ jobs:
             version=$(sha256sum "$file" | cut -c1-16)
             sed -i "s|\"$file\"|\"$file?v=$version\"|g" index.html
             grep -Fq "\"$file?v=$version\"" index.html
-            sed -i "s|\"../$file\"|\"../$file?v=$version\"|g" privacy/index.html
-            grep -Fq "\"../$file?v=$version\"" privacy/index.html
+            if [ "$file" = "site.css" ]; then
+              sed -i "s|\"../$file\"|\"../$file?v=$version\"|g" privacy/index.html
+              grep -Fq "\"../$file?v=$version\"" privacy/index.html
+            fi
           done
       - name: Build site image
         run: |
