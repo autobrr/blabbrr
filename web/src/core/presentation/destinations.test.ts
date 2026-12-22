@@ -63,10 +63,18 @@ it("offers a Gofile name with fixed addresses and no key, then an explicit reset
   expect(destinationChange({ ...draft, saved, clear: true })).toMatchObject({ version: saved.version, apiKey: "" })
 })
 
+it("says that blabbrr asks each time when it cannot read one of the destinations", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  const saved = { service: "chibisafe", version: { id: "p", configuration: "a", credential: "b" }, name: "Photos", uploadBase: "https://put.test/", readBase: "https://read.test/", allowed: true }
+  const hint = (credential: "none" | "unreadable") => destinationPanel({ services: ["chibisafe"], destinations: [{ ...saved, credential }], default: "" }, local)?.hint
+  expect(hint("none")).toContain("use the only available destination")
+  expect(hint("unreadable")).toContain("blabbrr asks each time")
+})
+
 it("explains that uploads are off when it cannot read the destinations", () => {
   const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
   expect(destinationPanel(null, local)).toMatchObject({
     title: "Destinations", forms: [], rows: [], add: null,
-    hint: "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr.",
+    hint: "Uploads are off. Update or reload blabbrr to read your destinations.",
   })
 })

@@ -101,7 +101,7 @@ export class ApiError extends Error {
   }
 }
 
-const updateMessage = "This needs a newer version of blabbrr. Update or reload blabbrr."
+const updateMessage = "Update or reload blabbrr to use this."
 
 export type { PageCursor }
 

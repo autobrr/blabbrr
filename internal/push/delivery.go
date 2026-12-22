@@ -130,6 +130,7 @@ func (n *Notifier) send(ctx context.Context, job *delivery) bool {
 	device := job.device
 	note := job.note
 	if strings.EqualFold(hostOf(device.Endpoint), relayHost) {
+		note.Kind = ""
 		if count, err := n.buffers.UnreadMentions(ctx); err == nil {
 			note.Mentions = count
 		} else {

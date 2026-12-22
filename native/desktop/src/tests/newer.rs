@@ -55,10 +55,65 @@ fn chat() {
             .any(|e| e.key.as_deref() == Some("reply-snippet")
                 && e.text.as_deref() == Some("Line 7"))
     );
-    assert!(rt.find("composer").is_some() && rt.find("attach").is_none());
+    assert!(rt.find("composer").is_some() && rt.find("attach").is_some());
+    let shows = |rt: &Runtime<Window>, wanted: &Value| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == wanted.as_str())
+    };
+    click(&mut rt, "settings");
+    click(&mut rt, "section-Uploads");
+    assert!(shows(&rt, &web["photos"]));
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+
+    rt.update(|s, tx| s.show(Screen::Network(1), tx));
+    settled(&mut rt);
+    let fields = rt.state.network_editor(1).unwrap().form.unwrap().fields;
+    let unreadable = fields
+        .iter()
+        .filter(|field| {
+            matches!(field, blabbrr_core::NetworkField::Secret { placeholder, .. }
+                if placeholder == "Unreadable. Retype it.")
+        })
+        .count();
+    assert_eq!(unreadable, 1);
+    assert!(rt.find("accountPassword").is_some());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+
+    click(&mut rt, "add-network");
+    settled(&mut rt);
+    click(&mut rt, "soju");
+    for (key, value) in [
+        ("address", "soju.example.invalid"),
+        ("username", "fox"),
+        ("password", "temporary"),
+    ] {
+        click(&mut rt, key);
+        rt.key(Key::Text(value.into()).into());
+        rt.frame(0.016);
+    }
+    click(&mut rt, "discover");
+    settled(&mut rt);
+    edit_click(&mut rt, "move-soju-7");
+    settled(&mut rt);
+    click(&mut rt, "direct-next");
+    let dock = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("direct-join-#dock"))
+        .unwrap();
+    assert_eq!(dock.label.as_deref(), web["dock"].as_str());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    rt.settle_all();
+
     advance_fixture();
     wait_until(&mut rt, |rt| rt.find("msg-86").is_some());
+    let expected: Vec<String> = serde_json::from_value(web["left"].clone()).unwrap();
     assert_eq!(names(&rt), expected);
+    assert!(rt.find("attach").is_none());
     assert!(rt.state.chat.lines.iter().all(|line| line.id != 85));
     assert!(
         rt.state.notices.view(1280., rt.state.rem()).is_none(),
@@ -91,17 +146,14 @@ fn chat() {
     assert!(rt.find("save-password").is_none() && rt.find("logout").is_some());
     click(&mut rt, "section-Uploads");
     assert!(rt.find("destination-list").is_some() && rt.find("destination-add").is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == web["uploads"].as_str())
-    );
+    assert!(shows(&rt, &web["uploads"]));
     click(&mut rt, "section-Storage");
-    wait_until(&mut rt, |rt| rt.find("storage-error").is_some());
+    wait_until(&mut rt, |rt| rt.find("storage-unavailable").is_some());
     assert_eq!(
-        text(&rt, "storage-error").as_deref(),
+        text(&rt, "storage-unavailable").as_deref(),
         web["storage"].as_str()
     );
+    assert!(rt.find("storage-retry").is_none());
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     rt.settle_all();

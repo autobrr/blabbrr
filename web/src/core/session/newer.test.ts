@@ -27,14 +27,16 @@ async function started({ account = {}, snapshot = {}, answer }: {
 } = {}) {
   const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined)
   const requests: { method: string; path: string; body: unknown }[] = []
+  const pages: string[] = []
   const listeners = new Map<string, (frame: StreamFrame) => void>()
   const api = createApi({
     site: () => "https://chat.example/",
     exchange: (method, path, { body }) => {
       const known = path === "/api/auth/me" ? { status: 200, payload: { ...signedIn, ...account } }
-        : path.includes("/messages?") ? { status: 200, payload: { messages: [], hasOlder: false, hasNewer: false } }
+        : path.includes("/messages?") ? { status: 200, payload: { messages: [], head: 8, hasOlder: false, hasNewer: false } }
         : path.endsWith("/members") ? { status: 200, payload: { members: [] } } : undefined
       const reply = answer?.(method, path, body) ?? known
+      if (path.includes("/messages?")) pages.push(path)
       if (!known) requests.push({ method, path, body })
       return Promise.resolve(reply ?? { status: 404, payload: {} })
     },
@@ -47,14 +49,15 @@ async function started({ account = {}, snapshot = {}, answer }: {
     }),
   })
   const settle = () => new Promise(resolve => setTimeout(resolve, 0))
-  const emit = async (type: string, data: unknown) => {
-    listeners.get(type)?.({ type, data: JSON.stringify(data) })
+  const deliver = async (type: string, data: string) => {
+    listeners.get(type)?.({ type, data })
     await settle()
   }
+  const emit = (type: string, data: unknown) => deliver(type, JSON.stringify(data))
   session.start()
   await settle()
   await emit("snapshot", { networks: [network], buffers: [room, { ...room, id: 2, name: "#help" }], head: 8, preferences: defaultPreferences, ...snapshot })
-  return { session, requests, warnings, emit, settle, state: session.getState }
+  return { session, requests, pages, warnings, emit, deliver, settle, state: session.getState }
 }
 
 it("opens chat for a saved sign-in with an unknown mode and an unknown method", async () => {
@@ -64,7 +67,7 @@ it("opens chat for a saved sign-in with an unknown mode and an unknown method", 
 })
 
 it("turns uploads off for an unreadable destination list and never picks another destination", async () => {
-  const { session, state, emit, settle, requests, warnings } = await started({
+  const { session, state, emit, deliver, settle, requests, warnings } = await started({
     account: { localHosting: { status: "enabled", limit: 256, readBase: "chat" } },
     snapshot: { uploads: unreadable },
   })
@@ -80,11 +83,36 @@ it("turns uploads off for an unreadable destination list and never picks another
   expect(uploadAccess(state())).toBe("ready")
   await emit("upload-destinations", unreadable)
   await refused()
+  await emit("snapshot", { networks: [network], buffers: [room], head: 8, preferences: defaultPreferences })
+  await refused()
+  await emit("upload-destinations", readable)
+  expect(uploadAccess(state())).toBe("ready")
   await emit("message", line)
   expect(state().buffers[0]).toMatchObject({ newest: 9 })
   await settle()
   expect(requests).toEqual([])
   expect(warnings).not.toHaveBeenCalled()
+  await emit("upload-destinations", readable)
+  await deliver("upload-destinations", "{")
+  await refused()
+  expect(requests).toEqual([])
+})
+
+it.each([
+  ["a saved key in an unknown state", { ...photos, credential: "vaulted" }, ["chibisafe"]],
+  ["no saved key state", { ...photos, credential: undefined }, ["chibisafe"]],
+  ["an unknown upload service", { ...photos, service: "tape" }, ["chibisafe", "tape"]],
+])("asks where to upload when the only other destination has %s", async (_, destination, services) => {
+  const { session, state, requests, emit } = await started({
+    account: { localHosting: { status: "enabled", limit: 256, readBase: "chat" } },
+    snapshot: { uploads: { services, destinations: [destination], default: "" } },
+  })
+  const waiting = session.attach(1, [notes], () => {})
+  await emit("preferences", defaultPreferences)
+  expect(state().uploads.get(1)).toMatchObject({ prompt: { kind: "route", choices: [{ name: "Built-in hosting" }] } })
+  expect(requests).toEqual([])
+  session.stop()
+  await waiting
 })
 
 it("stops a waiting upload when the destination list becomes unreadable", async () => {
@@ -103,19 +131,37 @@ it("stops a waiting upload when the destination list becomes unreadable", async 
 
 it("leaves out a conversation of an unknown kind without an error or a notification", async () => {
   const thread = { ...room, id: 3, name: "a thread", kind: "thread", unread: 4, mentions: 2 }
-  const { session, state, emit, warnings } = await started({ snapshot: { buffers: [room, thread, { ...room, id: 2, name: "#help" }] } })
+  const { session, state, emit, pages, warnings } = await started({ snapshot: { buffers: [room, thread, { ...room, id: 2, name: "#help" }] } })
   const before = state()
   expect(before.buffers.map(({ id }) => id)).toEqual([1, 2])
   await emit("buffer", { ...thread, newest: 9 })
   await emit("message", { ...line, buffer: 3, highlight: true })
   session.queueNotification(3, 9)
+  session.open(3)
+  session.jump(3, 9)
   expect(session.followNotification()).toBe(false)
   expect(state()).toMatchObject({ buffers: before.buffers, active: before.active, notice: null })
   expect(state().timelines.has(3)).toBe(false)
+  expect(pages.filter(path => path.startsWith("/api/buffers/3/"))).toEqual([])
   await emit("message", { ...line, id: 10 })
   expect(state().buffers[0]).toMatchObject({ id: 1, newest: 10 })
   expect(warnings).not.toHaveBeenCalled()
 })
+
+it("closes the open conversation when its kind becomes unknown", async () => {
+  const { session, state, emit, warnings } = await started()
+  session.open(2)
+  await emit("message", { ...line, buffer: 2 })
+  await emit("buffer", { ...room, id: 2, name: "#help", kind: "thread", newest: 9 })
+  expect(state()).toMatchObject({ active: 1, buffers: [{ id: 1 }], notice: null })
+  expect(state().timelines.has(2)).toBe(false)
+  await emit("message", { ...line, id: 10, buffer: 2, highlight: true })
+  session.queueNotification(2, 10)
+  expect(session.followNotification()).toBe(false)
+  expect(state().buffers).toHaveLength(1)
+  expect(warnings).not.toHaveBeenCalled()
+})
+
 
 it("shows a network in an unknown phase as waiting, with the server’s detail", async () => {
   const { state } = await started({ snapshot: { networks: [{ ...network, phase: "paused", detail: "Paused until noon" }, { ...network, id: 2 }] } })

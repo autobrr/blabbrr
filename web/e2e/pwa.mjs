@@ -328,7 +328,7 @@ try {
   if (target !== null) {
     const worker = await workerOf(context, page, origin)
     const { session } = await (await context.request.get(key)).json()
-    const note = { session, title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, message: target.message }
+    const note = { session, title: "mossy in #lounge", body: "silt: the upload is done", buffer: target.buffer, kind: "channel", message: target.message }
     const landed = async (label, destination = target) => {
       const visible = await page.waitForFunction(({ buffer, message }) => {
         const row = document.querySelector(`.row[data-row="m${message}"][data-flash]`)
@@ -340,6 +340,8 @@ try {
       const left = await worker.left()
       check(visible && left === 0, label, `message ${destination.message}, ${left} notifications left`)
     }
+    await worker.push(JSON.stringify({ ...note, kind: "thread" }))
+    check(await worker.left() === 0, "a push for a kind of conversation this client does not know shows no notification")
     await worker.push(JSON.stringify(note))
     const shown = await worker.shown()
     check(

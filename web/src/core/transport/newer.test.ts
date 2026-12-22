@@ -3,7 +3,7 @@ import { expect, it } from "vitest"
 import { createApi } from "./http"
 
 const answering = (status: number, payload: unknown) => createApi({ exchange: () => Promise.resolve({ status, payload }) })
-const update = { failure: "outdated", message: "This needs a newer version of blabbrr. Update or reload blabbrr." }
+const update = { failure: "outdated", message: "Update or reload blabbrr to use this." }
 
 it("asks for an update when a strict answer has an unknown value, and not when it is damaged", async () => {
   await expect(answering(200, { state: "queued" }).cleanupStatus()).rejects.toMatchObject(update)

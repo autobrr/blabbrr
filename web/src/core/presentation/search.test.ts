@@ -135,6 +135,19 @@ it("stops a refresh at the loaded range when all older matches were deleted", as
   expect(read.mock.calls).toEqual([[null], [9]])
 })
 
+it("leaves out earlier matches when their conversation goes away during a refresh", async () => {
+  const hit = (id: number, buffer: number) => ({ id, buffer, kind: "message" as const, nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
+  let listed = [...rooms(), ...rooms().map(room => ({ ...room, id: 8 }))]
+  const read = vi.fn<(before: number | null) => Promise<SearchResult>>()
+    .mockResolvedValueOnce({ ...progress(9), hits: [hit(9, 8)] })
+    .mockImplementationOnce(() => {
+      listed = rooms()
+      return Promise.resolve({ ...progress(4), hits: [hit(5, 3)] })
+    })
+  const page = await searchPage(null, read, () => listed, () => false, 2)
+  expect(page.hits.map(({ id }) => id)).toEqual([5])
+})
+
 it("leaves out matches in a conversation this client does not show and keeps looking for older ones", async () => {
   const hit = (id: number, buffer: number) => ({ id, buffer, kind: "message" as const, nick: "ivy", text: "xx", ts: 1, self: false, highlight: false })
   const read = vi.fn<(before: number | null) => Promise<SearchResult>>()

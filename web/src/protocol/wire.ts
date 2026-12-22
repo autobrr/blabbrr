@@ -83,7 +83,7 @@ export const buffer = z.object({
   unread: z.number().int(),
   mentions: z.number().int(),
   topic: topic.optional().catch(undefined),
-  previews: known(["on", "off"], undefined).optional(),
+  previews: known(["on", "off"], "unknown").optional(),
 })
 export const listedBuffer = recognized(buffer)
 
@@ -475,7 +475,7 @@ export type Preferences = z.infer<typeof preferences>
 export type StatusMode = Preferences["statusMessages"]
 export type NetworkClick = Preferences["networkClick"]
 export type LinkPreview = z.infer<typeof linkPreview>
-export type PreviewChoice = Buffer["previews"]
+export type PreviewChoice = Exclude<Buffer["previews"], "unknown">
 export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
 export type Page = z.infer<typeof page>
 export type PageCursor = { latest: true } | { around: MessageId; unread?: boolean } | { before: MessageId } | { after: MessageId }

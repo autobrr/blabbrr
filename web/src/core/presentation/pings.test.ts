@@ -132,11 +132,12 @@ describe("the mention editor", () => {
   })
 })
 
-it("leaves out example messages from a conversation this client does not show", () => {
+it("leaves out example messages from a conversation this client does not show, and the total that counts them", () => {
   const room = { id: 1, network: 1, name: "#chat", kind: "channel", muted: false, closed: false, readUpTo: 0, newest: 0, unread: 0, mentions: 0 } as const
   const hit = (id: number, buffer: number) => ({
     message: { id, buffer, ts: 1, kind: "message" as const, nick: "ivy", text: "sun", self: false, highlight: false }, before: "", match: "sun", after: "",
   })
-  const state = { ready: true, words: ["sun"], draft: "", removed: null, problem: null, summary: null, hits: [hit(1, 1), hit(2, 8)], loading: false }
-  expect(pingPanel(state, [], [room]).hits.map(({ id }) => id)).toEqual([1])
+  const state = { ready: true, words: ["sun"], draft: "", removed: null, problem: null, summary: "In the last 9 messages, your words would have pinged you 2 times.", hits: [hit(1, 1), hit(2, 8)], loading: false }
+  expect(pingPanel(state, [], [room])).toMatchObject({ summary: null, hits: [{ id: 1 }] })
+  expect(pingPanel(state, [], [room, { ...room, id: 8 }])).toMatchObject({ summary: state.summary, hits: [{ id: 1 }, { id: 2 }] })
 })

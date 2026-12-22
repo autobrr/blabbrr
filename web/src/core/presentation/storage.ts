@@ -31,6 +31,7 @@ type State = {
   review: Review | null
   busy: string | null
   problem: string | null
+  outdated: boolean
   saved: string | null
 }
 
@@ -49,7 +50,7 @@ const pageSize = 8
 const start: State = {
   cleanup: null, events: null,
   data: null, selected: "default", draft: draftOf(forever), search: null, offset: 0, review: null,
-  busy: null, problem: null, saved: null,
+  busy: null, problem: null, outdated: false, saved: null,
 }
 
 function draftOf(rule: Retention | null): Draft {
@@ -208,6 +209,7 @@ export function storagePanel(state: State) {
   const source = room?.detectedBy
   const logging = data?.logging && scope ? eventChoices(data.logging, scope, state.events) : null
   const picked = draft.mode === "inherit" ? scope?.parent : null
+  const unavailable = !scope && state.outdated ? "Storage settings did not load. Update or reload blabbrr to use them." : null
   return {
     labels: {
       logging: "Event logging", editEvents: "Choose events",
@@ -222,7 +224,8 @@ export function storagePanel(state: State) {
       paused: "Cleanup paused after a clock change or extended downtime. Check the clock before resuming.",
       resume: "Review paused cleanup", review: "Review changes", cancel: "Cancel", retry: "Try again",
     },
-    busy: state.busy, problem: state.problem, saved: state.saved,
+    busy: state.busy, problem: unavailable ? null : state.problem, saved: state.saved,
+    unavailable, retry: !scope && !state.busy && !unavailable,
     revision: data?.revision ?? 0,
     usage: data ? usage(data) : null,
     warning: data ? storageWarning(data) : null,
@@ -301,7 +304,7 @@ export function createStorageEditor(port: Port) {
   const run = async <T>(busy: string, request: () => Promise<T>, apply: (result: T) => void, conflict?: () => void) => {
     const id = ++turn
     const failure = port.formFailure()
-    update({ busy, saved: null, problem: null })
+    update({ busy, saved: null, problem: null, outdated: false })
     try {
       const result = await request()
       if (turn === id) apply(result)
@@ -311,7 +314,7 @@ export function createStorageEditor(port: Port) {
         return
       }
       failure(error)
-      if (turn === id) update({ busy: null, review: null, problem: error instanceof Error ? error.message : "Could not update storage settings." })
+      if (turn === id) update({ busy: null, review: null, outdated: isOutdated(error), problem: error instanceof Error ? error.message : "Could not update storage settings." })
     }
   }
   const startCleanup = async (confirmation: string) => {
@@ -319,8 +322,11 @@ export function createStorageEditor(port: Port) {
     try {
       return await port.confirmCleanup({ confirmation })
     } catch (error) {
-      if (turn !== id || isConflict(error)) throw error
-      const progress = await port.cleanupStatus().catch(() => null)
+      if (turn !== id || isConflict(error) || isOutdated(error)) throw error
+      const progress = await port.cleanupStatus().catch((reason: unknown) => {
+        if (isOutdated(reason)) throw reason
+        return null
+      })
       if (!progress?.id || progress.id === state.data?.cleanup?.id) throw error
       return progress
     }

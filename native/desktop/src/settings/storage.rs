@@ -24,10 +24,13 @@ impl Window {
         if let Some(problem) = &panel.problem {
             info = info.child(feedback("storage-error", problem, rem));
         }
+        if let Some(unavailable) = &panel.unavailable {
+            info = info.child(note("storage-unavailable", unavailable, rem).role("status"));
+        }
         if let Some(status) = panel.busy.as_ref().or(panel.saved.as_ref()) {
             info = info.child(note("storage-status", status, rem).role("status"));
         }
-        if panel.scope.is_none() && !busy {
+        if panel.retry {
             info = info.child(action(
                 "storage-retry",
                 &labels.retry,

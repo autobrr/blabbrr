@@ -1,6 +1,6 @@
 import { gofileRead, gofileUpload, validAddress, type Destination, type DestinationChange, type DestinationList, type UploadVersion } from "@/protocol"
 
-import { builtIn, receivingAddress, routeDetails, usable, type Hosting, uploadService, uploadServices } from "../uploads"
+import { builtIn, receivingAddress, routeDetails, unreadable, usable, type Hosting, uploadService, uploadServices } from "../uploads"
 
 export type DestinationDraft = {
   saved?: Destination
@@ -136,7 +136,7 @@ function destinationRows(list: DestinationList, local?: Hosting) {
   return rows
 }
 
-function destinationHint(rows: DestinationRow[], current?: string) {
+function destinationHint(rows: DestinationRow[], unsure: boolean, current?: string) {
   const ready = rows.filter(row => row.target)
   if (current && !ready.some(row => row.selected)) {
     return ready.length ? "Your default destination is unavailable. Choose a new default or pick a destination each time."
@@ -146,7 +146,7 @@ function destinationHint(rows: DestinationRow[], current?: string) {
   if (current === undefined) return "Each service sets file limits and expiry."
   if (!ready.length) return "No destinations are ready to receive files."
   if (current) return "Pasted and dropped files use the default on all your devices. The paperclip lets you choose once."
-  if (ready.length === 1) return "With no default, pasted and dropped files use the only available destination. Set a default to keep using it when you add others."
+  if (ready.length === 1 && !unsure) return "With no default, pasted and dropped files use the only available destination. Set a default to keep using it when you add others."
   return "Choose where pasted and dropped files go on all your devices. Until you set a default, blabbrr asks each time."
 }
 
@@ -156,7 +156,7 @@ const labels = {
 }
 
 export function destinationPanel(list: DestinationList | null, local?: Hosting) {
-  if (!list) return { ...labels, newTitle: "", forms: [], add: null, rows: [], hint: "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr." }
+  if (!list) return { ...labels, newTitle: "", forms: [], add: null, rows: [], hint: "Uploads are off. Update or reload blabbrr to read your destinations." }
   const forms = uploadServices.filter(service => list.services.includes(service.id)).map(service => {
     const { id, label, form } = service
     return {
@@ -169,7 +169,7 @@ export function destinationPanel(list: DestinationList | null, local?: Hosting) 
   })
   const rows = destinationRows(list, local)
   if (!forms.length && !rows.length && !list.default) return null
-  const hint = destinationHint(rows, list.default)
+  const hint = destinationHint(rows, list.destinations.some(saved => unreadable(list, saved)), list.default)
   return {
     ...labels, newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
     forms, add: forms.length ? "Add a destination" : null,

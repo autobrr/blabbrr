@@ -2,7 +2,7 @@ import type { Attachment, BufferId, ImageMode, OptimizedImage, UploadProgress, U
 
 import { alternatives, imageJob, originalMedia, type ImageJob } from "../media"
 import { ApiError, type Api } from "../transport"
-import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, type Route } from "../uploads"
+import { builtIn, receivingAddress, routeDetails, routeId, sizeLabel, unreadable, type Route } from "../uploads"
 import { available, routes } from "./routes"
 import type { Session, SessionOptions, SessionState } from "./session"
 
@@ -358,7 +358,8 @@ export function createUploads(
     const previous = retry === undefined ? undefined : queue.failures[0]?.route
     const preferred = choices.find(choice => routeId(choice) === destinations?.default)
     const missing = !!destinations?.default && !preferred
-    const single = choices.length === 1 && !missing && (!previous || available(previous, state()))
+    const unsure = !!destinations?.destinations.some(destination => unreadable(destinations, destination))
+    const single = choices.length === 1 && !missing && !unsure && (!previous || available(previous, state()))
     const route = single ? choices[0] : picked || previous ? undefined : preferred
     const batch: Batch = { choices, route }
     const done = files.map(file => new Promise<void>(resolve => {

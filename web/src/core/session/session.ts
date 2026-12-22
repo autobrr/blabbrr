@@ -411,7 +411,7 @@ export function createSession(options: SessionOptions): Session {
     const buffer = bufferOf(id)
     return buffer?.kind === "channel" && !buffer.closed
   }
-  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
+  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: Buffer["previews"]; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
   type OrderSave = { requested: readonly NetworkId[] }
@@ -1035,7 +1035,7 @@ export function createSession(options: SessionOptions): Session {
         patch({
           synced: true,
           roster: roster.clear(),
-          destinations: event.snapshot.uploads === undefined ? initial.destinations : event.snapshot.uploads,
+          destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
@@ -1489,7 +1489,7 @@ export function createSession(options: SessionOptions): Session {
         command(buffer, "/query").catch((error: unknown) => patch({ notice: error instanceof Error ? error.message : "Could not reopen the chat." }))
         return
       }
-      open(buffer)
+      if (room) open(buffer)
     },
     travel,
     canTravel: (back) => waypoint(back) !== null,
@@ -1515,6 +1515,7 @@ export function createSession(options: SessionOptions): Session {
       considerRead(buffer)
     },
     jump(buffer, id, unread) {
+      if (!bufferOf(buffer)) return
       cancelNotificationJump()
       jump(buffer, id, unread)
     },
@@ -1721,12 +1722,12 @@ export function createSession(options: SessionOptions): Session {
       if (known === undefined || known.previews === choice) {
         return
       }
-      const chosen = (previews: PreviewChoice) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
+      const chosen = (previews: Buffer["previews"]) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
       const pending = state.pendingPreviews.has(buffer)
       patch({ buffers: chosen(choice), pendingPreviews: new Map(state.pendingPreviews).set(buffer, choice) })
       if (pending) return
 
-      const save = async (requested: PreviewChoice, saved: PreviewChoice) => {
+      const save = async (requested: PreviewChoice, saved: Buffer["previews"]) => {
         const result = { requested, saved, confirmed: false }
         previewSaves.set(buffer, result)
         const refused = requestFailure()

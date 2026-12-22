@@ -75,11 +75,12 @@ type Options struct {
 }
 
 type Note struct {
-	Title    string           `json:"title"`
-	Body     string           `json:"body"`
-	Buffer   domain.BufferID  `json:"buffer"`
-	Message  domain.MessageID `json:"message"`
-	Mentions int              `json:"mentions,omitzero"`
+	Title    string            `json:"title"`
+	Body     string            `json:"body"`
+	Buffer   domain.BufferID   `json:"buffer"`
+	Kind     domain.BufferKind `json:"kind,omitzero"`
+	Message  domain.MessageID  `json:"message"`
+	Mentions int               `json:"mentions,omitzero"`
 }
 
 type Notifier struct {
@@ -481,7 +482,7 @@ func describe(message domain.Message, buffer domain.Buffer) Note {
 	if runes := []rune(body); len(runes) > bodyRunes {
 		body = string(runes[:bodyRunes]) + "…"
 	}
-	return Note{Title: title, Body: body, Buffer: message.Buffer, Message: message.ID}
+	return Note{Title: title, Body: body, Buffer: message.Buffer, Kind: buffer.Kind, Message: message.ID}
 }
 
 func check(device domain.PushDevice) error {

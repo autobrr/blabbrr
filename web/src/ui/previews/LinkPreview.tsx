@@ -73,11 +73,11 @@ function Card({ buffer, message, link, preview }: Row & { readonly link: string;
   const cardRef = useRef<HTMLAnchorElement>(null)
   const chat = useSessionState((state) => state.buffers.find((entry) => entry.id === buffer))
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
-  if (!chat) return null
+  const menu = chat && previewOptions({ linkPreviews }, chat, preview.site)
+  if (!menu) return null
   const shape = shapeOf(preview)
   const look = broken ? "words" : shape.look
   const viewer = look === "picture" ? imageViewer(preview) : undefined
-  const menu = previewOptions({ linkPreviews }, chat, preview.site)
   const hideSite = () => {
     const before = session.getState().preferences.neverPreview
     session.changePreferences({ neverPreview: withSite(before, preview.site) })

@@ -188,6 +188,10 @@ export function usable(list: DestinationList, d: Destination) {
     validAddress(d.uploadBase) && validAddress(receivingAddress(d)) && validAddress(d.readBase)
 }
 
+export function unreadable(list: DestinationList, d: Destination) {
+  return d.allowed && list.services.includes(d.service) && (d.credential === "unreadable" || !uploadService(d.service))
+}
+
 export const builtIn = "built-in"
 
 export function routeId(route: Route) {

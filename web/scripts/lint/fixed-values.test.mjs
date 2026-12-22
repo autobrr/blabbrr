@@ -8,7 +8,7 @@ function lint(code) {
 }
 
 it("asks for a fallback or a strict mark on every fixed list in a server answer", () => {
-  for (const list of [`z.enum(["a", "b"])`, `z.literal("a")`, `z.union([a, b])`, `z.discriminatedUnion("kind", [a, b])`, `z.object({ a: z.enum(["a"]).optional() })`, `z.enum(["a"]).catch("a")`]) {
+  for (const list of [`z.enum(["a", "b"])`, `z.literal("a")`, `z.union([a, b])`, `z.discriminatedUnion("kind", [a, b])`, `z["enum"](["a"])`, `z.object({ a: z.enum(["a"]).optional() })`, `z.enum(["a"]).catch("a")`]) {
     expect(lint(`const answer = ${list}`), list).toEqual([fixedValues.message])
   }
   expect(fixedValues.message).toMatch(/known\(values, fallback\).*strict\(schema\)/)

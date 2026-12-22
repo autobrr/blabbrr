@@ -341,7 +341,7 @@ func TestAMentionReachesThePhoneSignedAndReadableOnlyByIt(t *testing.T) {
 	if strings.Contains(string(arrived.body), "upload") {
 		t.Fatal("the push service can read the line")
 	}
-	want := push.Note{Title: "zeph in #lounge", Body: "silt: the upload is done", Buffer: 1, Message: 41}
+	want := push.Note{Title: "zeph in #lounge", Body: "silt: the upload is done", Buffer: 1, Kind: domain.BufferChannel, Message: 41}
 	if got := owner.read(t, arrived.body); got != want {
 		t.Fatalf("the phone read %+v, want %+v", got, want)
 	}

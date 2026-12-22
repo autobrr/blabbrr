@@ -90,13 +90,14 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     silenceTimer = setTimeout(() => reconnect(0), silenceLimitMs)
   }
 
-  const read = <T>(parser: Parser<T>, raw: StreamFrame, apply: (value: T) => void) => {
+  const read = <T>(parser: Parser<T>, raw: StreamFrame, apply: (value: T) => void, damaged?: () => void) => {
     armSilenceTimer()
     let value: T
     try {
       value = parser.parse(typeof raw.data === "string" ? JSON.parse(raw.data) : raw.data)
     } catch {
       console.warn("blabbrr: dropped an event this client cannot read", raw.type)
+      damaged?.()
       return
     }
     apply(value)
@@ -142,6 +143,7 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     )
     opened.addEventListener("buffer", (raw) => read(listedBuffer, raw, (value) => {
       if (value !== null) handlers.onEvent({ type: "buffer", buffer: value })
+      else read(bufferRemoved, raw, gone => handlers.onEvent({ type: "bufferRemoved", buffer: gone.id, network: gone.network }))
     }))
     opened.addEventListener("read", (raw) => read(readState, raw, (value) => handlers.onEvent({ type: "read", state: value })))
     opened.addEventListener("network", (raw) => read(networkStatus, raw, (value) => handlers.onEvent({ type: "network", status: value })))
@@ -151,7 +153,10 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     opened.addEventListener("networks-ordered", (raw) => read(networkOrder, raw, (value) => handlers.onEvent({ type: "networksOrdered", networks: value.networks })))
     opened.addEventListener("members", (raw) => read(membersChanged, raw, (value) => handlers.onEvent({ type: "members", ...value })))
     opened.addEventListener("revised", (raw) => read(messagesRevised, raw, (value) => handlers.onEvent({ type: "revised", buffer: value.buffer, messages: value.messages })))
-    opened.addEventListener("upload-destinations", raw => read(uploadDestinations, raw, list => handlers.onEvent({ type: "destinations", list })))
+    opened.addEventListener("upload-destinations", raw => {
+      const change = (list: DestinationList | null) => handlers.onEvent({ type: "destinations", list })
+      read(uploadDestinations, raw, change, () => change(null))
+    })
     opened.addEventListener("preferences", (raw) => read(preferences, raw, (value) => handlers.onEvent({ type: "preferences", preferences: value })))
     opened.addEventListener("ping", armSilenceTimer)
     opened.addEventListener("error", () => {

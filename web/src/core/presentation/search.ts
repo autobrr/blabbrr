@@ -130,10 +130,13 @@ export async function searchPage(
   canceled: () => boolean,
   refreshReads = 0,
 ): Promise<SearchResult> {
+  const listed = (hits: SearchResult["hits"]) => {
+    const rooms = new Set(buffers().map(room => room.id))
+    return hits.filter(hit => rooms.has(hit.buffer))
+  }
   const read = async (from: MessageId | null) => {
     const found = await search(from)
-    const rooms = new Set(buffers().map(room => room.id))
-    return { ...found, hits: found.hits.filter(hit => rooms.has(hit.buffer)) }
+    return { ...found, hits: listed(found.hits) }
   }
   let page = await read(before)
   const earlier: SearchResult["hits"] = []
@@ -147,5 +150,5 @@ export async function searchPage(
     page = await read(cursor)
     reads++
   }
-  return earlier.length ? { ...page, hits: earlier.concat(page.hits) } : page
+  return earlier.length ? { ...page, hits: listed(earlier.concat(page.hits)) } : page
 }

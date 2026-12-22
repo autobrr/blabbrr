@@ -3641,7 +3641,7 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
   })
 }
 
-const newerText = "This needs a newer version of blabbrr. Update or reload blabbrr."
+const newerText = "Storage settings did not load. Update or reload blabbrr to use them."
 const newerLines = [
   ...messages.slice(-8, -3),
   { ...messages[81], kind: "poll", text: "Lunch at noon?" },
@@ -3651,21 +3651,36 @@ const newerLines = [
 
 function newerStream() {
   const thread = { id: 9, network: 1, kind: "thread", name: "quiet corner", readUpTo: 0, newest: head, unread: 4, mentions: 2 }
-  const uploads = { services: ["chibisafe"], destinations: [{ version: { by: "a newer server" }, name: "Photos" }] }
+  const moved = { ...north.buffers[0], id: 8, kind: "channel", name: "#zone" }
+  const photos = {
+    version: { id: "p", configuration: "first", credential: "one" }, service: "chibisafe", name: "Photos", allowed: true,
+    uploadBase: "https://put.example.invalid/", readBase: "https://read.example.invalid/", credential: "vaulted",
+  }
+  const uploads = destination => ({ services: ["chibisafe"], destinations: [destination], default: "" })
   const stream = controlledStream([{
-    head, uploads, preferences: { revision: 1, statusMessages: "digest", linkPreviews: true },
-    networks: [...snapshot.networks, { id: 2, name: "South", nick: "fox", phase: "paused", detail: "back at noon", revision: 1 }],
-    buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, thread, north.buffers[1]],
+    head, uploads: uploads(photos), preferences: { revision: 1, statusMessages: "digest", linkPreviews: true },
+    networks: [...snapshot.networks, { id: 2, name: "South", nick: "fox", phase: "paused", detail: "Connection refused", revision: 1 }],
+    buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, thread, moved, north.buffers[1]],
   }, emit => {
+    emit("buffer", { ...moved, kind: "thread" })
     emit("buffer", { ...thread, newest: head + 1, unread: 5 })
     emit("message", { ...messages[83], id: head + 1, buffer: thread.id, text: "Not for this client", highlight: true })
-    emit("upload-destinations", uploads)
+    emit("upload-destinations", uploads({ ...photos, version: { by: "a newer server" } }))
     emit("message", { ...messages[83], id: head + 2, text: "Still here" })
   }])
   const answers = {
     "/api/auth/me": { username: "fox", mode: "passkey", method: "passkey", uploadLimit: 1024, localHosting: { status: "enabled", readBase: "chat", configuration: "first", limit: 1024 } },
     "/api/buffers/3/members": { members: [{ nick: "elm", role: "helper" }, { nick: "maple", role: "op" }] },
     "/api/buffers/3/preview": { link: previewLink, site: "example.invalid", kind: "video", title: "A newer card" },
+    "/api/networks/1": {
+      id: 1, name: "North", address: "irc.example.invalid:6697", tls: true, nick: "fox", account: "fox", connected: true,
+      hasAccountPassword: true, hasServerPassword: false, accountPasswordState: "vaulted", serverPasswordState: "none",
+    },
+    "/api/soju/networks": { networks: [{ id: "7", name: "Harbor", host: "irc.example.invalid", nick: "fox", state: "connected", added: false }] },
+    "/api/soju/review": {
+      token: "review", name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "", complete: true,
+      targets: [{ id: 0, name: "Harbor", channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true }] }],
+    },
     "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79]], empty: false },
     "/api/storage": {
       revision: 0, default: { days: 0, count: 0, includeEarlier: false }, pressure: "tight",
@@ -3689,17 +3704,46 @@ async function newerServer(url) {
   try {
     const rooms = () => page.locator(".sidebar .room").evaluateAll(items => items.map(item => item.querySelector(".room-name").textContent).sort())
     const names = await rooms()
-    assert.deepEqual(names, ["#test", "spruce"])
+    assert.deepEqual(names, ["#test", "#zone", "spruce"])
     const network = page.locator(".sidebar .network-head", { hasText: "South" })
     const waiting = await network.getAttribute("title")
-    assert.equal(waiting, "Reconnecting: back at noon")
+    assert.equal(waiting, "Reconnecting: Connection refused")
     assert.equal(await page.locator('[data-row="m82"]').getAttribute("data-kind"), "notice")
     assert.equal(await page.locator('[data-row="m83"] .reply-snippet').textContent(), "Line 7")
     assert.equal(await page.locator('[data-row="m84"]').getByRole("link").getAttribute("href"), previewLink)
-    assert.equal(await page.getByRole("button", { name: "Attach a file" }).count(), 0)
+    const attach = page.getByRole("button", { name: "Attach a file" })
+    await attach.waitFor()
+    const settings = await openSettings(page, "uploads")
+    const destinations = settings.getByRole("region", { name: "Destinations", exact: true })
+    const photos = "Chibisafe · Replace unreadable key"
+    await destinations.getByText(photos).waitFor()
+    await dismissPanel(page, "settings")
+
+    await page.locator(".sidebar .network-head", { hasText: "North" }).locator("xpath=..").click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Edit network" }).click()
+    const password = page.locator('[data-panel="edit-network"]').getByPlaceholder("Unreadable. Retype it.")
+    await password.waitFor()
+    assert.equal(await password.count(), 1)
+    await dismissPanel(page, "edit-network")
+
+    await page.locator(".add-network").click()
+    const setup = page.locator('[data-panel="setup"]')
+    await setup.getByRole("button", { name: /^Import from soju/ }).click()
+    for (const [name, value] of [["Server", "soju.example.invalid"], ["Username", "fox"], ["Password", "temporary"]]) {
+      await setup.getByLabel(name, { exact: true }).fill(value)
+    }
+    await setup.getByRole("button", { name: "Find networks" }).click()
+    await setup.getByRole("button", { name: /^Move to direct IRC/ }).click()
+    await setup.getByRole("button", { name: "Choose channels" }).click()
+    const dock = await setup.locator("label", { hasText: "#dock" }).innerText()
+    assert.equal(dock, "#dock · Unknown")
+    await dismissPanel(page, "setup")
+
     await advance(url)
     await page.locator('[data-row="m86"]').waitFor()
-    assert.deepEqual(await rooms(), names)
+    const left = await rooms()
+    assert.deepEqual(left, ["#test", "spruce"])
+    await attach.waitFor({ state: "detached" })
     assert.equal(await page.getByText("Not for this client").count(), 0)
     assert.equal(await page.locator("[data-sonner-toast]").count(), 0)
 
@@ -3711,22 +3755,24 @@ async function newerServer(url) {
     assert.deepEqual(hits, ["Line 80"])
     await dismissPanel(page, "search")
 
-    const settings = await openSettings(page, "account")
+    await openSettings(page, "account")
     const account = await settings.locator(".settings-section[data-section='account'] .settings-hint").textContent()
     assert.equal(account, "You are signed in as fox.")
     assert.equal(await settings.locator(".account-form").count(), 0)
     await openSettings(page, "uploads")
-    const destinations = settings.getByRole("region", { name: "Destinations", exact: true })
     const uploads = await destinations.locator(".settings-hint").textContent()
-    assert.equal(uploads, "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr.")
+    assert.equal(uploads, "Uploads are off. Update or reload blabbrr to read your destinations.")
     assert.equal(await destinations.getByRole("button").count(), 0)
     await openSettings(page, "storage")
-    const storage = await settings.locator(".storage-settings").getByRole("alert").textContent()
+    const history = settings.locator(".storage-settings")
+    await history.getByText(newerText).waitFor()
+    const storage = await history.getByRole("status").textContent()
     assert.equal(storage, newerText)
+    assert.equal(await history.getByRole("button").count(), 0)
     await dismissPanel(page, "settings")
     await page.locator('[data-row="m86"]').waitFor()
     assert.equal(await page.locator(".link-preview").count(), 0)
-    return { names, waiting, hits, account, uploads, storage }
+    return { names, left, photos, dock, waiting, hits, account, uploads, storage }
   } finally {
     await browser.close()
   }
