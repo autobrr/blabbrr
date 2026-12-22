@@ -598,6 +598,10 @@ func TestEditingANetworkReconnectsWithTheNewSettings(t *testing.T) {
 			t.Errorf("the edit %+v gave %v, want a refusal", bad, err)
 		}
 	}
+	_, err = started.bouncer.EditNetwork(ctx, settings.ID, NetworkEdit{Address: settings.Address, Nick: "ok", Website: "192.168.1.2"})
+	if want := "the website needs a public address, such as example.org"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("a private website gave %v, want %q", err, want)
+	}
 }
 
 func TestRenamingANetworkKeepsItConnectedAndRefusesATakenName(t *testing.T) {
