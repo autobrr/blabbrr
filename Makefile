@@ -58,8 +58,13 @@ themes:
 
 .NOTPARALLEL: precommit
 precommit: check-env web-deps lint-go test-go lint-web test-web
-	node --test native/browser-jobs.test.mjs
+	node --test native/browser-jobs.test.mjs compat/rules.test.mjs
 	cargo test --config native/runner.toml --locked --manifest-path native/Cargo.toml --workspace
+
+.PHONY: compat
+compat:
+	node compat/run.mjs releases
+	node compat/run.mjs
 
 .PHONY: rune-demo rune-check rune-remaining desktop mac-app linux-app web-deps
 .PHONY: parity parity-shared parity-timing parity-macos parity-macos-timing parity-macos-remaining
@@ -101,8 +106,9 @@ rune-remaining:
 	node native/browser.mjs --remaining
 
 parity-shared: check-env web-deps
-	node --test native/browser-jobs.test.mjs
+	node --test native/browser-jobs.test.mjs compat/rules.test.mjs
 	cd web && node scripts/lint/presentation.mjs
+	$(MAKE) compat
 	bash native/with-soju.sh node native/server.mjs
 	$(MAKE) lint-web
 	cargo fmt --manifest-path native/Cargo.toml --all --check
