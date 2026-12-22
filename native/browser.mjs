@@ -13,7 +13,7 @@ const timing = ["panes", "scroll", "viewport", "chat"]
 const remaining = [
   "account", "channel", "clicks", "colours", "docks", "folds", "images", "interface", "marks", "members",
   "menus", "moderation", "networks", "nicks", "oidc", "order", "phone", "picker", "pings", "previews",
-  "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics",
+  "pwa", "quotes", "relays", "runs", "search", "settings", "sidebar", "smoke", "themes", "topics", "updates",
 ]
 const suites = [...timing, ...remaining]
 const known = [...paired, ...helpers, ...external, ...suites].map(name => name + ".mjs")
