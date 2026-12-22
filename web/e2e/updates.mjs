@@ -84,11 +84,7 @@ try {
   const busy = [writing, reading, sending]
   await Promise.all([idle, ...busy].map(mark))
 
-  await deployBroken()
-  await deployBroken()
-  check((await Promise.all([idle, ...busy].map(stayed))).every(Boolean), "a build that does not install reloads nothing")
   build++
-  broken = false
   const second = await open()
   check(await reloaded(idle, 15_000), "an idle phone-width tab moves to the new build by itself")
   const told = await Promise.all(busy.map(page => notice(page).waitFor({ timeout: 5_000 }).then(() => true, () => false)))
@@ -124,6 +120,15 @@ try {
   const [asked, sent] = await Promise.all([reloaded(sending, 10_000), reloaded(writing, 15_000)])
   check(asked, "Reload moves the tab to the new build")
   check(sent, "a tab reloads once its draft is gone")
+
+  await mark(reading)
+  await deployBroken()
+  await deployBroken()
+  check(await stayed(reading), "a build that does not install reloads nothing")
+  build++
+  broken = false
+  await writing.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
+  check(await reloaded(reading, 15_000), "a tab still finds the next good build")
 
   const real = problems.filter(problem => !problem.includes("net::ERR") && !problem.includes("status of 400"))
   check(real.length === 0, "no console errors " + real.slice(0, 3).join(" | "))
