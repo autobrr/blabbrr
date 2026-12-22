@@ -1,6 +1,6 @@
 # Keep native clients signed in until sign-out or a password change
 
-A chat app that signs out by itself also stops its alerts, so a native client whose person chose to stay signed in gets a lasting sign-in. It ends on sign-out, a password change, a disabled user or a sign-in method that is no longer allowed. A browser keeps 30 days, because people sign in on computers they share.
+A chat app that signs out by itself also stops its alerts, so a native client whose person chose to stay signed in gets a lasting sign-in. Creating the first account in Rune counts as that choice, because its form has no checkbox. It ends on sign-out, a password change, a disabled user or a sign-in method that is no longer allowed. A browser keeps 30 days, because people sign in on computers they share.
 
 The client asks with `lasting`, and the server refuses when the request carries `Origin` or `Sec-Fetch-Site`. A browser adds these itself and page scripts cannot remove them. `Blabbrr-Client` plays no part, because a page script can set it. Someone who holds the password can still get a lasting sign-in with another HTTP client, which gives them nothing that the password does not.
 

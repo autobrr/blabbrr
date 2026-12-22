@@ -69,8 +69,11 @@ func TestRuneOIDC(t *testing.T) {
 		code := attempt("Ada")
 		result := desktop.call(http.MethodPost, redeem, body(code, verifier, remember))
 		const year = 366 * 24 * 60 * 60
-		if result.status != 200 || !strings.Contains(result.body, `"method":"oidc"`) || len(result.cookies) != 1 || (result.cookies[0].MaxAge > year) != remember {
-			t.Fatal("wrong Rune session lifetime", result.status)
+		if result.status != 200 || !strings.Contains(result.body, `"method":"oidc"`) || len(result.cookies) != 1 {
+			t.Fatal("no Rune session", result.status)
+		}
+		if age := result.cookies[0].MaxAge; remember && age <= year || !remember && age != 0 {
+			t.Fatal("wrong Rune session lifetime", remember, age)
 		}
 		fromPage := newBrowser(t, server, "/chat/").call(http.MethodPost, redeem, body(attempt("Ada"), verifier, true), "Origin", server.URL)
 		if fromPage.status != 200 || len(fromPage.cookies) != 1 || fromPage.cookies[0].MaxAge <= 0 || fromPage.cookies[0].MaxAge > year {

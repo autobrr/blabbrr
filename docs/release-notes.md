@@ -4,7 +4,7 @@
 
 ### Stay signed in on Rune and the phone clients
 
-Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in.
+Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.
 
 A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a phone client with that option off, and the app forgets it when it closes. The change takes effect at the next sign-in with an updated server and an updated app. A device already signed in keeps its 30 days and then asks once more.
 
