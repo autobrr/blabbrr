@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Everyday chat in the demo
+
+`blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.

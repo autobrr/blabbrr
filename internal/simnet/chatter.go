@@ -28,133 +28,115 @@ var regulars = []string{
 	"mothlight", "sunloaf", "driftkit", "tidepool", "nightjar", "oakbyte", "inkfin",
 }
 
-var openers = []string{
-	"anyone else seeing slow announces today?",
-	"does the new filter support regex in the release name field?",
-	"my ratio finally crossed 2.0, only took a year",
-	"is cross-seed worth setting up for a small library?",
-	"qbittorrent keeps stalling at 99.9%% on one torrent",
-	"what do you all use for hardlinks across two pools?",
-	"freeleech starts tonight, clear some disk space",
-	"just moved everything to docker, wish me luck",
-	"the 2160p remux of that is 78 GB, worth it?",
-	"how long do you seed before you delete?",
-	"my vpn port changed again and everything shows 0 peers",
-	"is there a way to mute the announce bot without leaving?",
-	"sonarr grabbed the wrong release group again",
-	"upgraded to 10gbit and now the disks are the bottleneck",
-	"which client handles 20k torrents best these days?",
-	"got a hit and run warning for something I seeded 3 days",
-	"anyone tried the new season pack feature?",
-	"recheck after a move takes forever on spinning disks",
-	"what is the invite command for the staff channel again?",
-	"reverse proxy keeps dropping the websocket after a minute",
-}
-
-var answers = []string{
-	"yes, since the last release",
-	"no, you need the dev build for that",
-	"same here, started about an hour ago",
-	"check the logs, it usually says why",
-	"hardlinks only work inside one filesystem, use reflinks or one pool",
-	"works for me, did you restart after changing it?",
-	"that is a known bug, there is an issue open",
-	"try a recheck and then a force reannounce",
-	"I seed forever, disks are cheap",
-	"set the category first, then the save path follows",
-	"it is in the wiki under automation",
-	"turn off the port forward check and it goes away",
-	"lol classic",
-	"thanks, that fixed it",
-	"did not know that, nice",
-	"depends on the tracker rules, read the hnr page",
-	"qbittorrent with a tuned libtorrent 2 handles that fine",
-	"I would wait for the proper, the first cap had sync issues",
-}
-
-var titles = []string{
-	"The.Long.Way.Home", "Quiet.Harbor", "Northern.Lights", "Paper.Moons", "Iron.Orchard", "Second.Summer",
-	"Glass.Rivers", "The.Last.Cartographer", "Midnight.Ferry", "Static.Bloom", "Copper.Skies", "Hollow.Crown.Road",
-}
-
-var formats = []string{
-	"1080p.WEB-DL.DDP5.1.H.264", "2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.H.265", "1080p.BluRay.x264", "2160p.UHD.BluRay.REMUX.HDR.TrueHD.7.1",
-	"720p.HDTV.x264", "1080p.AMZN.WEB-DL.DDP2.0.H.264",
-}
-
-var groups = []string{"NTb", "FLUX", "CMRG", "SiC", "playWEB", "EDITH", "KiNGS", "TEPES"}
-
 type Talk struct {
 	Channel string
 	Nick    string
 	Text    string
 }
 
+type speaker struct {
+	nick    string
+	bridged bool
+}
+
+type conversation struct {
+	channel  string
+	waiting  [][]line
+	unsaid   []line
+	speakers [speakersPerTalk]speaker
+	lastNick string
+	lastText string
+}
+
 type Corpus struct {
 	random   *rand.Rand
-	lastNick map[string]string
-	lastText map[string]string
+	released string
+	lounge   conversation
+	help     conversation
 }
 
 func NewCorpus(seed uint64) *Corpus {
-	return &Corpus{
-		random:   rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
-		lastNick: make(map[string]string),
-		lastText: make(map[string]string),
+	corpus := &Corpus{random: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
+	corpus.released = corpus.release(pick(corpus.random, projects))
+	corpus.lounge = conversation{channel: LoungeChannel, waiting: slices.Clone(loungeTalks)}
+	corpus.help = conversation{channel: HelpChannel, waiting: slices.Clone(helpTalks)}
+	for _, talks := range [][][]line{corpus.lounge.waiting, corpus.help.waiting} {
+		corpus.random.Shuffle(len(talks), func(i, j int) { talks[i], talks[j] = talks[j], talks[i] })
 	}
+	return corpus
 }
 
 func (c *Corpus) Regulars() []string { return regulars }
 
-func (c *Corpus) Release() string {
-	return fmt.Sprintf("%s.%d.%s-%s", pick(c.random, titles), 1990+c.random.IntN(37), pick(c.random, formats), pick(c.random, groups))
+func (c *Corpus) release(project string) string {
+	return fmt.Sprintf("%s %d.%d.%d", project, 1+c.random.IntN(4), c.random.IntN(20), c.random.IntN(10))
 }
 
 func (c *Corpus) Next(mention string) Talk {
 	roll := c.random.IntN(100)
-	if roll < 5 {
-		link := "https://tracker.test/requests/" + strconv.Itoa(30000+c.random.IntN(9000))
-		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x0309,12New Request: \x0313,12'" + c.Release() + "' \x0309,12- \x0300,12" + link + " \x0309,12- \x0300,12adventure action fantasy"}
+	project := pick(c.random, projects)
+	switch {
+	case roll < 5:
+		link := "https://projects.test/" + strings.ToLower(project)
+		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x0309,12Help wanted: \x0313,12'" + project + "' \x0309,12- \x0300,12" + link + " \x0309,12- \x0300,12" + pick(c.random, wanted)}
+	case roll < 25:
+		c.released = c.release(project)
+		link := "https://releases.test/" + strings.ToLower(strings.ReplaceAll(c.released, " ", "/"))
+		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x02\x0307New release:\x0f \x0309" + c.released + "\x03 \x0314-\x03 Changes: \x0305" + pick(c.random, changes) + "\x03 \x0314-\x03 \x0312" + link + "\x03"}
+	case roll < 40:
+		return c.chat(&c.help, mention)
+	default:
+		return c.chat(&c.lounge, mention)
 	}
-	if roll < 25 {
-		size := fmt.Sprintf("%.1f GB", 1+c.random.Float64()*60)
-		link := "https://tracker.test/t/" + strconv.Itoa(100000+c.random.IntN(900000))
-		return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x02\x0307New Torrent:\x0f \x0309" + c.Release() + "\x03 \x0314-\x03 Size: \x0305" + size + "\x03 \x0314-\x03 \x0312" + link + "\x03"}
+}
+
+func (c *Corpus) chat(talk *conversation, mention string) Talk {
+	opening := len(talk.unsaid) == 0
+	if opening {
+		c.open(talk, mention)
 	}
-	channel := LoungeChannel
-	if roll < 40 {
-		channel = HelpChannel
-	}
-	nick := pick(c.random, regulars)
-	for nick == c.lastNick[channel] {
-		nick = pick(c.random, regulars)
-	}
-	text := strings.ReplaceAll(pick(c.random, openers), "%%", "%")
-	if channel == LoungeChannel && c.random.IntN(4) == 0 {
-		nick = pick(c.random, siteUsers)
-		if previous := c.lastNick[channel]; previous != "" && c.random.IntN(2) == 0 {
-			text = previous + ": " + pick(c.random, answers)
-		}
-		c.lastNick[channel], c.lastText[channel] = nick, text
-		return Talk{Channel: channel, Nick: BridgeBot, Text: "[" + nick + "] " + text}
-	}
-	previous, previousText := c.lastNick[channel], c.lastText[channel]
+	by, text := talk.speakers[talk.unsaid[0].speaker], strings.ReplaceAll(talk.unsaid[0].text, releaseMark, c.released)
+	talk.unsaid = talk.unsaid[1:]
 	switch reply := c.random.IntN(1000); {
-	case mention != "" && reply < 3:
-		text = mention + ": " + strings.ToLower(text[:1]) + text[1:]
-	case previous != "" && reply < 300:
-		text = previous + ": " + pick(c.random, answers)
-	case previous != "" && previousText != "" && reply < 360:
-		quote, _, _ := strings.Cut(previousText, `"`)
+	case opening:
+	case reply < 360, by.bridged && reply < 620:
+		text = talk.lastNick + ": " + text
+	case !by.bridged && reply < 440 && !strings.Contains(talk.lastText, `"`):
+		quote := talk.lastText
 		if len(quote) > 40 {
 			quote = strings.TrimRight(quote[:40], " ") + "..."
 		}
-		text = previous + `: re "` + quote + `" - ` + pick(c.random, answers)
-	case reply < 440:
-		text = "has anyone grabbed " + c.Release() + " yet?"
+		text = talk.lastNick + `: re "` + quote + `" - ` + text
 	}
-	c.lastNick[channel], c.lastText[channel] = nick, text
-	return Talk{Channel: channel, Nick: nick, Text: text}
+	talk.lastNick, talk.lastText = by.nick, text
+	if by.bridged {
+		return Talk{Channel: talk.channel, Nick: BridgeBot, Text: "[" + by.nick + "] " + text}
+	}
+	return Talk{Channel: talk.channel, Nick: by.nick, Text: text}
+}
+
+func (c *Corpus) open(talk *conversation, mention string) {
+	aside := mention != "" && c.random.IntN(80) == 0
+	taken := []string{talk.lastNick}
+	for index := range talk.speakers {
+		by := speaker{bridged: talk.channel == LoungeChannel && !aside && c.random.IntN(4) == 0}
+		crowd := regulars
+		if by.bridged {
+			crowd = siteUsers
+		}
+		for by.nick = pick(c.random, crowd); slices.Contains(taken, by.nick); {
+			by.nick = pick(c.random, crowd)
+		}
+		talk.speakers[index] = by
+		taken = append(taken, by.nick)
+	}
+	if aside {
+		talk.unsaid = []line{{text: mention + ": " + pick(c.random, asides)}}
+		return
+	}
+	talk.unsaid = talk.waiting[0]
+	half := len(talk.waiting) / 2
+	talk.waiting = slices.Insert(talk.waiting[1:], half+c.random.IntN(half), talk.unsaid)
 }
 
 func (c *Corpus) Answer() string { return pick(c.random, answers) }

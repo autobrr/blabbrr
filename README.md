@@ -576,7 +576,7 @@ location /blabbrr/ {
 
 Install Rust, Cargo and the [WebAssembly target](#run-your-own-server) before running `make demo` or `make dev` from the repository root, or `pnpm dev` from `web/`.
 
-The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.
+The demo uses a local IRC simulator with 250,000 messages. You do not need an IRC account.
 
 | Command | Action |
 | --- | --- |
