@@ -1,9 +1,17 @@
 use crate::Pause;
 use rusqlite::Row;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv6Addr},
+};
 
 pub const DAY: u64 = 86_400;
 const DAILY: u64 = 1_000;
 const MINUTE: u64 = 60;
+const HOUR: u64 = 3_600;
+const KEPT: u32 = 500;
+const KEPT_PER_SOURCE: u32 = 100;
+const KEPT_PER_KEY: u32 = 20;
 
 pub struct Counts {
     pub day: i64,
@@ -83,5 +91,52 @@ impl Counts {
         self.accepted += 1;
         self.buckets[59] += 1;
         first
+    }
+}
+
+#[derive(Default)]
+pub struct Kept {
+    until: u64,
+    total: u32,
+    sources: HashMap<IpAddr, u32>,
+    keys: HashMap<String, u32>,
+}
+
+impl Kept {
+    pub fn expire(&mut self, now: u64) {
+        if now >= self.until {
+            *self = Self::default();
+        }
+    }
+
+    pub fn check(&self, key: &str, source: IpAddr) -> Result<(), Pause> {
+        let from_source = self.sources.get(&network(source)).copied();
+        let for_key = self.keys.get(key).copied();
+        if self.total >= KEPT
+            || from_source >= Some(KEPT_PER_SOURCE)
+            || for_key >= Some(KEPT_PER_KEY)
+        {
+            return Err(Pause {
+                reason: "confirmations",
+                until: self.until,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn add(&mut self, key: &str, source: IpAddr, now: u64) {
+        if self.total == 0 {
+            self.until = now + HOUR;
+        }
+        self.total += 1;
+        *self.sources.entry(network(source)).or_default() += 1;
+        *self.keys.entry(key.into()).or_default() += 1;
+    }
+}
+
+fn network(source: IpAddr) -> IpAddr {
+    match source.to_canonical() {
+        IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() >> 64 << 64).into(),
+        ip => ip,
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
     Device, Error, Outcome, Pause, Platform, Registration, Result, auth,
-    limits::{Counts, DAY},
+    limits::{Counts, DAY, Kept},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -8,6 +8,7 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::ErrorKind,
+    net::IpAddr,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     time::Duration,
@@ -68,6 +69,8 @@ impl Database {
                     pending: HashMap::new(),
                     unwritten: VecDeque::new(),
                     refused: BTreeMap::new(),
+                    kept: Kept::default(),
+                    kept_longer: Kept::default(),
                     next_prune: now + 3600,
                     next_count: now + 60,
                 };
@@ -105,6 +108,8 @@ pub struct Store {
     pending: HashMap<String, u64>,
     unwritten: VecDeque<Receipt>,
     refused: BTreeMap<u64, u64>,
+    kept: Kept,
+    kept_longer: Kept,
     next_prune: u64,
     next_count: u64,
 }
@@ -158,6 +163,8 @@ fn counts(db: &Connection, key: &str) -> Result<Counts> {
 
 impl Store {
     pub fn maintain(&mut self, now: u64) -> Result<()> {
+        self.kept.expire(now);
+        self.kept_longer.expire(now);
         while let Some(receipt) = self.unwritten.front() {
             receipt.write(&mut self.db)?;
             self.unwritten.pop_front();
@@ -250,6 +257,35 @@ impl Store {
             return Err(Error::Missing);
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn confirm(&mut self, id: &str, key: &str, source: IpAddr, now: u64) -> Result<()> {
+        self.maintain(now)?;
+        let day = now / DAY;
+        let tx = self.db.transaction()?;
+        let last_used: Option<u64> = tx
+            .prepare_cached(
+                "SELECT last_used FROM devices JOIN accounts USING(public_key)
+                WHERE id = ?1 AND public_key = ?2 AND blocked = 0
+                AND (last_used > ?3 / 86400 - 60 OR (last_used IS NULL AND created > ?3 - 86400))",
+            )?
+            .query_row(params![id, key, now], |row| row.get(0))
+            .optional()?
+            .ok_or(Error::Missing)?;
+        if last_used >= Some(day) {
+            return Ok(());
+        }
+        let kept = match last_used {
+            None => &mut self.kept,
+            Some(_) => &mut self.kept_longer,
+        };
+        kept.check(key, source)
+            .map_err(|pause| Error::Limited(pause, now))?;
+        tx.prepare_cached("UPDATE devices SET last_used = ? WHERE id = ?")?
+            .execute(params![day, id])?;
+        tx.commit()?;
+        kept.add(key, source, now);
         Ok(())
     }
 
@@ -420,10 +456,10 @@ impl Receipt {
                 self.key
             ])?;
             tx.prepare_cached(
-                "UPDATE devices SET last_used = ? WHERE id = ? AND revision = ?
-                AND last_used IS NOT ?",
+                "UPDATE devices SET last_used = ?1 WHERE id = ?2 AND revision = ?3
+                AND (last_used IS NULL OR last_used < ?1)",
             )?
-            .execute(params![day, self.id, self.revision, day])?;
+            .execute(params![day, self.id, self.revision])?;
         } else if result == Outcome::Gone
             && tx
                 .prepare_cached("DELETE FROM devices WHERE id = ? AND revision = ?")?
