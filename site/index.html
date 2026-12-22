@@ -109,20 +109,20 @@
           <a class="preview desktop" href="screenshots/showcase/chat.png">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-light.png">
-              <img src="screenshots/showcase/chat.png" width="1920" height="1113" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on desktop">
+              <img src="screenshots/showcase/chat.png" width="1920" height="1113" loading="lazy" alt="The #lounge chat about a delayed train and crosswords on desktop">
             </picture>
           </a>
           <a class="preview phone" href="screenshots/showcase/chat-phone.png">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-phone-light.png">
-              <img src="screenshots/showcase/chat-phone.png" width="1206" height="2622" loading="lazy" alt="The #lounge conversation about hardlinks and movie night on iPhone">
+              <img src="screenshots/showcase/chat-phone.png" width="1206" height="2622" loading="lazy" alt="The #lounge chat about a delayed train and crosswords on iPhone">
             </picture>
           </a>
         </div>
 
         <nav class="scenes" aria-label="Choose a screenshot">
           <a href="screenshots/showcase/chat.png" data-scene="chat" aria-current="true"
-             data-alt="The #lounge conversation about hardlinks and movie night">
+             data-alt="The #lounge chat about a delayed train and crosswords">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/chat-light.png">
               <img src="screenshots/showcase/chat.png" loading="lazy" alt="">
@@ -130,7 +130,7 @@
             Chat
           </a>
           <a href="screenshots/showcase/search.png" data-scene="search"
-             data-alt="Search results for messages from sunfern in #lounge">
+             data-alt="Search results for messages from reedfox in #lounge">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/search-thumb-light.png">
               <img src="screenshots/showcase/search-thumb.png" loading="lazy" alt="">
@@ -138,7 +138,7 @@
             Search
           </a>
           <a href="screenshots/showcase/jump.png" data-scene="jump"
-             data-alt="Quick switcher with unread conversations, channels and commands">
+             data-alt="The Jump to menu with two unread chats and a list of channels">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/jump-thumb-light.png">
               <img src="screenshots/showcase/jump-thumb.png" loading="lazy" alt="">
@@ -146,7 +146,7 @@
             Jump to
           </a>
           <a href="screenshots/showcase/themes.png" data-scene="themes"
-             data-alt="Appearance options with the Catppuccin theme selected">
+             data-alt="Appearance settings with the Catppuccin theme selected">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/themes-thumb-light.png">
               <img src="screenshots/showcase/themes-thumb.png" loading="lazy" alt="">
@@ -154,7 +154,7 @@
             Themes
           </a>
           <a href="screenshots/showcase/notifications.png" data-scene="notifications"
-             data-alt="Notification settings with a preview of messages matching hardlinks">
+             data-alt="Notification settings showing messages that match “open source”">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/notifications-thumb-light.png">
               <img src="screenshots/showcase/notifications-thumb.png" loading="lazy" alt="">
@@ -162,7 +162,7 @@
             Notifications
           </a>
           <a href="screenshots/showcase/networks.png" data-scene="networks"
-             data-alt="Tracker suggestions for retro in Add a network">
+             data-alt="The form for adding irc.libera.chat with #python and #vim">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="screenshots/showcase/networks-thumb-light.png">
               <img src="screenshots/showcase/networks-thumb.png" loading="lazy" alt="">
@@ -189,7 +189,7 @@
             <path fill="#ffce86" d="M16 2h1v2h2v1h-2v2h-1V5h-2V4h2zm-3 7h2v2h-2zm6 1h2v2h-2z"/>
           </svg>
           <h2>Bring your networks</h2>
-          <p>Add a tracker preset or any IRC server. Import chat history from <a href="https://github.com/autobrr/blabbrr#move-from-the-lounge">The Lounge</a>, <a href="https://github.com/autobrr/blabbrr#copy-saved-history-from-soju">soju</a> or <a href="https://github.com/autobrr/blabbrr#copy-saved-history-from-quassel">Quassel</a>.</p>
+          <p>Add any IRC server. Import chat history from <a href="https://github.com/autobrr/blabbrr#move-from-the-lounge">The Lounge</a>, <a href="https://github.com/autobrr/blabbrr#copy-saved-history-from-soju">soju</a> or <a href="https://github.com/autobrr/blabbrr#copy-saved-history-from-quassel">Quassel</a>.</p>
         </article>
         <article>
           <svg viewBox="0 0 22 22" aria-hidden="true">
@@ -358,6 +358,33 @@ volumes:
           </details>
         </div>
       </section>
+
+      <section id="support" class="setup" aria-labelledby="support-title">
+        <div>
+          <svg class="pixel" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#f3a6dc" d="M3 3h18v2h1v11h-1v2h-9v2h-2v2H8v-4H3v-2H2V5h1z"/>
+            <path fill="#ffdff3" d="M3 3h18v2H4v11H2V5h1z"/>
+            <path fill="#a8559a" d="M20 5h2v11h-1v2h-9v2h-2v2H8v-2h2v-4h10z"/>
+            <path fill="#56408a" d="M9 6h6v1h1v4h-1v1h-2v1h-2v-3h3V8h-4v1H8V7h1zm2 8h2v2h-2z"/>
+          </svg>
+          <h2 id="support-title">Get help</h2>
+          <p>Email us with questions about setting up or using blabbrr. Report bugs or request features on GitHub.</p>
+        </div>
+
+        <div class="apps">
+          <a href="mailto:support@blabbrr.app">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="platform">
+              <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 7 9 6 9-6"/>
+            </svg>
+            <span>support@blabbrr.app<small>No GitHub account needed</small></span>
+          </a>
+          <a href="https://github.com/autobrr/blabbrr/issues">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="platform"><use href="#github"/></svg>
+            <span>GitHub issues<small>Public · Sign in to post</small></span>
+            <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
+          </a>
+        </div>
+      </section>
       <template id="copy">
         <button type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
@@ -371,6 +398,8 @@ volumes:
         <a class="brand" href="#top"><img src="assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
         <span>by the <a href="https://autobrr.com/">autobrr team</a></span>
       </div>
+      <a href="/privacy/">Privacy</a>
+      <a href="#support">Support</a>
       <a href="https://github.com/autobrr/blabbrr/blob/main/LICENSE">GPL-2.0-or-later</a>
       <a href="https://github.com/autobrr/blabbrr">GitHub <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
     </footer>

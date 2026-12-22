@@ -189,6 +189,39 @@ for (const [width, height, system] of [[390, 844, "light"], [1440, 900, "dark"]]
   })
 }
 
+test("the footer opens Privacy and a Support section that needs no GitHub account", async (t) => {
+  const { browser, page, problems } = await openPage(
+    { width: 1440, height: 900 }, { offline: true, reducedMotion: "reduce" },
+    { url, signedIn: false, ready: "#footer" },
+  )
+  t.after(() => browser.close())
+  const footer = page.locator("#footer")
+  const support = page.locator("#support")
+  assert.equal(await footer.getByRole("link", { name: "Privacy", exact: true }).getAttribute("href"), "/privacy/")
+  assert.deepEqual(await support.locator("a").evaluateAll((links) => links.map((a) => a.href)), [
+    "mailto:support@blabbrr.app",
+    "https://github.com/autobrr/blabbrr/issues",
+  ])
+  for (const width of [1440, 1050, 760, 561, 560, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.evaluate(() => scrollTo(0, 0))
+    await footer.getByRole("link", { name: "Support", exact: true }).click()
+    await page.waitForFunction(() => {
+      const { top, bottom } = document.querySelector("#support").getBoundingClientRect()
+      return top < innerHeight && bottom > 0
+    })
+    assert.ok(await support.getByText("support@blabbrr.app", { exact: false }).first().isVisible())
+    const boxes = await page.locator("#footer > *, #support a").evaluateAll((items) => items.map((item) => {
+      const { x, right } = item.getBoundingClientRect()
+      return { x, right, overflow: item.scrollWidth - item.clientWidth }
+    }))
+    const rows = await page.locator("#footer > a").evaluateAll((links) => links.map((a) => a.getBoundingClientRect().y))
+    assert.equal(new Set(rows).size, 1, `the footer links share a row at ${width}px`)
+    for (const box of boxes) assert.ok(box.x >= 0 && box.right <= width && box.overflow <= 1, JSON.stringify({ width, box }))
+  }
+  assert.deepEqual(problems, [])
+})
+
 test("history and autobrr setup links fit beside the other features", async (t) => {
   const { browser, page, problems } = await openPage(
     { width: 1280, height: 900 }, { offline: true, reducedMotion: "reduce" },
