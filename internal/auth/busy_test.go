@@ -55,6 +55,7 @@ type busyServer struct {
 	pass    Pass
 	waiting sync.WaitGroup
 	busy    atomic.Int32
+	names   atomic.Int32
 }
 
 func whileBusy(t *testing.T, check func(t *testing.T, server *busyServer)) {
@@ -83,9 +84,9 @@ func whileBusy(t *testing.T, check func(t *testing.T, server *busyServer)) {
 
 func (s *busyServer) flood(t *testing.T, attempts int) {
 	t.Helper()
-	for i := range attempts {
+	for range attempts {
 		s.waiting.Go(func() {
-			_, _, err := s.SignIn(t.Context(), Credentials{Username: fmt.Sprintf("nobody-%d", i), Password: "guess guess"})
+			_, _, err := s.SignIn(t.Context(), Credentials{Username: fmt.Sprintf("nobody-%d", s.names.Add(1)), Password: "guess guess"})
 			switch {
 			case errors.Is(err, ErrBusy):
 				s.busy.Add(1)
