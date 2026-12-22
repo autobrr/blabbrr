@@ -349,10 +349,10 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ P
 	if utf8.RuneCountInString(username) > maxUsernameLength {
 		return Holder{}, "", ErrRefused
 	}
-	attempt, err := a.failures.begin(passwordKey(username), a.now())
-	if err != nil {
+	if err := a.failures.check(passwordKey(username), a.now()); err != nil {
 		return Holder{}, "", err
 	}
+	var attempt attempt
 	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
 	if ready, err := a.Ready(ctx); err != nil || !ready {
 		return Holder{}, "", cmp.Or(err, ErrNoAccount)
@@ -360,6 +360,10 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ P
 	var user control.User
 	found := false
 	matched, err := a.visitors.matches(ctx, given.Password, func() (string, error) {
+		var err error
+		if attempt, err = a.failures.begin(passwordKey(username), a.now()); err != nil {
+			return "", err
+		}
 		stored, err := a.store.UserByName(ctx, username)
 		if err != nil && !errors.Is(err, control.ErrNotFound) {
 			return "", fmt.Errorf("auth: %w", err)
@@ -645,15 +649,18 @@ func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pas
 	if err != nil {
 		return "", err
 	}
-	attempt, err := a.failures.begin(passwordKey(user.Username), a.now())
-	if err != nil {
+	if err := a.failures.check(passwordKey(user.Username), a.now()); err != nil {
 		return "", err
 	}
 	if !a.passwordAllowed(user.HasPassword()) || !sameStamp(pass, user.Stamp) {
-		attempt.end(false)
 		return "", ErrRefused
 	}
-	matched, err := a.members.matches(ctx, current, func() (string, error) { return user.PasswordHash, nil })
+	var attempt attempt
+	matched, err := a.members.matches(ctx, current, func() (string, error) {
+		var err error
+		attempt, err = a.failures.begin(passwordKey(user.Username), a.now())
+		return user.PasswordHash, err
+	})
 	attempt.end(err == nil && !matched)
 	if err != nil {
 		return "", err

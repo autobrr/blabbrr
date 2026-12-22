@@ -223,3 +223,26 @@ func TestAPasswordThatChangesDuringTheWaitIsTheOneChecked(t *testing.T) {
 		}
 	})
 }
+
+func TestOneUserTryingFromManyDevicesIsNotSlowedDownByABusyServer(t *testing.T) {
+	whileBusy(t, func(t *testing.T, server *busyServer) {
+		server.flood(t, 200)
+		for range 4 * failuresPerMinute {
+			server.waiting.Go(func() {
+				if _, _, err := server.SignIn(t.Context(), owner); err != nil && !errors.Is(err, ErrBusy) {
+					t.Errorf("a waiting device got %v, want to get in or ErrBusy", err)
+				}
+			})
+			<-time.After(time.Millisecond)
+		}
+		server.waiting.Wait()
+		for range failuresPerMinute {
+			if _, _, err := server.SignIn(t.Context(), Credentials{Username: owner.Username, Password: "guess guess"}); !errors.Is(err, ErrRefused) {
+				t.Fatalf("a wrong password just after the flood gave %v, want ErrRefused", err)
+			}
+		}
+		if _, _, err := server.SignIn(t.Context(), owner); !errors.Is(err, ErrThrottled) {
+			t.Fatalf("after %d wrong passwords the server gave %v, want ErrThrottled", failuresPerMinute, err)
+		}
+	})
+}

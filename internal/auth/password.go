@@ -26,7 +26,7 @@ const (
 
 	visitorHashes    = 2
 	memberHashes     = 1
-	maxWaitingHashes = 1024
+	maxWaitingHashes = 512
 	longestHashWait  = 5 * time.Second
 )
 
@@ -60,7 +60,7 @@ func (h *hasher) hash(ctx context.Context, password string) (string, error) {
 		return "", err
 	}
 	defer h.leave()
-	key := h.derive([]byte(password), salt, currentCost.passes, currentCost.memoryKiB, currentCost.threads, keyBytes)
+	key := h.deriveAndFree(password, salt, currentCost, keyBytes)
 	return encodeHash(salt, key), nil
 }
 
@@ -80,7 +80,7 @@ func (h *hasher) matches(ctx context.Context, password string, currentHash func(
 	if err != nil {
 		return false, err
 	}
-	given := h.derive([]byte(password), salt, cost.passes, cost.memoryKiB, cost.threads, uint32(len(key)))
+	given := h.deriveAndFree(password, salt, cost, len(key))
 	return subtle.ConstantTimeCompare(given, key) == 1, nil
 }
 
@@ -109,12 +109,12 @@ func (h *hasher) enter(ctx context.Context) error {
 	}
 }
 
-func (h *hasher) leave() {
-	freeFinishedHashes()
-	<-h.running
-}
+func (h *hasher) leave() { <-h.running }
 
-func freeFinishedHashes() { runtime.GC() }
+func (h *hasher) deriveAndFree(password string, salt []byte, cost hashCost, length int) []byte {
+	defer runtime.GC()
+	return h.derive([]byte(password), salt, cost.passes, cost.memoryKiB, cost.threads, uint32(length))
+}
 
 func encodeHash(salt, key []byte) string {
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version,
