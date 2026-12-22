@@ -6,6 +6,10 @@
 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
 
+### Refused commands
+
+When an IRC server refuses a command, its server messages now show which command it refused and the server’s own reason, for example `NICK: Nickname is reserved`. Before, you saw a number and a general sentence from blabbrr.
+
 ### Signed macOS app
 
 The macOS disk image is now signed with an Apple Developer ID and notarized. It opens without the warning that macOS cannot verify it, and later updates keep you signed in without another Keychain prompt.

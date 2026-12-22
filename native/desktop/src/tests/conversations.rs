@@ -543,12 +543,17 @@ fn operator_sign_in(rt: &mut Runtime<Window>, web: &Value, first: u64, lounge: u
     assert_eq!(rt.state.draft.text, "/kline ");
     let previous = rt.state.chat.channel().unwrap().newest;
     command(rt, "/mo");
-    wait_for(rt, |s| {
-        s.draft.text.is_empty()
-            && s.chat
-                .lines
-                .iter()
-                .any(|m| m.id > previous && m.text.contains("Unknown command"))
+    wait_until(rt, |rt| {
+        let elements = rt.elements();
+        rt.state.draft.text.is_empty()
+            && rt.state.chat.lines.iter().any(|m| {
+                let key = format!("activity-{}", m.id);
+                m.id > previous
+                    && elements.iter().any(|e| {
+                        e.key.as_deref() == Some(key.as_str())
+                            && e.text.as_deref() == Some("MO: Unknown command")
+                    })
+            })
     });
 
     let room = rt

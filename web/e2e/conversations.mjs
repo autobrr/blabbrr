@@ -183,7 +183,7 @@ async function operatorSignIn() {
   const forwarded = page.waitForRequest(request => request.url().endsWith("/messages") && request.method() === "POST")
   await enter("/mo")
   assert.equal((await forwarded).postDataJSON().text, "/mo")
-  await page.locator(".row", { hasText: "Unknown command" }).first().waitFor()
+  await page.locator(".row .body", { hasText: /^MO: Unknown command$/ }).first().waitFor()
 
   const address = "127.0.0.1:" + process.env.BLABBRR__SIM_PORT
   assert.match(address, /^127\.0\.0\.1:\d+$/)
