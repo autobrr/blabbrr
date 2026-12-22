@@ -460,6 +460,33 @@ func TestALastingSignInEndsWithItsAccess(t *testing.T) {
 	}
 }
 
+func TestALastingSignInSavedAfterAPasswordChangeIsRefused(t *testing.T) {
+	accounts, store, _ := openAccounts(t)
+	ctx := t.Context()
+	holder, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.ResetPassword(ctx, owner.Username, "a new password"); err != nil {
+		t.Fatal(err)
+	}
+	late := control.NewSession{
+		Token: "late", ID: SessionID("late"), User: holder.UserID, Stamp: string(pass),
+		Method: domain.Password, Data: []byte("device"), Expiry: accounts.SessionDeadline(true),
+	}
+	for name, check := range map[string]func() error{
+		"opening the app": func() error { _, err := accounts.Resume(ctx, late.Token, pass); return err },
+		"an alert":        func() error { _, err := accounts.CheckSession(ctx, late.ID); return err },
+	} {
+		if err := store.SaveSession(ctx, late); err != nil {
+			t.Fatal(err)
+		}
+		if err := check(); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s gave %v, want ErrRefused", name, err)
+		}
+	}
+}
+
 func TestAnAccountNeedsAUsableNameAndALongEnoughPassword(t *testing.T) {
 	accounts, _, _ := openAccounts(t)
 	for _, bad := range []Credentials{

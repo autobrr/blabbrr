@@ -100,6 +100,7 @@ func TestOnlyANativeClientGetsALastingSignIn(t *testing.T) {
 	signIn(laptop, login, remembered("another password"))
 	ends("the phone that changed the password", phone, true)
 
+	signIn(laptop, login, asks("another password"))
 	signIn(laptop, login, remembered("another password"))
 	laptop.expect("changing the password in the browser", http.MethodPut, "api/auth/password", `{"currentPassword":"another password","newPassword":"a third password"}`, http.StatusOK)
 	phone.expect("the phone after the change in the browser", http.MethodGet, "api/auth/me", "", http.StatusUnauthorized)
