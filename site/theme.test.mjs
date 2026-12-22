@@ -202,13 +202,13 @@ test("the footer opens Privacy and a Support section that needs no GitHub accoun
     "mailto:support@blabbrr.app",
     "https://github.com/autobrr/blabbrr/issues",
   ])
-  for (const width of [1440, 1050, 760, 561, 560, 390, 320]) {
-    await page.setViewportSize({ width, height: 900 })
-    await page.evaluate(() => scrollTo(0, 0))
+  for (const width of [1440, 1050, 760, 601, 600, 390, 320]) {
+    await page.setViewportSize({ width, height: 320 })
+    await page.evaluate(() => history.replaceState(null, "", location.pathname))
     await footer.getByRole("link", { name: "Support", exact: true }).click()
     await page.waitForFunction(() => {
-      const { top, bottom } = document.querySelector("#support").getBoundingClientRect()
-      return top < innerHeight && bottom > 0
+      const { top, bottom } = document.querySelector("#support-title").getBoundingClientRect()
+      return location.hash === "#support" && top >= 0 && bottom <= innerHeight
     })
     assert.ok(await support.getByText("support@blabbrr.app", { exact: false }).first().isVisible())
     const boxes = await page.locator("#footer > *, #support a").evaluateAll((items) => items.map((item) => {
