@@ -42,7 +42,11 @@ async function certificates(server, pin) {
   await check("Encrypt the connection (TLS)").click()
   await button("Connect").click()
   await dialog.locator(".form-error[data-shown]").waitFor()
-  assert(await field(fingerprints).isVisible())
+  assert(await field(fingerprints).evaluate(node => {
+    const input = node.getBoundingClientRect()
+    const body = node.closest(".sheet-body").getBoundingClientRect()
+    return node === document.activeElement && input.top >= body.top && input.bottom <= body.bottom
+  }))
   await field(fingerprints).fill("")
   assert(await field(fingerprints).isVisible())
   await more.click()

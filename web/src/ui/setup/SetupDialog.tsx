@@ -120,10 +120,11 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
-  const submit = () => {
+  const submit = (form: HTMLFormElement) => {
     if (saving) return
     if (panel.invalid) {
       setState({ kind: "failed", reason: panel.invalid.reason })
+      form.querySelector<HTMLElement>(`[data-field="${panel.invalid.field}"]`)?.focus()
       return
     }
     setState({ kind: "saving" })
@@ -160,7 +161,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
       case "check":
         return (
           <Label key={field.key} className="form-check">
-            <Checkbox checked={draft[field.key]} onCheckedChange={(value) => setDraft({ ...draft, [field.key]: value === true })} />
+            <Checkbox data-field={field.key} checked={draft[field.key]} onCheckedChange={(value) => setDraft({ ...draft, [field.key]: value === true })} />
             <span>{field.label}</span>
           </Label>
         )
