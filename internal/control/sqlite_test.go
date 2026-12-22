@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -460,4 +461,59 @@ func TestOnlyTheBootstrapOwnerIsClaimedAndOnlyOnce(t *testing.T) {
 	if owner, err := linked.Meta(ctx, BootstrapOwnerMeta); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the linked owner is still marked %q %v", owner, err)
 	}
+}
+
+func TestClientsAreListedPerUserWhileTheirSessionsLast(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), FileName)
+	store := openStore(t, path)
+	now := time.Now()
+	for _, each := range []User{user("u1", "ivy"), user("u2", "ash"), user("u3", "elm")} {
+		if err := store.CreateUser(ctx, each); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for token, saved := range map[string]struct {
+		user, client string
+		expiry       time.Duration
+	}{
+		"laptop":  {"u1", "rune/1.2.0", time.Hour},
+		"desktop": {"u1", "rune/1.2.0", time.Hour},
+		"phone":   {"u1", "phone/1.1.0", time.Hour},
+		"browser": {"u1", "", time.Hour},
+		"old":     {"u1", "rune/1.0.0", -time.Minute},
+		"tablet":  {"u2", "phone/1.2.0", time.Hour},
+		"web":     {"u3", "", time.Hour},
+	} {
+		if err := store.SaveSession(ctx, session(token, saved.user, now.Add(saved.expiry))); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetSessionClient(ctx, "id-"+token, saved.client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store = openStore(t, path)
+	if phone, err := store.Session(ctx, "id-phone"); err != nil || phone.Client != "phone/1.1.0" {
+		t.Fatalf("the phone session came back as %+v %v", phone, err)
+	}
+	check := func(when string, want map[string][]string) {
+		t.Helper()
+		if clients, err := store.Clients(ctx, now); err != nil || !reflect.DeepEqual(clients, want) {
+			t.Fatalf("%s the clients are %v %v, want %v", when, clients, err, want)
+		}
+	}
+	check("while every sign-in counts", map[string][]string{"u1": {"phone/1.1.0", "rune/1.2.0"}, "u2": {"phone/1.2.0"}})
+
+	change := PasswordChange{User: "u1", From: "stamp-u1", Hash: "new", Stamp: "changed", KeepSession: "id-phone"}
+	if replaced, err := store.ReplacePassword(ctx, change); err != nil || !replaced {
+		t.Fatalf("changing the password answered %t %v", replaced, err)
+	}
+	if err := store.SetDisabled(ctx, "u2", true); err != nil {
+		t.Fatal(err)
+	}
+	check("before the refused sign-ins are deleted", map[string][]string{"u1": {"phone/1.1.0"}})
 }

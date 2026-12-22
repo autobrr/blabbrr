@@ -22,6 +22,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/compat"
 	"github.com/s0up4200/blabbrr/internal/control"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
@@ -62,6 +63,7 @@ type Config struct {
 	Base          Base
 	Public        Public
 	SecureCookies bool
+	Version       string
 	heartbeat     time.Duration
 }
 
@@ -91,6 +93,8 @@ type site struct {
 	sessions        *scs.SessionManager
 	pushMu          guard.Mutex
 	public          Public
+	version         string
+	compat          compat.Versions
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -114,6 +118,8 @@ func New(parts Parts, config Config) http.Handler {
 		heartbeat:       cmp.Or(config.heartbeat, heartbeatInterval),
 		sessions:        sessions,
 		public:          config.Public,
+		version:         config.Version,
+		compat:          compat.Read(),
 	}}
 
 	router := chi.NewRouter()
@@ -147,6 +153,7 @@ func New(parts Parts, config Config) http.Handler {
 			private.Group(func(bounded chi.Router) {
 				bounded.Use(middleware.Timeout(requestTimeout))
 				bounded.Get("/auth/me", server.scoped((*Server).me))
+				bounded.Get("/version", server.scoped((*Server).versions))
 				if server.externalUploads {
 					bounded.Put("/upload-default", server.scoped((*Server).setUploadDefault))
 					bounded.Get("/upload-destinations", server.scoped((*Server).listDestinations))

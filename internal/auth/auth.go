@@ -71,6 +71,7 @@ type Session struct {
 	Holder
 	SessionID string
 	Method    domain.SignInMethod
+	Client    string
 }
 
 type OIDCPolicy struct {
@@ -579,7 +580,18 @@ func (a *Accounts) eligible(ctx context.Context, session control.Session) (Sessi
 		}
 		return Session{}, ErrRefused
 	}
-	return Session{Holder: holderOf(session.User), SessionID: session.ID, Method: session.Method}, nil
+	return Session{Holder: holderOf(session.User), SessionID: session.ID, Method: session.Method, Client: session.Client}, nil
+}
+
+func (a *Accounts) RecordClient(ctx context.Context, session Session, client string) error {
+	if client == session.Client {
+		return nil
+	}
+	return a.store.SetSessionClient(ctx, session.SessionID, client)
+}
+
+func (a *Accounts) Clients(ctx context.Context) (map[string][]string, error) {
+	return a.store.Clients(ctx, a.now())
 }
 
 // RevokeSession ends one session and lets its tenant drop what it bound to it.

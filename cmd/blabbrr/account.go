@@ -93,12 +93,16 @@ func listUsersCommand(load func() settings) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				clients, err := accounts.Clients(ctx)
+				if err != nil {
+					return err
+				}
 				if len(users) == 0 {
 					command.Println("There are no users yet. Create one with blabbrr create-user or in the web client.")
 					return nil
 				}
 				table := tabwriter.NewWriter(command.OutOrStdout(), 0, 0, 2, ' ', 0)
-				fmt.Fprintln(table, "USERNAME\tROLE\tSIGN-IN\tSTATE\tCREATED\tID")
+				fmt.Fprintln(table, "USERNAME\tROLE\tSIGN-IN\tSTATE\tCREATED\tID\tNATIVE CLIENTS")
 				for _, user := range users {
 					signIn, state := "password", "active"
 					if !user.HasPassword() {
@@ -107,7 +111,7 @@ func listUsersCommand(load func() settings) *cobra.Command {
 					if user.Disabled {
 						state = "disabled"
 					}
-					fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", user.Username, roleName(user.Role), signIn, state, user.Created.Local().Format(time.DateOnly), user.ID)
+					fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", user.Username, roleName(user.Role), signIn, state, user.Created.Local().Format(time.DateOnly), user.ID, cmp.Or(strings.Join(clients[user.ID], ", "), "-"))
 				}
 				return table.Flush()
 			})

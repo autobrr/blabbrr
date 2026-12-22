@@ -376,7 +376,8 @@ export const account = z.object({
   localHosting: localHosting.optional().catch({ status: "unknown", limit: 0 }),
 })
 export const uploaded = z.object({ url: z.string().min(1), name: z.string().min(1), size: z.number().int().positive() })
-export const setupState = z.object({ setupRequired: z.boolean(), ...signInPolicy })
+export const setupState = z.object({ setupRequired: z.boolean(), minimumClientVersion: z.string().optional(), ...signInPolicy })
+export const serverVersion = z.object({ version: z.string(), minimumClientVersion: z.string(), features: z.array(z.string()) })
 export const resetNotice = z.object({ head: id })
 
 const presetField = z.object({
@@ -500,6 +501,7 @@ export type UploadPrompt =
 export type UploadProgress = { readonly attempt: number; readonly failure: "prepare" | "unconfirmed" | "publicUrlMismatch"; readonly name: string } | { readonly name: string; readonly index: number; readonly total: number; readonly prompt?: UploadPrompt }
 export type Attachment = { readonly name: string; readonly size: number; readonly file: unknown; readonly type?: string; readonly cleaned?: `image/${Preferences["imageFormat"]}`; readonly header?: readonly number[]; readonly release?: () => void }
 export type SetupState = z.infer<typeof setupState>
+export type ServerVersion = z.infer<typeof serverVersion>
 export const quoteModes = ["auto", "always", "never"] as const
 export type QuoteMode = (typeof quoteModes)[number]
 

@@ -346,7 +346,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	server := &http.Server{
 		DisableGeneralOptionsHandler: config.UploadsURL != "",
 		Addr:                         config.Listen,
-		Handler:                      api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies}),
+		Handler:                      api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies, Version: version}),
 		ReadHeaderTimeout:            10 * time.Second,
 		IdleTimeout:                  3 * time.Minute,
 	}

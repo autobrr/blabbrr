@@ -438,7 +438,7 @@ func (s *SQLite) SaveSession(ctx context.Context, session NewSession) error {
 	return insertSession(ctx, s.writer, session)
 }
 
-const sessionColumns = `s.sign_in_id, s.stamp, s.method, s.issuer, s.subject, s.verified_email, s.expiry,
+const sessionColumns = `s.sign_in_id, s.stamp, s.method, s.issuer, s.subject, s.verified_email, s.client, s.expiry,
 	u.id, u.username, u.password_hash, u.stamp, u.role, u.disabled, u.created_at`
 
 func scanSession(row scanner) (Session, error) {
@@ -446,7 +446,7 @@ func scanSession(row scanner) (Session, error) {
 	var expiry, created int64
 	user := &session.User
 	err := row.Scan(&session.ID, &session.Stamp, &session.Method, &session.Identity.Issuer, &session.Identity.Subject,
-		&session.Identity.VerifiedEmail, &expiry,
+		&session.Identity.VerifiedEmail, &session.Client, &expiry,
 		&user.ID, &user.Username, &user.PasswordHash, &user.Stamp, &user.Role, &user.Disabled, &created)
 	session.Expiry, user.Created = fromMillis(expiry), fromMillis(created)
 	return session, err
@@ -462,6 +462,31 @@ func (s *SQLite) Session(ctx context.Context, id string) (Session, error) {
 		return Session{}, fmt.Errorf("load a session: %w", err)
 	}
 	return session, nil
+}
+
+func (s *SQLite) SetSessionClient(ctx context.Context, id, client string) error {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE sessions SET client = ? WHERE sign_in_id = ? AND client <> ?`, client, id, client); err != nil {
+		return fmt.Errorf("save the client of a session: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) Clients(ctx context.Context, now time.Time) (map[string][]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT s.user_id, s.client FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.client <> '' AND s.expiry > ? AND s.stamp = u.stamp AND NOT u.disabled ORDER BY s.user_id, s.client`, millis(now))
+	if err != nil {
+		return nil, fmt.Errorf("list the clients: %w", err)
+	}
+	defer rows.Close()
+	clients := make(map[string][]string)
+	for rows.Next() {
+		var user, client string
+		if err := rows.Scan(&user, &client); err != nil {
+			return nil, err
+		}
+		clients[user] = append(clients[user], client)
+	}
+	return clients, rows.Err()
 }
 
 func sessionsOf(ctx context.Context, db querier, query string, args ...any) ([]EndedSession, error) {
