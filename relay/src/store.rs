@@ -276,15 +276,16 @@ impl Store {
         if last_used >= Some(day) {
             return Ok(());
         }
-        tx.prepare_cached("UPDATE devices SET last_used = ? WHERE id = ?")?
-            .execute(params![day, id])?;
         let kept = match last_used {
             None => &mut self.kept,
             Some(_) => &mut self.kept_longer,
         };
-        kept.add(key, source, now)
+        kept.check(key, source)
             .map_err(|pause| Error::Limited(pause, now))?;
+        tx.prepare_cached("UPDATE devices SET last_used = ? WHERE id = ?")?
+            .execute(params![day, id])?;
         tx.commit()?;
+        kept.add(key, source, now);
         Ok(())
     }
 

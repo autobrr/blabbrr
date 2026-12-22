@@ -109,23 +109,28 @@ impl Kept {
         }
     }
 
-    pub fn add(&mut self, key: &str, source: IpAddr, now: u64) -> Result<(), Pause> {
-        let source = network(source);
-        let from_source = self.sources.get(&source).copied().unwrap_or(0);
-        let for_key = self.keys.get(key).copied().unwrap_or(0);
-        if self.total >= KEPT || from_source >= KEPT_PER_SOURCE || for_key >= KEPT_PER_KEY {
+    pub fn check(&self, key: &str, source: IpAddr) -> Result<(), Pause> {
+        let from_source = self.sources.get(&network(source)).copied();
+        let for_key = self.keys.get(key).copied();
+        if self.total >= KEPT
+            || from_source >= Some(KEPT_PER_SOURCE)
+            || for_key >= Some(KEPT_PER_KEY)
+        {
             return Err(Pause {
                 reason: "confirmations",
                 until: self.until,
             });
         }
+        Ok(())
+    }
+
+    pub fn add(&mut self, key: &str, source: IpAddr, now: u64) {
         if self.total == 0 {
             self.until = now + HOUR;
         }
         self.total += 1;
-        self.sources.insert(source, from_source + 1);
-        self.keys.insert(key.into(), for_key + 1);
-        Ok(())
+        *self.sources.entry(network(source)).or_default() += 1;
+        *self.keys.entry(key.into()).or_default() += 1;
     }
 }
 

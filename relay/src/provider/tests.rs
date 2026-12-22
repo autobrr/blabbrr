@@ -996,6 +996,33 @@ async fn phones_kept_for_longer_have_limits_apart_from_new_phones() {
 }
 
 #[tokio::test]
+async fn a_confirmation_that_was_not_stored_uses_up_no_limit() {
+    let r = Rig::new();
+    let a = Account::new();
+    let phone = r.phone(apple(&a.at(&r))).await;
+    let fault = rusqlite::Connection::open(r.db()).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TABLE fault (key TEXT REFERENCES accounts DEFERRABLE INITIALLY DEFERRED)",
+        )
+        .unwrap();
+    for _ in ["the first confirmation", "one on a later day"] {
+        fault
+            .execute_batch(
+                "CREATE TRIGGER refuse_commit AFTER UPDATE ON devices BEGIN
+                INSERT INTO fault VALUES ('nobody'); END",
+            )
+            .unwrap();
+        for _ in 0..20 {
+            assert_eq!(r.confirm(&phone, &a.at(&r)).await.status, 503);
+        }
+        fault.execute_batch("DROP TRIGGER refuse_commit").unwrap();
+        assert_eq!(r.confirm(&phone, &a.at(&r)).await.status, 204);
+        r.advance(86400);
+    }
+}
+
+#[tokio::test]
 async fn a_blocked_account_keeps_no_phone_that_it_confirmed_before() {
     let r = Rig::new();
     let a = Account::new();

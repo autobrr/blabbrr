@@ -86,7 +86,7 @@ A confirmation sets the registration’s last used day to the current UTC day an
 
 After any answer except `204`, the server keeps the phone and tries again later. Only a `404` or `410` from a real alert removes a phone from the server.
 
-In a window of one hour, the relay limits first confirmations to 20 per signing key, 100 per source address and 500 in total. An IPv6 address counts as its `/64` network. A registration that already had an accepted alert or a confirmation on an earlier day counts toward a second set of the same limits, so it takes no room from new phones. Another confirmation on the same UTC day changes nothing and is never limited.
+In a window of one hour, the relay limits first confirmations to 20 per signing key, 100 per source address and 500 in total. An IPv6 address counts as its `/64` network. A registration that already had an accepted alert or a confirmation on an earlier day counts toward a second set of the same limits, so it takes no room from new phones. Another confirmation on the same UTC day changes nothing and is never limited. The relay keeps these counts in memory only, so they start again from zero when it restarts.
 
 ## Send a notification
 
