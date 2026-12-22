@@ -115,16 +115,19 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
 function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) {
   const session = useSession()
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
-  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string }>({ kind: "idle" })
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string; refused?: HTMLElement | null }>({ kind: "idle" })
   const [more, setMore] = useState(false)
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
+  useLayoutEffect(() => {
+    if (state.kind === "failed") state.refused?.focus()
+  }, [state])
   const submit = (form: HTMLFormElement) => {
     if (saving) return
     if (panel.invalid) {
-      setState({ kind: "failed", reason: panel.invalid.reason })
-      form.querySelector<HTMLElement>(`[data-field="${panel.invalid.field}"]`)?.focus()
+      const { field, reason } = panel.invalid
+      setState({ kind: "failed", reason, refused: form.querySelector<HTMLElement>(`[data-field="${field}"]`) })
       return
     }
     setState({ kind: "saving" })
