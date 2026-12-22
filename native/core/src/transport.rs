@@ -57,6 +57,7 @@ const CLIENT_HEADER: &str = "blabbrr-client";
 pub struct Login {
     pub client: &'static str,
     pub autobrr_dialogs: bool,
+    pub trackers: bool,
     pub server: String,
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
@@ -337,7 +338,7 @@ impl Connection {
                 notify(Event::Input(
                     json!({
                         "op":"start", "preferred":login.preferred, "site":site,
-                        "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
+                        "autobrrDialogs":login.autobrr_dialogs, "trackers":login.trackers, "build":login.build,
                     })
                     .into(),
                 ));
@@ -876,6 +877,7 @@ mod tests {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                trackers: false,
                 server: "http://127.0.0.1/".into(),
                 store: None,
                 preferred: None,
@@ -1133,6 +1135,7 @@ mod tests {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                trackers: false,
                 server,
                 store: None,
                 preferred: None,

@@ -10,6 +10,8 @@ type Field<T> = [T] extends [boolean] ? "bool"
   : "Value"
 
 type Fields<T> = { [K in Exclude<keyof T, "kind">]-?: Field<T[K]> }
+type Questions<K extends QueryInput["kind"]> = { [Kind in K]: Fields<Extract<QueryInput, { kind: Kind }>> }
+type DesktopQuestion = "trackers"
 
 export const questions = {
   interruptedSends: {},
@@ -50,7 +52,6 @@ export const questions = {
   directMove: { draft: "Value", working: "bool" },
   directStep: { draft: "Value", stage: "String" },
   soju: { networks: "Value", username: "String", skipped: "Vec<String>", working: "bool" },
-  trackers: { trackers: "Value", open: "bool", query: "String" },
   initialSetup: { preset: "Value" },
   setup: { draft: "Value", saving: "bool" },
   whole: { draft: "Value", key: "String" },
@@ -68,7 +69,11 @@ export const questions = {
   mentions: { recent: "Vec<String>", text: "String", caret: "i64", point: "Value", dismissed: "Option<String>", key: "Option<String>", plain: "bool" },
   complete: { text: "String", caret: "i64", nick: "Option<String>", previous: "Value" },
   reply: { direction: "i64", current: "Option<u64>" },
-} satisfies { [K in QueryInput["kind"]]: Fields<Extract<QueryInput, { kind: K }>> }
+} satisfies Questions<Exclude<QueryInput["kind"], DesktopQuestion>>
+
+export const desktopQuestions = {
+  trackers: { trackers: "Value", open: "bool", query: "String" },
+} satisfies Questions<DesktopQuestion>
 
 export const bridgeQuestions = {
   messageLink: { query: "String" },

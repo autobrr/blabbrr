@@ -1,6 +1,7 @@
 import type { Preset, PresetField } from "@/protocol"
 import { fingerprints, pinField } from "./certificates"
 import { inviteDraft, inviteParts, inviteSegments, inviteTemplate, partValue } from "./invite"
+import { trackerWording } from "./wording"
 
 export type Draft = {
   preset: Preset
@@ -34,7 +35,6 @@ export type Control = Input
       whole: string
     }
 
-export const back = "Back to the tracker list"
 const announce = "announce_invite"
 const nameKey = "setup-name"
 const plain = (name: string) => "field-" + name
@@ -105,7 +105,7 @@ export function input<K extends string>(key: K, label: string, required: boolean
   return { kind: "input", key, label, required, secret, placeholder, fallback: "" }
 }
 
-export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) => string) {
+export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) => string, { back } = trackerWording) {
   const { preset, fields } = draft
   const unlisted = preset.address === ""
   const invites = preset.fields.filter((field) => field.fill.length && field.name !== announce)

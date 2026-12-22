@@ -1,6 +1,6 @@
 import type { Preset } from "@/protocol"
-import { toolLabels } from "./layout"
-import { matchScore } from "./match"
+import { toolLabels } from "./layout.ts"
+import { matchScore } from "./match.ts"
 
 export const trackerPanel = {
   title: toolLabels.add,

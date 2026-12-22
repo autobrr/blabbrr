@@ -67,10 +67,14 @@ const { closePrivateChat } = await import("../src/core/presentation/command.ts")
 const { jumpTitle, jumpPlaceholder } = await import("../src/core/presentation/commands.ts")
 const { backToChat } = await import("../src/core/presentation/panes.ts")
 const { appearance } = await import("../src/core/presentation/appearance.ts")
+const { trackerPanel } = await import("../src/core/presentation/trackerPicker.ts")
+const { phoneLabels } = await import("../src/native/phone.ts")
 const { searchTips } = await import("../src/core/presentation/search.ts")
 
 const constant = (name, value) => "static let " + local(name) + " = " + JSON.stringify(value)
 const group = (name, labels) => ["  enum " + name + " {", ...Object.entries(labels).map(([key, text]) => "    " + constant(key, text)), "  }"]
+const { retry, soju, detail } = trackerPanel
+const addNetwork = { ...phoneLabels, retry, soju, detail }
 const measures = ["topicMinLines", "topicMaxLines", "toastMs", "flashMs", "copiedMs", "searchDelayMs"]
 
 await write("Labels.swift", [
@@ -81,7 +85,7 @@ await write("Labels.swift", [
   "  static let searchTips: [(example: String, meaning: String)] = [",
   ...searchTips.map((tip) => "    (" + JSON.stringify(tip.example) + ", " + JSON.stringify(tip.meaning) + "),"),
   "  ]",
-  ...Object.entries({ Group: groupLabels, Message: messageLabels, Tool: toolLabels, People: peopleLabels, Channel: channelLabels, Network: networkLabels, Action: actionLabels, Room: roomLabels, Theme: appearance })
+  ...Object.entries({ Group: groupLabels, Message: messageLabels, Tool: toolLabels, People: peopleLabels, Channel: channelLabels, Network: networkLabels, AddNetwork: addNetwork, Action: actionLabels, Room: roomLabels, Theme: appearance })
     .flatMap(([name, labels]) => ["", ...group(name, labels)]),
   "}",
   "",

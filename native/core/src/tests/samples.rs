@@ -136,7 +136,9 @@ fn history() -> Vec<Value> {
 fn open() -> Session {
     let mut session = Session::new();
     let chat = &mut session.chat;
-    chat.input(json!({"op":"start","preferred":2,"site":"https://chat.example/blabbrr/"}));
+    chat.input(
+        json!({"op":"start","trackers":false,"preferred":2,"site":"https://chat.example/blabbrr/"}),
+    );
     let me = chat.http("/auth/me");
     chat.response(me, json!({"username":"fox","uploadLimit":1024}));
     session.keep("start");
@@ -244,13 +246,13 @@ fn questions(session: &mut Session) {
         "invites":[{"id":"a","template":"/msg bot invite {key}","state":"saved"},{"id":"b","once":true,"state":"saved"}],
         "inviteSecrets":[{"name":"key","state":"saved","usedBy":["a"]}],
         "connected":true,"website":"https://example.org","guessedWebsite":""});
-    let preset = json!({"id":"alpha","name":"Alpha","network":"AlphaNet","address":"irc.alpha.example:6697","tls":true,
+    let preset = json!({"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,
         "fields":[
             {"name":"key","label":"Invite key","help":"From your profile","secret":true,"required":true,"fill":[]},
             {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true}],
         "announce":["#announce"],"bots":["alphabot"],"chat":["#alpha"],"keyPage":"https://alpha.example/profile"});
     let review = json!({"token":"t","name":"soju","address":"bouncer.example:6697","tls":true,"nick":"fox","username":"fox",
-        "realname":"Fox","complete":true,"templates":[],
+        "realname":"Fox","complete":true,"templates":["Bot enter #lounge USERNAME IRCKEY"],
         "targets":[{"id":1,"name":"North","channels":[
             {"name":"#lounge","state":"joined","detached":false,"hidden":false,"join":true},
             {"name":"#old","state":"parted","detached":true,"hidden":false,"join":false}]}]});
@@ -313,8 +315,6 @@ fn questions(session: &mut Session) {
             {"id":"a","name":"North","host":"irc.example.org","nick":"fox","state":"connected","added":false},
             {"id":"b","name":"South","host":"irc.south.example","nick":"fox","state":"connected","added":true},
             {"direct":true,"name":"Direct","host":"irc.direct.example","nick":"fox","state":"connected","added":false}]}),
-        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"},{"id":"beta","name":"Beta","network":"BetaNet"}],"open":true,"query":""}),
-        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"}],"open":true,"query":"zzz"}),
         json!({"kind":"wheel","origin":"chat","dx":12.0,"at":0.0}),
         json!({"kind":"wheel","origin":"chat","dx":600.0,"at":5000.0}),
         json!({"kind":"quiet","room":null}),
@@ -398,13 +398,34 @@ fn questions(session: &mut Session) {
     let draft = json!({"review":review,"fields":{}});
     session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
     session.ask(json!({"kind":"directStep","draft":draft,"stage":"login"}));
+    let draft = json!({"review":review,"fields":{"direct-target":"1","direct-stage":"channels","direct-address":review["address"]}});
+    let panel = session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+    let controls = panel["controls"].as_array().unwrap();
+    assert!(controls.iter().any(|control| control["key"] == "templates"));
+}
+
+fn welcome() -> Session {
+    let mut session = Session::new();
+    let chat = &mut session.chat;
+    chat.input(json!({"op":"start","trackers":false,"preferred":null,"site":"https://chat.example/blabbrr/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat.frame("snapshot", json!({"head":0,"networks":[],"buffers":[]}));
+    session.keep("welcome");
+    let stages = &session.updates["welcome"];
+    assert!(
+        stages
+            .iter()
+            .any(|update| update["view"]["stage"]["kind"] == "welcome")
+    );
+    session
 }
 
 fn locked() -> Session {
     let mut session = Session::new();
     session
         .chat
-        .input(json!({"op":"start","preferred":null,"site":"https://chat.example/blabbrr/"}));
+        .input(json!({"op":"start","trackers":false,"preferred":null,"site":"https://chat.example/blabbrr/"}));
     let me = session.chat.http("/auth/me");
     session.chat.http_result(me, 401, json!(null));
     let check = session.chat.http("/auth/check-setup");
@@ -526,6 +547,7 @@ fn samples_cover_every_question_and_update() {
     let locked = locked();
     let mut updates = open.updates;
     updates.extend(locked.updates);
+    updates.extend(welcome().updates);
     let mut answers = open.answers;
     answers.extend(locked.answers);
 
@@ -541,6 +563,18 @@ fn samples_cover_every_question_and_update() {
         asked, known,
         "Give every question a sample in native/core/src/tests/samples.rs"
     );
+
+    let shown = updates
+        .values()
+        .flatten()
+        .chain(answers.values().flatten().map(|sample| &sample["answer"]));
+    for value in shown {
+        let text = value.to_string();
+        assert!(
+            !text.to_lowercase().contains("tracker"),
+            "Give the phone clients their own wording in web/src/native/phone.ts: {text}"
+        );
+    }
 
     let mut found = BTreeMap::new();
     for update in updates.values().flatten() {
