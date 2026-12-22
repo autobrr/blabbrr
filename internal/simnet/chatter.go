@@ -58,22 +58,28 @@ type Corpus struct {
 	lounge   room
 	help     room
 	asides   []talk
+	seconds  []talk
 }
 
 func NewCorpus(seed uint64) *Corpus {
 	corpus := &Corpus{random: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
 	corpus.released = corpus.release(pick(corpus.random, projects))
-	addressed := make([][]line, len(asides))
-	for index, aside := range asides {
-		addressed[index] = []line{{text: mentionMark + ": " + aside}}
-	}
 	corpus.lounge = room{channel: LoungeChannel, waiting: cast(loungeTalks, 4)}
 	corpus.help = room{channel: HelpChannel, waiting: cast(helpTalks, 0)}
-	corpus.asides = cast(addressed, 0)
-	for _, talks := range [][]talk{corpus.lounge.waiting, corpus.help.waiting, corpus.asides} {
+	corpus.asides = cast(addressed(asides), 0)
+	corpus.seconds = cast(addressed(seconds), 0)
+	for _, talks := range [][]talk{corpus.lounge.waiting, corpus.help.waiting, corpus.asides, corpus.seconds} {
 		corpus.random.Shuffle(len(talks), func(i, j int) { talks[i], talks[j] = talks[j], talks[i] })
 	}
 	return corpus
+}
+
+func addressed(texts []string) [][]line {
+	script := make([][]line, len(texts))
+	for index, text := range texts {
+		script[index] = []line{{text: mentionMark + ": " + text}}
+	}
+	return script
 }
 
 func cast(script [][]line, bridgedOneIn int) []talk {
@@ -194,6 +200,11 @@ func (c *Corpus) Answer() (nick, text string) {
 	return regulars[index], answers[index]
 }
 
+func (c *Corpus) Second(mention, first string) (nick, text string) {
+	next := take(&c.seconds, first)
+	return next.speakers[0].nick, strings.ReplaceAll(next.lines[0].text, mentionMark, mention)
+}
+
 func pick[T any](random *rand.Rand, items []T) T {
 	return items[random.IntN(len(items))]
 }
@@ -271,6 +282,12 @@ func RunChatter(ctx context.Context, server *Server, corpus *Corpus, options Cha
 		defer release.Stop()
 	}
 
+	answering := newReplier(corpus, func(nick, target, text string) {
+		if strings.HasPrefix(target, "#") {
+			server.Join(nick, target)
+		}
+		server.Say(nick, target, text)
+	})
 	talk := time.NewTicker(max(options.TalkEvery, 50*time.Millisecond))
 	defer talk.Stop()
 	for {
@@ -285,7 +302,7 @@ func RunChatter(ctx context.Context, server *Server, corpus *Corpus, options Cha
 				churn(server, corpus)
 			}
 		case heard := <-replies:
-			respond(ctx, server, corpus, heard)
+			answering.hear(ctx, heard)
 		}
 	}
 }
@@ -305,32 +322,42 @@ func churn(server *Server, corpus *Corpus) {
 	server.Join(nick, LoungeChannel)
 }
 
-func respond(ctx context.Context, server *Server, corpus *Corpus, heard Heard) {
-	responder, text := corpus.Answer()
-	target := heard.Target
-	if !strings.HasPrefix(target, "#") {
-		responder, target = heard.Target, heard.From
-	} else if addressed, _, found := strings.Cut(heard.Text, ":"); found && isRegular(addressed) {
-		responder = addressed
-	}
-	if strings.HasPrefix(target, "#") {
-		text = heard.From + ": " + text
-	}
-	delay := 900*time.Millisecond + time.Duration(corpus.random.IntN(1800))*time.Millisecond
-	timer := time.AfterFunc(delay, func() {
-		if strings.HasPrefix(target, "#") {
-			server.Join(responder, target)
-		}
-		server.Say(responder, target, text)
-	})
-	context.AfterFunc(ctx, func() { timer.Stop() })
+type replier struct {
+	corpus *Corpus
+	say    func(nick, target, text string)
+	second map[string]*time.Timer
 }
 
-func isRegular(nick string) bool {
-	for _, regular := range regulars {
-		if strings.EqualFold(regular, nick) {
-			return true
+func newReplier(corpus *Corpus, say func(nick, target, text string)) *replier {
+	return &replier{corpus: corpus, say: say, second: make(map[string]*time.Timer)}
+}
+
+func (r *replier) hear(ctx context.Context, heard Heard) {
+	first, text := r.corpus.Answer()
+	soon := r.between(900*time.Millisecond, 2700*time.Millisecond)
+	if !strings.HasPrefix(heard.Target, "#") {
+		r.sayAfter(ctx, soon, heard.Target, heard.From, text)
+		return
+	}
+	if addressed, _, found := strings.Cut(heard.Text, ":"); found {
+		if index := slices.IndexFunc(regulars, func(nick string) bool { return strings.EqualFold(nick, addressed) }); index >= 0 {
+			first = regulars[index]
 		}
 	}
-	return false
+	r.sayAfter(ctx, soon, first, heard.Target, heard.From+": "+text)
+	if waiting := r.second[heard.From]; waiting != nil {
+		waiting.Stop()
+	}
+	nick, text := r.corpus.Second(heard.From, first)
+	r.second[heard.From] = r.sayAfter(ctx, r.between(15*time.Second, 25*time.Second), nick, heard.Target, text)
+}
+
+func (r *replier) between(from, to time.Duration) time.Duration {
+	return from + time.Duration(r.corpus.random.Int64N(int64(to-from)))
+}
+
+func (r *replier) sayAfter(ctx context.Context, delay time.Duration, nick, target, text string) *time.Timer {
+	timer := time.AfterFunc(delay, func() { r.say(nick, target, text) })
+	context.AfterFunc(ctx, func() { timer.Stop() })
+	return timer
 }
