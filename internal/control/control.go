@@ -203,9 +203,6 @@ type ControlStore interface {
 
 	// Logins serves the session data for the HTTP session manager.
 	Logins() LoginStore
-	// SaveSession saves session only while its user is enabled and still has
-	// its stamp, so a sign-in in flight cannot outlive a password change or a
-	// disabled user. It reports ErrNotFound otherwise.
 	SaveSession(ctx context.Context, session NewSession) error
 	Session(ctx context.Context, id string) (Session, error)
 	SetSessionClient(ctx context.Context, id, client string) error

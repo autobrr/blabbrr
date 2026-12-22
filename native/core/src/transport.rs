@@ -131,6 +131,7 @@ pub(crate) struct Connection {
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<SessionWriter>>,
+    session_change: Option<mpsc::Receiver<()>>,
     held: HashMap<String, Held>,
     transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
     uploader: reqwest::Client,
@@ -314,6 +315,7 @@ impl Connection {
             notify,
             jar: jar.clone(),
             store: login.store.clone().map(SessionWriter::new),
+            session_change: None,
             timer,
             stream: None,
             held: HashMap::new(),
@@ -547,6 +549,11 @@ impl Connection {
                     req = req.json(&body)
                 }
                 let target = Arc::downgrade(&self.notify);
+                let (finished, finishing) = mpsc::channel::<()>();
+                let earlier = session
+                    .is_some()
+                    .then(|| self.session_change.replace(finishing))
+                    .flatten();
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
@@ -557,6 +564,10 @@ impl Connection {
                     _ => None,
                 };
                 thread::spawn(move || {
+                    let _finished = finished;
+                    if let Some(earlier) = earlier {
+                        let _ = earlier.recv();
+                    }
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
                             let mut body = String::new();
@@ -1136,6 +1147,73 @@ mod tests {
         reply.join().unwrap();
         assert!(
             matches!(event, Event::Input(Input::Frames { id: 7, kind, .. }) if kind == "error")
+        );
+    }
+
+    #[test]
+    fn a_sign_out_ends_the_session_that_a_pending_password_change_renewed() {
+        use std::{io::Write, net::TcpListener};
+
+        let (mut connection, _received) = upload_connection();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        connection.jar.add_cookie_str(
+            "session=before; Path=/",
+            &Url::parse(&connection.api).unwrap(),
+        );
+        let (heads, seen) = mpsc::channel();
+        let (answer, answered) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            let answered = Arc::new(Mutex::new(answered));
+            for mut client in listener.incoming().flatten() {
+                let (heads, answered) = (heads.clone(), answered.clone());
+                thread::spawn(move || {
+                    let head: Vec<_> = BufReader::new(client.try_clone().unwrap())
+                        .lines()
+                        .map_while(Result::ok)
+                        .take_while(|line| !line.is_empty())
+                        .collect();
+                    let cookie = head.iter().find(|line| line.starts_with("cookie: "));
+                    heads
+                        .send((head[0].clone(), cookie.cloned().unwrap_or_default()))
+                        .unwrap();
+                    if head[0].starts_with("PUT ") {
+                        let _ = answered.lock().unwrap().recv();
+                    }
+                    let _ = client.write_all(
+                        b"HTTP/1.1 204 No Content\r\nSet-Cookie: session=after; Path=/\r\nConnection: close\r\n\r\n",
+                    );
+                });
+            }
+        });
+        for (id, method, path, session) in [
+            (1, "PUT", "/api/auth/password", "save"),
+            (2, "POST", "/api/auth/logout", "clear"),
+        ] {
+            connection.perform(
+                serde_json::from_value(json!({
+                    "kind":"http", "id":id, "method":method, "path":path,
+                    "timeoutMs":5000, "session":session,
+                }))
+                .unwrap(),
+            );
+        }
+        let next = || seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            next(),
+            (
+                "PUT /api/auth/password HTTP/1.1".into(),
+                "cookie: session=before".into()
+            )
+        );
+        assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+        answer.send(()).unwrap();
+        assert_eq!(
+            next(),
+            (
+                "POST /api/auth/logout HTTP/1.1".into(),
+                "cookie: session=after".into()
+            )
         );
     }
 

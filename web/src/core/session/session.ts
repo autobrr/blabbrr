@@ -1496,8 +1496,7 @@ export function createSession(options: SessionOptions): Session {
     signOut() {
       if (transfers.mayBePublic()) patch({ notice: "Signing out stops uploads. A file may already be public." })
       transfers.clear()
-      const leave = () => api.signOut()
-      leaving ??= (renewal ? renewal.request.then(leave, leave) : leave()).then(() => lock("signOut"), (error: unknown) => {
+      leaving ??= api.signOut().then(() => lock("signOut"), (error: unknown) => {
         if (state.auth === "open" && error instanceof ApiError && error.failure !== "unauthorized") {
           throw new ApiError(error.failure, error.message + " You’re still signed in.", error.status)
         }
