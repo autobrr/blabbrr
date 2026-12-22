@@ -1251,11 +1251,7 @@ mod tests {
                 open.push(client);
             }
         });
-        let started = Instant::now();
-        for (id, method, path, session, timeout) in [
-            (1, "PUT", "/api/auth/password", "save", 15_000),
-            (2, "POST", "/api/auth/logout", "clear", 2_000),
-        ] {
+        let mut change = |id, method, path, session, timeout| {
             connection.perform(
                 serde_json::from_value(json!({
                     "kind":"http", "id":id, "method":method, "path":path,
@@ -1263,13 +1259,20 @@ mod tests {
                 }))
                 .unwrap(),
             );
-        }
+        };
         let next = || seen.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!([&next(), &next()], [b"PUT /", b"POST "]);
+        change(1, "PUT", "/api/auth/password", "save", 15_000);
+        assert_eq!(&next(), b"PUT /");
+        let started = Instant::now();
+        change(2, "POST", "/api/auth/logout", "clear", 2_000);
+        assert_eq!(&next(), b"POST ");
+        let sent = started.elapsed();
+        assert!(sent >= Duration::from_secs(1), "sent after {sent:?}");
         let (id, status, _) = received.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!((id, status), (2, -1));
-        let waited = started.elapsed();
-        assert!(waited < Duration::from_millis(2_500), "waited {waited:?}");
+        let ended = started.elapsed();
+        assert!(ended < Duration::from_secs(3), "ended after {ended:?}");
+        assert!(seen.try_recv().is_err());
     }
 
     #[test]
