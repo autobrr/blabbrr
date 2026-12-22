@@ -1280,7 +1280,7 @@ export function createSession(options: SessionOptions): Session {
     } catch (error) {
       if (turn !== comparisonTurn) return
       if (error instanceof ApiError && error.failure === "unauthorized" && refused(error)) return
-      comparisonRetry = later(() => { void compare(() => {}) }, versionRetryMs)
+      comparisonRetry = later(() => { void compareAgain() }, versionRetryMs)
     }
     comparisonDue = false
     patch({ support: api.support(listed) })
@@ -1295,7 +1295,8 @@ export function createSession(options: SessionOptions): Session {
     return tracked
   }
 
-  const compareIfDue = () => comparisonDue ? comparison ?? track(compare(() => {})) : undefined
+  const compareAgain = () => track(compare(() => {}))
+  const compareIfDue = () => comparisonDue ? comparison ?? compareAgain() : undefined
   const hold = () => renewal?.request ?? compareIfDue()
   const compared = async () => {
     while (comparison || comparisonDue) await (comparison ?? compareIfDue())
@@ -1322,7 +1323,7 @@ export function createSession(options: SessionOptions): Session {
       } else {
         retryHosting()
       }
-      if (comparisonRetry) void compare(() => {})
+      if (comparisonRetry) void compareAgain()
     }
     if (status === "reconnecting") void checkSession()
   }

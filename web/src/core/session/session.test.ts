@@ -4596,6 +4596,29 @@ describe("the version check of a native client", () => {
     expect(built.versions).toHaveLength(0)
   })
 
+  it.each([
+    ["as soon as chat is live", (built: ReturnType<typeof checked>) => built.snapshot()],
+    ["after a minute", async (built: ReturnType<typeof checked>) => {
+      await built.snapshot()
+      await built.answer(new ApiError("timeout", "No version."))
+      built.runTimers()
+    }],
+  ])("keeps push registration waiting while it asks again %s", async (_, askAgain) => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    await built.answer(new ApiError("timeout", "No version."))
+    await askAgain(built)
+    expect(built.versions).toHaveLength(1)
+    let settled = false
+    const waiting = built.session.compared().then(() => { settled = true })
+    await built.flush()
+    expect(settled).toBe(false)
+    await built.answer(olderServer)
+    await waiting
+    expect(built.session.getState().auth).toBe("outdated")
+  })
+
   it("closes chat when the server turns out to be too old after an unanswered check", async () => {
     const built = checked()
     built.session.start()
