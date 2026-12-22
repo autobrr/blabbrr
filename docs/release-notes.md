@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Phone alerts after a quiet day
+
+A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
+
 ### One text font for the themes
 
 Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.

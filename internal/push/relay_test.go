@@ -2,6 +2,7 @@ package push_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"encoding/base64"
@@ -37,32 +38,61 @@ type relayRun struct {
 	events    chan domain.Event
 	notifier  *push.Notifier
 	signedOut atomic.Bool
-	quiet     atomic.Bool
-	buffers   rooms
-	mentions  atomic.Int64
-	seen      atomic.Bool
-	waitRelay <-chan struct{}
-	requests  []delivery
-	times     []time.Time
-	results   []int
-	stop      context.CancelFunc
+	unsure    atomic.Bool
+	unlisted  atomic.Bool
+	ended     atomic.Pointer[string]
+	listings  atomic.Int64
+	failing   atomic.Int64
+
+	unlistedAfterSave bool
+	unsaved           bool
+	quiet             atomic.Bool
+	buffers           rooms
+	mentions          atomic.Int64
+	seen              atomic.Bool
+	waitRelay         <-chan struct{}
+	requests          []delivery
+	times             []time.Time
+	results           []int
+	confirmed         []confirmation
+	answers           []int
+	always            int
+	hold              <-chan struct{}
+	stop              context.CancelFunc
+}
+
+type confirmation struct {
+	delivery
+	at time.Time
 }
 
 const relayAddress = "https://push.blabbrr.app/v1/push/test"
 
 func relay(t *testing.T, answers ...int) *relayRun {
 	t.Helper()
-	r := &relayRun{
-		memory: &memory{}, events: make(chan domain.Event, 8), results: answers,
-	}
+	r := &relayRun{results: answers}
+	r.start(t, nil)
+	return r
+}
+
+func (r *relayRun) start(t *testing.T, turns chan struct{}, devices ...domain.PushDevice) {
+	t.Helper()
+	r.memory, r.events = &memory{devices: devices}, make(chan domain.Event, 8)
 	ctx, cancel := context.WithCancel(t.Context())
 	r.stop = cancel
 	r.buffers = rooms{1: {ID: 1, Name: "#lounge", Kind: domain.BufferChannel}}
-	n, err := push.New(ctx, r.memory, r, zerolog.Nop(), push.Options{
+	n, err := push.New(ctx, r, r, zerolog.Nop(), push.Options{
 		DoNotDisturb: r.quiet.Load,
-		CheckSession: func(context.Context, string) (bool, error) { return !r.signedOut.Load(), nil },
-		Client:       &http.Client{Transport: transportFunc(r.reply)},
-		Version:      "0.3.1-nightly.20261218153000+8d548ba",
+		CheckSession: func(_ context.Context, session string) (bool, error) {
+			if r.unsure.Load() {
+				return false, errors.New("the sign-ins cannot be read")
+			}
+			ended := r.ended.Load()
+			return session != "" && (ended == nil || session != *ended) && !r.signedOut.Load(), nil
+		},
+		Client:     &http.Client{Transport: transportFunc(r.reply)},
+		Confirming: turns,
+		Version:    "0.3.1-nightly.20261218153000+8d548ba",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +104,27 @@ func relay(t *testing.T, answers ...int) *relayRun {
 		}
 	}()
 	synctest.Wait()
-	return r
+}
+
+func (r *relayRun) PushDevices(ctx context.Context) ([]domain.PushDevice, error) {
+	if r.failing.Add(-1) == 0 || r.unlisted.Load() {
+		return nil, errors.New("the devices cannot be read")
+	}
+	r.listings.Add(1)
+	return r.memory.PushDevices(ctx)
+}
+
+func (r *relayRun) RenewPushSession(ctx context.Context, previous, current string) error {
+	r.ended.Store(&previous)
+	return r.memory.RenewPushSession(ctx, previous, current)
+}
+
+func (r *relayRun) SavePushDevice(ctx context.Context, device domain.PushDevice, now domain.UnixMilli, limit int) error {
+	r.unlisted.Store(r.unlistedAfterSave)
+	if r.unsaved {
+		return errors.New("the device cannot be saved")
+	}
+	return r.memory.SavePushDevice(ctx, device, now, limit)
 }
 
 func (r *relayRun) UnreadMentions(context.Context) (int, error) { return int(r.mentions.Load()), nil }
@@ -90,6 +140,9 @@ func (r *relayRun) MentionRead(context.Context, domain.MessageID) (bool, error) 
 }
 
 func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPatch {
+		return r.confirm(request)
+	}
 	defer request.Body.Close()
 	if request.URL.Host == "push.blabbrr.app" && r.waitRelay != nil {
 		select {
@@ -115,6 +168,40 @@ func (r *relayRun) reply(request *http.Request) (*http.Response, error) {
 		return nil, errors.New("no response")
 	}
 	return &http.Response{StatusCode: answer, Body: http.NoBody}, nil
+}
+
+func (r *relayRun) confirm(request *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	body := []byte(nil)
+	if request.Body != nil {
+		body, _ = io.ReadAll(request.Body)
+	}
+	r.confirmed = append(r.confirmed, confirmation{delivery{path: request.URL.String(), header: request.Header.Clone(), body: body}, time.Now()})
+	answer, hold := cmp.Or(r.always, http.StatusNoContent), r.hold
+	if len(r.answers) > 0 {
+		answer, r.answers = r.answers[0], r.answers[1:]
+	}
+	r.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
+	if answer == 0 {
+		return nil, errors.New("no response")
+	}
+	return &http.Response{StatusCode: answer, Body: http.NoBody}, nil
+}
+
+func (r *relayRun) confirmations() []confirmation {
+	synctest.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := r.confirmed
+	r.confirmed = nil
+	return seen
 }
 
 func (r *relayRun) send(t *testing.T, owner phone, nick, text string) {
@@ -319,7 +406,10 @@ func TestRelayRecord(t *testing.T) {
 		}
 		owner := phone{private: private, auth: slices.Clone(raw[:16])}
 		r.mentions.Store(3)
-		r.send(t, owner, "zeph", "fox: blåbær 🍇")
+		if err := r.SavePushDevice(t.Context(), owner.device(relayAddress), 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		r.mention(t, 1, "zeph", "fox: blåbær 🍇")
 		if len(r.requests) != 1 {
 			t.Fatal("missing sample")
 		}
