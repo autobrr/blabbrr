@@ -13,7 +13,7 @@ impl Window {
             self.form.set(key, value);
         }
         self.form.setup = Some(draft);
-        self.sync_fallbacks();
+        self.sync_setup();
     }
 
     pub(crate) fn setup_panel(&self) -> Option<SetupPanel> {
@@ -21,13 +21,22 @@ impl Window {
             .setup_panel(self.form.setup.as_ref()?, self.form.busy.is_some())
     }
 
-    fn sync_fallbacks(&mut self) {
+    fn sync_setup(&mut self) {
         let Some(panel) = self.setup_panel() else {
             return;
         };
         let Some(draft) = &self.form.setup else {
             return;
         };
+        if self.form.refused
+            && panel
+                .invalid
+                .as_ref()
+                .is_none_or(|field| field.reason != self.form.error)
+        {
+            self.form.refused = false;
+            self.form.error.clear();
+        }
         for item in panel.main.into_iter().chain(panel.more) {
             if let SetupControl::Invite { inputs, .. } = item {
                 for field in inputs {
@@ -47,7 +56,7 @@ impl Window {
         let value = self.form.get(key).to_owned();
         if let Some(draft) = &mut self.form.setup {
             draft.fields.insert(key.to_owned(), value);
-            self.sync_fallbacks();
+            self.sync_setup();
         }
     }
 
@@ -67,7 +76,7 @@ impl Window {
             draft.fields.remove(key);
             self.form.fields.remove(key);
         }
-        self.sync_fallbacks();
+        self.sync_setup();
     }
 
     pub(super) fn create(&mut self, tx: &mut Tx) {
@@ -79,10 +88,12 @@ impl Window {
         };
         if let Some(missing) = panel.invalid {
             self.form.error = missing.reason;
+            self.form.refused = true;
             tx.focus(missing.field.clone(), false);
             tx.scroll_into_view(missing.field);
             return;
         }
+        self.form.refused = false;
         if let Some(draft) = &self.form.setup {
             self.fetch(Call::Create(draft.clone()), Self::finish);
         }
@@ -108,15 +119,15 @@ impl Window {
         for control in panel.main {
             body = body.child(self.setup_control(control, small));
         }
-        let more = self.form.on("more");
-        let summary = row()
+        let more = panel.keep_open || self.form.on("more");
+        let mut summary = row()
             .center_y()
             .key("more")
             .role("button")
             .label(&panel.summary)
             .focusable(true)
             .expanded(more)
-            .cursor(Cursor::Pointer)
+            .aria_disabled(panel.keep_open)
             .gap(0.)
             .child(
                 rune::icon(
@@ -125,8 +136,12 @@ impl Window {
                 )
                 .color(foreground()),
             )
-            .child(body_text(&panel.summary, 0.875 * rem, 400., foreground()))
-            .on_press(|s: &mut Window| s.form.flip("more"));
+            .child(body_text(&panel.summary, 0.875 * rem, 400., foreground()));
+        if !panel.keep_open {
+            summary = summary
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut Window| s.form.flip("more"));
+        }
         body =
             body.child(
                 row()
@@ -157,7 +172,7 @@ impl Window {
                     .on_press(move |s: &mut Window| {
                         if let Some(draft) = &mut s.form.setup {
                             key.toggle(draft);
-                            s.sync_fallbacks();
+                            s.sync_setup();
                         }
                     })
             }

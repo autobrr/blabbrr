@@ -19,7 +19,7 @@ export function SetupField({ field, value, onChange, disabled, children }: Props
   return (
     <div className="form-field">
       <Label htmlFor={id}>{field.label}</Label>
-      <Component id={id} required={field.required} placeholder={field.placeholder} disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} />
+      <Component id={id} data-field={field.key} required={field.required} placeholder={field.placeholder} disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} />
       {field.hint !== undefined && <small>{field.hint}</small>}
       {children}
     </div>

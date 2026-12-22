@@ -115,14 +115,22 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
 function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) {
   const session = useSession()
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
-  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string }>({ kind: "idle" })
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string } | { kind: "refused"; reason: string; field: HTMLElement | null }>({ kind: "idle" })
+  const [more, setMore] = useState(false)
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
-  const submit = () => {
+  if (state.kind === "refused" && panel.invalid?.reason !== state.reason) setState({ kind: "idle" })
+  useLayoutEffect(() => {
+    if (state.kind !== "refused") return
+    state.field?.focus()
+    state.field?.scrollIntoView({ block: "nearest" })
+  }, [state])
+  const submit = (form: HTMLFormElement) => {
     if (saving) return
     if (panel.invalid) {
-      setState({ kind: "failed", reason: panel.invalid.reason })
+      const { field, reason } = panel.invalid
+      setState({ kind: "refused", reason, field: form.querySelector<HTMLElement>(`[data-field="${field}"]`) })
       return
     }
     setState({ kind: "saving" })
@@ -159,7 +167,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
       case "check":
         return (
           <Label key={field.key} className="form-check">
-            <Checkbox checked={draft[field.key]} onCheckedChange={(value) => setDraft({ ...draft, [field.key]: value === true })} />
+            <Checkbox data-field={field.key} checked={draft[field.key]} onCheckedChange={(value) => setDraft({ ...draft, [field.key]: value === true })} />
             <span>{field.label}</span>
           </Label>
         )
@@ -193,13 +201,15 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   return (
     <SheetForm
       onSubmit={submit}
-      error={state.kind === "failed" ? state.reason : null}
+      error={state.kind === "failed" || state.kind === "refused" ? state.reason : null}
       actions={<Button type="submit" disabled={saving}>{panel.action}</Button>}
     >
       <p className="setup-hint">{panel.hint}</p>
       {panel.main.map(control)}
-      <details>
-        <summary>{panel.summary}</summary>
+      <details open={more || panel.keepOpen} onToggle={(event) => setMore(event.currentTarget.open)}>
+        <summary aria-disabled={panel.keepOpen || undefined} onClick={(event) => { if (panel.keepOpen) event.preventDefault() }}>
+          {panel.summary}
+        </summary>
         {panel.more.map(control)}
       </details>
     </SheetForm>

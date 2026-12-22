@@ -51,7 +51,6 @@ it("names another network only when the person types a name", () => {
   const draft = initial(custom)
   draft.fields.address = "irc.example.test:6697"
   draft.fields["field-nick"] = "fox"
-  expect(panel(draft, false, String, trackerWording).main.map(({ key }) => key)).toEqual(["address", "tls", "pinText", "setup-name", "field-nick", "setup-channels"])
   expect(panel(draft, false, String, trackerWording).invalid).toBeUndefined()
   expect(request(draft)).not.toHaveProperty("name")
   draft.fields["setup-name"] = "  Friends  "
@@ -61,6 +60,44 @@ it("names another network only when the person types a name", () => {
   expect(request(listed)).not.toHaveProperty("name")
   const view = panel(listed, false, String, trackerWording)
   expect([...view.main, ...view.more].map(({ key }) => key)).not.toContain("setup-name")
+})
+
+it("asks for another network in the order people fill it in and never hides a typed fingerprint", () => {
+  const draft = initial(preset.parse({
+    id: "custom", name: "Another network", network: "Any IRC server", tls: true, address: "", chat: [], announce: [],
+    fields: [
+      { name: "nick", label: "Nick", required: true },
+      { name: "auth.account", label: "Account" },
+      { name: "auth.password", label: "Account password", secret: true },
+      { name: "pass", label: "Server password", secret: true },
+    ],
+  }))
+  draft.fields.address = "irc.example.test:6697"
+  draft.fields["field-nick"] = "fox"
+  const main = ["address", "tls", "field-nick", "setup-channels", "setup-name"]
+  const signIn = ["field-auth.account", "field-auth.password", "field-pass"]
+  const seen = () => {
+    const { main, more, keepOpen, invalid } = panel(draft, false, String, trackerWording)
+    return { main: main.map(({ key }) => key), more: more.map(({ key }) => key), keepOpen, invalid: invalid?.field }
+  }
+  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: false, invalid: undefined })
+  draft.tls = false
+  expect(seen()).toEqual({ main, more: signIn, keepOpen: false, invalid: undefined })
+  draft.fields.pinText = "ab".repeat(32)
+  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: "pinText" })
+  draft.tls = true
+  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: undefined })
+  draft.fields.pinText = "ab:cd"
+  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: "pinText" })
+})
+
+it("keeps the order of a network from the list", () => {
+  const draft = initial(tracker)
+  draft.fields.pinText = "ab".repeat(32)
+  const view = panel(draft, false, String, trackerWording)
+  expect(view.main.map(({ key }) => key)).toEqual(["field-nick", "setup-channels", "invite_command"])
+  expect(view.more.map(({ key }) => key)).toEqual(["address", "tls", "pinText", "joinAnnounce"])
+  expect(view.keepOpen).toBe(false)
 })
 
 it("validates every TLS fingerprint and sends the canonical set", () => {

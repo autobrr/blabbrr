@@ -145,6 +145,7 @@ pub struct Form {
     pub(super) search_load: search::Load,
     pub refresh_at: Option<f64>,
     pub error: String,
+    pub(super) refused: bool,
     pub busy: Option<(u64, Completion)>,
 }
 impl Form {
