@@ -686,6 +686,7 @@ export type QueryInput =
   | { kind: "gate"; checking: boolean }
   | { kind: "gateProblem"; lengths: Parameters<typeof gateProblem>[1]; same: boolean }
   | { kind: "unavailable" }
+  | { kind: "secure" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
   | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
   | { kind: "themes"; query: string }
@@ -749,6 +750,7 @@ function answer(request: QueryInput) {
   if (request.kind === "pingDraft") return pings.get().draft
   if (request.kind === "isWordList") return isWordList(request.text)
   if (request.kind === "unavailable") return unavailable
+  if (request.kind === "secure") return api.secure()
   if (request.kind === "gate" || request.kind === "gateProblem") {
     const mode = session.getState().auth
     if (mode !== "locked" && mode !== "setup") return null

@@ -1143,6 +1143,77 @@ fn the_server_selects_the_form_before_submission() {
 }
 
 #[test]
+fn remote_http_refuses_the_account_password_before_any_request() {
+    let sent = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { path, .. } if path.starts_with("/api/auth/")))
+    };
+    for (site, secure) in [
+        ("http://192.0.2.10:7478/", false),
+        ("http://chat.example.invalid/blabbrr/", false),
+        ("https://chat.example.invalid/blabbrr/", true),
+        ("http://[::1]:7478/", true),
+    ] {
+        for setup in [true, false] {
+            let mut chat = Chat {
+                model: Some(Model::new().unwrap()),
+                ..Default::default()
+            };
+            chat.input(json!({"op":"start","preferred":null,"site":site}));
+            let me = chat.http("/auth/me");
+            chat.http_result(me, 401, json!(null));
+            let check = chat.http("/auth/check-setup");
+            chat.response(check, json!({"setupRequired":setup}));
+            assert_eq!(chat.secure(), secure, "{site}");
+            chat.authenticate("demo", "abcdefgh", "abcdefgh", None)
+                .unwrap();
+            assert_eq!(sent(&chat), secure, "{site}");
+            let refused = chat.effects.iter().find_map(|e| match e {
+                Effect::Refused { error } => Some(error.as_str()),
+                _ => None,
+            });
+            assert_eq!(refused.is_none(), secure, "{site}");
+            if let Some(reason) = refused {
+                assert!(reason.contains("Connect over HTTPS to"), "{reason}");
+                assert_eq!(reason.contains("blabbrr create-user"), setup, "{reason}");
+            }
+        }
+        let mut chat = connected_at(snapshot(6), site);
+        chat.request(1, Call::Password("before".into(), "after".into()));
+        assert_eq!(sent(&chat), secure, "{site}");
+        let refused = chat.effects.iter().any(|e| {
+            matches!(e, Effect::Result { id: 1, error: Some(reason), .. }
+                if reason.contains("HTTPS to change your password"))
+        });
+        assert_ne!(refused, secure, "{site}");
+        assert_eq!(chat.auth, Auth::Open);
+    }
+}
+
+#[test]
+fn an_openid_connect_code_is_redeemed_over_remote_http() {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({"op":"start","preferred":null,"site":"http://192.0.2.10:7478/"}));
+    let me = chat.http("/auth/me");
+    chat.http_result(me, 401, json!(null));
+    let check = chat.http("/auth/check-setup");
+    chat.response(
+        check,
+        json!({"setupRequired":false,"mode":"both","oidcAvailable":true}),
+    );
+    chat.input(json!({"op":"authenticate","login":{
+        "code":"fixture","verifier":"fixture","rememberMe":false
+    }}));
+    let redeem = chat.http("/auth/oidc/rune/redeem");
+    chat.response(redeem, json!({"username":"fox"}));
+    assert_eq!(chat.auth, Auth::Open);
+}
+
+#[test]
 fn reconnect_waits_for_the_password_response_and_replays_chat() {
     let mut chat = connected();
     let history = chat.http("/messages?");

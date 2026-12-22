@@ -2,12 +2,13 @@ import { useEffect, useId, useState, type SubmitEvent } from "react"
 
 import { gatePanel, gateProblem, type GateMode } from "@/core/presentation"
 
-import { useBrowserSignIn, useSession, useSessionState } from "../kit"
+import { useBrowserSignIn, useLookups, useSession, useSessionState } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
 import { Field, nameInput, useWork } from "./fields"
 
 export function Gate({ mode }: { readonly mode: GateMode }) {
   const session = useSession()
+  const { secure } = useLookups()
   const signIn = useBrowserSignIn()
   const titleId = useId()
   const [draft, setDraft] = useState({ username: "", password: "", again: "" })
@@ -42,8 +43,13 @@ export function Gate({ mode }: { readonly mode: GateMode }) {
         form.querySelector<HTMLInputElement>(`input[name="${problem.field}"]`)?.focus()
         throw new Error(problem.reason)
       }
-      if (mode === "setup") await session.setUp({ username, password })
-      else await session.signIn({ username, password, rememberMe: remember })
+      try {
+        if (mode === "setup") await session.setUp({ username, password })
+        else await session.signIn({ username, password, rememberMe: remember })
+      } catch (error) {
+        if (!secure()) setDraft({ username: draft.username, password: "", again: "" })
+        throw error
+      }
     })
   }
 

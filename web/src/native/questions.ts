@@ -27,6 +27,7 @@ export const questions = {
   gate: { checking: "bool" },
   gateProblem: { lengths: "Value", same: "bool" },
   unavailable: {},
+  secure: {},
   checkPassword: { lengths: "Value", same: "bool" },
   settings: { chosen: "Option<String>", split: "bool", size: "i64", device: "String", now: "i64" },
   themes: { query: "String" },

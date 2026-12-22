@@ -1835,6 +1835,10 @@ impl Chat {
         self.query(json!({"kind":"unavailable"}))
     }
 
+    pub fn secure(&self) -> bool {
+        self.query(json!({"kind":"secure"}))
+    }
+
     pub(crate) fn check_gate(
         &self,
         username: &str,

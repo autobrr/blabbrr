@@ -8,6 +8,7 @@ mod conversations;
 mod direct;
 mod emoji;
 mod gifs;
+mod passwords;
 mod provider;
 mod sidebar;
 mod storage;

@@ -23,7 +23,21 @@ Open <http://127.0.0.1:7478> and sign in. The first user is an admin. Each user 
 
 To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). On a server with one user, every admitted identity reaches that user, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the first user without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
 
-For access from other devices, put blabbrr behind an HTTPS reverse proxy and run `./blabbrr serve --secure-cookies`. See `./blabbrr serve --help` for all options.
+### Access from other devices
+
+The web client and Rune send your blabbrr password only over HTTPS, or over HTTP to `127.0.0.1` or `[::1]` on the same machine. This covers signing in, creating the first account and changing your password. They refuse plain HTTP to any other address, including `http://localhost`. They also refuse plain HTTP over a VPN or tunnel, such as `http://100.x.y.z:7478`, because they cannot see the tunnel. Use `http://127.0.0.1` with the same port locally. An SSH tunnel to `127.0.0.1` also works.
+
+To use a reverse proxy, point it at `127.0.0.1:7478` and start blabbrr with `./blabbrr serve --secure-cookies`. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy), point your domain at the server and put this in a `Caddyfile`. Caddy gets the certificate itself.
+
+```caddyfile
+chat.example.com {
+    reverse_proxy 127.0.0.1:7478
+}
+```
+
+For nginx, see the subpath and upload example under [Share files](#share-files). With [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), run `tailscale serve --bg 7478` on the server and open the `https://` address it prints.
+
+In Rune, change the saved server address with **Change server** on its sign-in screen. See `./blabbrr serve --help` for all options.
 
 ### Users
 

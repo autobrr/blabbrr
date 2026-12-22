@@ -193,6 +193,10 @@ impl Window {
                 }
                 self.sign_in = SignIn::Idle;
                 self.form.error = reason;
+                if !self.chat.secure() {
+                    self.form.set("password", "");
+                    self.form.set("again", "");
+                }
                 tx.scroll_into_view("gate-feedback");
                 return;
             }

@@ -15,6 +15,13 @@ enum Change {
     Refused(String),
 }
 
+#[cfg(test)]
+impl AccountForm {
+    pub fn is_empty(&self) -> bool {
+        self.fields.iter().all(|field| field.text.is_empty())
+    }
+}
+
 impl Window {
     pub fn password_response(
         &mut self,
@@ -25,6 +32,7 @@ impl Window {
         let Some((_, success)) = self.changing_password.take_if(|(ticket, _)| id == *ticket) else {
             return false;
         };
+        let secure = self.chat.secure();
         let account = &mut self.form.account;
         let submitted = matches!(account.change, Change::Saving);
         match result {
@@ -36,6 +44,9 @@ impl Window {
             }
             Err(reason) if submitted => {
                 account.change = Change::Refused(reason.clone());
+                if !secure {
+                    account.fields = Default::default();
+                }
                 tx.scroll_into_view("password-feedback");
             }
             Err(reason) => self.chat.problem = reason.clone(),
