@@ -17,6 +17,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/mentions"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
@@ -209,21 +210,23 @@ func seedHistory(ctx context.Context, store *history.Store, byName map[string]do
 	for index := range total {
 		talk := corpus.Next(nick)
 		moment = moment.Add(step)
-		_, mentioned := nickOnly.Find(talk.Text, nick)
+		text, style := ircconn.Styled(talk.Text)
+		_, mentioned := nickOnly.Find(text, nick)
 		draft := history.Draft{
 			Buffer:    byName[talk.Channel],
 			Time:      domain.UnixMilli(moment.UnixMilli()),
 			Kind:      domain.KindMessage,
 			Nick:      talk.Nick,
-			Text:      talk.Text,
+			Text:      text,
+			Style:     style,
 			Highlight: mentioned,
 		}
-		if reference, found := replies.Detect(talk.Text); found && talk.Channel != simnet.AnnounceChannel {
+		if reference, found := replies.Detect(text); found && talk.Channel != simnet.AnnounceChannel {
 			draft.Reply = history.ReplyTarget{
 				Nick:        reference.Nick,
 				QuotePrefix: reference.QuotePrefix,
 				Within:      6 * time.Hour,
-				Lead:        len(talk.Text) - len(replies.Body(talk.Text)),
+				Lead:        len(text) - len(replies.Body(text)),
 			}
 		}
 		drafts = append(drafts, draft)
