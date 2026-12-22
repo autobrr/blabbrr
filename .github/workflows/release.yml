@@ -11,6 +11,7 @@ on:
       - ".github/check-install.sh"
       - ".github/check-env.sh"
       - ".github/package-desktop.sh"
+      - ".github/version.sh"
       - ".github/macos-signing.sh"
       - ".goreleaser.yaml"
       - "Dockerfile"
@@ -71,6 +72,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute the version
+        run: |
+          version=$(sh .github/version.sh)
+          echo "BLABBRR__VERSION=$version" >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
           version: v2.20.6
@@ -80,7 +85,7 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/macos-signing.sh native/macos.sh native/dmg/update.sh native/linux.sh
+          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/version.sh .github/macos-signing.sh native/macos.sh native/dmg/update.sh native/linux.sh
           sh .github/check-install.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
