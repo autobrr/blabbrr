@@ -152,10 +152,17 @@ fn certificates(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "create");
     assert_focused(rt, "pinText");
     edit_click(rt, "tls");
+    assert!(rt.state.form.error.is_empty());
     click(rt, "create");
     assert!(rt.state.form.busy.is_none());
     assert!(!rt.state.form.error.is_empty());
     assert_focused(rt, "pinText");
+    replace_input(rt, "field-nick", " ");
+    rt.key(Key::Backspace.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.form.get("field-nick"), "");
+    edit_click(rt, "pinText");
+    rt.key(Key::End.into());
     for _ in 0.."ab:cd".len() {
         rt.key(Key::Backspace.into());
     }
@@ -163,6 +170,7 @@ fn certificates(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(rt.state.form.get("pinText"), "");
     assert!(rt.state.form.error.is_empty());
     assert!(rt.find("pinText").is_some());
+    replace_input(rt, "field-nick", "willow");
     edit_click(rt, "more");
     assert!(rt.find("pinText").is_none());
     edit_click(rt, "more");

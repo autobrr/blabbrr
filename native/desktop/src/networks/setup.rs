@@ -28,7 +28,12 @@ impl Window {
         let Some(draft) = &self.form.setup else {
             return;
         };
-        if self.form.refused && panel.invalid.is_none() {
+        if self.form.refused
+            && panel
+                .invalid
+                .as_ref()
+                .is_none_or(|field| field.reason != self.form.error)
+        {
             self.form.refused = false;
             self.form.error.clear();
         }

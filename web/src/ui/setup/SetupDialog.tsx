@@ -120,7 +120,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
-  if (state.kind === "refused" && !panel.invalid) setState({ kind: "idle" })
+  if (state.kind === "refused" && panel.invalid?.reason !== state.reason) setState({ kind: "idle" })
   useLayoutEffect(() => {
     if (state.kind !== "refused") return
     state.field?.focus()
