@@ -1247,6 +1247,14 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const sendParked = () => {
+    for (const [tag, { buffer, attempt, cancel }] of [...resends]) {
+      if (cancel) continue
+      resends.delete(tag)
+      transmit(buffer, tag, attempt)
+    }
+  }
+
   const block = (found: Outdated, account?: Account) => {
     const identity = account && identify(account)
     const unconfirmed = [...state.timelines].flatMap(([buffer, timeline]) =>
@@ -1289,7 +1297,9 @@ export function createSession(options: SessionOptions): Session {
 
   const track = (work: Promise<void>) => {
     const tracked: Promise<unknown> = Promise.allSettled([comparison, work]).then(() => {
-      if (comparison === tracked) comparison = undefined
+      if (comparison !== tracked) return
+      comparison = undefined
+      if (state.link === "live") sendParked()
     })
     comparison = tracked
     return tracked
@@ -1376,7 +1386,7 @@ export function createSession(options: SessionOptions): Session {
     const connection = stream
     const sender = accountRevision
     if (pending === undefined) return
-    if (connection === null || (options.build && state.link !== "live")) {
+    if (connection === null || (options.build && (state.link !== "live" || comparison))) {
       if (pending.status === "failed") dispatch(buffer, { type: "resend", tag })
       resends.set(tag, { buffer, attempt, cancel: null })
       return

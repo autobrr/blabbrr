@@ -4619,6 +4619,71 @@ describe("the version check of a native client", () => {
     expect(built.session.getState().auth).toBe("outdated")
   })
 
+  it.each([
+    ["fits", inStep],
+    ["still gives no answer", new ApiError("offline", "The server cannot be reached.")],
+  ])("sends a waiting message only once the check that runs again as chat goes live %s", async (_, outcome) => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    built.session.send(1, { text: "waiting", quote: "auto" })
+    await built.answer(new ApiError("offline", "The server cannot be reached."))
+    await built.snapshot(0, true)
+    expect(built.versions).toHaveLength(1)
+    expect(built.sends).toHaveLength(0)
+    await built.answer(outcome)
+    expect(built.sends.map((send) => send.body.text)).toEqual(["waiting"])
+  })
+
+  it("keeps a waiting message for the update when the check that runs again finds an older server", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    built.session.send(1, { text: "waiting", quote: "auto" })
+    await built.answer(new ApiError("offline", "The server cannot be reached."))
+    await built.snapshot(0, true)
+    await built.answer(olderServer)
+    expect(built.session.getState().auth).toBe("outdated")
+    expect(built.sends).toHaveLength(0)
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    await built.snapshot()
+    expect(built.sends.map((send) => send.body.text)).toEqual(["waiting"])
+  })
+
+  it("holds new messages and due retries while it asks again after a minute", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(new ApiError("offline", "The server cannot be reached."))
+    await built.snapshot(0, true)
+    await built.answer(new ApiError("offline", "The server cannot be reached."))
+    const minute = built.timers.find((timer) => !timer.cancelled && timer.delayMs === 60_000)!
+    built.session.send(1, { text: "due", quote: "auto" })
+    built.session.send(1, { text: "later", quote: "auto" })
+    built.sends[0]!.reject(new ApiError("unavailable", "Server down"))
+    await built.flush()
+    const due = built.timers.at(-1)!
+    built.sends[1]!.reject(new ApiError("unavailable", "Server down"))
+    await built.flush()
+    const later = built.timers.at(-1)!
+    minute.run()
+    await built.flush()
+    due.run()
+    built.session.send(1, { text: "new", quote: "auto" })
+    await built.flush()
+    expect(built.sends).toHaveLength(2)
+    await built.answer(inStep)
+    expect(built.sends.slice(2).map((send) => send.body.text)).toEqual(["due", "new"])
+    expect(later.cancelled).toBe(false)
+    later.run()
+    expect(built.sends.at(-1)!.body.text).toBe("later")
+  })
+
   it("closes chat when the server turns out to be too old after an unanswered check", async () => {
     const built = checked()
     built.session.start()
