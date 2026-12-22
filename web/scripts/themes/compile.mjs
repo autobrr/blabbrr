@@ -319,7 +319,7 @@ export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
       ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
       shadows: { md: shadow("--shadow-md"), lg: shadow("--shadow-lg") },
       sans: nativeFonts(families("--font-sans")), mono: nativeFonts(families("--font-mono")),
-      display: nativeFonts(families("--font-display").slice(0, 1)),
+      display: nativeFonts(families("--font-display").slice(0, 1)).replaceAll('"', ""),
     }]
   }))
 }
