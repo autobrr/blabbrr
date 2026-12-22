@@ -8043,6 +8043,54 @@ fn read_mentions() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies two unread mentions among unread chat"]
+fn open_mention() {
+    let mut rt = focused_window((1280., 500.));
+    let counts = |rt: &Runtime<Window>| {
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .find(|room| room.id == 4)
+            .map(|room| (room.unread, room.mentions))
+    };
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    assert_eq!(counts(&rt), Some((79, 2)));
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-250").is_some());
+    click(&mut rt, "hit-250");
+    wait_until(&mut rt, |rt| counts(rt) == Some((78, 1)));
+    click(&mut rt, "pings");
+    wait_until(&mut rt, |rt| rt.find("hit-unread-210").is_some());
+    assert!(rt.find("hit-unread-250").is_none());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    wait_until(&mut rt, |rt| rt.state.screen == Screen::None);
+    let above_a_short_row = |rt: &Runtime<Window>| {
+        let top = rt.state.timeline_top;
+        let bottom = top + rt.state.timeline_height;
+        let elements = rt.elements();
+        let edges = |key| {
+            let row = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))?;
+            Some((row.rect[1], row.rect[1] + row.rect[3]))
+        };
+        matches!((edges("msg-210"), edges("msg-211")), (Some((start, end)), Some((_, next)))
+            if start < top - 5. && end > (top + bottom) / 2. + 5. && next < bottom - 5.)
+    };
+    for _ in 0..400 {
+        if above_a_short_row(&rt) {
+            break;
+        }
+        rt.wheel_event(rune::WheelEvent::new(0., 20.).at(820., 250.));
+        rt.frame(0.016);
+    }
+    assert!(above_a_short_row(&rt));
+    wait_until(&mut rt, |rt| counts(rt) == Some((77, 0)));
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs holds search replies during history cleanup"]
 fn search_cleanup() {
     let mut rt = focused_window((1280., 800.));

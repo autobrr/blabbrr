@@ -64,14 +64,17 @@ type Page struct {
 
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id AND NOT b.deleting`
 
-var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 LIMIT %d))`, flagHighlight, unreadCountCap)
+var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d = 0 LIMIT %d))`, flagHighlight, flagMentionRead, unreadCountCap)
+
+var readMentionsInBuffer = fmt.Sprintf(`(SELECT json_group_array(id ORDER BY id) FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d != 0)`, flagHighlight, flagMentionRead)
 
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.mentions_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d AND (id > b.mentions_upto OR flags & %d = 0) LIMIT %d)),
+	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d AND (id > b.mentions_upto OR flags & %d = 0) AND flags & %d = 0 LIMIT %d)),
+	%s,
 	%s,
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
-	flagConversational|flagSelf, flagConversational, flagHighlight, unreadCountCap, mentionsInBuffer) + bufferFrom
+	flagConversational|flagSelf, flagConversational, flagHighlight, flagMentionRead, unreadCountCap, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
 
 func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
 	var total int
@@ -81,6 +84,14 @@ func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count unread mentions: %w", err)
 	}
 	return total, nil
+}
+
+func (r *Reader) MentionRead(ctx context.Context, id domain.MessageID) (bool, error) {
+	var read bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM message_log WHERE id = ? AND flags & ? != 0)`, id, flagMentionRead).Scan(&read); err != nil {
+		return false, fmt.Errorf("load mention %d: %w", id, err)
+	}
+	return read, nil
 }
 
 func (r *Reader) Buffers(ctx context.Context) ([]domain.Buffer, error) {
@@ -306,14 +317,17 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 
 func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
-	var kind, topicStyle, previews string
-	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions,
+	var kind, topicStyle, previews, readMentions string
+	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions, &readMentions,
 		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("load buffer: %w", err)
+	}
+	if err := json.Unmarshal([]byte(readMentions), &buffer.ReadMentions); err != nil {
+		return domain.Buffer{}, fmt.Errorf("load read mentions: %w", err)
 	}
 	buffer.Muted = buffer.Muted || buffer.MutedUntil > domain.UnixMilli(time.Now().UnixMilli())
 	buffer.Kind = domain.BufferKind(kind)

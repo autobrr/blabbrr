@@ -378,6 +378,41 @@ func TestReadingMentionsLeavesOtherLinesAndNewMentionsUnread(t *testing.T) {
 	}
 }
 
+func TestReadingOneMentionLeavesTheRestOfTheConversationUnread(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	mention := line(r.help, 1, "zeph", "reader: ping")
+	mention.Highlight = true
+	elsewhere := mention
+	elsewhere.Buffer = r.lounge
+	ordinary := line(r.help, 2, "fox", "hello")
+	lines := r.say(t, mention, ordinary, mention, ordinary, elsewhere)
+	set := func(change domain.ReadChange, unread, mentions int, read ...domain.MessageID) {
+		t.Helper()
+		state, err := r.store.SetRead(ctx, r.help, change)
+		if err != nil || state.Unread != unread || state.Mentions != mentions || !slices.Equal(state.ReadMentions, read) {
+			t.Fatalf("after %+v: %+v, %v", change, state, err)
+		}
+	}
+	first, newest := lines[0].ID, lines[2].ID
+	version := new(int64(0))
+	for range 2 {
+		set(domain.ReadChange{Mentions: []domain.MessageID{newest, lines[1].ID, lines[4].ID}, ReadVersion: version}, 3, 1, newest)
+	}
+	if got, err := r.reader.UnreadMentions(ctx); err != nil || got != 2 {
+		t.Fatalf("badge count %d, %v", got, err)
+	}
+	for id, want := range map[domain.MessageID]bool{first: false, lines[1].ID: false, newest: true, lines[4].ID: false} {
+		if got, err := r.reader.MentionRead(ctx, id); err != nil || got != want {
+			t.Fatalf("mention %d read: %t, %v", id, got, err)
+		}
+	}
+	set(domain.ReadChange{Mentions: []domain.MessageID{first}, ReadVersion: version}, 2, 0, first, newest)
+	set(domain.ReadChange{From: newest}, 2, 1)
+	set(domain.ReadChange{Mentions: []domain.MessageID{newest}, ReadVersion: version}, 2, 1)
+	set(domain.ReadChange{Mentions: []domain.MessageID{newest}, ReadVersion: new(int64(1))}, 1, 0, newest)
+}
+
 func TestUnreadMentionsFollowsReadMarkersAndMutes(t *testing.T) {
 	ctx := t.Context()
 	r := openRooms(t)

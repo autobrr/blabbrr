@@ -41,6 +41,8 @@ func (alertFeed) Close()                        {}
 
 type pendingAlert chan chan struct{}
 
+func (pendingAlert) MentionRead(context.Context, domain.MessageID) (bool, error) { return false, nil }
+
 func (pendingAlert) UnreadMentions(context.Context) (int, error) { return 0, nil }
 
 func (p pendingAlert) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {

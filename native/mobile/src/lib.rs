@@ -316,6 +316,10 @@ impl Worker {
                     .send_reply(text(&command, "text"), reply.as_ref().map(|r| (r, quote)));
             }
             "read" => self.chat.read(flag("following"), flag("attending")),
+            "showMentions" => {
+                let ids = serde_json::from_value(command["ids"].clone()).unwrap_or_default();
+                self.chat.show_mentions(ids);
+            }
             "near" => {
                 self.chat.near(flag("older"), flag("newer"));
             }

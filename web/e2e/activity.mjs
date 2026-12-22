@@ -2189,6 +2189,58 @@ function mentionHistory() {
   ])
 }
 
+const mentionLines = messages.map(line => ({ ...line, buffer: 4, id: line.id + 200, highlight: line.id === 10 || line.id === 50 }))
+const tallMention = mentionLines.map(line => line.id === 210 ? { ...line, text: line.text + " and more".repeat(300) } : line)
+
+function openedMentions() {
+  const room = { ...directRoom, newest: 284, readUpTo: 205, unread: 79, mentions: 2 }
+  const stream = controlledStream([{ ...north, head: 284, buffers: [north.buffers[0], room] }])
+  const read = (ids, unread, mentions) => ({ buffer: 4, readUpTo: 205, readMentions: ids, unread, mentions })
+  return menuRequests((path, res) => {
+    if (path === "/api/buffers/4/messages") {
+      res.end(JSON.stringify({ head: 284, messages: tallMention, hasOlder: false, hasNewer: false }))
+      return true
+    }
+    if (path !== "/api/search") return stream(path, res)
+    res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: tallMention.filter(line => line.highlight).reverse(), empty: false }))
+    return true
+  }, [
+    ["/api/buffers/4/read", { mentions: [250], readVersion: 0 }, read([250], 78, 1)],
+    ["/api/buffers/4/read", { mentions: [210], readVersion: 0 }, read([210, 250], 77, 0)],
+  ], state => stream.emit("read", state))
+}
+
+async function openMention(url) {
+  const { browser, page } = await openHistory(url, ".stage-head")
+  try {
+    const badge = page.locator(".sidebar .room", { hasText: "spruce" }).locator(".badge")
+    assert.equal(await badge.textContent(), "2")
+    await page.getByRole("button", { name: "Show mentions of you" }).click()
+    assert.equal(await page.locator(".hit-unread").count(), 2)
+    await page.locator(".hit", { hasText: "Line 50" }).click()
+    await badge.filter({ hasText: /^1$/ }).waitFor()
+    await page.getByRole("button", { name: "Show mentions of you" }).click()
+    await page.locator(".hit:has(.hit-unread)", { hasText: "Line 10" }).waitFor()
+    assert.equal(await page.locator(".hit-unread").count(), 1)
+    await page.keyboard.press("Escape")
+    const tall = page.locator('[data-row="m210"]')
+    await tall.evaluate(row => {
+      row.style.height = "5000px"
+      row.closest(".content").querySelector('[data-row="m284"]').style.height = "5000px"
+      row.closest(".scroller").scrollTop += row.getBoundingClientRect().bottom - row.closest(".scroller").getBoundingClientRect().top - 60
+    })
+    await page.waitForTimeout(700)
+    assert.equal(await badge.textContent(), "1", "The edge of a tall mention leaves it unread")
+    for (let i = 0; i < 8; i++) {
+      await tall.evaluate(row => { row.closest(".scroller").scrollTop -= 100 })
+      await page.waitForTimeout(50)
+    }
+    await badge.filter({ hasText: /^77$/ }).waitFor()
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readMentions(url) {
   const { browser, page } = await openHistory(url, ".stage-head")
   try {
@@ -4958,6 +5010,7 @@ try {
   may = []
   roster = undefined
   await run("read_mentions", readMentions, mentionHistory)
+  await run("open_mention", openMention, openedMentions)
   await run("search_edits", searchEdits, [channel])
   await run("search_cleanup", searchCleanup, cleanupStream)
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))

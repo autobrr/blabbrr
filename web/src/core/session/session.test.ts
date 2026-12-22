@@ -74,6 +74,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     orderBuffers: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
+    readMentions: () => Promise.reject(new Error("Unexpected mention read")),
     markUnread: (buffer, from) => Promise.resolve({ buffer, readUpTo: from - 1, readVersion: 1, unread: 2, mentions: 1 }),
     markRead: (target, upTo) => {
       reads.push({ buffer: target, upTo })
@@ -2044,6 +2045,126 @@ describe("session", () => {
     request.resolve(saved)
     await flush()
     expect(session.getState().buffers[1]).toMatchObject({ newest: 9, readUpTo: 8, unread: 1, mentions: 1 })
+  })
+
+  describe("mentions on screen", () => {
+    const mention = (id: number) => message(id, { buffer: 2, highlight: true })
+    const log = [mention(5), message(6, { buffer: 2 }), mention(7), message(8, { buffer: 2 })]
+    const waiting = buffer(2, { readUpTo: 4, newest: 8, unread: 4, mentions: 2 })
+    async function opened(answer = (): Promise<never> => new Promise(() => undefined)) {
+      const calls: unknown[] = []
+      const built = await started(log, { buffers: [buffer(1), waiting] }, {
+        readMentions: (room, ids, version) => {
+          calls.push([room, ids, version])
+          return answer()
+        },
+      })
+      built.session.jump(2, 7)
+      await built.flush()
+      built.session.follow(2, false)
+      return { ...built, calls, room: () => built.session.getState().buffers.find(entry => entry.id === 2) }
+    }
+
+    it("reads only the mention a jump landed on and leaves the conversation unread", async () => {
+      const { session, runTimers, emit, reads, calls, room } = await opened()
+      session.showMentions(2, [7])
+      expect(calls).toEqual([])
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+      emit({ type: "read", state: { buffer: 2, readUpTo: 4, readMentions: [7], unread: 3, mentions: 1 } })
+      expect(room()).toMatchObject({ readUpTo: 4, readMentions: [7], unread: 3, mentions: 1 })
+      session.showMentions(2, [5, 7])
+      runTimers()
+      expect(calls.slice(1)).toEqual([[2, [5], 0]])
+      expect(reads).toEqual([])
+    })
+
+    it("ignores a mention that scrolls past", async () => {
+      const { session, runTimers, calls } = await opened()
+      session.showMentions(2, [5])
+      session.showMentions(2, [])
+      runTimers()
+      session.showMentions(2, [5])
+      session.open(1)
+      runTimers()
+      expect(calls).toEqual([])
+    })
+
+    it("keeps waiting on the same mention while the conversation moves", async () => {
+      const { session, timers } = await opened()
+      session.showMentions(2, [7])
+      const waits = timers.length
+      session.showMentions(2, [7])
+      expect(timers.length).toBe(waits)
+    })
+
+    it("gives each mention its own wait", async () => {
+      const { session, timers, runTimers, calls } = await opened()
+      session.showMentions(2, [7])
+      const wait = timers.at(-1)
+      session.showMentions(2, [5, 7])
+      expect(wait?.cancelled).toBe(false)
+      wait?.run()
+      expect(calls).toEqual([[2, [7], 0]])
+      session.showMentions(2, [5])
+      runTimers()
+      expect(calls.slice(1)).toContainEqual([2, [5], 0])
+    })
+
+    it("drops only the mention that left", async () => {
+      const { session, runTimers, calls } = await opened()
+      session.showMentions(2, [5, 7])
+      session.showMentions(2, [7])
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+    })
+
+    it("starts the wait over after a visit to another conversation", async () => {
+      const { session, timers, runTimers, calls } = await opened()
+      session.showMentions(2, [7])
+      const wait = timers.at(-1)
+      session.open(1)
+      expect(wait?.cancelled).toBe(true)
+      session.open(2)
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+    })
+
+    it("waits for focus", async () => {
+      const { session, runTimers, calls } = await opened()
+      session.attend(false)
+      session.showMentions(2, [7])
+      runTimers()
+      expect(calls).toEqual([])
+      session.attend(true)
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+    })
+
+    it("holds a mention marked unread on screen until the conversation is opened again", async () => {
+      const { session, runTimers, emit, calls } = await opened()
+      emit({ type: "read", state: { buffer: 2, readUpTo: 6, readVersion: 1, unread: 2, mentions: 1 } })
+      session.showMentions(2, [7])
+      runTimers()
+      expect(calls).toEqual([])
+      session.open(1)
+      session.open(2)
+      session.showMentions(2, [7])
+      runTimers()
+      expect(calls).toEqual([[2, [7], 1]])
+    })
+
+    it("tries again after a reconnect", async () => {
+      const { session, runTimers, flush, emit, link, calls } = await opened(() => Promise.reject(new Error("offline")))
+      session.showMentions(2, [7])
+      runTimers()
+      await flush()
+      link("reconnecting")
+      link("live")
+      emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1), waiting], head: 8, preferences: defaultPreferences } })
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0], [2, [7], 0]])
+    })
   })
 
   it("marks only counted mentions through the known head and lets failed rooms retry", async () => {

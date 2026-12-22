@@ -296,6 +296,35 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
     return () => observer.disconnect()
   }, [divider, unreadSeen])
 
+  const mentioned = buffer.mentions > 0
+  useEffect(() => {
+    const box = scroller.current
+    if (!mentioned || !box) return
+    const rows = box.querySelectorAll("article[data-highlight]")
+    if (!rows.length) {
+      session.showMentions(bufferId, [])
+      return
+    }
+    const whole = new Set<MessageId>()
+    const across = new Set<MessageId>()
+    const answered = new Set<Set<MessageId>>()
+    const watch = (shown: Set<MessageId>, options: IntersectionObserverInit) => {
+      const observer = new IntersectionObserver((entries) => {
+        for (const { target: row, isIntersecting, intersectionRatio } of entries) {
+          const id = Number(row.getAttribute("data-row")?.slice(1))
+          if (isIntersecting && intersectionRatio >= Number(options.threshold)) shown.add(id)
+          else shown.delete(id)
+        }
+        answered.add(shown)
+        if (answered.size === 2) session.showMentions(bufferId, Array.from(new Set([...whole, ...across])).sort((a, b) => a - b))
+      }, { root: box, ...options })
+      for (const row of rows) observer.observe(row)
+      return observer
+    }
+    const observers = [watch(whole, { threshold: 0.99 }), watch(across, { rootMargin: "-50% 0px", threshold: 0 })]
+    return () => { for (const observer of observers) observer.disconnect() }
+  }, [session, bufferId, mentioned, shape])
+
   const jump = useCallback((id: MessageId) => session.jump(bufferId, id), [session, bufferId])
   const resend = useCallback((tag: string) => session.resend(bufferId, tag), [session, bufferId])
   const discard = useCallback((tag: string) => session.discard(bufferId, tag), [session, bufferId])

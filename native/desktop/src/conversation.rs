@@ -18,6 +18,7 @@ impl Window {
         let m = &self.chat.lines[first];
         let id = m.id;
         let room = m.buffer;
+        let mention = m.highlight;
         let version = (
             self.session,
             self.chat.row_version(),
@@ -43,6 +44,10 @@ impl Window {
                     let offset = y - s.timeline_top;
                     if (i == 0 || offset <= 1.) && offset + height > 1. {
                         s.anchors.insert(room, (id, offset));
+                    }
+                    if mention {
+                        s.mentions_shown.rows.insert(id, (y, height));
+                        s.show_mentions();
                     }
                     tx.live_only();
                 });

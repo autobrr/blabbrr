@@ -102,6 +102,7 @@ struct Window {
     anchors: HashMap<u64, (u64, f32)>,
     timeline_top: f32,
     timeline_height: f32,
+    mentions_shown: history::MentionsShown,
     paging: history::Paging,
 
     focused: bool,
@@ -694,6 +695,7 @@ fn timeline(s: &Window, compact: bool, device: media::Device) -> El {
         .on_layout_tx(|s: &mut Window, [_, top, _, height], tx| {
             s.timeline_top = top;
             s.timeline_height = height;
+            s.show_mentions();
             tx.live_only();
         })
         .w_full()

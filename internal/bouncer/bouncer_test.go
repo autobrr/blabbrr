@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -366,7 +367,7 @@ func TestMarkingReadAnnouncesTheNewMarker(t *testing.T) {
 		_, ok := event.(domain.ReadChanged)
 		return ok
 	})
-	if got := event.(domain.ReadChanged).State; got != state {
+	if got := event.(domain.ReadChanged).State; !reflect.DeepEqual(got, state) {
 		t.Fatalf("announced %+v, want the stored %+v", got, state)
 	}
 }

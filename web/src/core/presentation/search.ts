@@ -1,5 +1,6 @@
 import type { Buffer, BufferId, CleanupStatus, MessageId, SearchQuery, SearchResult } from "@/protocol"
 
+import { unreadMentions } from "../../protocol/index.ts"
 import { removing } from "./eventLogging.ts"
 
 export type SearchScope = "here" | "everywhere" | "mentions"
@@ -98,9 +99,9 @@ export function mentionCount(buffers: readonly Buffer[]) {
 
 export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, channel: boolean, buffers: readonly Buffer[], format: (ts: number) => string, status: SearchStatus, marking = false) {
   const waiting = mentionCount(buffers)
-  const cutoffs = new Map(buffers.filter(room => !room.muted && room.mentions > 0)
-    .map(room => [room.id, Math.max(room.readUpTo, room.mentionsUpTo ?? 0)]))
-  const unread = (status.hits ?? []).filter(hit => hit.highlight && hit.id > (cutoffs.get(hit.buffer) ?? Infinity)).map(hit => hit.id)
+  const waitingIn = new Map(buffers.filter(room => !room.muted && room.mentions > 0)
+    .map(room => [room.id, unreadMentions(room)]))
+  const unread = (status.hits ?? []).filter(hit => hit.highlight && waitingIn.get(hit.buffer)?.(hit.id)).map(hit => hit.id)
   const { where } = plan
   const tabs = plan.places.map((place) => {
     if (place === "here") return { place, label: channel ? name.replace(/^#/, "") : name, icon: channel ? "hash" : "search", count: 0 } as const

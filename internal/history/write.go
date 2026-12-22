@@ -19,6 +19,7 @@ const (
 	flagLink
 	flagConversational
 	flagBookmark
+	flagMentionRead
 )
 
 const (
@@ -541,6 +542,9 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 		return domain.ReadState{}, fmt.Errorf("begin mark read: %w", err)
 	}
 	defer rollback(tx)
+	if err := setMentionsRead(ctx, tx, buffer, change); err != nil {
+		return domain.ReadState{}, err
+	}
 	var result sql.Result
 	switch {
 	case change.MentionsUpTo > 0:
@@ -577,7 +581,30 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 	if err := tx.Commit(); err != nil {
 		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
 	}
-	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, MentionsUpTo: loaded.MentionsUpTo, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, MentionsUpTo: loaded.MentionsUpTo, ReadMentions: loaded.ReadMentions, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+}
+
+func setMentionsRead(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, change domain.ReadChange) error {
+	var err error
+	switch {
+	case len(change.Mentions) > 0:
+		ids, encodeErr := json.Marshal(change.Mentions)
+		if encodeErr != nil {
+			return fmt.Errorf("encode read mentions: %w", encodeErr)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE message_log SET flags = flags | ?
+			WHERE id IN (SELECT value FROM json_each(?)) AND buffer_id = ? AND flags & ? != 0
+			AND (? IS NULL OR EXISTS (SELECT 1 FROM buffers WHERE id = ? AND read_version = ?))`,
+			flagMentionRead, string(ids), buffer, flagHighlight, change.ReadVersion, buffer, change.ReadVersion)
+	case change.From > 0:
+		_, err = tx.ExecContext(ctx, `UPDATE message_log SET flags = flags & ~?
+			WHERE buffer_id = ? AND id >= ? AND flags & ? = ?`,
+			flagMentionRead, buffer, change.From, flagHighlight|flagMentionRead, flagHighlight|flagMentionRead)
+	}
+	if err != nil {
+		return fmt.Errorf("mark mentions: %w", err)
+	}
+	return nil
 }
 
 func draftFlags(draft Draft) int {

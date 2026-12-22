@@ -8,6 +8,10 @@ The macOS disk image is now signed with an Apple Developer ID and notarized. It 
 
 The disk image now opens with a picture that shows where to drag blabbrr to install it.
 
+### Mentions you have read
+
+A mention is now marked as read once you see it, for example when you open it from **Mentions** or a notification. Before, it stayed unread until you scrolled to the bottom of the conversation. Other messages in the conversation stay unread.
+
 ### S3-compatible uploads
 
 Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.

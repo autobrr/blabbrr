@@ -56,6 +56,7 @@ type Store interface {
 type Buffers interface {
 	UnreadMentions(ctx context.Context) (int, error)
 	BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error)
+	MentionRead(ctx context.Context, id domain.MessageID) (bool, error)
 }
 
 type Feed interface {
@@ -336,7 +337,8 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 			case domain.BufferRemoved:
 				delete(waiting, event.ID)
 			case domain.ReadChanged:
-				if entry, known := waiting[event.State.Buffer]; known && max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.message.ID {
+				if entry, known := waiting[event.State.Buffer]; known &&
+					(max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.message.ID || slices.Contains(event.State.ReadMentions, entry.message.ID)) {
 					delete(waiting, event.State.Buffer)
 				}
 			}
@@ -416,10 +418,21 @@ func (n *Notifier) prepare(parent context.Context, message domain.Message) (Note
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return Note{}, false
 	}
-	if n.quiet() || buffer.Muted || buffer.Closed || max(buffer.ReadUpTo, buffer.MentionsUpTo) >= message.ID {
+	if n.quiet() || buffer.Muted || buffer.Closed || n.read(ctx, buffer, message.ID) {
 		return Note{}, false
 	}
 	return describe(message, buffer), true
+}
+
+func (n *Notifier) read(ctx context.Context, buffer domain.Buffer, message domain.MessageID) bool {
+	if max(buffer.ReadUpTo, buffer.MentionsUpTo) >= message {
+		return true
+	}
+	read, err := n.buffers.MentionRead(ctx, message)
+	if err != nil {
+		n.log.Warn().Err(err).Msg("could not check whether a mention was read")
+	}
+	return read
 }
 
 func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message domain.Message) {
