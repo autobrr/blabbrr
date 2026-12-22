@@ -6,7 +6,6 @@ import (
 	"os"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/push"
@@ -30,8 +29,7 @@ func TestContractPushAlert(t *testing.T) {
 		r.mentions.Store(3)
 		r.buffers[2] = domain.Buffer{ID: 2, Name: "zeph", Kind: domain.BufferQuery}
 		r.send(t, owner, "zeph", "silt: hello")
-		r.events <- mention(2, 2, "zeph", "hello")
-		advance(t, 3*time.Second)
+		r.say(t, mention(2, 2, "zeph", "hello"))
 		if len(r.requests) != 2 {
 			t.Fatalf("the relay got %d alerts, want 2", len(r.requests))
 		}
