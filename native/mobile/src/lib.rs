@@ -1090,6 +1090,7 @@ mod tests {
             ("storage", json!([])),
             ("setChannelType", json!([2, "auto"])),
             ("confirmRetention", json!(["checked"])),
+            ("saveLogging", json!([{"revision":1,"rule":{}}])),
         ] {
             let report = call(method, args);
             assert_eq!(report["rooms"][0]["name"], "#news", "{method}: {report}");
@@ -1182,11 +1183,11 @@ mod tests {
             let id = last.get() + 1;
             last.set(id);
             sender.send(json!({"op":"call","id":id,"method":method,"args":args}));
-            events.wait("event", |v| v["kind"] == "response" && v["id"] == id);
+            let reply = events.wait("event", |v| v["kind"] == "response" && v["id"] == id);
             for (_, value) in events.0.lock().unwrap().iter() {
                 assert_no_catalog(value);
             }
-            events.wait("event", |v| v["kind"] == "response" && v["id"] == id)["value"].clone()
+            reply["value"].clone()
         };
         (host, client, call)
     }
