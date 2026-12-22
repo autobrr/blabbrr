@@ -2,7 +2,6 @@ import { UntrustedCertificate, type SojuReview } from "@/protocol"
 
 import { certificateWarning, trustLabel, verifyCertificate } from "./certificates"
 import { input, type Input } from "./networkSetup"
-import { trackerWording } from "./wording"
 
 type Room = SojuReview["targets"][number]["channels"][number]
 type Fields = Record<string, string>
@@ -68,7 +67,7 @@ function invites(fields: Fields) {
   return values
 }
 
-function channelFields(draft: Draft, names: string[], controls: Control[], examples: string) {
+function channelFields(draft: Draft, names: string[], controls: Control[]) {
   const { fields, review } = draft
   for (const room of destination(draft)?.channels ?? []) {
     const key = joinKey(room.name)
@@ -83,7 +82,7 @@ function channelFields(draft: Draft, names: string[], controls: Control[], examp
     }
   }
   if (review.templates.length && fields["direct-address"]?.trim() === review.address) {
-    controls.push(hint("templates", examples + "\n" + review.templates.join("\n")))
+    controls.push(hint("templates", "Invite examples from the matching tracker. Replace the placeholders before sending.\n" + review.templates.join("\n")))
   }
   let count = 1
   for (let i = 0; i < maxInvites; i++) if (fields[inviteKey(i)]) count = Math.min(i + 2, maxInvites)
@@ -127,7 +126,7 @@ export function header(draft: Draft) {
   }
 }
 
-export function panel(draft: Draft, working: boolean, wording = trackerWording) {
+export function panel(draft: Draft, working: boolean) {
   const { fields, review } = draft
   const target = destination(draft)
   const controls: Control[] = []
@@ -171,7 +170,7 @@ export function panel(draft: Draft, working: boolean, wording = trackerWording) 
     controls.push(hint("channels", review.complete
       ? "Check the channels to join on every connection. soju doesn’t share channel keys or invite commands."
       : "soju couldn’t confirm the whole list. Check the channels and add any that are missing, along with their keys and invites."))
-    channelFields(draft, names, controls, wording.invites)
+    channelFields(draft, names, controls)
     if (names.some((name) => !/^[#&!+][^,:\s]+$/.test(name))) issue = "Use channel names such as #help."
     else if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) issue = "Choose each channel only once."
     else if (invites(fields).some((command) => !/^\S+ .+/.test(command))) issue = "An invite needs a bot nick followed by a message."

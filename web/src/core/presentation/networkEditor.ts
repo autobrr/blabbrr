@@ -156,7 +156,6 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean, 
   const edit = change(draft)
   const reconnects = edit.pins.join() !== draft.pinBase.join() || edit.address !== settings.address || edit.tls !== settings.tls || edit.nick !== settings.nick ||
     edit.account !== settings.account || edit.accountPassword !== undefined || edit.serverPassword !== undefined || invitesChanged(settings, draft) || connectChanged(settings.onConnect, edit.onConnect)
-  const website = settings.guessedWebsite
   const used = draft.legacy ? [] : names(draft)
   const known = new Map(settings.inviteSecrets.map(({ name, state }) => [name, state]))
   const pending: number[] = []
@@ -209,10 +208,7 @@ export function panel(settings: NetworkSettings, draft: Draft, saving: boolean, 
       )
     }),
     {
-      kind: "text", key: "website", label: "Website", required: false, placeholder: website || wording.website,
-      hint: website === ""
-        ? "Its icon shows beside the network’s name. blabbrr could not tell the site from the server, so add it here."
-        : `Its icon shows beside the network’s name. Leave it empty to use ${website}.`,
+      kind: "text", key: "website", label: "Website", required: false, ...wording.website(settings.guessedWebsite),
     },
     ...connectFields(settings, draft),
   ] as const
