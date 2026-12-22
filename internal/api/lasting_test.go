@@ -132,6 +132,15 @@ func hold(at *atomic.Pointer[stop]) *stop {
 	return s
 }
 
+func (s *stop) arrive(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.reached:
+	case <-time.After(waitLimit):
+		t.Fatal("no request reached the login store")
+	}
+}
+
 func wait(ctx context.Context, at *atomic.Pointer[stop]) {
 	if s := at.Swap(nil); s != nil {
 		close(s.reached)
@@ -156,19 +165,21 @@ func (p *pause) DeleteCtx(ctx context.Context, token string) error {
 func TestARefusalDuringAPasswordChangeKeepsTheRenewedSignIn(t *testing.T) {
 	const signIn = `{"username":"silt","password":"correct horse","rememberMe":true,"lasting":true}`
 	const change = `{"currentPassword":"correct horse","newPassword":"another password"}`
-	for name, race := range map[string]func(*pause, func() answer, func() answer) (renewal, refusal answer){
-		"answered after the new cookie": func(logins *pause, renew, ask func() answer) (answer, answer) {
+	for name, race := range map[string]func(*testing.T, *pause, func() answer, func() answer) (renewal, refusal answer){
+		"answered after the new cookie": func(t *testing.T, logins *pause, renew, ask func() answer) (answer, answer) {
+			t.Helper()
 			held := hold(&logins.found)
 			refused := later(ask)
-			<-held.reached
+			held.arrive(t)
 			renewal := renew()
 			close(held.leave)
 			return renewal, <-refused
 		},
-		"answered before the new cookie": func(logins *pause, renew, ask func() answer) (answer, answer) {
+		"answered before the new cookie": func(t *testing.T, logins *pause, renew, ask func() answer) (answer, answer) {
+			t.Helper()
 			held := hold(&logins.deleting)
 			renewed := later(renew)
-			<-held.reached
+			held.arrive(t)
 			refusal := ask()
 			close(held.leave)
 			return <-renewed, refusal
@@ -198,14 +209,21 @@ func TestARefusalDuringAPasswordChangeKeepsTheRenewedSignIn(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			renewal, refusal := race(logins,
-				func() answer { return device.call(http.MethodPut, "api/auth/password", change) },
-				func() answer { return device.call(http.MethodGet, "api/auth/me", "") })
+			send := func(method, path, body string) func() answer {
+				return func() answer {
+					got, err := device.send(method, path, body)
+					if err != nil {
+						got.body = err.Error()
+					}
+					return got
+				}
+			}
+			renewal, refusal := race(t, logins, send(http.MethodPut, "api/auth/password", change), send(http.MethodGet, "api/auth/me", ""))
 			if renewal.status != http.StatusOK || len(renewal.cookies) != 1 {
 				t.Fatalf("the password change answered %d %s with %d cookies", renewal.status, renewal.body, len(renewal.cookies))
 			}
 			if refusal.status != http.StatusUnauthorized || len(refusal.cookies) != 0 {
-				t.Fatalf("the request with the retired cookie answered %d with the cookies %v, want 401 and none", refusal.status, refusal.cookies)
+				t.Fatalf("the request with the retired cookie answered %d %s with the cookies %v, want 401 and none", refusal.status, refusal.body, refusal.cookies)
 			}
 			device.expect("the device after the password change", http.MethodGet, "api/auth/me", "", http.StatusOK)
 			if devices, err := store.PushDevices(ctx); err != nil || len(devices) != 1 || devices[0].SessionID != held() {
@@ -226,7 +244,10 @@ func later(call func() answer) <-chan answer {
 	done := make(chan answer, 1)
 	go func() {
 		defer close(done)
-		done <- call()
+		select {
+		case done <- call():
+		default:
+		}
 	}()
 	return done
 }
