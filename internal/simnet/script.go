@@ -22,7 +22,7 @@ var loungeTalks = [][]line{
 		{1, "luck. did you write down which ports you used?"},
 		{0, "yes, in a text file, on the home server"},
 		{2, "so close"},
-		{1, "maybe put it in git too, future you will want to know why port 8099 is a thing"},
+		{1, "I keep mine in git, or I would never know why port 8099 is a thing"},
 	},
 	{
 		{0, "book club is on thursday, we are up to chapter nine"},
@@ -36,7 +36,7 @@ var loungeTalks = [][]line{
 		{0, "do hardlinks work across two pools? my backup folder just doubled in size"},
 		{1, "hardlinks only work inside one filesystem, so a second pool means a full copy"},
 		{0, "that explains it. it was tiny until I moved the photos"},
-		{2, "keep the new backup on the same pool as the last one and it shrinks again"},
+		{2, "keep the new backup on the same filesystem as the last one and it shrinks again"},
 		{0, "did that, down from 900 GB to 210. thank you both"},
 	},
 	{
@@ -90,7 +90,7 @@ var loungeTalks = [][]line{
 	{
 		{0, "the 3d printer has been going for eleven hours and so far it has made a very nice bowl of spaghetti"},
 		{1, "is the bed level?"},
-		{2, "mine did that next to a drafty window. I moved it across the room and it has behaved ever since"},
+		{2, "I got spaghetti from a drafty window once. moved the printer across the room and it has behaved ever since"},
 		{0, "moving it is. the spaghetti goes on the shelf with the others"},
 	},
 	{
@@ -242,12 +242,12 @@ var helpTalks = [][]line{
 	},
 	{
 		{0, "is there a way to mute the announce channel without leaving it?"},
-		{1, "open the menu of the channel and pick mute, it stays in the list so you can read it when you feel like it"},
+		{1, "pick mute in the menu of the channel, it stays in the list. if the menu says unmute, you are all set"},
 		{0, "perfect, I only look in there on fridays"},
 	},
 	{
 		{0, "what does the question mark after a star do in a regex?"},
-		{1, "it makes the star stop at the first match instead of the last"},
+		{1, "it makes the star take as little as it can instead of as much as it can"},
 		{0, "so that is how my pattern swallowed half the file"},
 		{2, "happens to everyone about once a month"},
 	},
@@ -255,8 +255,8 @@ var helpTalks = [][]line{
 		{0, "my laptop loses the wifi every time it wakes up, any hints?"},
 		{1, "does it come back if you turn wifi off and on?"},
 		{0, "yes, after ten seconds or so"},
-		{1, "power saving on the wifi card, then. turn that off and see if a day goes by"},
-		{0, "a day went by and it is still connected"},
+		{1, "power saving on the wifi card, then. turn that off and let it sleep again"},
+		{0, "it woke up connected this time, thank you"},
 	},
 	{
 		{0, "my script works when I run it myself but not from cron"},
@@ -268,7 +268,7 @@ var helpTalks = [][]line{
 		{0, "the build stops at a missing header and I have no idea which package it is in"},
 		{1, "what is the header called?"},
 		{0, "zlib.h"},
-		{1, "then you want the development package for zlib, the normal one comes without headers"},
+		{1, "then you want the development package for zlib, on most distros the normal one comes without headers"},
 		{0, "it builds! ninety warnings, but it builds"},
 		{2, "those are decorative"},
 	},
@@ -295,7 +295,7 @@ var answers = []string{
 	"I think so, let me check",
 	"give it another go, that often helps",
 	"sounds good to me",
-	"it is in the wiki, second page",
+	"fair point",
 	"depends on who you ask",
 	"thanks, that made my day",
 	"I was about to say the same thing",

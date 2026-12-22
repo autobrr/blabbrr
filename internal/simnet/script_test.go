@@ -62,6 +62,16 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 			t.Fatalf("%s speaks twice in a row in %s: %q", nick, talk.Channel, plain)
 		}
 		if reference, found := replies.Detect(text); found {
+			if reference.QuotePrefix != "" {
+				shapes["quote"]++
+				rest, said := strings.CutPrefix(lastText[talk.Channel], reference.QuotePrefix)
+				if reference.Nick != last[talk.Channel] || !said {
+					t.Fatalf("%q quotes something other than %q from %s", text, lastText[talk.Channel], last[talk.Channel])
+				}
+				if rest != "" && !strings.HasPrefix(rest, " ") {
+					t.Fatalf("%q cuts a word of %q", text, lastText[talk.Channel])
+				}
+			}
 			switch reference.Nick {
 			case "silt":
 				shapes["mention"]++
@@ -70,11 +80,9 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 				if talk.Nick == BridgeBot {
 					shapes["reply through the bridge"]++
 				}
-				if reference.QuotePrefix != "" {
-					shapes["quote"]++
-					if !strings.HasPrefix(lastText[talk.Channel], reference.QuotePrefix) {
-						t.Fatalf("%q quotes something other than %q", text, lastText[talk.Channel])
-					}
+			default:
+				if strings.HasPrefix(text, reference.Nick+": ") {
+					t.Fatalf("%q answers %s, but %s spoke last", text, reference.Nick, last[talk.Channel])
 				}
 			}
 		}

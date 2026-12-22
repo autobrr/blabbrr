@@ -104,7 +104,8 @@ func (c *Corpus) chat(talk *conversation, mention string) Talk {
 	case !by.bridged && reply < 440 && !strings.Contains(talk.lastText, `"`):
 		quote := talk.lastText
 		if len(quote) > 40 {
-			quote = strings.TrimRight(quote[:40], " ") + "..."
+			quote, _, _ = strings.CutLast(quote[:41], " ")
+			quote += "..."
 		}
 		text = talk.lastNick + `: re "` + quote + `" - ` + text
 	}
