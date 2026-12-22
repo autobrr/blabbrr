@@ -43,7 +43,10 @@ func hearReplies(t *testing.T, target string, act func(you writer)) []reply {
 		you := &client{nick: "silt"}
 		server := &Server{clients: map[*client]struct{}{you: {}}}
 		answering := &replier{corpus: NewCorpus(uint64(len(target))), nickOf: server.nickOf, say: func(nick, target, text string) {
-			heard <- reply{time.Since(started), nick, target, text}
+			select {
+			case heard <- reply{time.Since(started), nick, target, text}:
+			case <-ctx.Done():
+			}
 		}}
 		act(writer{server, you, func(text string) {
 			nick, _ := server.nickOf(you)
