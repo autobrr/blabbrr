@@ -942,6 +942,7 @@ export function createSession(options: SessionOptions): Session {
     const save = previewSaves.get(buffer.id)
     if (!save) return buffer
     save.saved = buffer.previews
+    if (buffer.previews === "unknown") return buffer
     if (buffer.previews === save.requested) save.confirmed = true
     return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
   }
@@ -1125,7 +1126,7 @@ export function createSession(options: SessionOptions): Session {
   const retryHosting = () => {
     hostingRetry?.()
     const { status } = state.localHosting
-    if (state.link === "live" && (status === "checking" || status === "full" || status === "unavailable")) {
+    if (state.link === "live" && (status === "checking" || status === "full" || status === "unavailable" || status === "unknown")) {
       hostingRetry = later(() => { void checkSession() }, hostingRetryMs)
     }
   }
@@ -1308,7 +1309,7 @@ export function createSession(options: SessionOptions): Session {
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
-    if (line === "") return false
+    if (line === "" || !bufferOf(buffer)) return false
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1567,6 +1568,7 @@ export function createSession(options: SessionOptions): Session {
       if (text === "") {
         return
       }
+      if (!bufferOf(buffer)) return
       ensure(buffer)
       latest(buffer)
       const pending: Pending = {
@@ -1719,7 +1721,7 @@ export function createSession(options: SessionOptions): Session {
     },
     choosePreviews(buffer, choice) {
       const known = bufferOf(buffer)
-      if (known === undefined || known.previews === choice) {
+      if (known === undefined || known.previews === "unknown" || known.previews === choice) {
         return
       }
       const chosen = (previews: Buffer["previews"]) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
@@ -1731,13 +1733,16 @@ export function createSession(options: SessionOptions): Session {
         const result = { requested, saved, confirmed: false }
         previewSaves.set(buffer, result)
         const refused = requestFailure()
-        const failure = await api.choosePreviews(buffer, requested).then(() => null, (error: unknown) => ({ error }))
+        const failure = await api.choosePreviews(buffer, requested).then(room => {
+          if (room?.previews === "unknown") result.saved = "unknown"
+          return null
+        }, (error: unknown) => ({ error }))
         if (previewSaves.get(buffer) !== result) return
         if (failure && refused(failure.error)) return
         previewSaves.delete(buffer)
-        if (!failure && !result.confirmed) result.saved = requested
+        if (!failure && !result.confirmed && result.saved !== "unknown") result.saved = requested
         const latest = state.pendingPreviews.get(buffer)
-        if (latest !== requested && state.auth === "open" && bufferOf(buffer)) {
+        if (latest !== requested && result.saved !== "unknown" && state.auth === "open" && bufferOf(buffer)) {
           void save(latest, result.saved)
           return
         }

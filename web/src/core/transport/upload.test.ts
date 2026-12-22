@@ -74,7 +74,7 @@ it("keeps local hosting distinct from a legacy limit and fails closed on unknown
     expect((await read(policy)).localHosting).toEqual(policy)
   }
   for (const invalid of [null, { status: "enabled", limit: 32 }, { status: "unknown", limit: 32 }]) {
-    expect((await read(invalid)).localHosting).toEqual({ status: "unavailable", limit: 0 })
+    expect((await read(invalid)).localHosting).toEqual({ status: "unknown", limit: 0 })
   }
 })
 

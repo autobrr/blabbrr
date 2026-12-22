@@ -109,8 +109,26 @@ fn chat() {
     rt.frame(0.016);
     rt.settle_all();
 
+    let hits = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("hit-text-"))
+            })
+            .count()
+    };
+    click(&mut rt, "find");
+    replace_input(&mut rt, "filter", "line");
+    wait_until(&mut rt, |rt| rt.find("hit-80").is_some());
+    assert_eq!(hits(&rt), items(&web["found"]).len());
     advance_fixture();
     wait_until(&mut rt, |rt| rt.find("msg-86").is_some());
+    assert_eq!(hits(&rt), items(&web["hits"]).len());
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
     let expected: Vec<String> = serde_json::from_value(web["left"].clone()).unwrap();
     assert_eq!(names(&rt), expected);
     assert!(rt.find("attach").is_none());
@@ -119,23 +137,6 @@ fn chat() {
         rt.state.notices.view(1280., rt.state.rem()).is_none(),
         "showed a notice"
     );
-
-    click(&mut rt, "find");
-    replace_input(&mut rt, "filter", "line");
-    wait_until(&mut rt, |rt| rt.find("hit-80").is_some());
-    let hits = rt
-        .elements()
-        .into_iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with("hit-text-"))
-        })
-        .count();
-    assert_eq!(hits, web["hits"].as_array().unwrap().len());
-    rt.key(Key::Escape.into());
-    rt.frame(0.016);
 
     click(&mut rt, "settings");
     click(&mut rt, "section-Account");

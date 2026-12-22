@@ -45,7 +45,7 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(behind(buffer) ? [item("read", "Mark as read")] : []),
       item(mute.muted ? "mute" : "unmute", mute.label),
       ...(mute.muted && buffer.kind !== "server" ? [item("pause", "Mute for…")] : []),
-      ...(buffer.kind === "server" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
+      ...(buffer.kind === "server" || buffer.previews === "unknown" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
     ],
     buffer.kind === "server" || buffer.closed ? [] : [
       buffer.pinned ? item("unpin", "Unpin conversation") : item("pin", "Pin conversation"),

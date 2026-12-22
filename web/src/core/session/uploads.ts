@@ -338,7 +338,7 @@ export function createUploads(
       for (const file of files) file.release?.()
       if (files.length && auth === "open" && !choices.length) {
         const disabled = localHosting.status === "disabled" || localHosting.status === "legacy"
-        patch({ notice: !destinations ? "Uploads are off. Update or reload blabbrr." : localHosting.status === "checking" ? "Uploads are unavailable right now." : destinations.services.length ? "Set up an upload destination in Settings." : disabled ? "Uploads are turned off on this server." : "Uploads are unavailable right now." })
+        patch({ notice: !destinations || localHosting.status === "unknown" ? "Uploads are off. Update or reload blabbrr." : localHosting.status === "checking" ? "Uploads are unavailable right now." : destinations.services.length ? "Set up an upload destination in Settings." : disabled ? "Uploads are turned off on this server." : "Uploads are unavailable right now." })
       }
       return
     }
@@ -358,7 +358,7 @@ export function createUploads(
     const previous = retry === undefined ? undefined : queue.failures[0]?.route
     const preferred = choices.find(choice => routeId(choice) === destinations?.default)
     const missing = !!destinations?.default && !preferred
-    const unsure = !!destinations?.destinations.some(destination => unreadable(destinations, destination))
+    const unsure = localHosting.status === "unknown" || !!destinations?.destinations.some(destination => unreadable(destinations, destination))
     const single = choices.length === 1 && !missing && !unsure && (!previous || available(previous, state()))
     const route = single ? choices[0] : picked || previous ? undefined : preferred
     const batch: Batch = { choices, route }

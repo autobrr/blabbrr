@@ -20,10 +20,12 @@ const notes = { name: "notes.txt", size: 3, file: null }
 
 afterEach(() => { vi.restoreAllMocks() })
 
+type Reply = { status: number; payload: unknown }
+
 async function started({ account = {}, snapshot = {}, answer }: {
   account?: object
   snapshot?: object
-  answer?: (method: string, path: string, body: unknown) => { status: number; payload: unknown } | undefined
+  answer?: (method: string, path: string, body: unknown) => Reply | Promise<Reply> | undefined
 } = {}) {
   const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined)
   const requests: { method: string; path: string; body: unknown }[] = []
@@ -98,18 +100,24 @@ it("turns uploads off for an unreadable destination list and never picks another
   expect(requests).toEqual([])
 })
 
+const enabled = { status: "enabled", limit: 256, readBase: "chat" }
+const bucket = { ...photos, service: "s3", uploadBase: "https://s3.test/", bucket: "travel", region: "auto" }
+
 it.each([
-  ["a saved key in an unknown state", { ...photos, credential: "vaulted" }, ["chibisafe"]],
-  ["no saved key state", { ...photos, credential: undefined }, ["chibisafe"]],
-  ["an unknown upload service", { ...photos, service: "tape" }, ["chibisafe", "tape"]],
-])("asks where to upload when the only other destination has %s", async (_, destination, services) => {
+  ["a saved key in an unknown state", "Built-in hosting", enabled, { ...photos, credential: "vaulted" }],
+  ["no saved key state", "Built-in hosting", enabled, { ...photos, credential: undefined }],
+  ["an unknown upload service", "Built-in hosting", enabled, { ...photos, service: "tape" }],
+  ["an unknown bucket address style", "Built-in hosting", enabled, { ...bucket, addressing: "accelerate" }],
+  ["an unknown status", "Photos", { status: "metered", limit: 256, readBase: "chat" }, photos],
+  ["an unknown public address", "Photos", { ...enabled, readBase: "proxy" }, photos],
+])("asks where to upload when the other destination has %s", async (_, only, localHosting, destination) => {
   const { session, state, requests, emit } = await started({
-    account: { localHosting: { status: "enabled", limit: 256, readBase: "chat" } },
-    snapshot: { uploads: { services, destinations: [destination], default: "" } },
+    account: { localHosting },
+    snapshot: { uploads: { services: ["chibisafe", "s3", "tape"], destinations: [destination], default: "" } },
   })
   const waiting = session.attach(1, [notes], () => {})
   await emit("preferences", defaultPreferences)
-  expect(state().uploads.get(1)).toMatchObject({ prompt: { kind: "route", choices: [{ name: "Built-in hosting" }] } })
+  expect(state().uploads.get(1)).toMatchObject({ prompt: { kind: "route", choices: [{ name: only }] } })
   expect(requests).toEqual([])
   session.stop()
   await waiting
@@ -162,6 +170,44 @@ it("closes the open conversation when its kind becomes unknown", async () => {
   expect(warnings).not.toHaveBeenCalled()
 })
 
+
+it("sends nothing to a conversation whose kind became unknown", async () => {
+  const { session, state, emit, requests, pages } = await started()
+  session.open(2)
+  await emit("buffer", { ...room, id: 2, name: "#help", kind: "thread" })
+  pages.length = 0
+  session.send(2, { text: "late line", quote: "auto" })
+  expect(await session.command(2, "/topic late")).toBe(false)
+  expect(state().timelines.has(2)).toBe(false)
+  expect([...requests, ...pages]).toEqual([])
+})
+
+it("never writes a preview choice over one it cannot read", async () => {
+  const held = Promise.withResolvers<Reply>()
+  const secret = { ...room, previews: "private" }
+  const { session, state, emit, settle, requests } = await started({
+    answer: (method, path) => method === "PUT" && path.endsWith("/previews") ? held.promise : undefined,
+  })
+  const plain = () => state().buffers[0]?.previews
+  session.choosePreviews(1, "off")
+  await emit("buffer", secret)
+  expect(plain()).toBe("unknown")
+  held.resolve({ status: 200, payload: secret })
+  await settle()
+  expect(state()).toMatchObject({ notice: null, pendingPreviews: new Map() })
+  for (const choice of ["on", "off", undefined] as const) session.choosePreviews(1, choice)
+  expect(plain()).toBe("unknown")
+  expect(requests.map(({ body }) => body)).toEqual([{ previews: "off" }])
+})
+
+it("keeps previews off when the answer to a preview choice is one it cannot read", async () => {
+  const { session, state, settle } = await started({
+    answer: (method, path) => method === "PUT" && path.endsWith("/previews") ? { status: 200, payload: { ...room, previews: "private" } } : undefined,
+  })
+  session.choosePreviews(1, "on")
+  await settle()
+  expect(state()).toMatchObject({ pendingPreviews: new Map(), buffers: [{ previews: "unknown" }, {}] })
+})
 
 it("shows a network in an unknown phase as waiting, with the server’s detail", async () => {
   const { state } = await started({ snapshot: { networks: [{ ...network, phase: "paused", detail: "Paused until noon" }, { ...network, id: 2 }] } })

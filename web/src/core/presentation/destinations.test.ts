@@ -36,6 +36,19 @@ it("offers only ready defaults and keeps excluded destinations for removal", () 
   expect(full?.hint).toContain("unavailable")
 })
 
+it("shows built-in hosting it cannot read and never promises the only other destination", () => {
+  const saved = {
+    version: { id: "p", configuration: "one", credential: "two" },
+    service: "zipline", name: "Photos", credential: "saved" as const, allowed: true,
+    uploadBase: "https://up.test/", readBase: "https://public.test/",
+  }
+  const list = { services: ["zipline"], destinations: [saved], default: "" }
+  expect(destinationPanel(list, { status: "disabled", limit: 0 })?.hint).toContain("use the only available destination")
+  const panel = destinationPanel(list, { status: "unknown", limit: 0 })
+  expect(panel?.rows[0]).toEqual({ name: "Built-in hosting", editable: false, selected: false, status: "Update or reload blabbrr to use this" })
+  expect(panel?.hint).toContain("asks each time")
+})
+
 it("replaces S3 credentials together and requires separate setup after a move", () => {
   const panel = destinationPanel({ services: ["s3"], destinations: [] })
   const initial = panel!.forms[0]!.initial

@@ -189,7 +189,7 @@ export function usable(list: DestinationList, d: Destination) {
 }
 
 export function unreadable(list: DestinationList, d: Destination) {
-  return d.allowed && list.services.includes(d.service) && (d.credential === "unreadable" || !uploadService(d.service))
+  return d.allowed && list.services.includes(d.service) && d.credential !== "none" && !usable(list, d)
 }
 
 export const builtIn = "built-in"

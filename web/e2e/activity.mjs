@@ -3681,7 +3681,7 @@ function newerStream() {
       token: "review", name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "", complete: true,
       targets: [{ id: 0, name: "Harbor", channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true }] }],
     },
-    "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79]], empty: false },
+    "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79], { ...messages[77], buffer: moved.id, text: "Line in #zone" }], empty: false },
     "/api/storage": {
       revision: 0, default: { days: 0, count: 0, includeEarlier: false }, pressure: "tight",
       fileBytes: 4096, databaseBytes: 4096, walBytes: 0, reusableBytes: 0, expired: 0, paused: false, lastCheck: 0, networks: [], rooms: [],
@@ -3739,21 +3739,23 @@ async function newerServer(url) {
     assert.equal(dock, "#dock · Unknown")
     await dismissPanel(page, "setup")
 
+    await page.keyboard.press("Control+f")
+    const input = page.getByRole("searchbox", { name: "Search history" })
+    await input.fill("line")
+    const hit = page.locator(".hit-text")
+    await hit.first().waitFor()
+    const found = await hit.allTextContents()
+    assert.deepEqual(found, ["Line 80", "Line in #zone"])
     await advance(url)
     await page.locator('[data-row="m86"]').waitFor()
+    const hits = await hit.allTextContents()
+    assert.deepEqual(hits, ["Line 80"])
+    await dismissPanel(page, "search")
     const left = await rooms()
     assert.deepEqual(left, ["#test", "spruce"])
     await attach.waitFor({ state: "detached" })
     assert.equal(await page.getByText("Not for this client").count(), 0)
     assert.equal(await page.locator("[data-sonner-toast]").count(), 0)
-
-    await page.keyboard.press("Control+f")
-    const input = page.getByRole("searchbox", { name: "Search history" })
-    await input.fill("line")
-    await page.locator(".hit-text").first().waitFor()
-    const hits = await page.locator(".hit-text").allTextContents()
-    assert.deepEqual(hits, ["Line 80"])
-    await dismissPanel(page, "search")
 
     await openSettings(page, "account")
     const account = await settings.locator(".settings-section[data-section='account'] .settings-hint").textContent()
@@ -3772,7 +3774,7 @@ async function newerServer(url) {
     await dismissPanel(page, "settings")
     await page.locator('[data-row="m86"]').waitFor()
     assert.equal(await page.locator(".link-preview").count(), 0)
-    return { names, left, photos, dock, waiting, hits, account, uploads, storage }
+    return { names, left, photos, dock, waiting, found, hits, account, uploads, storage }
   } finally {
     await browser.close()
   }

@@ -113,10 +113,10 @@ function destinationRows(list: DestinationList, local?: Hosting) {
       target: { id: builtIn, configuration: local.configuration, credential: "" },
     })
   }
-  if (local?.status === "full" || local?.status === "unavailable") {
+  if (local?.status === "full" || local?.status === "unavailable" || local?.status === "unknown") {
     rows.push({
       name: "Built-in hosting", editable: false, selected: current === builtIn,
-      status: local.status === "full" ? "Storage full" : "Unavailable",
+      status: { full: "Storage full", unavailable: "Unavailable", unknown: "Update or reload blabbrr to use this" }[local.status],
     })
   }
   for (const saved of list.destinations) {
@@ -169,7 +169,7 @@ export function destinationPanel(list: DestinationList | null, local?: Hosting) 
   })
   const rows = destinationRows(list, local)
   if (!forms.length && !rows.length && !list.default) return null
-  const hint = destinationHint(rows, list.destinations.some(saved => unreadable(list, saved)), list.default)
+  const hint = destinationHint(rows, local?.status === "unknown" || list.destinations.some(saved => unreadable(list, saved)), list.default)
   return {
     ...labels, newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
     forms, add: forms.length ? "Add a destination" : null,
