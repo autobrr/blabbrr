@@ -13,7 +13,7 @@ impl Window {
             self.form.set(key, value);
         }
         self.form.setup = Some(draft);
-        self.sync_fallbacks();
+        self.sync_setup();
     }
 
     pub(crate) fn setup_panel(&self) -> Option<SetupPanel> {
@@ -21,13 +21,17 @@ impl Window {
             .setup_panel(self.form.setup.as_ref()?, self.form.busy.is_some())
     }
 
-    fn sync_fallbacks(&mut self) {
+    fn sync_setup(&mut self) {
         let Some(panel) = self.setup_panel() else {
             return;
         };
         let Some(draft) = &self.form.setup else {
             return;
         };
+        if self.form.refused && panel.invalid.is_none() {
+            self.form.refused = false;
+            self.form.error.clear();
+        }
         for item in panel.main.into_iter().chain(panel.more) {
             if let SetupControl::Invite { inputs, .. } = item {
                 for field in inputs {
@@ -47,7 +51,7 @@ impl Window {
         let value = self.form.get(key).to_owned();
         if let Some(draft) = &mut self.form.setup {
             draft.fields.insert(key.to_owned(), value);
-            self.sync_fallbacks();
+            self.sync_setup();
         }
     }
 
@@ -67,7 +71,7 @@ impl Window {
             draft.fields.remove(key);
             self.form.fields.remove(key);
         }
-        self.sync_fallbacks();
+        self.sync_setup();
     }
 
     pub(super) fn create(&mut self, tx: &mut Tx) {
@@ -79,10 +83,12 @@ impl Window {
         };
         if let Some(missing) = panel.invalid {
             self.form.error = missing.reason;
+            self.form.refused = true;
             tx.focus(missing.field.clone(), false);
             tx.scroll_into_view(missing.field);
             return;
         }
+        self.form.refused = false;
         if let Some(draft) = &self.form.setup {
             self.fetch(Call::Create(draft.clone()), Self::finish);
         }
@@ -161,7 +167,7 @@ impl Window {
                     .on_press(move |s: &mut Window| {
                         if let Some(draft) = &mut s.form.setup {
                             key.toggle(draft);
-                            s.sync_fallbacks();
+                            s.sync_setup();
                         }
                     })
             }

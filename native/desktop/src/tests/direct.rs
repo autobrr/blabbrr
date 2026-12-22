@@ -149,19 +149,19 @@ fn certificates(rt: &mut Runtime<Window>, web: &Value) {
     );
     edit_click(rt, "tls");
     assert!(rt.find("pinText").is_some());
+    click(rt, "create");
+    assert_focused(rt, "pinText");
     edit_click(rt, "tls");
     click(rt, "create");
     assert!(rt.state.form.busy.is_none());
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("pinText") && e.focused)
-    );
+    assert!(!rt.state.form.error.is_empty());
+    assert_focused(rt, "pinText");
     for _ in 0.."ab:cd".len() {
         rt.key(Key::Backspace.into());
     }
     rt.frame(0.016);
     assert_eq!(rt.state.form.get("pinText"), "");
+    assert!(rt.state.form.error.is_empty());
     assert!(rt.find("pinText").is_some());
     edit_click(rt, "more");
     assert!(rt.find("pinText").is_none());

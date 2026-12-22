@@ -129,7 +129,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   function control(field: PresetField): Control {
     const { name, label, help, secret, fill } = field
     const required = field.required || name === announce
-    if (!fill.length) return { ...input(plain(name), label, required, secret, unlisted && name === "nick" ? "mossjay7" : ""), hint: help }
+    if (!fill.length) return { ...input(plain(name), label, required, secret, unlisted && name === "nick" ? "yournick" : ""), hint: help }
     if (fields[whole(name)] !== undefined) {
       return { ...input(whole(name), label, required, secret), hint: help, parts: "Fill in the parts instead" }
     }
@@ -164,7 +164,7 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
     .flatMap((item) => item.kind === "check" ? [] : item.kind === "input" ? [item] : item.inputs)
     .find((field) => field.required && (fields[field.key] ?? field.fallback) === "")
   const pinError = !draft.tls && fields.pinText?.trim()
-    ? { field: "tls", reason: "Remove the certificate fingerprints before turning off TLS." }
+    ? { field: unlisted ? pinField.key : "tls", reason: "Remove the certificate fingerprints before turning off TLS." }
     : fingerprints(fields.pinText).invalid
   return {
     main, more, keepOpen: unlisted && !!fields.pinText, title: title(preset), summary: "More options", back,

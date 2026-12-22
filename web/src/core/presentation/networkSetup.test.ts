@@ -84,7 +84,7 @@ it("asks for another network in the order people fill it in and never hides a ty
   draft.tls = false
   expect(seen()).toEqual({ main, more: signIn, keepOpen: false, invalid: undefined })
   draft.fields.pinText = "ab".repeat(32)
-  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: "tls" })
+  expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: "pinText" })
   draft.tls = true
   expect(seen()).toEqual({ main, more: [...signIn, "pinText"], keepOpen: true, invalid: undefined })
   draft.fields.pinText = "ab:cd"

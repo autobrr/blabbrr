@@ -115,19 +115,22 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
 function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) {
   const session = useSession()
   const [draft, setDraft] = useState(() => networkSetup.initial(preset))
-  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string; refused?: HTMLElement | null }>({ kind: "idle" })
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; reason: string } | { kind: "refused"; reason: string; field: HTMLElement | null }>({ kind: "idle" })
   const [more, setMore] = useState(false)
   const saving = state.kind === "saving"
   const panel = networkSetup.panel(draft, saving, checkedDay, trackerWording)
   const write = (key: string, value: string) => setDraft({ ...draft, fields: { ...draft.fields, [key]: value } })
+  if (state.kind === "refused" && !panel.invalid) setState({ kind: "idle" })
   useLayoutEffect(() => {
-    if (state.kind === "failed") state.refused?.focus()
+    if (state.kind !== "refused") return
+    state.field?.focus()
+    state.field?.scrollIntoView({ block: "nearest" })
   }, [state])
   const submit = (form: HTMLFormElement) => {
     if (saving) return
     if (panel.invalid) {
       const { field, reason } = panel.invalid
-      setState({ kind: "failed", reason, refused: form.querySelector<HTMLElement>(`[data-field="${field}"]`) })
+      setState({ kind: "refused", reason, field: form.querySelector<HTMLElement>(`[data-field="${field}"]`) })
       return
     }
     setState({ kind: "saving" })
@@ -198,7 +201,7 @@ function PresetForm({ preset, onDone }: { preset: Preset; onDone: () => void }) 
   return (
     <SheetForm
       onSubmit={submit}
-      error={state.kind === "failed" ? state.reason : null}
+      error={state.kind === "failed" || state.kind === "refused" ? state.reason : null}
       actions={<Button type="submit" disabled={saving}>{panel.action}</Button>}
     >
       <p className="setup-hint">{panel.hint}</p>
