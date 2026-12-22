@@ -5,6 +5,7 @@ export const phoneWording: Wording = {
   back: "Back to Add a network",
   website: "example.org",
   invites: "Copy one of these examples into the invite command field. Replace the words in capitals before sending.",
+  announces: () => "Auto treats this channel as announcements.",
 }
 
 export const phoneLabels = {

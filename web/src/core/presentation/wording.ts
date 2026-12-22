@@ -3,6 +3,7 @@ export const trackerWording = {
   back: "Back to the tracker list",
   website: "tracker.example",
   invites: "Invite examples from the matching tracker. Replace the placeholders before sending.",
+  announces: (source: string) => `Auto detects announcements using ${source}.`,
 }
 
 export type Wording = typeof trackerWording

@@ -832,7 +832,7 @@ function answer(request: QueryInput) {
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
-    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
+    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get(), wording())) : null
     return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)

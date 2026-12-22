@@ -10,8 +10,7 @@ type Field<T> = [T] extends [boolean] ? "bool"
   : "Value"
 
 type Fields<T> = { [K in Exclude<keyof T, "kind">]-?: Field<T[K]> }
-type Questions<K extends QueryInput["kind"]> = { [Kind in K]: Fields<Extract<QueryInput, { kind: Kind }>> }
-type DesktopQuestion = "trackers"
+type SharedQuestion = Exclude<QueryInput["kind"], "trackers">
 
 export const questions = {
   interruptedSends: {},
@@ -69,11 +68,7 @@ export const questions = {
   mentions: { recent: "Vec<String>", text: "String", caret: "i64", point: "Value", dismissed: "Option<String>", key: "Option<String>", plain: "bool" },
   complete: { text: "String", caret: "i64", nick: "Option<String>", previous: "Value" },
   reply: { direction: "i64", current: "Option<u64>" },
-} satisfies Questions<Exclude<QueryInput["kind"], DesktopQuestion>>
-
-export const desktopQuestions = {
-  trackers: { trackers: "Value", open: "bool", query: "String" },
-} satisfies Questions<DesktopQuestion>
+} satisfies { [K in SharedQuestion]: Fields<Extract<QueryInput, { kind: K }>> }
 
 export const bridgeQuestions = {
   messageLink: { query: "String" },

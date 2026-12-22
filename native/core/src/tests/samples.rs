@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const DAY: i64 = 1_750_000_000_000;
+const CATALOG_NAME: &str = "Pine Forest";
 const MINUTE: i64 = 60_000;
 const CERTIFICATE: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
@@ -249,7 +250,8 @@ fn questions(session: &mut Session) {
     let preset = json!({"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,
         "fields":[
             {"name":"key","label":"Invite key","help":"From your profile","secret":true,"required":true,"fill":[]},
-            {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true}],
+            {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true},
+            {"name":"auth.account","label":"Account","help":"Leave it empty when the network has no accounts.","secret":false,"required":false,"fill":[]}],
         "announce":["#announce"],"bots":["alphabot"],"chat":["#alpha"],"keyPage":"https://alpha.example/profile"});
     let review = json!({"token":"t","name":"soju","address":"bouncer.example:6697","tls":true,"nick":"fox","username":"fox",
         "realname":"Fox","complete":true,"templates":["Bot enter #lounge USERNAME IRCKEY"],
@@ -362,6 +364,21 @@ fn questions(session: &mut Session) {
             session.ask(json!({"kind":"settings","chosen":chosen,"split":false,"size":1,"device":device,"now":DAY}));
         }
     }
+    session.chat.storage(crate::storage::StorageAction::Enter);
+    let report = session.chat.http("/storage");
+    let forever = json!({"days":0,"count":0,"includeEarlier":false});
+    session.chat.response(
+        report,
+        json!({"revision":1,"default":forever,"expired":0,"lastCheck":0,"paused":false,"fileBytes":4096,"databaseBytes":4096,"walBytes":0,"reusableBytes":0,
+            "networks":[{"id":1,"name":"North","rule":null}],
+            "rooms":[{"id":2,"network":1,"name":"#lounge","kind":"channel","type":"auto","detectedBy":CATALOG_NAME,
+                "rule":null,"effective":forever,"source":"default","closed":false}]}),
+    );
+    session
+        .chat
+        .storage(crate::storage::StorageAction::Select("room-2"));
+    let panel = session.ask(json!({"kind":"settings","chosen":"storage","split":false,"size":1,"device":"off","now":DAY}));
+    assert!(panel["storage"]["scope"]["channel"]["auto"].is_string());
     let attempt = session.ask(json!({"kind":"beginCopy","id":12}));
     session.ask(json!({"kind":"finishCopy","id":12,"attempt":attempt.as_u64().unwrap_or(1),"accepted":true}));
     let draft = session.ask(json!({"kind":"initialNetwork","settings":settings}));
@@ -571,7 +588,7 @@ fn samples_cover_every_question_and_update() {
     for value in shown {
         let text = value.to_string();
         assert!(
-            !text.to_lowercase().contains("tracker"),
+            !text.to_lowercase().contains("tracker") && !text.contains(CATALOG_NAME),
             "Give the phone clients their own wording in web/src/native/phone.ts: {text}"
         );
     }
