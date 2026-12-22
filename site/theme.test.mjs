@@ -228,3 +228,23 @@ test("history and autobrr setup links fit beside the other features", async (t) 
   }
   assert.deepEqual(problems, [])
 })
+
+test("privacy page switches themes and fits desktop and phone widths", async (t) => {
+  const privacy = new URL("privacy/index.html", import.meta.url).href
+  const { browser, page, problems } = await openPage(
+    { width: 1440, height: 900 }, { offline: true, colorScheme: "dark", reducedMotion: "reduce" },
+    { url: privacy, signedIn: false, ready: ".theme-toggle:enabled" },
+  )
+  t.after(() => browser.close())
+  const button = (mode) => page.getByRole("button", { name: `Switch to ${mode} mode` })
+  await button("light").waitFor()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    assert.ok(overflow <= 1, `overflow at ${width}px: ${overflow}`)
+  }
+  await button("light").click()
+  await button("dark").waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light")
+  assert.deepEqual(problems, [])
+})

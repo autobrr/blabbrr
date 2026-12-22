@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#0b0a19" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f7f8ff">
+    <title>Privacy Policy — blabbrr</title>
+    <meta name="description" content="What the blabbrr phone apps store on your device, what they send to your server, and what the push relay handles.">
+    <link rel="canonical" href="https://blabbrr.app/privacy">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://blabbrr.app/privacy">
+    <meta property="og:site_name" content="blabbrr">
+    <meta property="og:title" content="Privacy Policy — blabbrr">
+    <meta property="og:description" content="What the blabbrr phone apps store on your device, what they send to your server, and what the push relay handles.">
+    <link rel="icon" href="../assets/blabbrr.svg" type="image/svg+xml">
+    <script>
+      try {
+        const theme = localStorage.getItem("blabbrr.site.theme")
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="../site.css">
+    <script src="../site.js" defer></script>
+  </head>
+  <body id="top" class="doc">
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    </svg>
+
+    <header>
+      <a class="brand" href="../"><img src="../assets/blabbrr.svg" width="40" height="40" alt="">blabbrr</a>
+      <nav aria-label="Main">
+        <a href="../#features">Features</a>
+        <a href="../#screenshots">Screenshots</a>
+        <a href="../#install">Install</a>
+        <a href="../#clients">Apps</a>
+      </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch color scheme" disabled></button>
+    </header>
+
+    <main class="policy">
+      <div class="policy-head">
+        <p class="eyebrow">Privacy Policy</p>
+        <h1>How blabbrr handles your data.</h1>
+        <p class="lead">This policy explains what the blabbrr phone apps store on your device, what they send to the server you chose, and what the push relay at <code>push.blabbrr.app</code> handles when you turn on phone notifications.</p>
+        <p class="meta">Effective date: <span class="placeholder">[Effective date]</span></p>
+        <aside class="draft-note" aria-label="Draft notice">
+          <strong>Draft pending maintainer approval.</strong> Bracketed items mark operator and legal details to fill in before publication.
+        </aside>
+      </div>
+
+      <section id="who-runs-what">
+        <h2>Who runs what</h2>
+        <ul>
+          <li><strong>Your blabbrr server.</strong> You enter the address of the blabbrr server you connect to. Each server belongs to the person who hosts it. The blabbrr project does not host your chat server, does not receive your messages, and has no access to your chat history, account, or IRC connections.</li>
+          <li><strong>IRC networks.</strong> Messages you send go through your blabbrr server to the IRC networks you configure. Those networks are run by third parties under their own rules.</li>
+          <li><strong>Push relay (<code>push.blabbrr.app</code>).</strong> Operated by <span class="placeholder">[Operator / responsible entity]</span> only to forward encrypted alerts from self-hosted blabbrr servers to Apple and Google. The phone apps do not contact the relay unless you turn on notifications.</li>
+          <li><strong>Apple and Google push services.</strong> When notifications are on, the relay passes encrypted alerts to Apple Push Notification service (APNs) on iPhone and iPad, or Google Firebase Cloud Messaging (FCM) on Android.</li>
+          <li><strong>Optional sign-in providers (OIDC).</strong> If your server uses OpenID Connect, signing in opens a system browser sheet pointed at your server’s sign-in page, which redirects to the identity provider your server operator configured. That sheet shares browser cookies so existing sign-ins work and returns a one-time code to the app on your device. Your identity provider supplies your issuer, subject identifier, and (when provided) verified email address to your blabbrr server.</li>
+          <li><strong>Optional file uploads.</strong> If your server operator enables built-in hosting or external upload hosts and you approve and choose one, files upload directly to that host under its own privacy policy, without sending your blabbrr session cookie or <code>Blabbrr-Client</code> header. Uploaded files can become public as soon as the upload finishes—before you press Send, and even if an upload fails, you cancel it, or you later sign out. Pasted or dropped files can start uploading automatically when an approved default destination is set. Original files can keep device and location metadata unless you choose an optimized copy.</li>
+          <li><strong>Links and previews.</strong> Tapping a link opens it in your device’s browser. Link preview cards and preview images shown in chat are requested through your blabbrr server, which may fetch linked pages and oEmbed providers and cache the results.</li>
+        </ul>
+        <p>The phone apps include no analytics, advertising, or crash-reporting SDKs and do not track you across apps or websites. The iOS app links only Apple system frameworks alongside the blabbrr client library. The Android push client includes Firebase Cloud Messaging solely for push delivery, with Firebase Analytics, default Firebase data collection, and Android cloud backup disabled in its manifest; it turns on Firebase Messaging auto-init only after registration succeeds and turns it off on sign-out.</p>
+      </section>
+
+      <section id="on-your-device">
+        <h2>What the phone apps store on your device</h2>
+        <ul>
+          <li><strong>Sign-in session.</strong> On iOS, if you choose to stay signed in, the app saves your server’s session cookie in the iOS Keychain on this device only (it does not sync to iCloud). On Android, the push client saves the server address, session cookie, push keys, relay address, and management secret together in private app preferences (<code>SharedPreferences</code>), encrypted with AES-GCM using a key in Android Keystore. Neither app saves your password.</li>
+          <li><strong>App settings (iOS).</strong> Local device defaults store your server address, username, stay-signed-in choice, last open conversation ID, collapsed network IDs, appearance settings (theme, color mode, accent choices, and text size), member list visibility, recently used emoji, and notification and sound choices. The iOS app also stores a random local notification session identifier (cleared on sign-out) and your server address and username pair in local defaults to recognize account changes and clear stale alerts.</li>
+          <li><strong>Notification keys and relay address (iOS).</strong> When phone notifications are on, the iOS app stores your phone’s Web Push private decryption key and 16-byte authentication secret, your server’s public push signing key, the current session tag, and the relay push address and management secret in a device-only Keychain group shared with the Notification Service Extension. It also stores the notification sound toggle and current session tag in an App Group shared with the extension so alerts can be decrypted while the app is closed.</li>
+          <li><strong>Pending relay removals (iOS).</strong> If you turn off notifications or sign out while the relay cannot be reached, the iOS app deletes your alert decryption keys immediately and keeps only the relay push address and management secret in Keychain so it can retry deletion later. Those pending removal records can remain in Keychain after sign-out until the relay confirms deletion.</li>
+          <li><strong>Upload approvals (iOS).</strong> In the app’s local Application Support folder, the client stores SHA-256 hashes recording which upload destinations and configurations you have approved on this device.</li>
+          <li><strong>Temporary upload copies (iOS).</strong> Files or photos you attach or paste are copied into the app’s temporary folder while uploading. Cleanup runs on a best-effort basis after an upload completes, and a sweep clears leftover copies once per app run when the upload view opens.</li>
+          <li><strong>In memory, notification centers, and clipboard.</strong> Chat messages, history, conversation and member lists, unsent drafts, network icons, and link preview cards and images (up to 200 cards or 48 MB on iOS) stay in memory while the app runs and are not written to disk by the app. Decrypted alerts are passed to the iOS or Android notification center until cleared. Photos, files, and clipboard contents are read only when you choose or paste them; text or images you copy go to the system clipboard, and saving a picture writes only to the location you choose.</li>
+        </ul>
+      </section>
+
+      <section id="your-server">
+        <h2>What the phone apps send to your server</h2>
+        <p>All chat requests go directly from your device to the server address you entered. This includes sign-in credentials (or an OIDC authorization code and verifier), your session cookie, chat messages, IRC commands, IRC and soju credentials, channel keys, read positions, search queries, settings, and link preview requests. Your server logs your remote address on failed password sign-ins.</p>
+        <p>When you configure or use uploads, your server receives destination credentials you enter, file size and media type, filenames for S3 uploads, and Gofile guest account tokens when used, along with files uploaded to built-in server hosting.</p>
+        <p>The native client library sends a <code>Blabbrr-Client</code> header containing the operating system name and client build version (or <code>dev</code> in development builds) only to your blabbrr server—never to the push relay or to external upload hosts. Your server saves that value against your session and shows it to server administrators. The Android push client does not send this header.</p>
+        <p>When you turn on phone notifications, the app gives your server your random relay push address, your phone’s public Web Push encryption key, and the 16-byte authentication secret so your server can encrypt alerts for your phone. Your server never receives the relay management secret or your phone’s private decryption key.</p>
+      </section>
+
+      <section id="push-relay">
+        <h2>What goes to the push relay</h2>
+        <p>The relay at <code>push.blabbrr.app</code> is used only when you turn on phone notifications.</p>
+
+        <h3>Registering and managing your phone</h3>
+        <p>On Android, enabling notifications requests a Firebase Cloud Messaging token before finishing server sign-in. Your phone sends the relay its platform (<code>apple</code> or <code>google</code>), its Apple or Google delivery token, and your account’s public push signing key. The relay returns a random push address and a random management secret. Your phone uses that management secret to update a changed delivery token or signing key or delete its registration; the iOS app also uses it to check whether alerts are paused. Phone requests to the relay send no cookies and no <code>Blabbrr-Client</code> header.</p>
+
+        <h3>Sending an alert</h3>
+        <p>For an eligible unread mention or private message in an unmuted conversation (outside Do Not Disturb) that is not read during the three-second hold, your server encrypts the alert for your phone (sender and room title, message preview truncated with an ellipsis after 180 characters, conversation and message IDs, unread mention count when available, and a hashed session tag), pads it to 2,048 bytes, and sends it to <code>push.blabbrr.app</code>. A later mention in the same conversation during the hold replaces the waiting alert using the original deadline.</p>
+        <p>With an alert, the relay receives the push address, arrival time, encrypted size, priority, delivery lifetime (12 hours), a grouping code that reversibly encodes your server’s numeric conversation ID (without the conversation name, sent outside the encrypted payload), your account’s public signing key (which shows which phones share an account), the server’s IP address, and the server’s <code>User-Agent</code> header (software version, operating system, and processor type). Alerts also carry the server operator’s contact address when the operator set <code>--push-contact</code> (otherwise the default project repository URL). The relay verifies the signature, audience, and expiry, and ignores and does not store that contact address. <strong>The relay cannot read the sender’s nickname, the conversation name, or the message text.</strong></p>
+        <p>When an alert arrives and the relay has a local country database configured, it looks up the sending server’s IP address in memory to record a two-letter country code (or <code>ZZ</code> if unconfigured or unmatched). It does not send IP addresses to an external lookup service and does not write IP addresses to disk. From <code>User-Agent</code>, it keeps only the server version (such as <code>v1.0.0</code> or <code>dev</code>, or <code>unknown</code> if unrecognized) and discards the operating system and processor type.</p>
+
+        <h3>Confirming a phone registration</h3>
+        <p>So a phone without alerts is not removed after 24 hours, your server sends an empty confirmation after the phone registers, after a password change, and when the server starts, retrying if one fails. Before sending a confirmation, your server checks that the phone is still registered and signed in, so the relay learns that was true a moment earlier.</p>
+        <p>With a confirmation, the relay receives the push address, the account’s public signing key (with the default contact URL, not the operator’s <code>--push-contact</code>), the server’s IP address, the time, and the server’s <code>User-Agent</code> header. A confirmation carries no alert, conversation, or grouping code, runs no country lookup, and contacts neither Apple nor Google. The only thing the relay writes to disk for a confirmation is the registration’s last-used UTC day.</p>
+      </section>
+
+      <section id="apple-and-google">
+        <h2>What goes to Apple and Google</h2>
+        <ul>
+          <li><strong>Apple Push Notification service (APNs).</strong> Receives your device token, the app identifier, delivery settings (alert push type, priority, expiration time, and the grouping code encoding your server’s numeric conversation ID), the encrypted alert ciphertext, and generic fallback text (“blabbrr” / “Someone mentioned you.”). The Notification Service Extension on your device decrypts the alert locally; the fallback text appears if decryption fails, the extension times out, or there is no matching active session.</li>
+          <li><strong>Google Firebase Cloud Messaging (FCM).</strong> Receives your device token, delivery settings (high priority, time-to-live, and the grouping code encoding your server’s numeric conversation ID), and the encrypted alert ciphertext. No fallback text is sent to Google; the Android app generates generic fallback text locally if decryption fails.</li>
+        </ul>
+        <p>Neither Apple nor Google can decrypt the alert. Your phone’s notification settings control what appears on your lock screen.</p>
+      </section>
+
+      <section id="retention">
+        <h2>What the push relay keeps and for how long</h2>
+        <p>The relay software writes no request access logs, stores no alerts, keeps no log of individual sends, and writes no IP addresses to disk. What it keeps is listed below.</p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">What the relay keeps</th>
+              <th scope="col">Why and for how long</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Random address ID, SHA-256 hash of the management secret, platform, Apple or Google delivery token, account public signing key, revision number, creation time, and last-used UTC day (on disk)</td>
+              <td>To deliver alerts and let your phone update or delete its registration. The last-used day records the latest accepted alert or confirmation without saying which. Deleted when your phone sends a removal request or when Apple or Google reports the token unregistered (other provider refusals leave the row in place). Otherwise a never-used, never-confirmed registration expires after <strong>24 hours</strong> from creation, and a used or confirmed registration expires after <strong>60 UTC days</strong> without another accepted alert or confirmation. Cleanup runs at startup and hourly; SQLite runs with <code>secure_delete</code> and WAL mode, so deleted rows may remain in the write-ahead log until checkpointed.</td>
+            </tr>
+            <tr>
+              <td>Account public signing key, block status, last active UTC day, daily count, last accepted alert timestamp (precise to the second), and 60 per-second counts (on disk)</td>
+              <td>To enforce the free limits (60 alerts per rolling minute and 1,000 per UTC day per account). The timestamp and per-second buckets stay on disk until overwritten by another accepted alert or account cleanup. Once no phones remain registered for an unblocked key, the row is deleted after the last active UTC day and the following UTC day have passed. A blocked key stays until a maintainer unblocks it, after which the same rule applies.</td>
+            </tr>
+            <tr>
+              <td>Daily totals of accepted alerts, limit refusals, and failed sends; active account counts by UTC day, server version, and country code (on disk)</td>
+              <td>To measure use and plan capacity. An account is counted on its first accepted alert of the UTC day. These totals carry no account key, device token, push address, or IP address and are kept indefinitely.</td>
+            </tr>
+            <tr>
+              <td>Phone IP address and registration attempt count (memory only)</td>
+              <td>To limit registrations (30 attempts per 60-second window). Pruned every 60 seconds; stays in memory for at most about <strong>2 minutes</strong>, or until restart.</td>
+            </tr>
+            <tr>
+              <td>Server IP address (first 64 bits for IPv6), account public signing key, and confirmation counts (memory only)</td>
+              <td>To limit how many registrations confirmations can keep (20 per key, 100 per source, 500 total per hour, counted separately for first-time and repeat-day confirmations). Noted only on a registration’s first confirmation of a UTC day without an earlier accepted alert that day. Stays in memory for at most about <strong>1 hour</strong>, or until restart.</td>
+            </tr>
+            <tr>
+              <td>Unfinished counter updates during a storage error, and latest provider success and failure times (memory only)</td>
+              <td>If the database cannot save a delivery result, the relay pauses new sends and holds unfinished counter updates (address ID, revision, account public key, outcome, time, server version, and country—no alert content or device token) until storage recovers or the process stops. Provider health timestamps stay in memory until restart.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="delete">
+        <h2>How to delete your data</h2>
+        <ul>
+          <li><strong>On the push relay.</strong> On iOS, turn off <strong>Settings → Notifications</strong> or sign out in <strong>Settings → Account</strong>. On the Android push client, tap <strong>Sign out</strong>. Your phone deletes its alert decryption keys immediately, clears delivered alerts, and asks your server and <code>push.blabbrr.app</code> to delete the registration. (On Android, signing out also turns off Firebase Messaging auto-init and deletes the local Firebase token.) If the relay cannot be reached on iOS, the push address and management secret stay in Keychain so the app can retry deletion later. If a removal request never reaches the relay, a never-used registration expires after 24 hours, and a used or confirmed registration expires after 60 UTC days without another accepted alert or confirmation (or sooner when Apple or Google reports the token unregistered).</li>
+          <li><strong>On your phone.</strong> On iOS, sign out in <strong>Settings → Account</strong> to remove the saved session cookie and push decryption keys from Keychain (pending relay removals may remain until the relay confirms deletion), and uninstall the app to remove local settings, upload approval hashes, and temporary upload copies. Sign out before uninstalling so Keychain items are cleared first. On Android, tap <strong>Sign out</strong> and uninstall the app to remove the encrypted registration and Android Keystore key.</li>
+          <li><strong>On your blabbrr server and upload hosts.</strong> Your chat history, account, network settings, and server-side uploads live on the server you chose. In the iOS app, <strong>Settings → Storage</strong> lets you set history retention limits and clean up past events (retention limits protect bookmarks, mentions, and your own messages). Deleting a full conversation or your account is done directly on your server or by its administrator. Signing out does not delete files already uploaded to your server or to external upload hosts.</li>
+        </ul>
+      </section>
+
+      <section id="contact">
+        <h2>Contact</h2>
+        <p>Email <a href="mailto:support@blabbrr.app">support@blabbrr.app</a> with privacy questions. Because we do not operate your chat server and the push relay stores no name, email address, or server address, we cannot access your messages or look up a relay registration by name or email. To delete a relay registration immediately, turn off notifications or sign out in the app.</p>
+        <dl class="legal-meta">
+          <div>
+            <dt>Responsible party</dt>
+            <dd><span class="placeholder">[Operator / responsible entity]</span></dd>
+          </div>
+          <div>
+            <dt>Postal address</dt>
+            <dd><span class="placeholder">[Postal address, if applicable]</span></dd>
+          </div>
+          <div>
+            <dt>Governing law</dt>
+            <dd><span class="placeholder">[Jurisdiction / governing law]</span></dd>
+          </div>
+        </dl>
+        <p class="source-note">The relay code and wire protocol are public in the <a href="https://github.com/autobrr/blabbrr/blob/main/relay/README.md">blabbrr repository</a>.</p>
+      </section>
+    </main>
+
+    <footer id="footer">
+      <div class="byline">
+        <a class="brand" href="../"><img src="../assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
+        <span>by the <a href="https://autobrr.com/">autobrr team</a></span>
+      </div>
+      <a href="https://github.com/autobrr/blabbrr/blob/main/LICENSE">GPL-2.0-or-later</a>
+      <a href="https://github.com/autobrr/blabbrr">GitHub <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </footer>
+  </body>
+</html>
