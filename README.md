@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **blabbrr is not ready for production.** Use it at your own risk.
 
-blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
+blabbrr is a self-hosted client for any IRC network. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
 
 ![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
 
@@ -78,7 +78,7 @@ When **Stay signed in on this device** is on (the default), a lost phone or comp
 
 ## Connect to IRC
 
-Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server such as `irc.example.net:6697`. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
+Choose **Add a network** in the sidebar. Choose **Another network** to enter any IRC server address, such as `irc.example.net:6697`, or pick a tracker from the list. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
 
 If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
 
