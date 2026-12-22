@@ -1252,6 +1252,7 @@ export function createSession(options: SessionOptions): Session {
     if (entering) {
       heldUnread = null
       patch({ active: buffer })
+      watchMentions()
     }
     if (!travelling && trail[trailAt] !== buffer) {
       trail = [...trail.slice(Math.max(0, trailAt + 2 - trailLimit), trailAt + 1), buffer]

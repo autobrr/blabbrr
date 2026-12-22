@@ -2098,6 +2098,17 @@ describe("session", () => {
       expect(timers.length).toBe(waits)
     })
 
+    it("starts the wait over after a visit to another conversation", async () => {
+      const { session, timers, runTimers, calls } = await opened()
+      session.showMentions(2, [7])
+      const wait = timers.at(-1)
+      session.open(1)
+      expect(wait?.cancelled).toBe(true)
+      session.open(2)
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+    })
+
     it("waits for focus", async () => {
       const { session, runTimers, calls } = await opened()
       session.attend(false)
