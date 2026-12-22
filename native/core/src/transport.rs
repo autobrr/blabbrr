@@ -565,7 +565,9 @@ impl Connection {
                 };
                 thread::spawn(move || {
                     if let Some(earlier) = earlier {
-                        let _ = earlier.recv();
+                        let waiting = Instant::now();
+                        let _ = earlier.recv_timeout(timeout / 2);
+                        req = req.timeout(timeout.saturating_sub(waiting.elapsed()));
                     }
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
@@ -1230,6 +1232,44 @@ mod tests {
                 "cookie: session=after".into()
             )
         );
+    }
+
+    #[test]
+    fn a_server_that_stops_answering_does_not_hold_up_a_sign_out() {
+        use std::{io::Read, net::TcpListener};
+
+        let (mut connection, received) = upload_connection();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        let (heads, seen) = mpsc::channel();
+        thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut client in listener.incoming().flatten() {
+                let mut head = [0; 5];
+                client.read_exact(&mut head).unwrap();
+                heads.send(head).unwrap();
+                open.push(client);
+            }
+        });
+        let started = Instant::now();
+        for (id, method, path, session, timeout) in [
+            (1, "PUT", "/api/auth/password", "save", 15_000),
+            (2, "POST", "/api/auth/logout", "clear", 2_000),
+        ] {
+            connection.perform(
+                serde_json::from_value(json!({
+                    "kind":"http", "id":id, "method":method, "path":path,
+                    "timeoutMs":timeout, "session":session,
+                }))
+                .unwrap(),
+            );
+        }
+        let next = || seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!([&next(), &next()], [b"PUT /", b"POST "]);
+        let (id, status, _) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((id, status), (2, -1));
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_millis(2_500), "waited {waited:?}");
     }
 
     #[test]
