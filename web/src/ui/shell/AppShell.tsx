@@ -46,16 +46,14 @@ const updateToast = "update"
 
 export function AppNotices() {
   return (
-    <div className="contents" onMouseDown={(event) => event.preventDefault()}>
-      <Toaster
-        position="top-center"
-        duration={layout.toastMs}
-        toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth } }}
-        gap={layout.toastGap}
-        offset={layout.toastOffset}
-        mobileOffset={layout.toastMobileOffset}
-      />
-    </div>
+    <Toaster
+      position="top-center"
+      duration={layout.toastMs}
+      toastOptions={{ actionButtonStyle: { minWidth: layout.toastActionMinWidth } }}
+      gap={layout.toastGap}
+      offset={layout.toastOffset}
+      mobileOffset={layout.toastMobileOffset}
+    />
   )
 }
 

@@ -4,7 +4,7 @@
 
 ### Drafts during an update
 
-An open browser tab no longer reloads while you have a draft, a message that is still sending or an open dialog. It shows **blabbrr was updated** instead, and you choose when to reload.
+An open browser tab no longer reloads while you have a draft, a message that is still sending or an open dialog. It shows **blabbrr was updated** instead, and reloads once you choose **Reload** or have nothing left to lose.
 
 ### Versions
 

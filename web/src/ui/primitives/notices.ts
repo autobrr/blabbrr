@@ -1,3 +1,7 @@
+import type { MouseEvent } from "react"
+
+import { dialogOf } from "./return-focus"
+
 type Outside = CustomEvent<{ originalEvent: Event }>
 
 export function keepUnderNotices<E extends Outside>(then?: (event: E) => void) {
@@ -6,4 +10,8 @@ export function keepUnderNotices<E extends Outside>(then?: (event: E) => void) {
     if (target instanceof Element && target.closest("[data-sonner-toast]")) event.preventDefault()
     then?.(event)
   }
+}
+
+export function keepDialogFocus(event: MouseEvent) {
+  if (dialogOf(document.activeElement)) event.preventDefault()
 }

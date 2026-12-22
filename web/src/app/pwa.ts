@@ -8,5 +8,9 @@ export function registerServiceWorker(updated: () => void) {
     if (controlled) updated()
     controlled = true
   })
-  registerSW({ immediate: true, onNeedReload: updated })
+  registerSW({
+    immediate: true,
+    onNeedReload: updated,
+    onRegisteredSW: (_, registration) => { controlled ||= !!registration?.active },
+  })
 }

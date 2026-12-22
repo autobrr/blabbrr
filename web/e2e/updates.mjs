@@ -46,14 +46,14 @@ const deployBroken = async () => {
   broken = true
   await writing.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready
-    const rejected = Promise.withResolvers()
+    window.rejected = false
     registration.addEventListener("updatefound", () => {
       const { installing } = registration
-      installing.addEventListener("statechange", () => installing.state === "redundant" && rejected.resolve())
+      installing.addEventListener("statechange", () => { window.rejected = installing.state === "redundant" })
     }, { once: true })
-    await registration.update().catch(() => undefined)
-    await rejected.promise
+    await registration.update()
   })
+  await writing.waitForFunction(() => window.rejected, null, { timeout: 10_000 })
 }
 const stayed = page => page.evaluate(() => window.before === true)
 const open = async () => {
