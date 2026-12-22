@@ -352,7 +352,7 @@ export function createSession(options: SessionOptions): Session {
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
   let onScreen: { readonly buffer: BufferId; readonly ids: readonly MessageId[] } | null = null
-  let mentionDwell: Cancel | null = null
+  const mentionWaits = new Map<Cancel, Set<MessageId>>()
   const reads = new Map<BufferId, { cancel: Cancel | null; inflight: boolean; sent: MessageId }>()
 
   let streaming = false
@@ -573,8 +573,8 @@ export function createSession(options: SessionOptions): Session {
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
-    mentionDwell?.()
-    mentionDwell = null
+    for (const cancel of mentionWaits.keys()) cancel()
+    mentionWaits.clear()
     if (state.markingMentions || state.markingAll) patch({ markingMentions: false, markingAll: false })
   }
 
@@ -819,16 +819,23 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const watchMentions = () => {
-    mentionDwell?.()
-    mentionDwell = null
-    if (!mentionsInView()) return
-    mentionDwell = later(() => {
-      mentionDwell = null
+    const fresh = new Set(mentionsInView()?.ids)
+    for (const [cancel, ids] of mentionWaits) {
+      for (const id of ids) if (!fresh.delete(id)) ids.delete(id)
+      if (ids.size) continue
+      cancel()
+      mentionWaits.delete(cancel)
+    }
+    if (!fresh.size) return
+    const cancel = later(() => {
+      mentionWaits.delete(cancel)
       const shown = mentionsInView()
-      if (!shown || state.link !== "live") return
+      const ids = shown?.ids.filter(id => fresh.has(id))
+      if (!shown || !ids?.length || state.link !== "live") return
       const refused = requestFailure()
-      api.readMentions(shown.room.id, shown.ids, shown.room.readVersion ?? 0).catch(refused)
+      api.readMentions(shown.room.id, ids, shown.room.readVersion ?? 0).catch(refused)
     }, mentionDwellMs)
+    mentionWaits.set(cancel, fresh)
   }
 
   const reconcileRead = (id: BufferId, next: Pick<Buffer, "readVersion" | "unread" | "readUpTo">) => {
@@ -1654,7 +1661,6 @@ export function createSession(options: SessionOptions): Session {
       markBatch(state.buffers.filter(room => requested.has(room.id) && room.readUpTo < room.newest), "markingAll")
     },
     showMentions(buffer, ids) {
-      if (mentionDwell && onScreen?.buffer === buffer && sameOrder(ids, onScreen.ids)) return
       onScreen = { buffer, ids }
       watchMentions()
     },

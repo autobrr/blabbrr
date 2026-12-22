@@ -2098,6 +2098,27 @@ describe("session", () => {
       expect(timers.length).toBe(waits)
     })
 
+    it("gives each mention its own wait", async () => {
+      const { session, timers, runTimers, calls } = await opened()
+      session.showMentions(2, [7])
+      const wait = timers.at(-1)
+      session.showMentions(2, [5, 7])
+      expect(wait?.cancelled).toBe(false)
+      wait?.run()
+      expect(calls).toEqual([[2, [7], 0]])
+      session.showMentions(2, [5])
+      runTimers()
+      expect(calls.slice(1)).toContainEqual([2, [5], 0])
+    })
+
+    it("drops only the mention that left", async () => {
+      const { session, runTimers, calls } = await opened()
+      session.showMentions(2, [5, 7])
+      session.showMentions(2, [7])
+      runTimers()
+      expect(calls).toEqual([[2, [7], 0]])
+    })
+
     it("starts the wait over after a visit to another conversation", async () => {
       const { session, timers, runTimers, calls } = await opened()
       session.showMentions(2, [7])
