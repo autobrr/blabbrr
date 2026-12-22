@@ -306,6 +306,42 @@ func TestAUserAndTheirIdentityAreCreatedTogether(t *testing.T) {
 	}
 }
 
+func TestASessionIsSavedOnlyForAnEnabledUserWithItsStamp(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), FileName))
+	if err := store.CreateUser(ctx, user("u1", "ivy")); err != nil {
+		t.Fatal(err)
+	}
+	phone := session("phone", "u1", time.Now().Add(time.Hour))
+	stale := phone
+	stale.Stamp = "stamp-before"
+	if err := store.SaveSession(ctx, stale); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a session with an earlier stamp gave %v, want ErrNotFound", err)
+	}
+	if err := store.SetDisabled(ctx, "u1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSession(ctx, phone); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a session of a disabled user gave %v, want ErrNotFound", err)
+	}
+	if err := store.SetDisabled(ctx, "u1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Session(ctx, phone.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a refused session gave %v, want ErrNotFound", err)
+	}
+	if err := store.SaveSession(ctx, phone); err != nil {
+		t.Errorf("a session of an enabled user gave %v", err)
+	}
+	change := PasswordChange{User: "u1", From: "stamp-u1", Hash: "hash-new", Stamp: "stamp-new", KeepSession: "id-gone"}
+	if replaced, err := store.ReplacePassword(ctx, change); err != nil || replaced {
+		t.Errorf("a password change from an ended session gave %v %v, want it refused", replaced, err)
+	}
+	if pending, err := store.PendingRevocations(ctx); err != nil || len(pending) != 0 {
+		t.Errorf("the refused change left %+v %v, want no revocation", pending, err)
+	}
+}
+
 func TestAPasswordChangeKeepsTheRenewingSessionAndRecordsItsRevocation(t *testing.T) {
 	ctx := t.Context()
 	store := openStore(t, filepath.Join(t.TempDir(), FileName))

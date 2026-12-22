@@ -36,6 +36,12 @@ _Avoid_ blabbrr user
 
 Access granted to one device of one blabbrr user through a supported sign-in method. It can expire or be revoked independently of other sessions, and alerts to that device end with it.
 
+**Lasting sign-in**
+
+A sign-in session of a **Native client** without the 30-day end. It ends when the device signs out, the password changes, or the user or the sign-in method is no longer allowed. A browser never gets one.
+
+_Avoid_ permanent session, remembered login
+
 **IRC token**
 
 A password that one external IRC client uses to reach a blabbrr user's chat. It can be revoked on its own without changing the user's password.

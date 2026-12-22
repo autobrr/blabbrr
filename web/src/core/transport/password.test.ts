@@ -75,6 +75,23 @@ it("tells each form how to continue", async () => {
   ])
 })
 
+it("asks for a lasting sign-in only when the client does", async () => {
+  const { api, sent } = connect("https://chat.example.invalid/")
+  const code = { code: "fixture", verifier: "fixture" }
+  await api.setUp(credentials)
+  await api.signIn({ ...credentials, rememberMe: true })
+  await api.setUp({ ...credentials, lasting: true })
+  await api.signIn({ ...credentials, rememberMe: true, lasting: true })
+  await api.signIn({ ...code, rememberMe: true, lasting: true })
+  expect(sent.map(request => request.body)).toEqual([
+    credentials,
+    { ...credentials, rememberMe: true },
+    { ...credentials, lasting: true },
+    { ...credentials, rememberMe: true, lasting: true },
+    { ...code, rememberMe: true, lasting: true },
+  ])
+})
+
 it("redeems an OpenID Connect code over plain HTTP", async () => {
   const { api, sent } = connect("http://192.0.2.10:7478/")
   await expect(api.signIn({ code: "fixture", verifier: "fixture", rememberMe: false })).resolves.toMatchObject({ username: "silt" })

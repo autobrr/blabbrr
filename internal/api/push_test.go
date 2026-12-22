@@ -231,4 +231,18 @@ func TestPushFollowsTheSignedInDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	const again = `{"username":"silt","password":"reset password","rememberMe":true,"lasting":`
+	phone.expect("lasting sign-in", http.MethodPost, "api/auth/login", again+`true}`, http.StatusOK)
+	register(phone, "/phone", http.StatusNoContent)
+	laptop.expect("sign in for thirty days", http.MethodPost, "api/auth/login", again+`false}`, http.StatusOK)
+	register(laptop, "/laptop", http.StatusNoContent)
+	check(nil, "/laptop", "/phone")
+	signedIn := advance.Load()
+	check(func() { advance.Store(signedIn + int64(31*24*time.Hour)) }, "/phone")
+	check(func() { advance.Store(signedIn + int64(366*24*time.Hour)) }, "/phone")
+	check(func() {
+		if err := accounts.SetDisabled(ctx, "silt", true); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

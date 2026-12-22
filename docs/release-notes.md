@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Stay signed in on Rune and the phone clients
+
+Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.
+
+A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a phone client with that option off, and the app forgets it when it closes. The change takes effect at the next sign-in with an updated server and an updated app. A device already signed in keeps its 30 days and then asks once more.
+
+**A lost phone or computer stays signed in until your password changes.** On another device, open **Settings → Account → Change password**. That signs out every other device and stops your autobrr grants, which you must [issue again](../README.md#send-live-announcements-to-autobrr).
+
+If you cannot change it there because you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices. Because blabbrr asks an OpenID Connect provider only at sign-in, removing or blocking a person at the provider does not sign out a Rune or phone client that is already signed in.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.

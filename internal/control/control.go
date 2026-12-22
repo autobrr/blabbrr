@@ -192,7 +192,8 @@ type ControlStore interface {
 	// stays retired.
 	FinishDeletion(ctx context.Context, id string) error
 	// ReplacePassword applies change and records a pending Revocation in the
-	// same transaction. It reports false when the stamp moved on.
+	// same transaction. It reports false when the stamp moved on or
+	// KeepSession has ended.
 	ReplacePassword(ctx context.Context, change PasswordChange) (bool, error)
 	PendingRevocations(ctx context.Context) ([]Revocation, error)
 	// ClearRevocation forgets revocation unless a later change replaced it.

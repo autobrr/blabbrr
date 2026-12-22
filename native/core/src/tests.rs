@@ -1276,7 +1276,45 @@ fn the_server_selects_the_form_before_submission() {
         assert_eq!(request.1["username"], "demo");
         assert!(request.1["password"] == password);
         assert_eq!(request.1.get("rememberMe").is_none(), setup);
+        assert_eq!(request.1["lasting"], false);
         assert!(request.1.get("again").is_none());
+    }
+}
+
+#[test]
+fn staying_signed_in_asks_the_server_for_a_lasting_sign_in() {
+    struct Keyring;
+    impl SessionStore for Keyring {
+        fn load(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn save(&self, _: &str, _: Option<&str>) -> bool {
+            true
+        }
+    }
+    for stay in [true, false] {
+        let store =
+            || stay.then(|| std::sync::Arc::new(Keyring) as std::sync::Arc<dyn SessionStore>);
+        for (setup, path) in [(true, "/api/auth/setup"), (false, "/api/auth/login")] {
+            let mut chat = Chat {
+                model: Some(Model::new().unwrap()),
+                ..Default::default()
+            };
+            chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
+            let me = chat.http("/auth/me");
+            chat.http_result(me, 401, json!(null));
+            let check = chat.http("/auth/check-setup");
+            chat.response(check, json!({"setupRequired":setup}));
+            chat.authenticate("demo", "abcdefgh", "abcdefgh", store())
+                .unwrap();
+            let body = chat.effects.iter().find_map(|e| match e {
+                Effect::Http {
+                    path: sent, body, ..
+                } if sent == path => body.as_ref(),
+                _ => None,
+            });
+            assert_eq!(body.unwrap()["lasting"], stay, "{path}");
+        }
     }
 }
 

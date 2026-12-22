@@ -79,11 +79,10 @@ async function measure(mode) {
   }
   let finish
   const pending = new Promise((resolve) => { finish = resolve })
-  let calls = 0
+  const bodies = []
+  const sent = (rememberMe) => ({ username: "demo", password: "abcdefgh", ...(mode === "login" && { rememberMe }) })
   await page.route("**/api/auth/" + mode, async (route) => {
-    calls++
-    const body = route.request().postDataJSON()
-    assert.equal(body.rememberMe, mode === "setup" ? undefined : false)
+    bodies.push(route.request().postDataJSON())
     await pending
     await route.fulfill({ status: 400, json: { error: "Rejected" } })
   })
@@ -94,7 +93,14 @@ async function measure(mode) {
   finish()
   await form.locator("button[type=submit]:enabled").waitFor()
   assert.equal(await form.locator('[role="alert"]').textContent(), "Rejected")
-  assert.equal(calls, 1)
+  assert.deepEqual(bodies, [sent(false)])
+  if (mode === "login") {
+    await form.getByRole("checkbox").click()
+    const answer = page.waitForResponse("**/api/auth/login")
+    await submit.click()
+    await answer
+    assert.deepEqual(bodies, [sent(false), sent(true)])
+  }
   return { views, errors, busy }
 }
 

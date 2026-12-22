@@ -15,7 +15,7 @@ export const serverVersions = {
         if (versions.has(node.name)) compared(node)
       },
       Literal(node) {
-        if (versions.has(node.value)) compared(node)
+        if (node.parent.type !== "TSLiteralType" && versions.has(node.value)) compared(node)
       },
     }
   },

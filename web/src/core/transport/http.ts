@@ -187,7 +187,11 @@ function sojuCredentials(login: SojuLogin): SojuLogin {
 
 export type Credentials = { readonly username: string; readonly password: string }
 
-export type SignIn = (Credentials | { readonly code: string; readonly verifier: string }) & { readonly rememberMe: boolean }
+type Lasting = { readonly lasting?: boolean | undefined }
+
+export type SetUp = Credentials & Lasting
+
+export type SignIn = (Credentials | { readonly code: string; readonly verifier: string }) & { readonly rememberMe: boolean } & Lasting
 
 export type Api = {
   readonly secure: () => boolean
@@ -196,7 +200,7 @@ export type Api = {
   readonly support: (listed: readonly string[] | null) => Support
   readonly awaitSupport: () => void
   readonly serverVersion: () => Promise<ServerVersion | null>
-  readonly setUp: (credentials: Credentials) => Promise<Account>
+  readonly setUp: (credentials: SetUp) => Promise<Account>
   readonly signIn: (signIn: SignIn) => Promise<Account>
   readonly signOut: () => Promise<undefined>
   readonly changePassword: (currentPassword: string, newPassword: string) => Promise<Account>

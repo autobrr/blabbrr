@@ -311,7 +311,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
           const reason = error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout")
             ? "We couldn’t reach the server"
             : "The server didn’t confirm sign-out"
-          throw new Error(`Signed out on this device. ${reason}, so your session there may stay active until it expires.`, { cause: error })
+          throw new Error(`Signed out on this device. ${reason}, so your session there may stay active until your password changes.`, { cause: error })
         }
       },
       saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
@@ -502,8 +502,8 @@ export function input(raw: string) {
         return
       }
       if (mode !== "locked" && mode !== "setup") return
-      const { username, password } = event.login
-      const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)
+      const { username, password, lasting } = event.login
+      const login = mode === "setup" ? session.setUp({ username, password, lasting }) : session.signIn(event.login)
       login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
       return
     }
