@@ -67,7 +67,26 @@ On the push address, the phone sends `Authorization: Bearer <secret>` for these 
 | `PUT` | Same body as registration, same platform. Replaces the token or authorized public key and returns `204`. |
 | `DELETE` | Removes the registration and returns `204`. On the blabbrr server also call `DELETE /api/push/devices?endpoint=` with the URL-encoded push address. |
 
-A missing registration or mismatched secret returns `404`. Register again after a lost database or expired registration. A registration that never received an accepted alert expires after 24 hours. The other retention rules are in the [privacy policy](../docs/push.md#push-relay-privacy-policy).
+A missing registration or mismatched secret returns `404`. Register again after a lost database or expired registration. A registration with neither an accepted alert nor a confirmation expires after 24 hours. The other retention rules are in the [privacy policy](../docs/push.md#push-relay-privacy-policy).
+
+## Confirm a registration
+
+The server sends an empty `PATCH` to the push address with the same `Authorization: vapid` header as an alert. The signing key must match the registration. The audience is `https://push.blabbrr.app`. The token must expire within 24 hours. The request must have no body.
+
+A confirmation sets the registration’s last used day to the current UTC day and starts the 60 days again. A registration with a confirmation or an accepted alert expires after 60 days without another. The server can repeat a confirmation at any time. The relay contacts neither Apple nor Google. A confirmation does not count as an alert. It uses none of the account’s allowance and changes neither the daily totals nor the count of active keys.
+
+| HTTP status | Meaning |
+| --- | --- |
+| `204` | The relay confirmed the registration. |
+| `400`, `413` | The request has a body. A body over 4,096 bytes gets `413`. |
+| `403` | Bad or missing signature, audience or expiry. The relay answers this before it looks up the address. |
+| `404` | Unknown or expired address, blocked key or a registration that belongs to another key. All give the same answer, so a confirmation cannot show which addresses exist. |
+| `429` | Too many registrations confirmed within an hour. The body has `reason` set to `confirmations` and `until` in Unix seconds. `Retry-After` is in seconds. |
+| `503` | Relay unavailable. |
+
+After any answer except `204`, the server keeps the phone and tries again later. Only a `404` or `410` from a real alert removes a phone from the server.
+
+In a window of one hour, the relay limits first confirmations to 20 per signing key, 100 per source address and 500 in total. An IPv6 address counts as its `/64` network. A registration that already had an accepted alert or a confirmation on an earlier day counts toward a second set of the same limits, so it takes no room from new phones. Another confirmation on the same UTC day changes nothing and is never limited. The relay keeps these counts in memory only, so they start again from zero when it restarts.
 
 ## Send a notification
 

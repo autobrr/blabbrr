@@ -295,6 +295,7 @@ impl<S: Sender> Relay<S> {
                 get(status::<S>)
                     .put(update::<S>)
                     .delete(delete::<S>)
+                    .patch(confirm::<S>)
                     .post(push::<S>.layer(DefaultBodyLimit::max(provider::MAX_BODY)))
                     .layer(DefaultBodyLimit::max(4096)),
             )
@@ -465,6 +466,26 @@ async fn delete<S: Sender>(
     service
         .db
         .run(move |db| db.change(&id, &hash, None, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn confirm<S: Sender>(
+    State(service): Shared<S>,
+    Path(id): Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<StatusCode> {
+    let source = service.client(peer, &headers)?;
+    if !bytes.is_empty() {
+        return Err(Error::Invalid);
+    }
+    let now = (service.clock)();
+    let key = auth::signer(authorization(&headers)?, now)?.to_owned();
+    service
+        .db
+        .run(move |db| db.confirm(&id, &key, source, now))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

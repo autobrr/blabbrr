@@ -71,8 +71,15 @@ impl Verified {
 }
 
 pub fn verify(device: Device, header: &str, now: u64) -> Result<Verified> {
+    if signer(header, now)? != device.key {
+        return Err(Error::Forbidden);
+    }
+    Ok(Verified(device))
+}
+
+pub fn signer(header: &str, now: u64) -> Result<&str> {
     let (jwt, public) = credentials(header).ok_or(Error::Forbidden)?;
-    if public != device.key || jwt.len() > 2048 {
+    if jwt.len() > 2048 {
         return Err(Error::Forbidden);
     }
     let (signed, signature) = jwt.rsplit_once('.').ok_or(Error::Forbidden)?;
@@ -90,5 +97,5 @@ pub fn verify(device: Device, header: &str, now: u64) -> Result<Verified> {
     if claims.aud != ORIGIN || claims.exp <= now || claims.exp > now.saturating_add(86_400) {
         return Err(Error::Forbidden);
     }
-    Ok(Verified(device))
+    Ok(public)
 }
