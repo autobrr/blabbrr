@@ -604,7 +604,7 @@ var loungeTalks = [][]line{
 	{
 		{0, "anyone know what time the meteors start?"},
 		{1, "they don't really have a start time, just give it a while somewhere dark"},
-		{2, "take a blanket, it's a long time to stand with your head back"},
+		{2, "and a blanket helps, it's a long time to stand with your head back"},
 		{0, "I have a deckchair and a view of most of the sky"},
 		{1, "you're well ahead of me then, I have a skylight and a bath"},
 	},
@@ -849,7 +849,7 @@ var loungeTalks = [][]line{
 		{0, "made it all the way to friday before noticing the wall calendar is still on april"},
 		{1, "nice picture for april?"},
 		{0, "two puffins in a field"},
-		{2, "and what's on the other side?"},
+		{2, "and what's on the may page?"},
 		{0, "a tractor. might give the puffins another week"},
 	},
 	{
@@ -947,7 +947,7 @@ var loungeTalks = [][]line{
 		{0, "I put my name down to help count butterflies on sunday"},
 		{1, "how do you tell if you've counted one twice?"},
 		{0, "we write down the most we see at any one time"},
-		{1, "that's a relief, I was picturing a very fine pen"},
+		{1, "much simpler than numbering their wings"},
 	},
 	{
 		{0, "first time making fresh pasta and there's flour all the way up the kitchen window"},
@@ -1022,7 +1022,7 @@ var loungeTalks = [][]line{
 		{2, "I saw one from the train, I wonder if we were looking at the same bit of rain"},
 	},
 	{
-		{0, "joined a class for beginners for ballroom dancing"},
+		{0, "joined a ballroom dancing class for beginners"},
 		{1, "are they starting you off with a waltz?"},
 		{0, "just walking backwards in a straight line so far"},
 		{2, "surprisingly useful, I've moved a lot of sofas"},
@@ -1558,7 +1558,7 @@ var helpTalks = [][]line{
 		{1, "what size paper does the print preview think you have?"},
 		{0, "letter, the tray has a4 in it"},
 		{1, "set the paper to a4 in the print dialog and pick fit to printable area"},
-		{2, "check the preview again before you use another sheet, you should be able to see the whole bottom margin"},
+		{2, "and the preview is worth a look before the next sheet, it should show the whole bottom margin"},
 		{0, "the little page number is back and it came out on paper too"},
 	},
 	{
@@ -1608,7 +1608,7 @@ var helpTalks = [][]line{
 		{1, "are the minutes right?"},
 		{0, "spot on, just the hour"},
 		{1, "check the time zone, mine had a fixed offset and stayed on winter time"},
-		{2, "if it lists cities, pick one with the same clock changes as yours"},
+		{2, "yes, if it lists cities, one with the same clock changes avoids that"},
 		{0, "found my own city in the list, clock agrees with the oven now"},
 	},
 	{
