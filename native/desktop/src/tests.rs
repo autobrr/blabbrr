@@ -8045,7 +8045,7 @@ fn read_mentions() {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies two unread mentions among unread chat"]
 fn open_mention() {
-    let mut rt = focused_window((1280., 800.));
+    let mut rt = focused_window((1280., 500.));
     let counts = |rt: &Runtime<Window>| {
         rt.state
             .chat
@@ -8066,7 +8066,27 @@ fn open_mention() {
     rt.key(Key::Escape.into());
     rt.frame(0.016);
     wait_until(&mut rt, |rt| rt.state.screen == Screen::None);
-    rt.wheel_event(rune::WheelEvent::new(0., 5000.).at(820., 400.));
+    let above_a_short_row = |rt: &Runtime<Window>| {
+        let top = rt.state.timeline_top;
+        let bottom = top + rt.state.timeline_height;
+        let elements = rt.elements();
+        let edges = |key| {
+            let row = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))?;
+            Some((row.rect[1], row.rect[1] + row.rect[3]))
+        };
+        matches!((edges("msg-210"), edges("msg-211")), (Some((start, end)), Some((_, next)))
+            if start < top - 5. && end > (top + bottom) / 2. + 5. && next < bottom - 5.)
+    };
+    for _ in 0..400 {
+        if above_a_short_row(&rt) {
+            break;
+        }
+        rt.wheel_event(rune::WheelEvent::new(0., 20.).at(820., 250.));
+        rt.frame(0.016);
+    }
+    assert!(above_a_short_row(&rt));
     wait_until(&mut rt, |rt| counts(rt) == Some((77, 0)));
 }
 

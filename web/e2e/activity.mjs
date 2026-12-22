@@ -2190,6 +2190,7 @@ function mentionHistory() {
 }
 
 const mentionLines = messages.map(line => ({ ...line, buffer: 4, id: line.id + 200, highlight: line.id === 10 || line.id === 50 }))
+const tallMention = mentionLines.map(line => line.id === 210 ? { ...line, text: line.text + " and more".repeat(300) } : line)
 
 function openedMentions() {
   const room = { ...directRoom, newest: 284, readUpTo: 205, unread: 79, mentions: 2 }
@@ -2197,11 +2198,11 @@ function openedMentions() {
   const read = (ids, unread, mentions) => ({ buffer: 4, readUpTo: 205, readMentions: ids, unread, mentions })
   return menuRequests((path, res) => {
     if (path === "/api/buffers/4/messages") {
-      res.end(JSON.stringify({ head: 284, messages: mentionLines, hasOlder: false, hasNewer: false }))
+      res.end(JSON.stringify({ head: 284, messages: tallMention, hasOlder: false, hasNewer: false }))
       return true
     }
     if (path !== "/api/search") return stream(path, res)
-    res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: mentionLines.filter(line => line.highlight).reverse(), empty: false }))
+    res.end(JSON.stringify({ query: { terms: [], mentions: true }, hits: tallMention.filter(line => line.highlight).reverse(), empty: false }))
     return true
   }, [
     ["/api/buffers/4/read", { mentions: [250], readVersion: 0 }, read([250], 78, 1)],

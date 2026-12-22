@@ -71,6 +71,36 @@ const BREATHE: &[Beat] = &[
     Beat::new(1.8).opacity(0.35).easing(Easing::EASE_IN_OUT),
 ];
 
+/// The mentions near the reader and where Rune last laid each one out.
+#[derive(Default)]
+pub struct MentionsShown {
+    pub overlapping: Vec<(u64, u64)>,
+    pub rows: HashMap<u64, (f32, f32)>,
+}
+
+impl Window {
+    /// Reports the mentions that fit in the chat or cover its middle, like TimelineView on the web.
+    pub fn show_mentions(&mut self) {
+        let top = self.timeline_top;
+        let bottom = top + self.timeline_height;
+        let middle = f32::midpoint(top, bottom);
+        let shown = self
+            .mentions_shown
+            .overlapping
+            .iter()
+            .filter(|(room, id)| {
+                self.chat.active == Some(*room)
+                    && self.mentions_shown.rows.get(id).is_some_and(|(y, height)| {
+                        let end = y + height;
+                        (*y >= top - 1. && end <= bottom + 1.) || (*y <= middle && end >= middle)
+                    })
+            })
+            .map(|(_, id)| *id)
+            .collect();
+        self.chat.show_mentions(shown);
+    }
+}
+
 fn message_rows(chat: &Chat, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
     let offset = usize::from(chat.history.before.is_some());
     let index = |i: usize| i.saturating_sub(offset).min(chat.rows.len());
@@ -227,18 +257,13 @@ pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
         .virtual_rows_version((s.session, s.chat.active, s.chat.row_version()))
         .virtual_rows_append_only()
         .on_visible_rows_detail(|s: &mut Window, range| {
-            let shown = if range.fully_visible.is_empty() {
-                range.overlapping
-            } else {
-                range.fully_visible
-            };
-            let mentions = s.chat.rows[message_rows(&s.chat, shown)]
+            s.mentions_shown.overlapping = s.chat.rows[message_rows(&s.chat, range.overlapping)]
                 .iter()
                 .map(|row| &s.chat.lines[row.first])
                 .filter(|line| line.highlight)
-                .map(|line| line.id)
+                .map(|line| (line.buffer, line.id))
                 .collect();
-            s.chat.show_mentions(mentions);
+            s.show_mentions();
             false
         })
         .on_visible_rows(|s: &mut Window, range| {
