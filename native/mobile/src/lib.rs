@@ -1084,6 +1084,24 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_bundle_has_no_tracker_search_and_ignores_invite_examples_in_a_draft() {
+        let (_, client, call) = phone_beside_a_catalog();
+        let list = json!([{"id":"pine","name":"Pine","network":"West Shore"}]);
+        for query in ["", "pine"] {
+            let answer =
+                client.ask(json!({"kind":"trackers","trackers":list,"open":true,"query":query}));
+            assert_eq!(answer, Value::Null);
+        }
+        let login = json!({"address":"soju.example:6697","tls":true,"username":"fox","password":"disposable"});
+        let mut draft = call("reviewSoju", json!([login, "1", "Shore"]));
+        draft["fields"]["direct-stage"] = json!("channels");
+        draft["review"]["templates"] = json!(["Gatekeeper enter #pine USERNAME IRCKEY"]);
+        let panel = client.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+        assert!(!panel["controls"].as_array().unwrap().is_empty());
+        assert_no_catalog(&panel);
+    }
+
+    #[test]
     fn storage_reports_hide_the_catalog_name_of_a_channel_from_the_phone() {
         let (_, _, call) = phone_beside_a_catalog();
         for (method, args) in [
