@@ -65,9 +65,9 @@ func TestServerCommandsFollowTheConversationAndLeaveOnlyTheReply(t *testing.T) {
 	}{
 		{started.lounge, started.status, "first", "/mOtD irc.example", "MOTD irc.example", "Hello from the first network.", domain.KindNotice},
 		{server, server, "second", "/motd", "MOTD", "Hello from the second network.", domain.KindNotice},
-		{dm, started.status, "first", "/xTest  tArGet  :do  not show  ", "XTEST  tArGet  :do  not show  ", "Unknown command", domain.KindError},
+		{dm, started.status, "first", "/xTest  tArGet  :do  not show  ", "XTEST  tArGet  :do  not show  ", "XTEST: Unknown command", domain.KindError},
 		{started.lounge, started.status, "first", "/rehash", "REHASH", "Permission denied", domain.KindError},
-		{server, server, "second", "/ison", "ISON", "Not enough parameters", domain.KindError},
+		{server, server, "second", "/ison", "ISON", "ISON: Not enough parameters", domain.KindError},
 		{server, server, "second", "/raw VERSION", "VERSION", "Simnet-1.0", domain.KindNotice},
 		{dm, started.status, "first", "/quote ISON reader", "ISON reader", "reader", domain.KindNotice},
 		{started.lounge, started.status, "first", "/who #lounge", "WHO #lounge", "reader.sim", domain.KindNotice},

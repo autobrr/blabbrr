@@ -1,0 +1,94 @@
+package ircconn_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+func serverLines(t *testing.T, replies []string) []ircconn.Line {
+	t.Helper()
+	server := startNetwork(t, simnet.Options{MotdReplies: map[string][]string{"scripted.example": replies}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	if err := session.Quote(t.Context(), "MOTD scripted.example"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 0)
+	return chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "sim.blabbrr.test" })
+}
+
+func TestARefusedCommandShowsWhatTheServerSaid(t *testing.T) {
+	type shown struct {
+		kind domain.MessageKind
+		text string
+	}
+	rows := []struct {
+		name, reply string
+		want        shown
+	}{
+		{"a command and a reason", "400 silt NICK :That nick is held for you", shown{domain.KindError, "NICK: That nick is held for you"}},
+		{"an unknown command", "421 silt XTEST :Unknown command", shown{domain.KindError, "XTEST: Unknown command"}},
+		{"missing parameters", "461 silt ISON :Need more parameters", shown{domain.KindError, "ISON: Need more parameters"}},
+		{"a reason alone", "481 silt :Only operators may do that", shown{domain.KindError, "Only operators may do that"}},
+		{"a one-word reason", "400 silt NICK :Restricted", shown{domain.KindError, "NICK: Restricted"}},
+		{"a reason without the usual command", "421 silt :Never heard of it", shown{domain.KindError, "Never heard of it"}},
+		{"a person and a channel", "441 silt mira #lounge :They are elsewhere", shown{domain.KindError, "mira #lounge: They are elsewhere"}},
+		{"a command where none is usual", "451 silt WHO :Register first", shown{domain.KindError, "WHO: Register first"}},
+		{"no text", "400 silt NICK", shown{domain.KindError, "NICK: The server could not process the command."}},
+		{"no text for a person and a channel", "443 silt mira #lounge", shown{domain.KindError, "mira #lounge: That user is already in the channel."}},
+		{"a blank text", "461 silt ISON :\x02 \x02", shown{domain.KindError, "ISON: Not enough parameters."}},
+		{"nothing but the nick", "481 silt", shown{domain.KindError, "Permission denied. IRC operator privileges required."}},
+		{"arguments sent back", "400 silt IDENTIFY hunter2 :Not now", shown{domain.KindError, "IDENTIFY: Not now"}},
+		{"an argument where no name belongs", "464 silt hunter2 :Wrong password", shown{domain.KindError, "Wrong password"}},
+		{"a failure", "FAIL JOIN ACCOUNT_REQUIRED #lounge :Sign in to join", shown{domain.KindError, "JOIN ACCOUNT_REQUIRED: Sign in to join"}},
+		{"a failure with arguments sent back", "FAIL REGISTER WEAK_PASSWORD silt hunter2 :Pick a longer one", shown{domain.KindError, "REGISTER WEAK_PASSWORD: Pick a longer one"}},
+		{"a failure without a description", "FAIL JOIN ACCOUNT_REQUIRED :", shown{domain.KindError, "JOIN ACCOUNT_REQUIRED"}},
+		{"a failure outside any command", "FAIL * INVALID_UTF8 :Send UTF-8", shown{domain.KindError, "INVALID_UTF8: Send UTF-8"}},
+		{"a warning", "WARN REHASH CERTS_EXPIRED :The certificate has expired", shown{domain.KindNotice, "REHASH CERTS_EXPIRED: The certificate has expired"}},
+		{"a note", "NOTE OPER REHASHING :Reading the configuration", shown{domain.KindNotice, "OPER REHASHING: Reading the configuration"}},
+	}
+	replies := []string{"@label=other :sim.blabbrr.test 400 silt NICK :An answer to something blabbrr asked"}
+	for _, row := range rows {
+		replies = append(replies, ":sim.blabbrr.test "+row.reply)
+	}
+	lines := serverLines(t, replies)
+	if len(lines) != len(rows) {
+		t.Fatalf("%d replies gave %d lines: %+v", len(rows), len(lines), lines)
+	}
+	for index, row := range rows {
+		line := lines[index]
+		if got := (shown{line.Kind, line.Text}); got != row.want || line.Target != "" || !line.Quiet || line.Style != nil {
+			t.Errorf("%s: %q gave %+v, want the plain quiet line %+v in the server conversation", row.name, row.reply, line, row.want)
+		}
+	}
+}
+
+func TestARefusalKeepsItsLookAndHasALimit(t *testing.T) {
+	const limit = 512
+	long := strings.Repeat("é", 2*limit)
+	lines := serverLines(t, []string{
+		":sim.blabbrr.test 400 silt \x0304NICK :Held for \x02mira\x02 now",
+		":sim.blabbrr.test 400 silt NICK :Held for \x02" + long + "\x02 now",
+		":sim.blabbrr.test FAIL NICK HELD :" + long,
+	})
+	if len(lines) != 3 {
+		t.Fatalf("three refusals gave %+v", lines)
+	}
+	if want := []domain.Span{{Text: "NICK: Held for "}, {Text: "mira", Bold: true}, {Text: " now"}}; lines[0].Text != "NICK: Held for mira now" || !slices.Equal(lines[0].Style, want) {
+		t.Errorf("a styled reason gave %q %+v, want %+v", lines[0].Text, lines[0].Style, want)
+	}
+	start := "NICK: Held for "
+	cut := strings.Repeat("é", limit-len(start)-1) + "…"
+	if want := []domain.Span{{Text: start}, {Text: cut, Bold: true}}; lines[1].Text != start+cut || !slices.Equal(lines[1].Style, want) {
+		t.Errorf("a long styled reason gave %q %+v, want it cut inside the bold part", lines[1].Text, lines[1].Style)
+	}
+	if text := lines[2].Text; utf8.RuneCountInString(text) != limit || !strings.HasPrefix(text, "NICK HELD: é") || !strings.HasSuffix(text, "é…") || lines[2].Style != nil {
+		t.Errorf("a long description gave %q, want %d characters", text, limit)
+	}
+}

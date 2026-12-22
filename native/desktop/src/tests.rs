@@ -1164,7 +1164,7 @@ fn inspect_topics(rt: &mut Runtime<Window>, web: &Value) {
             });
             for (command, answer) in [
                 ("/motd irc.example", "Welcome to Simnet"),
-                ("/xTest  Target :private example", "Unknown command"),
+                ("/xTest  Target :private example", "XTEST: Unknown command"),
             ] {
                 replace_input(rt, "composer", command);
                 rt.key(Key::Enter.into());

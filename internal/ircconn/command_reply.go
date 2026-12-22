@@ -3,40 +3,48 @@ package ircconn
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-var commandErrors = map[string]string{
-	"263": "The server is busy. Try again later.",
-	"400": "The server could not process the command.",
-	"402": "No such server.",
-	"406": "No history for that nickname.",
-	"407": "Too many targets.",
-	"409": "No origin specified.",
-	"411": "No recipient specified.",
-	"412": "No text to send.",
-	"417": "The line was too long.",
-	"421": "Unknown command.",
-	"423": "No administrator information.",
-	"429": "Too many requests. Try again later.",
-	"431": "No nickname supplied.",
-	"441": "That user is not in the channel.",
-	"442": "You are not in that channel.",
-	"443": "That user is already in the channel.",
-	"451": "You have not registered.",
-	"461": "Not enough parameters.",
-	"462": "You are already registered.",
-	"464": "The server rejected the password.",
-	"472": "Unknown mode.",
-	"481": "Permission denied. IRC operator privileges required.",
-	"482": "Channel operator privileges required.",
-	"483": "You cannot disconnect a server.",
-	"491": "Operator sign-in is unavailable from this host.",
-	"501": "Unknown user mode.",
-	"502": "You cannot change another user's modes.",
+const maxRefusalLength = 512
+
+type commandError struct {
+	names    int
+	fallback string
+}
+
+var commandErrors = map[string]commandError{
+	"263": {names: 1, fallback: "The server is busy. Try again later."},
+	"400": {names: 1, fallback: "The server could not process the command."},
+	"402": {names: 1, fallback: "No such server."},
+	"406": {names: 1, fallback: "No history for that nickname."},
+	"407": {names: 1, fallback: "Too many targets."},
+	"409": {fallback: "No origin specified."},
+	"411": {fallback: "No recipient specified."},
+	"412": {fallback: "No text to send."},
+	"417": {fallback: "The line was too long."},
+	"421": {names: 1, fallback: "Unknown command."},
+	"423": {names: 1, fallback: "No administrator information."},
+	"429": {fallback: "Too many requests. Try again later."},
+	"431": {fallback: "No nickname supplied."},
+	"441": {names: 2, fallback: "That user is not in the channel."},
+	"442": {names: 1, fallback: "You are not in that channel."},
+	"443": {names: 2, fallback: "That user is already in the channel."},
+	"451": {names: 1, fallback: "You have not registered."},
+	"461": {names: 1, fallback: "Not enough parameters."},
+	"462": {fallback: "You are already registered."},
+	"464": {fallback: "The server rejected the password."},
+	"472": {names: 1, fallback: "Unknown mode."},
+	"481": {fallback: "Permission denied. IRC operator privileges required."},
+	"482": {names: 1, fallback: "Channel operator privileges required."},
+	"483": {fallback: "You cannot disconnect a server."},
+	"491": {fallback: "Operator sign-in is unavailable from this host."},
+	"501": {names: 1, fallback: "Unknown user mode."},
+	"502": {fallback: "You cannot change another user's modes."},
 }
 
 func (s *Session) serverReply(m ircmsg.Message) {
@@ -49,7 +57,8 @@ func (s *Session) serverReply(m ircmsg.Message) {
 	if batched, _ := m.GetTag("batch"); batched {
 		return
 	}
-	if (commandErrors[m.Command] != "" || m.Command == "FAIL") && s.connectAnswer(m) {
+	refused, known := commandErrors[m.Command]
+	if (known || m.Command == "FAIL") && s.connectAnswer(m) {
 		return
 	}
 	line := Line{Time: time.Now(), Nick: m.Source, Kind: domain.KindNotice, Quiet: true}
@@ -61,26 +70,74 @@ func (s *Session) serverReply(m ircmsg.Message) {
 		if m.Command == "FAIL" {
 			line.Kind = domain.KindError
 		}
-		line.Text = m.Command + " " + m.Params[1]
+		line.Text, line.Style = refusal(m.Params[:2], m.Params[len(m.Params)-1])
 	case "303":
 		line.Text = "None of those nicknames are online."
 		if online := strings.TrimSpace(strings.Join(m.Params[1:], " ")); online != "" {
-			line.Text = "Online: " + online
+			line.Text, line.Style = Styled("Online: " + online)
 		}
 	case "256", "257", "258", "259", "314", "351", "352", "364", "365", "369", "371", "374", "382", "391":
-		line.Text = strings.Join(m.Params[1:], " ")
+		line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))
 	default:
-		if reason, known := commandErrors[m.Command]; known {
+		switch {
+		case known:
 			line.Kind = domain.KindError
-			line.Text = m.Command + " " + reason
-		} else if m.Command >= "200" && m.Command < "250" && numeric(m) {
-			line.Text = strings.Join(m.Params[1:], " ")
-		} else {
+			line.Text, line.Style = refusal(refused.read(m.Params[1:]))
+		case m.Command >= "200" && m.Command < "250" && numeric(m):
+			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))
+		default:
 			return
 		}
 	}
-	line.Text, line.Style = Styled(line.Text)
 	if line.Text != "" {
 		s.sink.Line(line)
 	}
+}
+
+func (e commandError) read(params []string) (names []string, reason string) {
+	names = params
+	if last := len(params) - 1; last >= e.names || last >= 0 && strings.Contains(params[last], " ") {
+		names, reason = params[:last], params[last]
+	}
+	if blank(reason) {
+		reason = e.fallback
+	}
+	return names[:min(len(names), e.names)], reason
+}
+
+func blank(raw string) bool { return strings.TrimSpace(Plain(raw)) == "" }
+
+func refusal(names []string, reason string) (string, []domain.Span) {
+	var parts []string
+	for _, name := range names {
+		if name = strings.TrimSpace(Plain(name)); name != "" && name != "*" {
+			parts = append(parts, name)
+		}
+	}
+	raw := strings.Join(parts, " ")
+	switch {
+	case raw == "":
+		raw = strings.TrimSpace(reason)
+	case !blank(reason):
+		raw += ": " + strings.TrimSpace(reason)
+	}
+	text, style := Styled(raw)
+	return shortened(text, style, maxRefusalLength)
+}
+
+func shortened(text string, style []domain.Span, limit int) (string, []domain.Span) {
+	if utf8.RuneCountInString(text) <= limit {
+		return text, style
+	}
+	text = string([]rune(text)[:limit-1])
+	left := len(text)
+	for index, span := range style {
+		if left <= len(span.Text) {
+			style[index].Text = span.Text[:left] + "…"
+			style = style[:index+1]
+			break
+		}
+		left -= len(span.Text)
+	}
+	return text + "…", style
 }
