@@ -637,13 +637,25 @@ async function roleMarks(url) {
             title: role.title, ink: ink(role), weight: Number(getComputedStyle(role).fontWeight),
           } : null
         }
+        const relayMark = (name, via) => {
+          const mark = name.querySelector(".via-mark")
+          if (getComputedStyle(mark).display === "none") return null
+          const icon = mark.querySelector("svg").getBoundingClientRect()
+          const text = document.createRange()
+          text.selectNode(via.previousSibling)
+          return {
+            title: mark.title, size: icon.width, gap: text.getBoundingClientRect().left - icon.right,
+            middle: icon.top + icon.height / 2 - name.closest(".row").getBoundingClientRect().top,
+            hidden: via.getBoundingClientRect().width <= 1,
+          }
+        }
         const result = members.map(({ nick }, i) => {
           const id = 73 + i
           const name = document.querySelector(`[data-row="m${id}"] > .nick`)
           const action = document.querySelector(`[data-row="m${id + 6}"] .action-nick`)
           const member = document.querySelector(`.people-dock .member[title="Mention ${nick}"]`)
           const via = name.querySelector(".via")
-          const relay = via && { text: via.innerText, gap: parseFloat(getComputedStyle(via).marginInlineStart), ink: ink(via) }
+          const relay = via && { text: via.textContent, gap: parseFloat(getComputedStyle(via).marginInlineStart), ink: ink(via), mark: relayMark(name, via) }
           const offset = (node) => {
             const row = node.closest(".row")
             return row.querySelector(".body").getBoundingClientRect().top - row.getBoundingClientRect().top
@@ -667,6 +679,11 @@ async function roleMarks(url) {
       }, { members: ranked, scheme })
       assert.deepEqual(rows.map((row) => row.author?.symbol), ["~", "&", "@", "%", "+", undefined])
       assert.deepEqual(rows.map((row) => row.author?.title), ["Owner", "Admin", "Operator", "Half-operator", "Voiced", undefined])
+      const relayed = rows.filter((row) => row.relay)
+      assert.equal(relayed.length, 1)
+      assert.equal(relayed[0].relay.text, "via bot")
+      assert.equal(relayed[0].relay.mark?.title, width === 1440 ? "via bot" : undefined)
+      assert.equal(relayed[0].relay.mark?.hidden, width === 1440 ? true : undefined)
       for (const row of rows) {
         assert.deepEqual(row.author, row.action)
         assert.deepEqual(row.author, row.member)

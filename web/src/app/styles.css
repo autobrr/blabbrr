@@ -1383,6 +1383,10 @@
     color: var(--quiet-ink);
   }
 
+  .via-mark {
+    display: none;
+  }
+
   .nick-ref {
     color: oklch(from var(--foreground) clamp(0.45, l, 0.82) 0.11 var(--hue, 90));
   }
@@ -4239,6 +4243,28 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: end;
+  }
+
+  .row > .nick > .via {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .via-mark {
+    display: inline-block;
+    padding-inline-end: 0.25rem;
+    color: var(--quiet-ink);
+  }
+
+  .via-mark > svg {
+    display: inline;
+    inline-size: 0.75rem;
+    block-size: 0.75rem;
+    vertical-align: -0.08em;
   }
 
   .row:not([data-lead]) > time,

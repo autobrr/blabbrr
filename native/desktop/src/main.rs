@@ -626,6 +626,18 @@ fn line(
     let mut author = row().min_w(0.);
     let action = item.inline_author.is_some();
     if item.lead && (compact || !action) {
+        if let Some(via) = m.via.as_ref().filter(|_| !compact) {
+            author = author.child(
+                row()
+                    .key(format!("via-mark-{id}"))
+                    .label(format!("via {via}"))
+                    .help(format!("via {via}"))
+                    .h((size * layout::LINEHEIGHT).round())
+                    .items_center()
+                    .pr(0.25 * rem)
+                    .child(rune::icon(&chrome::RELAY_ON, 0.75 * rem).color(dim())),
+            );
+        }
         if let Some(mark) = &item.mark {
             author = author.child(
                 role_label(mark, size)
@@ -651,7 +663,7 @@ fn line(
                 }
             });
         }
-        if let Some(via) = &m.via {
+        if let Some(via) = m.via.as_ref().filter(|_| compact) {
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
