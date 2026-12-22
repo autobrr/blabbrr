@@ -14,7 +14,7 @@ If you cannot change it there because you forgot your password or sign in throug
 
 ### Everyday chat in the demo
 
-`blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. The history has each line of it once, so a search finds different messages. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
+`blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. A new demo has no repeated lines in its history, so a search finds different messages. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
 
 ### Phone alerts after a quiet day
 

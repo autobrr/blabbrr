@@ -134,8 +134,8 @@ func (c *Corpus) Announcement() Talk {
 	return Talk{Channel: AnnounceChannel, Nick: AnnounceBot, Text: "\x02\x0307New release:\x0f \x0309" + c.released + "\x03 \x0314-\x03 Changes: \x0305" + pick(c.random, changes) + "\x03 \x0314-\x03 \x0312" + link + "\x03"}
 }
 
-func (c *Corpus) Once(mention string) [][]Talk {
-	lounge, help, aside := len(c.lounge.waiting), len(c.help.waiting), len(c.asides)
+func (c *Corpus) Backlog(mention string) [][]Talk {
+	lounge, help, aside := len(c.lounge.waiting)*3/4, len(c.help.waiting)*3/4, len(c.asides)*3/4
 	conversations := make([][]Talk, 0, lounge+help+aside)
 	for lounge+help+aside > 0 {
 		in, waiting, left := &c.lounge, &c.lounge.waiting, &lounge
@@ -145,12 +145,8 @@ func (c *Corpus) Once(mention string) [][]Talk {
 		case roll < aside+help:
 			in, waiting, left = &c.help, &c.help.waiting, &help
 		}
-		avoid := in.lastNick
-		if *left == 1 {
-			avoid = ""
-		}
 		*left--
-		in.open = take(waiting, avoid)
+		in.open = take(waiting, in.lastNick)
 		conversation := []Talk{c.Announcement(), c.say(in, mention, true)}
 		for len(in.open.lines) > 0 {
 			conversation = append(conversation, c.say(in, mention, false))

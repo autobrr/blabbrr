@@ -121,53 +121,54 @@ func (c *demoChat) read(t *testing.T, talk Talk) (nick, line string) {
 }
 
 func TestDemoChatSaysEachLineOnceBeforeItRepeats(t *testing.T) {
+	script := map[string]int{LoungeChannel: 0, HelpChannel: 0}
+	for _, talk := range loungeTalks {
+		script[LoungeChannel] += len(talk)
+	}
+	for _, talk := range helpTalks {
+		script[HelpChannel] += len(talk)
+	}
 	corpus := NewCorpus(42)
-	chat, speakers, lines := demoChat{last: make(map[string]string)}, make(map[string]string), make(map[string]int)
+	var talks []Talk
 	mentions := 0
-	for _, conversation := range corpus.Once("silt") {
+	for _, conversation := range corpus.Backlog("silt") {
 		if conversation[0].Channel != AnnounceChannel {
 			t.Fatalf("the conversation starts with %q, want an announcement", conversation[0].Text)
 		}
-		for _, talk := range conversation[1:] {
-			nick, line := chat.read(t, talk)
-			if before, repeated := speakers[line]; repeated {
-				t.Fatalf("%s says %q, which %s said before", nick, line, before)
-			}
-			speakers[line] = nick
-			lines[talk.Channel]++
-			if strings.HasPrefix(line, "silt: ") {
-				mentions++
-			}
+		if strings.HasPrefix(conversation[1].Text, "silt: ") {
+			mentions++
 		}
+		talks = append(talks, conversation[1:]...)
 	}
-	want := map[string]int{LoungeChannel: 0, HelpChannel: 0}
-	for _, talk := range loungeTalks {
-		want[LoungeChannel] += len(talk)
+	backlog, all := len(talks), script[LoungeChannel]+script[HelpChannel]
+	if backlog < all/2 || mentions < len(asides)/2 {
+		t.Fatalf("the backlog has %d lines and %d mentions, want most of %d lines and %d mentions", backlog, mentions, all, len(asides))
 	}
-	for _, talk := range helpTalks {
-		want[HelpChannel] += len(talk)
-	}
-	if got, all := lines[LoungeChannel]+lines[HelpChannel], want[LoungeChannel]+want[HelpChannel]+len(asides); got != all || mentions != len(asides) {
-		t.Fatalf("got %d lines and %d mentions, want all %d lines and %d mentions", got, mentions, all, len(asides))
+	for range 20_000 {
+		if talk := corpus.Next("silt"); talk.Channel != AnnounceChannel {
+			talks = append(talks, talk)
+		}
 	}
 
+	chat, speakers := demoChat{last: make(map[string]string)}, make(map[string]string)
 	said, position := make(map[string]int), make(map[string]int)
-	for range 20_000 {
-		talk := corpus.Next("silt")
-		if talk.Channel == AnnounceChannel {
-			continue
-		}
+	for index, talk := range talks {
 		nick, line := chat.read(t, talk)
 		position[talk.Channel]++
 		if by, known := speakers[line]; known && by != nick {
 			t.Fatalf("%s says %q, which is a line of %s", nick, line, by)
 		}
 		speakers[line] = nick
-		if before, repeated := said[line]; repeated && !strings.HasPrefix(line, "silt: ") {
-			if since := position[talk.Channel] - before; since < want[talk.Channel]*3/4 {
-				t.Fatalf("%q returns after %d lines of %s, want most of its %d lines in between", line, since, talk.Channel, want[talk.Channel])
-			}
-		}
+		before, repeated := said[line]
 		said[line] = position[talk.Channel]
+		if !repeated || strings.HasPrefix(line, "silt: ") && index >= backlog {
+			continue
+		}
+		if since := position[talk.Channel] - before; index < backlog || since < script[talk.Channel]*3/4 {
+			t.Fatalf("%q returns after %d lines of %s, want most of its %d lines in between", line, since, talk.Channel, script[talk.Channel])
+		}
+	}
+	if want := all + len(asides); len(speakers) < want {
+		t.Fatalf("got %d different lines, want all %d", len(speakers), want)
 	}
 }

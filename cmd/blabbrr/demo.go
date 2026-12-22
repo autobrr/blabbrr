@@ -229,7 +229,7 @@ func demoTimeline(corpus *simnet.Corpus, nick string, total int, repeat bool, no
 		var script [][]simnet.Talk
 		older := total
 		if !repeat {
-			script = corpus.Once(nick)
+			script = corpus.Backlog(nick)
 			for _, conversation := range script {
 				older -= len(conversation)
 			}
