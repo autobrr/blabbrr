@@ -106,6 +106,7 @@ import {
   scheduleFlashEnd,
   targetMemory,
   trackerPicker,
+  trackerWording,
   importedNetworks,
   directMove,
   sojuLogin,
@@ -123,6 +124,7 @@ import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
+import { phoneWording } from "./phone"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { roomChanges } from "./sidebar"
@@ -148,6 +150,8 @@ let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let signingOut = false
 let site = ""
+let trackers = false
+const wording = () => trackers ? trackerWording : phoneWording
 let last: {
   state: SessionState
   name: string
@@ -241,7 +245,7 @@ const api = createApi({
 })
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; trackers?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -301,6 +305,10 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
     const handlers = {
       ...api,
       ...session,
+      presets: async () => {
+        const catalog = await api.presets()
+        return trackers ? catalog : { custom: catalog.custom }
+      },
       signOut: async (): Promise<undefined> => {
         signingOut = true
         session.stop()
@@ -409,6 +417,7 @@ export function input(raw: string) {
   switch (event.op) {
     case "start": {
       site = event.site
+      trackers = event.trackers === true
       session = createSession({
         api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
@@ -620,6 +629,11 @@ export function input(raw: string) {
 
 const holdsAccount = ({ auth }: SessionState) => auth === "open" || auth === "outdated"
 
+function stageFor(state: SessionState) {
+  const stage = stageContent(state)
+  return stage.kind === "welcome" ? { ...stage, description: wording().welcome } : stage
+}
+
 export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
@@ -679,7 +693,7 @@ export function drain() {
       outdated: state.outdated && outdatedPanel(state.outdated), support: state.support,
       autobrr: autobrrDialog(state.autobrr),
       operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
-      stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
+      stage: stageFor(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
@@ -767,7 +781,7 @@ function answer(request: QueryInput) {
   if (request.kind === "networkEditor") {
     return {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
-      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
+      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving, wording()),
     }
   }
   if (request.kind === "composerPaste") return composerPaste(request).kind === "upload"
@@ -818,7 +832,7 @@ function answer(request: QueryInput) {
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
-    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
+    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get(), wording())) : null
     return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
@@ -839,18 +853,18 @@ function answer(request: QueryInput) {
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
-  if (request.kind === "directMove") return directMove.panel(request.draft, request.working)
+  if (request.kind === "directMove") return directMove.panel(request.draft, request.working, wording())
   if (request.kind === "soju") {
     return request.networks === null
-      ? sojuLogin(request.working)
-      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working)
+      ? sojuLogin(request.working, wording())
+      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, wording())
   }
   if (request.kind === "trackers") {
     const picker = trackerPicker(request.trackers, request.open, request.query)
     return { ...picker, choices: picker.choices.map(({ index }) => index) }
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
-  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, wording())
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
   const { active, timelines, buffers, networks, preferences, roster } = session.getState()
   if (request.kind === "networkMenu") {

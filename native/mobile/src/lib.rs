@@ -245,6 +245,7 @@ impl Worker {
         let login = Login {
             client: std::env::consts::OS,
             autobrr_dialogs: false,
+            trackers: false,
             server: server.to_owned(),
             store: self.store(command),
             preferred: command["preferred"].as_u64(),
@@ -1007,6 +1008,43 @@ mod tests {
         assert_eq!(ended["ok"], false);
         assert!(host.wait("event", |event| event["kind"] == "loginFailed")["reason"].is_string());
         assert!(events(&host, "providerURL").is_empty());
+    }
+
+    #[test]
+    fn a_server_with_a_full_catalog_gives_the_phone_only_the_custom_network() {
+        let server = fixture(|line, _| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/presets ") => (
+                "200 OK",
+                r#"{"source":"test",
+                    "presets":[
+                        {"id":"pine","name":"Pine","network":"West Shore","address":"irc.pine.example:6697","tls":true,"fields":[],"announce":[]},
+                        {"id":"hill","name":"Hill","network":"West Shore","address":"irc.hill.example:6697","tls":true,"fields":[],"announce":[]}],
+                    "custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[]}}"#,
+            ),
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        host.wait("update", |update| update["view"]["auth"] == "open");
+        client.send(json!({"op":"call","id":1,"method":"presets","args":[]}));
+        let reply = host.wait("event", |v| v["kind"] == "response" && v["id"] == 1);
+        assert_eq!(
+            reply["value"],
+            json!({"custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[],"bots":[],"chat":[]}})
+        );
+        let seen = json!(
+            host.0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        );
+        for name in ["pine", "hill", "west shore"] {
+            assert!(!seen.to_string().to_lowercase().contains(name), "{name}");
+        }
     }
 
     #[test]

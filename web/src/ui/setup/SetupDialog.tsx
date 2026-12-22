@@ -6,7 +6,7 @@ import type { Preset } from "@/protocol"
 
 import { checkedDay, Panel, SheetForm, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { directMove, networkSetup, trackerPanel, networkLabels } from "@/core/presentation"
+import { directMove, networkSetup, trackerPanel, trackerWording, networkLabels } from "@/core/presentation"
 import { SetupField } from "./SetupField"
 import { SojuImport, startSoju, type SojuState } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
@@ -67,7 +67,7 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
       <header className="sheet-head">
         {view.kind !== "catalog" && (
           <Button type="button" variant="ghost" size="icon" ref={back}
-            aria-label={heading ? directMove.backLabel(heading.previous) : networkSetup.back} disabled={saving} onClick={previous}>
+            aria-label={heading ? directMove.backLabel(heading.previous) : trackerWording.back} disabled={saving} onClick={previous}>
             <ArrowLeft aria-hidden />
           </Button>
         )}

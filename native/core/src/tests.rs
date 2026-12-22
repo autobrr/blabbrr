@@ -756,6 +756,48 @@ fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
 }
 
 #[test]
+fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
+    let entry = |id: &str, address: &str| json!({"id":id,"name":id,"network":"West Shore","address":address,"tls":true,"fields":[],"announce":[],"bots":[],"chat":[]});
+    let catalog = json!({"source":"test","custom":entry("custom", ""),
+        "presets":[entry("pine", "irc.pine.example:6697"),entry("hill", "irc.hill.example:6697")]});
+    let started = |trackers: Value| {
+        let mut chat = Chat {
+            model: Some(Model::new().unwrap()),
+            ..Default::default()
+        };
+        chat.input(
+            json!({"op":"start","preferred":null,"site":"http://127.0.0.1/","trackers":trackers}),
+        );
+        let me = chat.http("/auth/me");
+        chat.response(me, json!({"username":"fox"}));
+        chat.request(1, Call::Presets);
+        let presets = chat.http("/presets");
+        chat.response(presets, catalog.clone());
+        let received = chat
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Result { id: 1, value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let back = chat
+            .soju_panel(&Value::Null, "", &Default::default(), false)
+            .unwrap()
+            .back;
+        (received, back)
+    };
+    let (received, back) = started(json!(true));
+    assert_eq!(received, catalog);
+    assert_eq!(back, "Back to the tracker list");
+    for absent in [json!(false), Value::Null] {
+        let (received, back) = started(absent);
+        assert_eq!(received, json!({"custom":catalog["custom"]}));
+        assert_eq!(back, "Back to Add a network");
+    }
+}
+
+#[test]
 fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
     let chat = connected();
     let preset = json!({"id":"example","name":"Example","tls":true,"chat":["#test"],"address":"irc.example.test:6697","announce":[],
@@ -1569,6 +1611,7 @@ fn check_session_storage(writable: bool) {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                trackers: false,
                 server: server.clone(),
                 store: Some(store.clone()),
                 preferred: None,

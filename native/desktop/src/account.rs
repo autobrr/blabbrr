@@ -209,6 +209,7 @@ impl Window {
         let login = Login {
             client: "rune",
             autobrr_dialogs: true,
+            trackers: true,
             server: server.clone(),
             preferred: if known {
                 self.settings["active"].as_u64()
