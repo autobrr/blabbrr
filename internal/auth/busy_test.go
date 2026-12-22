@@ -228,14 +228,21 @@ func TestAPasswordThatChangesDuringTheWaitIsTheOneChecked(t *testing.T) {
 func TestOneUserTryingFromManyDevicesIsNotSlowedDownByABusyServer(t *testing.T) {
 	whileBusy(t, func(t *testing.T, server *busyServer) {
 		server.flood(t, 200)
-		for range 4 * failuresPerMinute {
+		leaving, leave := context.WithCancel(t.Context())
+		for range 2 * failuresPerMinute {
 			server.waiting.Go(func() {
 				if _, _, err := server.SignIn(t.Context(), owner); err != nil && !errors.Is(err, ErrBusy) {
 					t.Errorf("a waiting device got %v, want to get in or ErrBusy", err)
 				}
 			})
+			server.waiting.Go(func() {
+				if _, _, err := server.SignIn(leaving, owner); !errors.Is(err, context.Canceled) {
+					t.Errorf("a device that left got %v, want context.Canceled", err)
+				}
+			})
 			<-time.After(time.Millisecond)
 		}
+		leave()
 		server.waiting.Wait()
 		for range failuresPerMinute {
 			if _, _, err := server.SignIn(t.Context(), Credentials{Username: owner.Username, Password: "guess guess"}); !errors.Is(err, ErrRefused) {
@@ -244,6 +251,31 @@ func TestOneUserTryingFromManyDevicesIsNotSlowedDownByABusyServer(t *testing.T) 
 		}
 		if _, _, err := server.SignIn(t.Context(), owner); !errors.Is(err, ErrThrottled) {
 			t.Fatalf("after %d wrong passwords the server gave %v, want ErrThrottled", failuresPerMinute, err)
+		}
+	})
+}
+
+func TestConcurrentGuessesStayWithinTheirBudget(t *testing.T) {
+	whileBusy(t, func(t *testing.T, server *busyServer) {
+		const guesses = 4 * failuresPerMinute
+		var refused, throttled atomic.Int32
+		var group sync.WaitGroup
+		for range guesses {
+			group.Go(func() {
+				_, _, err := server.SignIn(t.Context(), Credentials{Username: "silt", Password: "guess guess"})
+				switch {
+				case errors.Is(err, ErrRefused):
+					refused.Add(1)
+				case errors.Is(err, ErrThrottled):
+					throttled.Add(1)
+				default:
+					t.Errorf("a guess gave %v", err)
+				}
+			})
+		}
+		group.Wait()
+		if refused.Load() != failuresPerMinute || throttled.Load() != guesses-failuresPerMinute {
+			t.Fatalf("%d concurrent guesses were checked %d times and throttled %d times, want %d checks", guesses, refused.Load(), throttled.Load(), failuresPerMinute)
 		}
 	})
 }

@@ -1318,34 +1318,6 @@ func TestFailedSignInsSlowDownOnlyTheUsernameTheyTried(t *testing.T) {
 	}
 }
 
-func TestConcurrentGuessesStayWithinTheirBudget(t *testing.T) {
-	accounts, _, _ := openAccounts(t)
-	ctx := t.Context()
-	if _, _, err := accounts.Create(ctx, owner); err != nil {
-		t.Fatal(err)
-	}
-	const guesses = 4 * failuresPerMinute
-	var refused, throttled atomic.Int32
-	var group sync.WaitGroup
-	for range guesses {
-		group.Go(func() {
-			_, _, err := accounts.SignIn(ctx, Credentials{Username: "silt", Password: "guess guess"})
-			switch {
-			case errors.Is(err, ErrRefused):
-				refused.Add(1)
-			case errors.Is(err, ErrThrottled):
-				throttled.Add(1)
-			default:
-				t.Errorf("a guess gave %v", err)
-			}
-		})
-	}
-	group.Wait()
-	if refused.Load() != failuresPerMinute || throttled.Load() != guesses-failuresPerMinute {
-		t.Fatalf("%d concurrent guesses were checked %d times and throttled %d times, want %d checks", guesses, refused.Load(), throttled.Load(), failuresPerMinute)
-	}
-}
-
 func TestTheThrottleForgetsRecoveredNamesFirstAndStaysBounded(t *testing.T) {
 	now := time.Now()
 	limits := newThrottle()
