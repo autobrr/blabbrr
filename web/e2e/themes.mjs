@@ -221,7 +221,7 @@ const measure = (list) =>
       }
       return null
     })()
-    const stacks = [document.body, document.querySelector(".stage-title h1")].map((element) => getComputedStyle(element).fontFamily).join(", ")
+    const stacks = [document.body, document.querySelector(".brand")].map((element) => getComputedStyle(element).fontFamily).join(", ")
     const served = Array.from(stacks.matchAll(/"([^"]+ Variable)"/g), ([, family]) => family).filter((family) => family !== "Segoe UI Variable")
     const loaded = await Promise.all(served.map((family) => document.fonts.load(`16px "${family}"`)))
     return {
@@ -242,10 +242,10 @@ let worst = { ratio: Infinity }
 let served = 0
 let stuck = 0
 const fonts = await renderedFonts(page)
-const drawn = async () => ({ text: await fonts.family(".stage-title .stage-where"), heading: await fonts.family(".stage-title h1") })
+const drawn = async () => ({ text: await fonts.family(".stage-title .stage-where"), heading: await fonts.family(".stage-title h1"), name: await fonts.family(".brand") })
 await show("blabbrr", "dark")
 const shared = await drawn()
-check(/^Recursive/.test(shared.heading) && shared.text !== shared.heading, "blabbrr's own theme keeps Recursive for its headings only", JSON.stringify(shared))
+check(/^Recursive/.test(shared.name) && shared.text !== shared.name && shared.heading === shared.text, "blabbrr's own theme keeps Recursive for its name only", JSON.stringify(shared))
 const ownFont = new Set()
 const weak = []
 for (const theme of catalog) {
@@ -276,9 +276,9 @@ for (const theme of catalog) {
     const now = await drawn()
     if (themesWithTheirOwnFont.has(theme.id)) {
       ownFont.add(theme.id)
-      check(now.heading === now.text, `${theme.id} ${mode} keeps its own font, headings included`, JSON.stringify(now))
+      check(now.heading === now.text && now.name === now.text, `${theme.id} ${mode} keeps its own font, headings and name included`, JSON.stringify(now))
     } else {
-      check(now.heading === shared.heading && now.text === shared.text, `${theme.id} ${mode} shows the shared fonts`, JSON.stringify(now))
+      check(JSON.stringify(now) === JSON.stringify(shared), `${theme.id} ${mode} shows the shared fonts`, JSON.stringify(now))
     }
     for (const result of facts.results) {
       if (result.ratio < worst.ratio) {

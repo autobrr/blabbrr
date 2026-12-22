@@ -28,7 +28,7 @@ struct Palette {
     side: SidebarColors,
     shadow_md: &'static [Layer],
     shadow_lg: &'static [Layer],
-    display: &'static str,
+    brand: &'static str,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SidebarColors {
@@ -153,9 +153,9 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let b = b.to_oklab();
     Color::from_oklab(std::array::from_fn(|i| a[i] + t * (b[i] - a[i])))
 }
-pub fn display(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight)
-        .family(rune::Family::Named(THEME.get().display))
+pub fn brand(size: f32) -> TextStyle {
+    TextStyle::new(size, 800.)
+        .family(rune::Family::Named(THEME.get().brand))
         .variations("'CASL' 1")
 }
 pub fn hover() -> Color {
@@ -403,7 +403,7 @@ pub fn use_theme(
         accent_id: choice.map_or("", |v| string(&v["id"])),
         shadow_md,
         shadow_lg,
-        display: string(&colors["display"]),
+        brand: string(&colors["brand"]),
         light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),

@@ -4,7 +4,7 @@
 
 ### One text font for the themes
 
-Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name and large headings. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.
+Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.
 
 ### Drafts during an update
 

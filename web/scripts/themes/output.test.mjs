@@ -77,7 +77,7 @@ describe("the built-in themes", () => {
     const windowsFont = "Segoe UI Variable"
     const asked = new Set()
     for (const name of ["src/app/styles.css", ...sheets.map((sheet) => `public/themes/${sheet}`)]) {
-      for (const [, stack] of fs.readFileSync(path.join(web, name), "utf8").matchAll(/--font-(?:sans|mono|display): ([^;]+);/g)) {
+      for (const [, stack] of fs.readFileSync(path.join(web, name), "utf8").matchAll(/--font-(?:sans|mono|brand): ([^;]+);/g)) {
         for (const [, family] of stack.matchAll(/"([^"]+ Variable)"/g)) {
           if (family !== windowsFont) asked.add(family)
         }

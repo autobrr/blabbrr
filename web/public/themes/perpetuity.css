@@ -3,7 +3,7 @@
  * Colors from the tweakcn perpetuity preset (tweakcn.com, Apache-2.0).
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/premium/perpetuity.css. */
 [data-theme="perpetuity"] {
-    --font-display: var(--font-sans);
+    --font-brand: var(--font-sans);
     --background: oklch(0.9491 0.0085 197.0126);
     --foreground: oklch(0.3772 0.0619 212.6640);
     --card: oklch(0.9724 0.0053 197.0692);

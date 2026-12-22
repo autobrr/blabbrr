@@ -735,7 +735,6 @@ impl Window {
                     .px(16.)
                     .child(
                         label(title, 18., 650., foreground())
-                            .font(theme::display(18., 650.))
                             .key("panel-title")
                             .truncate(),
                     )

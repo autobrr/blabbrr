@@ -88,7 +88,7 @@ export function compileTheme({ file, css, scope }) {
   }
 
   const ownFont = themesWithTheirOwnFont.has(id)
-  const light = new Map(ownFont ? [["--font-display", "var(--font-sans)"]] : [])
+  const light = new Map(ownFont ? [["--font-brand", "var(--font-sans)"]] : [])
   const dark = new Map()
   const dropped = []
   for (const node of root.nodes) {
@@ -319,7 +319,7 @@ export function renderedPalettes(theme, file, css, defaults, nativeFonts) {
       ...Object.fromEntries(colors), radius: Number.parseFloat(radius),
       shadows: { md: shadow("--shadow-md"), lg: shadow("--shadow-lg") },
       sans: nativeFonts(families("--font-sans")), mono: nativeFonts(families("--font-mono")),
-      display: nativeFonts(families("--font-display").slice(0, 1)).replaceAll('"', ""),
+      brand: nativeFonts(families("--font-brand").slice(0, 1)).replaceAll('"', ""),
     }]
   }))
 }

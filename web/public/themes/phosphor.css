@@ -3,7 +3,7 @@
  * @darkOnly: true
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/premium/phosphor.css. */
 [data-theme="phosphor"] {
-    --font-display: var(--font-sans);
+    --font-brand: var(--font-sans);
     --background: oklch(0.13 0.025 150);
     --foreground: oklch(0.87 0.24 148);
     --card: oklch(0.16 0.035 150);

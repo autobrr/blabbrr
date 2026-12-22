@@ -4,7 +4,7 @@
  * @lightOnly: true
  * Compiled from github.com/autobrr/qui@v1.38.0-nightly.20261210.0.20261210154328-af87e0ffb89f/internal/themes/assets/napster.css. */
 [data-theme="napster"] {
-    --font-display: var(--font-sans);
+    --font-brand: var(--font-sans);
     --background: oklch(0.78 0 0);
     --foreground: oklch(0.15 0 0);
     --card: oklch(1 0 0);

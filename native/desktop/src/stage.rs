@@ -41,7 +41,7 @@ pub(super) fn welcome(
                 text(title.to_owned())
                     .role("heading")
                     .key("welcome-title")
-                    .font(theme::display(size, 800.).lh(1.05 * size))
+                    .font(TextStyle::new(size, 800.).lh(1.05 * size))
                     .color(blue())
                     .self_start()
                     .wrap(),

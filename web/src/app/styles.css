@@ -129,7 +129,7 @@
     --panel-gap: clamp(1rem, 8dvh, 5rem);
     color-scheme: light dark;
     --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", Inter, "Segoe UI", system-ui, Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
-    --font-display: "Recursive Variable", var(--font-sans);
+    --font-brand: "Recursive Variable", var(--font-sans);
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     --radius: 0.55rem;
     --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
@@ -279,15 +279,6 @@
     white-space: nowrap;
   }
 
-  .brand,
-  .stage-title h1,
-  .welcome h2,
-  .sheet-title,
-  .settings-heading {
-    font-family: var(--font-display);
-    font-variation-settings: "CASL" 1;
-  }
-
   .brand::before {
     content: "";
     inline-size: 1em;
@@ -300,6 +291,8 @@
     display: flex;
     align-items: center;
     gap: 0.25em;
+    font-family: var(--font-brand);
+    font-variation-settings: "CASL" 1;
     font-weight: 800;
     font-size: 1.6rem;
     line-height: 1;

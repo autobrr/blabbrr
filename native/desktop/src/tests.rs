@@ -3079,7 +3079,16 @@ fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
             .clone()
             .find(|e| e.key.as_deref() == Some("details"))
             .unwrap();
-        for (slot, text) in [("body", body), ("mono", mono), ("heading", heading)] {
+        let brand = visible
+            .clone()
+            .find(|e| e.key.as_deref() == Some("brand"))
+            .unwrap();
+        for (slot, text) in [
+            ("body", body),
+            ("mono", mono),
+            ("heading", heading),
+            ("brand", brand),
+        ] {
             let face = text.text_style.as_ref().unwrap().family.as_deref().unwrap();
             let expected = platform_family(&web[slot]);
             assert_eq!(face, expected, "{id} {} {slot}", web["mode"]);

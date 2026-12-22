@@ -89,14 +89,14 @@ describe("a theme file becomes a sheet that only its own theme switches on", () 
   test("a theme loses its text font in both modes, so it shows the shared one, and keeps its code font", () => {
     const { css } = compile(theme(fonts))
     expect(css).not.toContain("--font-sans")
-    expect(css).not.toContain("--font-display")
+    expect(css).not.toContain("--font-brand")
     expect(css.match(/--font-mono: \w+/g)).toEqual(["--font-mono: Hack", "--font-mono: Menlo", "--font-mono: Menlo"])
   })
 
-  test.each([...themesWithTheirOwnFont])("%s keeps its text font in both modes and uses it for headings", (id) => {
+  test.each([...themesWithTheirOwnFont])("%s keeps its text font in both modes and uses it for the blabbrr name", (id) => {
     const { css } = compile(theme({ ...fonts, header: `@name: X\n * @id: ${id}` }))
     expect(css.match(/--font-sans: \w+/g)).toEqual(["--font-sans: Poppins", "--font-sans: Outfit", "--font-sans: Outfit"])
-    expect(css).toContain("--font-display: var(--font-sans)")
+    expect(css).toContain("--font-brand: var(--font-sans)")
   })
 })
 
