@@ -188,6 +188,11 @@ export function usable(list: DestinationList, d: Destination) {
     validAddress(d.uploadBase) && validAddress(receivingAddress(d)) && validAddress(d.readBase)
 }
 
+export function unreadable(list: DestinationList, d: Destination) {
+  const missingKey = d.credential === "none" && d.service !== "gofile" && !!uploadService(d.service)
+  return d.allowed && list.services.includes(d.service) && !missingKey && !usable(list, d)
+}
+
 export const builtIn = "built-in"
 
 export function routeId(route: Route) {

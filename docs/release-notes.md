@@ -24,6 +24,10 @@ The disk image now opens with a picture that shows where to drag blabbrr to inst
 
 A mention is now marked as read once you see it, for example when you open it from **Mentions** or a notification. Before, it stayed unread until you scrolled to the bottom of the conversation. Other messages in the conversation stay unread.
 
+### Newer servers
+
+From this version on, chat keeps working when a newer server sends something your app does not know yet. Where a wrong guess could delete, upload or expose something, blabbrr asks you to update instead.
+
 ### S3-compatible uploads
 
 Both clients passed upload tests with Cloudflare R2 and Versity S3 Gateway, but live uploads to AWS S3 remain untested.

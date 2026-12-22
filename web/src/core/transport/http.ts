@@ -16,16 +16,17 @@ import {
   type RetentionPreview,
   account,
   autobrrRevocation,
-  buffer as bufferSchema,
   members,
   channelSettings,
-  linkPreview,
+  linkCard,
+  listedBuffer,
   mentionPreview,
   moderated,
   mentionWords,
   networkMute,
   networkOrder,
   networkSettings,
+  needsUpdate,
   networkStatus,
   certificateRefusal,
   UntrustedCertificate,
@@ -82,7 +83,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "publicUrlMismatch"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "outdated" | "publicUrlMismatch"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -99,6 +100,8 @@ export class ApiError extends Error {
     return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable"
   }
 }
+
+const updateMessage = "Update or reload blabbrr to use this."
 
 export type { PageCursor }
 
@@ -194,10 +197,10 @@ export type Api = {
   readonly markRead: (buffer: BufferId, upTo: MessageId, readVersion: number) => Promise<ReadState>
   readonly bookmark: (message: MessageId, saved: boolean) => Promise<void>
   readonly markUnread: (buffer: BufferId, from: MessageId) => Promise<ReadState>
-  readonly muteFor: (buffer: BufferId, minutes: number) => Promise<Buffer>
-  readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer>
-  readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer>
-  readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview>
+  readonly muteFor: (buffer: BufferId, minutes: number) => Promise<Buffer | null>
+  readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer | null>
+  readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer | null>
+  readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview | null>
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
   readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
   readonly orderBuffers: (room: BufferId, buffers: readonly BufferId[], pinned: boolean) => Promise<void>
@@ -246,7 +249,7 @@ export type PushDevice = { readonly endpoint: string; readonly keys: { readonly 
 
 export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
 
-type Parser<T> = { parse(input: unknown): T }
+type Parser<T> = { parse(input: unknown, options: { reportInput: true }): T }
 
 const nothing: Parser<undefined> = { parse: () => undefined }
 
@@ -343,8 +346,9 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
       if (refusal.success) throw new UntrustedCertificate(refusal.data.untrusted)
     }
     if (status === 409 && (path.startsWith("/api/networks/") || path.startsWith("/api/buffers/"))) {
-      const warning = autobrrRevocation.safeParse(payload)
+      const warning = autobrrRevocation.safeParse(payload, { reportInput: true })
       if (warning.success) throw new AutobrrWarning(warning.data.network, warning.data.revision)
+      if (needsUpdate(warning.error)) throw new ApiError("outdated", updateMessage, status)
     }
     if (status === 409 && path.startsWith("/api/uploads?") && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "destination_changed") {
       throw new ApiError("destinationChanged", "The upload destination changed.", status)
@@ -356,8 +360,9 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
     throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
   }
   try {
-    return parser.parse(payload)
-  } catch {
+    return parser.parse(payload, { reportInput: true })
+  } catch (error) {
+    if (needsUpdate(error)) throw new ApiError("outdated", updateMessage, status)
     throw new ApiError("malformed", "The server sent an answer this client cannot read.", status)
   }
 }
@@ -421,7 +426,7 @@ function previewLookup(exchange: Exchange): Api["linkPreview"] {
     try {
       signal?.throwIfAborted()
       const query = new URLSearchParams([["link", link]])
-      return await send(exchange, "GET", `/api/buffers/${buffer}/preview?${query.toString()}`, linkPreview, { signal, timeoutMs: 20_000 })
+      return await send(exchange, "GET", `/api/buffers/${buffer}/preview?${query.toString()}`, linkCard, { signal, timeoutMs: 20_000 })
     } finally {
       const next = waiting.values().next().value
       if (next) next()
@@ -506,9 +511,9 @@ export function createApi(options: ApiOptions = {}): Api {
       })
     },
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
-    muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted: true, minutes } }),
-    muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, bufferSchema, { body: { muted } }),
-    choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, bufferSchema, { body: { previews: choice ?? "" } }),
+    muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted: true, minutes } }),
+    muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted } }),
+    choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, listedBuffer, { body: { previews: choice ?? "" } }),
     linkPreview: previewLookup(exchange),
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),

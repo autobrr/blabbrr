@@ -96,7 +96,7 @@ export type SessionState = {
   }
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
-  readonly destinations: DestinationList
+  readonly destinations: DestinationList | null
   readonly localHosting: ReturnType<typeof hostingFor> | typeof checkingHosting
   readonly imageMode: ImageMode | null
   readonly attachmentMenu: boolean
@@ -217,7 +217,7 @@ export type Session = {
   readonly submitForm: <T>(request: Promise<T>) => Promise<T>
   readonly latest: (buffer: BufferId) => void
   readonly retry: (buffer: BufferId) => void
-  readonly send: (buffer: BufferId, draft: Draft) => void
+  readonly send: (buffer: BufferId, draft: Draft) => boolean
   readonly signInOperator: (name: string, password: string) => Promise<void>
   readonly cancelOperator: () => void
   readonly command: (buffer: BufferId, text: string) => Promise<boolean>
@@ -379,7 +379,7 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
-    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || (next.localHosting.status === "disabled" && !next.destinations.services.length) ||
+    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || !next.destinations || (next.localHosting.status === "disabled" && !next.destinations.services.length) ||
         (next.buffers !== state.buffers && !next.buffers.some(room => room.id === next.active && !room.closed)))) {
       next = { ...next, imageMode: null, attachmentMenu: false }
     }
@@ -410,11 +410,30 @@ export function createSession(options: SessionOptions): Session {
   const access = autobrrAccess((autobrr) => patch({ autobrr }), options.autobrrDialogs !== false)
 
   const bufferOf = (id: BufferId) => state.buffers.find((buffer) => buffer.id === id)
+  const requireRoom = (id: BufferId) => {
+    if (!bufferOf(id)) throw new Error("This conversation is no longer available.")
+  }
+  const heardRooms = new Map<BufferId, number>()
+  const hearRoom = (id: BufferId) => heardRooms.set(id, (heardRooms.get(id) ?? 0) + 1)
+  const checkRoom = (id: BufferId) => {
+    const connection = stream
+    const heard = heardRooms.get(id)
+    return (reply: Buffer | null) => {
+      const room = bufferOf(id)
+      if (connection !== stream || !room || heardRooms.get(id) !== heard) return
+      if (reply === null) drop(new Set([id]), room.network)
+      else if (reply.previews === "unknown") {
+        const save = previewSaves.get(id)
+        if (save) save.saved = "unknown"
+        patch({ buffers: state.buffers.map(entry => entry.id === id ? { ...entry, previews: "unknown" } : entry) })
+      }
+    }
+  }
   const openChannel = (id: BufferId) => {
     const buffer = bufferOf(id)
     return buffer?.kind === "channel" && !buffer.closed
   }
-  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: PreviewChoice; confirmed: boolean }>()
+  const previewSaves = new Map<BufferId, { requested: PreviewChoice; saved: Buffer["previews"]; confirmed: boolean }>()
   const muteTurns = new Map<string, number>()
   let muteTurn = 0
   type OrderSave = { requested: readonly NetworkId[] }
@@ -945,6 +964,7 @@ export function createSession(options: SessionOptions): Session {
     const save = previewSaves.get(buffer.id)
     if (!save) return buffer
     save.saved = buffer.previews
+    if (buffer.previews === "unknown") return buffer
     if (buffer.previews === save.requested) save.confirmed = true
     return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
   }
@@ -958,6 +978,7 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
+    hearRoom(buffer.id)
     if (buffer.closed) roster.forget(buffer.id)
     reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
@@ -989,6 +1010,7 @@ export function createSession(options: SessionOptions): Session {
     const buffers = state.buffers.filter((buffer) => !gone.has(buffer.id))
     const orphaned = state.active !== null && gone.has(state.active)
     patch({ networks, buffers, timelines, active: orphaned ? null : state.active })
+    access.recheck()
     const next = orphaned
       ? (buffers.find((buffer) => buffer.network === home && buffer.kind === "server") ??
         buffers.find((buffer) => buffer.kind === "channel" && !buffer.closed && !buffer.muted) ?? buffers.find((buffer) => !buffer.closed))
@@ -1032,14 +1054,17 @@ export function createSession(options: SessionOptions): Session {
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
         const previous = new Map(state.buffers.map(room => [room.id, room]))
-        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
+        for (const buffer of event.snapshot.buffers) {
+          hearRoom(buffer.id)
+          reconcileRead(buffer.id, buffer)
+        }
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
         patch({
           synced: true,
           roster: roster.clear(),
-          destinations: event.snapshot.uploads ?? { services: [], destinations: [] },
+          destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
@@ -1047,6 +1072,7 @@ export function createSession(options: SessionOptions): Session {
         })
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
         if (gone.size > 0) drop(gone, current?.network ?? 0)
+        catchUp()
         refreshQuiet()
         restoreBookmarks(event.snapshot.bookmarks)
         if (!event.resumed) {
@@ -1129,7 +1155,7 @@ export function createSession(options: SessionOptions): Session {
   const retryHosting = () => {
     hostingRetry?.()
     const { status } = state.localHosting
-    if (state.link === "live" && (status === "checking" || status === "full" || status === "unavailable")) {
+    if (state.link === "live" && (status === "checking" || status === "full" || status === "unavailable" || status === "unknown")) {
       hostingRetry = later(() => { void checkSession() }, hostingRetryMs)
     }
   }
@@ -1171,6 +1197,17 @@ export function createSession(options: SessionOptions): Session {
     void checkSession()
   }
 
+  const catchUp = () => {
+    for (const buffer of state.timelines.keys()) {
+      dispatch(buffer, { type: "retry" })
+    }
+    for (const [tag, resend] of [...resends]) {
+      resend.cancel()
+      resends.delete(tag)
+      transmit(resend.buffer, tag, resend.attempt)
+    }
+  }
+
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     if (status === "reconnecting") {
@@ -1185,14 +1222,6 @@ export function createSession(options: SessionOptions): Session {
         resume()
       } else {
         retryHosting()
-      }
-      for (const buffer of state.timelines.keys()) {
-        dispatch(buffer, { type: "retry" })
-      }
-      for (const [tag, resend] of [...resends]) {
-        resend.cancel()
-        resends.delete(tag)
-        transmit(resend.buffer, tag, resend.attempt)
       }
     }
     if (status === "reconnecting") void checkSession()
@@ -1312,7 +1341,7 @@ export function createSession(options: SessionOptions): Session {
 
   const command = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
-    if (line === "") return false
+    if (line === "" || !bufferOf(buffer)) return false
     const operator = operatorCommand(text)
     if (operator) {
       if (operator.blocked) throw new Error(operatorHint)
@@ -1338,7 +1367,7 @@ export function createSession(options: SessionOptions): Session {
     try {
       const body = { text: line, clientTag: newTag(), follow }
       result = /^\/(?:part|leave)(?: |$)/i.test(line)
-        ? await access.run("leave", confirmAutobrr => api.send(buffer, confirmAutobrr ? { ...body, confirmAutobrr } : body))
+        ? await access.run("leave", confirmAutobrr => api.send(buffer, confirmAutobrr ? { ...body, confirmAutobrr } : body), () => !!bufferOf(buffer))
         : await api.send(buffer, body)
       if (result === null) return false
     } catch (error) {
@@ -1498,7 +1527,7 @@ export function createSession(options: SessionOptions): Session {
         command(buffer, "/query").catch((error: unknown) => patch({ notice: error instanceof Error ? error.message : "Could not reopen the chat." }))
         return
       }
-      open(buffer)
+      if (room) open(buffer)
     },
     travel,
     canTravel: (back) => waypoint(back) !== null,
@@ -1524,6 +1553,7 @@ export function createSession(options: SessionOptions): Session {
       considerRead(buffer)
     },
     jump(buffer, id, unread) {
+      if (!bufferOf(buffer)) return
       cancelNotificationJump()
       jump(buffer, id, unread)
     },
@@ -1569,12 +1599,10 @@ export function createSession(options: SessionOptions): Session {
     send(buffer, draft) {
       if (operatorCommand(draft.text)) {
         patch({ notice: operatorHint })
-        return
+        return false
       }
       const text = draft.text.trim()
-      if (text === "") {
-        return
-      }
+      if (text === "" || !bufferOf(buffer)) return false
       ensure(buffer)
       latest(buffer)
       const pending: Pending = {
@@ -1587,6 +1615,7 @@ export function createSession(options: SessionOptions): Session {
       }
       dispatch(buffer, { type: "queued", pending })
       transmit(buffer, pending.tag, 1)
+      return true
     },
     command,
     signInOperator,
@@ -1594,7 +1623,7 @@ export function createSession(options: SessionOptions): Session {
     attachmentMenu: open => patch({ attachmentMenu: open }),
     imageMode: mode => patch({ imageMode: mode, attachmentMenu: false }),
     attach(room, files, attached, retry, picked) {
-      if (!leaving && stream) return transfers.attach(room, files, attached, retry, picked)
+      if (!leaving && stream && (!state.synced || bufferOf(room))) return transfers.attach(room, files, attached, retry, picked)
       for (const file of files) file.release?.()
       return Promise.resolve()
     },
@@ -1651,6 +1680,7 @@ export function createSession(options: SessionOptions): Session {
       )
     },
     markUnread(buffer, from) {
+      if (!bufferOf(buffer)) return
       const connection = stream
       const refused = requestFailure()
       api.markUnread(buffer, from).then(
@@ -1687,13 +1717,15 @@ export function createSession(options: SessionOptions): Session {
         settle(asked(book, { doNotDisturbUntil: minutes > 0 ? now() + minutes * 60_000 : minutes }))
         return
       }
+      if (!bufferOf(buffer)) return
       const connection = stream
       const refused = requestFailure()
-      api.muteFor(buffer, minutes).catch((error: unknown) => {
+      api.muteFor(buffer, minutes).then(checkRoom(buffer)).catch((error: unknown) => {
         if (connection === stream && !refused(error)) patch({ notice: "Could not mute that conversation." })
       })
     },
     mute(target, muted) {
+      if ("buffer" in target && !bufferOf(target.buffer)) return
       const key = "buffer" in target ? `buffer ${target.buffer}` : `network ${target.network}`
       const turn = ++muteTurn
       muteTurns.set(key, turn)
@@ -1706,7 +1738,7 @@ export function createSession(options: SessionOptions): Session {
       })
       const name = network?.name ?? bufferOf("buffer" in target ? target.buffer : -1)?.name ?? "That"
       const refused = requestFailure()
-      const request = "buffer" in target ? api.muteBuffer(target.buffer, muted) : api.muteNetwork(target.network, muted)
+      const request = "buffer" in target ? api.muteBuffer(target.buffer, muted).then(checkRoom(target.buffer)) : api.muteNetwork(target.network, muted)
       request.then(
         () => {
           if (muteTurns.get(key) === turn) {
@@ -1727,25 +1759,31 @@ export function createSession(options: SessionOptions): Session {
     },
     choosePreviews(buffer, choice) {
       const known = bufferOf(buffer)
-      if (known === undefined || known.previews === choice) {
+      if (known === undefined || known.previews === "unknown" || known.previews === choice) {
         return
       }
-      const chosen = (previews: PreviewChoice) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
+      const chosen = (previews: Buffer["previews"]) => state.buffers.map((entry) => (entry.id === buffer ? { ...entry, previews } : entry))
       const pending = state.pendingPreviews.has(buffer)
       patch({ buffers: chosen(choice), pendingPreviews: new Map(state.pendingPreviews).set(buffer, choice) })
       if (pending) return
 
-      const save = async (requested: PreviewChoice, saved: PreviewChoice) => {
+      const save = async (requested: PreviewChoice, saved: Buffer["previews"]) => {
         const result = { requested, saved, confirmed: false }
         previewSaves.set(buffer, result)
         const refused = requestFailure()
-        const failure = await api.choosePreviews(buffer, requested).then(() => null, (error: unknown) => ({ error }))
+        const check = checkRoom(buffer)
+        const answer = await api.choosePreviews(buffer, requested).then(room => {
+          check(room)
+          return { unreadable: !room || room.previews === "unknown" }
+        }, (error: unknown) => ({ error, unreadable: false }))
+        const { unreadable } = answer
+        const failure = "error" in answer ? answer : null
         if (previewSaves.get(buffer) !== result) return
         if (failure && refused(failure.error)) return
         previewSaves.delete(buffer)
-        if (!failure && !result.confirmed) result.saved = requested
+        if (!failure && !result.confirmed && !unreadable && result.saved !== "unknown") result.saved = requested
         const latest = state.pendingPreviews.get(buffer)
-        if (latest !== requested && state.auth === "open" && bufferOf(buffer)) {
+        if (latest !== requested && !unreadable && result.saved !== "unknown" && state.auth === "open" && bufferOf(buffer)) {
           void save(latest, result.saved)
           return
         }
@@ -1781,9 +1819,11 @@ export function createSession(options: SessionOptions): Session {
         api.editNetwork(network, confirmAutobrr ? { ...edit, confirmAutobrr } : edit)))
     },
     async setRelay(buffer, nick, relay) {
+      requireRoom(buffer)
       await api.setRelay(buffer, nick, relay)
     },
     async moderate(buffer, action) {
+      requireRoom(buffer)
       const connection = stream
       const refused = requestFailure()
       try {
@@ -1807,6 +1847,7 @@ export function createSession(options: SessionOptions): Session {
     },
     async deleteConversation(buffer) {
       const connection = stream
+      requireRoom(buffer)
       const room = bufferOf(buffer)
       await api.deleteConversation(buffer)
       if (connection === stream && room && bufferOf(buffer)) drop(new Set([buffer]), room.network)
@@ -1816,7 +1857,7 @@ export function createSession(options: SessionOptions): Session {
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
     saveDestination: async change => {
-      if (!change.version && change.service === "gofile" && state.destinations.destinations.some(d => d.service === "gofile")) {
+      if (!change.version && change.service === "gofile" && state.destinations?.destinations.some(d => d.service === "gofile")) {
         throw Error("You already have a Gofile destination. Edit it to rename it or reset the guest account.")
       }
       return api.saveDestination(change)
@@ -1824,7 +1865,7 @@ export function createSession(options: SessionOptions): Session {
     async setUploadDefault(version) {
       const { destinations } = state
       await api.setUploadDefault(version)
-      if (state.destinations === destinations && state.auth === "open") {
+      if (destinations && state.destinations === destinations && state.auth === "open") {
         patch({ destinations: { ...destinations, default: version.id } })
       }
     },

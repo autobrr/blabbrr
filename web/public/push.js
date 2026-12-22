@@ -2,6 +2,8 @@ function whole(value) {
   return Number.isInteger(value) && value > 0
 }
 
+const kinds = ["server", "channel", "query"]
+
 async function show(event) {
   let note = null
   try {
@@ -17,6 +19,7 @@ async function show(event) {
   } catch {
     return
   }
+  if (typeof note?.kind === "string" && !kinds.includes(note.kind)) return
   const buffer = whole(note?.buffer) ? note.buffer : null
   const message = whole(note?.message) ? note.message : null
   await self.registration.showNotification(typeof note?.title === "string" ? note.title : "blabbrr", {

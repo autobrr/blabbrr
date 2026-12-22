@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { defaultPreferences, type LinkPreview } from "@/protocol"
 
-import { choiceFor, hiddenSite, previewsShown, shapeOf, usualFor, withoutSite, withSite } from "./previews"
+import { canLoadPreviews, choiceFor, hiddenSite, previewExceptions, previewOptions, previewsShown, shapeOf, usualFor, withoutSite, withSite } from "./previews"
 
 const on = { linkPreviews: true }
 const off = { linkPreviews: false }
@@ -26,6 +26,15 @@ describe("previewsShown", () => {
     expect(previewsShown(off, chat("#news", "on"))).toBe(true)
     expect(previewsShown(on, chat("#news", "off"))).toBe(false)
   })
+})
+
+it("keeps a chat plain when it has a choice this client cannot read, and never offers to put that choice back", () => {
+  const room = { ...chat("#news"), id: 3, network: 1, muted: false, closed: false, readUpTo: 0, newest: 0, unread: 0, mentions: 0, previews: "unknown" as const }
+  const state = { preferences: on, savedPreferences: on, pendingPreviews: new Map() }
+  expect(canLoadPreviews(state, room)).toBe(false)
+  expect(previewOptions(on, room, "trail.test")).toBeNull()
+  expect(previewExceptions([], [room], [])).toEqual([])
+  expect(canLoadPreviews(state, { ...room, previews: undefined })).toBe(true)
 })
 
 describe("choiceFor", () => {

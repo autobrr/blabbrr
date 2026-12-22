@@ -101,7 +101,7 @@ export function SearchBody({ request, scope, onJump, embedded = false }: {
       const page = await searchPage(pageParam.before, before => {
         reads++
         return lookups.search(asked, inside, before, signal)
-      }, () => signal.aborted || started !== revision.current, refreshReads)
+      }, () => session.getState().buffers, () => signal.aborted || started !== revision.current, refreshReads)
       return { ...page, reads, history: pageParam.index === 0 ? history : undefined }
     },
     initialPageParam: { before: null as MessageId | null, index: 0 },
@@ -113,7 +113,8 @@ export function SearchBody({ request, scope, onJump, embedded = false }: {
   })
 
   const pages = asked === "" ? [] : (search.data?.pages ?? [])
-  const hits = pages.flatMap((page) => page.hits)
+  const listed = new Set(buffers.map(buffer => buffer.id))
+  const hits = pages.flatMap((page) => page.hits.filter(hit => listed.has(hit.buffer)))
   const first = pages[0]
   const terms = first?.query.terms ?? []
   const words = first?.query.words ?? []

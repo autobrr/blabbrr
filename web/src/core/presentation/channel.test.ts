@@ -53,6 +53,12 @@ describe("roomMenu", () => {
     expect(roomMenu(announce, network, { linkPreviews: true }).preview.choice).toBe("on")
     expect(roomMenu({ ...announce, previews: "on" }, network, { linkPreviews: true }).preview.choice).toBeUndefined()
   })
+
+  it("offers no preview choice for a room whose own choice it cannot read", () => {
+    const commands = (previews: "on" | "unknown") => roomMenu({ ...chat, previews }, network, { linkPreviews: true })
+      .groups.flat().map(entry => entry.command)
+    expect(commands("unknown")).toEqual(commands("on").filter(command => command !== "hide"))
+  })
 })
 
 describe("topicEditor", () => {

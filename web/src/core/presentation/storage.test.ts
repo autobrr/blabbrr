@@ -355,6 +355,19 @@ describe("one-time event cleanup", () => {
     } finally { vi.useRealTimers() }
   })
 
+  it.each(["confirmation", "status check"])("asks for an update when the %s has a state it does not know", async place => {
+    const outdated = Object.assign(new Error("Update blabbrr."), { failure: "outdated" })
+    const { panel, dispatch, confirmCleanup, cleanupStatus } = await start(available())
+    dispatch({ kind: "cleanup" })
+    dispatch({ kind: "reviewCleanup" })
+    await Promise.resolve()
+    confirmCleanup.mockRejectedValueOnce(place === "confirmation" ? outdated : new Error("Lost confirmation"))
+    if (place === "status check") cleanupStatus.mockRejectedValueOnce(outdated)
+    dispatch({ kind: "removeEvents" })
+    await vi.waitFor(() => expect(panel().busy).toBeNull())
+    expect(panel()).toMatchObject({ problem: "Update blabbrr.", progress: null })
+  })
+
   it.each(["failed", "unchanged"])("keeps the original error after a %s status check", async outcome => {
     const data = available()
     data.cleanup = { id: "previous", state: "done", total: 1, removed: 1 }
@@ -443,4 +456,26 @@ describe("deleting a hidden conversation", () => {
     expect(panel().scope?.label).toBe("All networks")
     expect(panel().usage).toContain("removing 1 deleted conversation")
   })
+})
+
+it("says that blabbrr needs an update when it cannot read the storage settings or the cleanup progress", async () => {
+  vi.useFakeTimers()
+  try {
+    const outdated = Object.assign(new Error("Update blabbrr."), { failure: "outdated" })
+    const data = fixture()
+    data.cleanup = { id: "review", state: "running", total: 17, removed: 2 }
+    const { panel, dispatch, read, cleanupStatus } = await start(data)
+    cleanupStatus.mockRejectedValue(outdated)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(panel().problem).toBe("Update blabbrr.")
+    expect(cleanupStatus).toHaveBeenCalledTimes(1)
+    read.mockRejectedValue(outdated)
+    dispatch({ kind: "enter" })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel()).toMatchObject({ unavailable: "Storage settings did not load. Update or reload blabbrr to use them.", problem: null, retry: false, busy: null, review: null, scope: null })
+    read.mockRejectedValue(new Error("The server did not answer."))
+    dispatch({ kind: "enter" })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel()).toMatchObject({ unavailable: null, problem: "The server did not answer.", retry: true })
+  } finally { vi.useRealTimers() }
 })

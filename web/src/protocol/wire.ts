@@ -1,5 +1,7 @@
-import { destinationList } from "./destinations.ts"
 import { z } from "zod"
+
+import { destinationList, secretState } from "./destinations.ts"
+import { known, recognized, strict } from "./values.ts"
 
 export const messageKinds = ["message", "action", "notice", "join", "part", "quit", "kick", "nick", "topic", "mode", "error"] as const
 export const networkPhases = ["connecting", "authenticating", "joining", "ready", "waiting", "stopped"] as const
@@ -17,11 +19,11 @@ const reply = z.object({
   to: id,
   nick: z.string(),
   snippet: z.string(),
-  certainty: z.enum(replyCertainties),
+  certainty: known(replyCertainties, "addressed"),
   body: z.string().optional(),
 })
 
-const role = z.enum(roles)
+const role = known(roles, undefined)
 
 const colour = z.string().regex(/^#[0-9a-f]{6}$/i)
 
@@ -41,7 +43,7 @@ export const message = z.object({
   id,
   buffer: id,
   ts: z.number(),
-  kind: z.enum(messageKinds),
+  kind: known(messageKinds, "notice"),
   nick: z.string(),
   text: z.string(),
   self: z.boolean().default(false),
@@ -50,7 +52,7 @@ export const message = z.object({
   clientTag: z.string().optional(),
   reply: reply.optional(),
   style: z.array(span).optional().catch(undefined),
-  role: role.optional().catch(undefined),
+  role: role.optional(),
   via: z.string().optional(),
 })
 
@@ -65,7 +67,7 @@ export const buffer = z.object({
   id,
   network: id,
   name: z.string(),
-  kind: z.enum(["server", "channel", "query"]),
+  kind: strict(z.enum(["server", "channel", "query"])),
   muted: z.boolean().default(false),
   closed: z.boolean().default(false),
   readUpTo: id,
@@ -81,8 +83,11 @@ export const buffer = z.object({
   unread: z.number().int(),
   mentions: z.number().int(),
   topic: topic.optional().catch(undefined),
-  previews: z.enum(["on", "off"]).optional().catch(undefined),
+  previews: known(["on", "off"], "unknown").optional(),
 })
+export const listedBuffer = recognized(buffer)
+
+const buffers = z.array(listedBuffer).transform(rooms => rooms.filter(room => room !== null))
 
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/)
 
@@ -100,7 +105,7 @@ export class UntrustedCertificate extends Error {
 export const networkStatus = z.object({
   id,
   name: z.string(),
-  phase: z.enum(networkPhases),
+  phase: known(networkPhases, "waiting"),
   connection: z.string().optional(),
   operator: z.boolean().optional(),
   nick: z.string(),
@@ -108,16 +113,14 @@ export const networkStatus = z.object({
   untrusted: fingerprint.optional(),
   muted: z.boolean().default(false),
   icon: z.string().optional(),
-  iconTone: z.enum(["dark", "light"]).optional().catch(undefined),
+  iconTone: known(["dark", "light"], undefined).optional(),
   revision: z.number().int(),
 })
 
-export const networkMute = z.object({ network: networkStatus, buffers: z.array(buffer) })
-
-const secretState = z.enum(["none", "saved", "unreadable"])
+export const networkMute = z.object({ network: networkStatus, buffers })
 
 export const autobrrRevocation = z.object({
-  code: z.literal("autobrr_revoke"),
+  code: strict(z.literal("autobrr_revoke")),
   network: z.string().min(1),
   revision: z.string().regex(/^[A-F0-9]{32}$/),
 })
@@ -168,7 +171,7 @@ export const networkOrder = z.object({ networks: z.array(id) })
 
 export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
 const sojuRoom = z.object({
-  name: z.string(), state: z.enum(["joined", "parted", "disconnected", "history", "unknown"]),
+  name: z.string(), state: known(["joined", "parted", "disconnected", "history", "unknown"], "unknown"),
   detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
 })
 
@@ -207,26 +210,26 @@ export const defaultPreferences = {
 export const preferences = z.object({
   doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
-  imageMode: z.enum(["optimized", "resolution"]).catch(defaultPreferences.imageMode),
-  imageFormat: z.enum(["webp", "jpeg", "png"]).catch(defaultPreferences.imageFormat),
-  imageQuality: z.literal([70, 85, 95]).catch(defaultPreferences.imageQuality),
-  imageEdge: z.literal([1024, 2048, 4096]).catch(defaultPreferences.imageEdge),
-  statusMessages: z.enum(statusModes).catch(defaultPreferences.statusMessages),
-  networkClick: z.enum(networkClicks).catch(defaultPreferences.networkClick),
+  imageMode: known(["optimized", "resolution"], defaultPreferences.imageMode),
+  imageFormat: known(["webp", "jpeg", "png"], defaultPreferences.imageFormat),
+  imageQuality: known([70, 85, 95], defaultPreferences.imageQuality),
+  imageEdge: known([1024, 2048, 4096], defaultPreferences.imageEdge),
+  statusMessages: known(statusModes, defaultPreferences.statusMessages),
+  networkClick: known(networkClicks, defaultPreferences.networkClick),
   networkIcons: z.boolean().catch(defaultPreferences.networkIcons),
-  unreadBadges: z.enum(["all", "mentions"]).catch(defaultPreferences.unreadBadges),
-  emojiTone: z.literal([0, 1, 2, 3, 4, 5]).catch(defaultPreferences.emojiTone),
+  unreadBadges: known(["all", "mentions"], defaultPreferences.unreadBadges),
+  emojiTone: known([0, 1, 2, 3, 4, 5], defaultPreferences.emojiTone),
   emoticons: z.boolean().catch(false),
   gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
-  gifPlayback: z.enum(["automatic", "hover-or-tap"]).catch(defaultPreferences.gifPlayback),
+  gifPlayback: known(["automatic", "hover-or-tap"], defaultPreferences.gifPlayback),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
 })
 
 export const linkPreview = z.object({
   link: z.string(),
   site: z.string(),
-  kind: z.enum(["page", "image"]),
+  kind: strict(z.enum(["page", "image"])),
   name: z.string().optional(),
   title: z.string().optional(),
   description: z.string().optional(),
@@ -242,12 +245,15 @@ export const linkPreview = z.object({
     .optional()
     .catch(undefined),
 })
+export const linkCard = recognized(linkPreview)
+
+export const uploadDestinations = destinationList.nullable().catch(null)
 
 export const snapshot = z.object({
-  uploads: destinationList.optional(),
+  uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
   networks: z.array(networkStatus),
-  buffers: z.array(buffer),
+  buffers,
   head: id,
   preferences: preferences.catch(defaultPreferences),
 })
@@ -285,7 +291,7 @@ export const sendResult = z.object({ messages: z.array(message), partial: z.bool
 export const replyPlan = z.object({ prefix: z.string(), quoted: z.boolean() })
 export const member = z.object({
   nick: z.string().min(1),
-  role: role.optional().catch(undefined),
+  role: role.optional(),
   host: z.string().optional().catch(undefined),
   account: z.string().optional().catch(undefined),
 })
@@ -353,21 +359,21 @@ export const mentionPreview = z.object({
   hits: z.array(z.object({ message, before: z.string(), match: z.string(), after: z.string() })),
 })
 const signInPolicy = {
-  mode: z.enum(["setup", "password", "both", "oidc", "none"]).optional(),
+  mode: known(["setup", "password", "both", "oidc", "none"], "unknown").optional(),
   oidc: z.boolean().optional(),
   oidcAvailable: z.boolean().optional(),
   autoRedirect: z.boolean().optional(),
 }
-const localHosting = z.discriminatedUnion("status", [
+const localHosting = strict(z.discriminatedUnion("status", [
   z.object({ status: z.literal("enabled"), limit: z.number().int().positive(), configuration: z.string().min(1).optional(), readBase: z.union([z.literal("chat"), z.string().regex(/^https?:\/\/[^/]+\//i)]) }),
-  z.object({ status: z.enum(["disabled", "unavailable", "full"]), limit: z.literal(0), readBase: z.string().optional() }),
-])
+  z.object({ status: z.enum(["disabled", "unavailable", "full", "unknown"]), limit: z.literal(0), readBase: z.string().optional() }),
+]))
 export const account = z.object({
   ...signInPolicy,
-  method: z.enum(["password", "oidc"]).optional(),
+  method: known(["password", "oidc"], "unknown").optional(),
   username: z.string().min(1),
   uploadLimit: z.number().int().nonnegative().catch(0),
-  localHosting: localHosting.optional().catch({ status: "unavailable", limit: 0 }),
+  localHosting: localHosting.optional().catch({ status: "unknown", limit: 0 }),
 })
 export const uploaded = z.object({ url: z.string().min(1), name: z.string().min(1), size: z.number().int().positive() })
 export const setupState = z.object({ setupRequired: z.boolean(), ...signInPolicy })
@@ -416,7 +422,7 @@ export const pushKey = z.object({
   recordSize: z.number().int().positive().optional(),
 })
 export type PushKey = z.infer<typeof pushKey>
-export const openRequest = z.object({ type: z.literal("snug-open"), buffer: id.positive(), message: id.positive(), receipt: z.string().optional() })
+export const openRequest = z.object({ type: strict(z.literal("snug-open")), buffer: id.positive(), message: id.positive(), receipt: z.string().optional() })
 
 export type MessageId = number
 export type BufferId = number
@@ -424,7 +430,7 @@ export type Message = z.infer<typeof message>
 export type MessageKind = Message["kind"]
 export type Reply = z.infer<typeof reply>
 export type Span = z.infer<typeof span>
-export type Role = z.infer<typeof role>
+export type Role = (typeof roles)[number]
 export type Member = z.infer<typeof member>
 export type MemberList = z.infer<typeof members>
 export type MembersChanged = z.infer<typeof membersChanged>
@@ -469,7 +475,7 @@ export type Preferences = z.infer<typeof preferences>
 export type StatusMode = Preferences["statusMessages"]
 export type NetworkClick = Preferences["networkClick"]
 export type LinkPreview = z.infer<typeof linkPreview>
-export type PreviewChoice = Buffer["previews"]
+export type PreviewChoice = Exclude<Buffer["previews"], "unknown">
 export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
 export type Page = z.infer<typeof page>
 export type PageCursor = { latest: true } | { around: MessageId; unread?: boolean } | { before: MessageId } | { after: MessageId }
@@ -506,9 +512,9 @@ export function unreadMentions({ readUpTo, mentionsUpTo = 0, readMentions = [] }
 }
 
 const retention = z.object({ days: id, count: id, includeEarlier: z.boolean() })
-const channelType = z.enum(["auto", "chat", "announce"])
-const eventKind = z.enum(["join", "part", "quit", "nick", "mode", "topic", "kick"])
-const eventRule = z.partialRecord(eventKind, z.enum(["save", "skip"]))
+const channelType = strict(z.enum(["auto", "chat", "announce"]))
+const eventKind = strict(z.enum(["join", "part", "quit", "nick", "mode", "topic", "kick"]))
+const eventRule = z.partialRecord(eventKind, strict(z.enum(["save", "skip"])))
 const loggingReport = z.object({
   revision: id,
   all: eventRule,
@@ -532,7 +538,7 @@ export type CleanupPreview = z.infer<typeof cleanupPreview>
 
 export const cleanupStatus = z.object({
   id: z.string(),
-  state: z.enum(["", "running", "stopping", "stopped", "failed", "stale", "done"]),
+  state: strict(z.enum(["", "running", "stopping", "stopped", "failed", "stale", "done"])),
   total: id, removed: id,
 })
 export type CleanupStatus = z.infer<typeof cleanupStatus>
@@ -552,7 +558,7 @@ export const storageReport = z.object({
     files: id, database: id, free: id.nullable(), pending: id,
     growth: z.object({ hours: id, bytes: id, remainingHours: id.optional() }).optional(),
   }).optional(),
-  pressure: z.enum(["low", "full", "ok", "unknown", "unavailable"]).optional(),
+  pressure: strict(z.enum(["low", "full", "ok", "unknown", "unavailable"])).optional(),
   walBytes: id,
   pendingWalPages: id.optional(),
   fileBytes: id,
@@ -561,9 +567,9 @@ export const storageReport = z.object({
   paused: z.boolean(),
   networks: z.array(z.object({ id, name: z.string(), rule: retention.nullable() })),
   rooms: z.array(z.object({
-    id, network: id, name: z.string(), kind: buffer.shape.kind,
+    id, network: id, name: z.string(), kind: strict(z.enum(["server", "channel", "query"])),
     type: channelType, detectedBy: z.string(), rule: retention.nullable(),
-    effective: retention, source: z.enum(["default", "network", "buffer"]),
+    effective: retention, source: strict(z.enum(["default", "network", "buffer"])),
     closed: z.boolean().default(false),
   })),
   deleting: id.optional(),

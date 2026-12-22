@@ -19,6 +19,7 @@ export function previewsShown(preferences: Wanted, chat: Chat | undefined): bool
     case "on":
       return true
     case "off":
+    case "unknown":
       return false
     case undefined:
       return usualFor(preferences, chat)
@@ -93,7 +94,7 @@ export function previewExceptions(sites: readonly string[], buffers: readonly Bu
   }
   const chats: Exception[] = []
   for (const buffer of buffers) {
-    if (buffer.previews === undefined || buffer.kind === "server" || buffer.closed) continue
+    if (buffer.previews === undefined || buffer.previews === "unknown" || buffer.kind === "server" || buffer.closed) continue
     const shown = buffer.previews === "on"
     chats.push({
       name: buffer.name,
@@ -120,6 +121,7 @@ export function previewMenuLabel(site: string) {
 export type PreviewCommand = "site" | "room"
 
 export function previewOptions(preferences: Wanted, chat: Chat, site: string) {
+  if (chat.previews === "unknown") return null
   const item = (command: PreviewCommand, label: string) => ({ command, label, destructive: false })
   return {
     groups: [[item("site", `Never preview ${site}`), item("room", `Hide link previews in ${chat.name}`)]],
