@@ -25,6 +25,7 @@ import {
   type ImageMode, type DestinationList,
 } from "@/protocol"
 
+import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
 import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
@@ -39,6 +40,7 @@ import {
   type StreamEvent,
   type StreamHandlers,
   type StreamStatus,
+  type Support,
 } from "../transport"
 import type { PrepareImage } from "../media"
 import { autobrrAccess } from "./autobrr"
@@ -56,9 +58,10 @@ const sendAttempts = 6
 const firstResendMs = 1_500
 const maxResendMs = 15_000
 
-export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable"
+export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable" | "outdated"
 export type Link = "idle" | StreamStatus
 
+const versionRetryMs = 60_000
 const hostingRetryMs = 30_000
 const checkingHosting = { status: "checking", limit: 0 } as const
 const hostingFor = (account: Account) =>
@@ -94,6 +97,8 @@ export type SessionState = {
     readonly autoRedirect: boolean
     readonly retrying: boolean
   }
+  readonly outdated: (Outdated & { readonly signedIn: boolean; readonly checking: boolean; readonly unanswered: boolean }) | null
+  readonly support: Support
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
   readonly destinations: DestinationList | null
@@ -123,10 +128,14 @@ export type Cancel = () => void
 
 export type SessionOptions = {
   readonly autobrrDialogs?: boolean
+  readonly build?: Build
   readonly api: Pick<
     Api,
     | "me"
     | "setupState"
+    | "serverVersion"
+    | "support"
+    | "awaitSupport"
     | "setUp"
     | "signIn"
     | "checkOperatorTransport"
@@ -192,6 +201,8 @@ export type Session = {
   readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
   readonly start: () => void
+  readonly recheck: () => void
+  readonly compared: () => Promise<void>
   readonly stop: () => void
   readonly setUp: (credentials: SetUp) => Promise<void>
   readonly retryProvider: () => Promise<void>
@@ -267,6 +278,8 @@ const initial: SessionState = {
   operatorPrompt: null,
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
+  outdated: null,
+  support: {},
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -333,11 +346,15 @@ export function createSession(options: SessionOptions): Session {
   const resume = () => {
     for (const listener of [...resumes]) listener()
   }
-  let state = initial
+  let state: SessionState = { ...initial, support: api.support(options.build ? [] : null) }
   let stream: Stream | null = null
   let leaving: Promise<void> | undefined
   let credentialVersion = 0
   let renewal: { request: Promise<Account>; recheck: boolean } | undefined
+  let comparison: Promise<unknown> | undefined
+  let comparisonTurn = 0
+  let comparisonDue = false
+  let comparisonRetry: Cancel | undefined
   let accessProbe: Promise<SetupState> | undefined
   let accountProbe: Promise<Account> | undefined
   let hostingRetry: Cancel | undefined
@@ -351,7 +368,7 @@ export function createSession(options: SessionOptions): Session {
   let accountRevision = 0
   let preferred = options.preferred
   let parked = new Map<BufferId, readonly Pending[]>()
-  const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel }>()
+  const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel | null }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
   let onScreen: { readonly buffer: BufferId; readonly ids: readonly MessageId[] } | null = null
@@ -391,6 +408,7 @@ export function createSession(options: SessionOptions): Session {
       network?.phase !== "ready" || network.connection !== prompt.connection || (prompt.awaitingGrant && network.operator))) {
       next = { ...next, operatorPrompt: null }
     }
+    if (next.outdated && next.auth !== "outdated") next = { ...next, outdated: null }
     if (next.notification && next.auth === "setup") next = { ...next, notification: null }
     if (state.active !== next.active || state.buffers !== next.buffers || state.auth !== next.auth) {
       const room = next.auth === "open" ? next.buffers.find((buffer) => buffer.id === next.active) : undefined
@@ -538,7 +556,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   let pendingBanner: Cancel | null = null
-  const updateLink = (link: Link, account?: Pick<SessionState, "auth" | "username">) => {
+  const updateLink = (link: Link, account?: Partial<SessionState>) => {
     if (link === "idle") waitingRoom = null
     if (link === "live" || link === "idle") {
       pendingBanner?.()
@@ -577,8 +595,21 @@ export function createSession(options: SessionOptions): Session {
     return [...held]
   }
 
+  const cancelComparisonRetry = () => {
+    comparisonRetry?.()
+    comparisonRetry = undefined
+  }
+
+  const forgetComparison = () => {
+    comparisonTurn++
+    comparison = undefined
+    comparisonDue = false
+    cancelComparisonRetry()
+  }
+
   const disconnect = () => {
     access.reset()
+    forgetComparison()
     credentialVersion++
     renewal = undefined
     accessProbe = undefined
@@ -591,7 +622,7 @@ export function createSession(options: SessionOptions): Session {
     muteTurns.clear()
     stream?.close()
     stream = null
-    for (const resend of resends.values()) resend.cancel()
+    for (const resend of resends.values()) resend.cancel?.()
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
     reads.clear()
@@ -616,8 +647,11 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
-    patch({ ...initial, auth: "locked", access: state.access })
+    patch({ ...initial, auth: "locked", access: state.access, support: state.support })
   }
+
+  const unanswered = () =>
+    patch(state.outdated ? { outdated: { ...state.outdated, checking: false, unanswered: true } } : { auth: "unreachable" })
 
   const refreshAccess = async (retry = false) => {
     const probe = api.setupState(retry)
@@ -625,11 +659,16 @@ export function createSession(options: SessionOptions): Session {
     try {
       const setup = await probe
       if (accessProbe === probe && state.auth !== "open") {
-        patch({ auth: setup.setupRequired ? "setup" : "locked", access: accessFor(setup) })
+        const found = options.build ? outdatedClient(options.build, setup.minimumClientVersion) : null
+        patch({
+          auth: found ? "outdated" : setup.setupRequired ? "setup" : "locked", access: accessFor(setup),
+          outdated: found && { ...found, signedIn: false, checking: false, unanswered: false },
+        })
       }
     } catch {
       if (accessProbe === probe && state.auth !== "open") {
-        patch(retry ? { access: { ...state.access, retrying: false } } : { auth: "unreachable" })
+        if (retry) patch({ access: { ...state.access, retrying: false } })
+        else unanswered()
       }
     } finally {
       if (accessProbe === probe) accessProbe = undefined
@@ -780,7 +819,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (!attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
+    if (state.auth !== "open" || !attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -1202,15 +1241,86 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "retry" })
     }
     for (const [tag, resend] of [...resends]) {
-      resend.cancel()
+      resend.cancel?.()
       resends.delete(tag)
       transmit(resend.buffer, tag, resend.attempt)
     }
   }
 
+  const sendParked = () => {
+    for (const [tag, { buffer, attempt, cancel }] of [...resends]) {
+      if (cancel) continue
+      resends.delete(tag)
+      transmit(buffer, tag, attempt)
+    }
+  }
+
+  const block = (found: Outdated, account?: Account) => {
+    const identity = account && identify(account)
+    const unconfirmed = [...state.timelines].flatMap(([buffer, timeline]) =>
+      timeline.pending.filter(line => line.status === "sending" || line.status === "waiting").map(line => ({ buffer, tag: line.tag })))
+    const notice = transfers.mayBePublic() ? "Your upload stopped. A file may already be public."
+      : state.uploads.size ? "Your upload stopped. Choose your files again." : state.notice
+    disconnect()
+    for (const { buffer, tag } of unconfirmed) resends.set(tag, { buffer, attempt: 1, cancel: null })
+    book = replaced(emptyBook, book.saved)
+    updateLink("idle", { ...identity, auth: "outdated", outdated: { ...found, signedIn: true, checking: false, unanswered: false }, notice })
+  }
+
+  const compare = async (passed: () => void, account?: Account) => {
+    if (!options.build) {
+      passed()
+      return
+    }
+    const turn = ++comparisonTurn
+    const refused = requestFailure()
+    cancelComparisonRetry()
+    let listed: readonly string[] = []
+    try {
+      const server = await api.serverVersion()
+      if (turn !== comparisonTurn) return
+      const found = outdated(options.build, server)
+      if (found) {
+        block(found, account)
+        return
+      }
+      listed = server?.features ?? []
+    } catch (error) {
+      if (turn !== comparisonTurn) return
+      if (error instanceof ApiError && error.failure === "unauthorized" && refused(error)) return
+      comparisonRetry = later(() => { void compareAgain() }, versionRetryMs)
+    }
+    comparisonDue = false
+    patch({ support: api.support(listed) })
+    passed()
+  }
+
+  const track = (work: Promise<void>) => {
+    const tracked: Promise<unknown> = Promise.allSettled([comparison, work]).then(() => {
+      if (comparison !== tracked) return
+      comparison = undefined
+      if (state.link === "live") sendParked()
+    })
+    comparison = tracked
+    return tracked
+  }
+
+  const compareAgain = () => track(compare(() => {}))
+  const compareIfDue = () => comparisonDue ? comparison ?? compareAgain() : undefined
+  const hold = () => renewal?.request ?? compareIfDue()
+  const compared = async () => {
+    while (comparison || comparisonDue) await (comparison ?? compareIfDue())
+  }
+
   const onStatus = (status: StreamStatus) => {
     const was = state.link
     if (status === "reconnecting") {
+      forgetComparison()
+      if (options.build) {
+        comparisonDue = true
+        accountProbe = undefined
+        api.awaitSupport()
+      }
       hostingRetry?.()
       patch({ localHosting: checkingHosting })
     }
@@ -1223,16 +1333,49 @@ export function createSession(options: SessionOptions): Session {
       } else {
         retryHosting()
       }
+      if (comparisonRetry) void compareAgain()
     }
     if (status === "reconnecting") void checkSession()
   }
 
-  const connect = (account: Account) => {
+  const identify = (account: Account) => {
     const { username } = account
-    transfers.clear()
     if (state.username !== null && state.username !== username) clearAccount()
-    patch({ auth: "open", username, localHosting: hostingFor(account), access: accessFor(account), method: account.method ?? "password", active: state.synced ? state.active : null })
-    stream ??= options.openStream({ onEvent, onStatus, pendingRenewal: () => renewal?.request })
+    return { username, access: accessFor(account), method: account.method ?? "password" }
+  }
+
+  const connect = (account: Account) => {
+    transfers.clear()
+    patch({ auth: "open", ...identify(account), localHosting: hostingFor(account), active: state.synced ? state.active : null })
+    stream ??= options.openStream({ onEvent, onStatus, hold })
+  }
+
+  const admit = async (request: Promise<Account>) => {
+    const account = await request
+    await compare(() => connect(account), account)
+    if (state.auth === "locked" || state.auth === "setup") {
+      throw new ApiError("unauthorized", "The server ended this sign-in. Try again.", 401)
+    }
+  }
+
+  const enterWith = (request: Promise<Account>) => {
+    const entering = admit(request)
+    void track(entering)
+    return entering
+  }
+
+  const arrive = () => {
+    const turn = ++comparisonTurn
+    accessProbe = undefined
+    void track(api.me().then(
+      (account) => turn === comparisonTurn ? compare(() => connect(account), account) : undefined,
+      (error: unknown) => {
+        if (turn !== comparisonTurn) return
+        if (!(error instanceof ApiError && error.failure === "unauthorized")) unanswered()
+        else if (state.outdated?.signedIn) lock("expired")
+        else return refreshAccess()
+      },
+    ))
   }
 
   const failedSend = (buffer: BufferId, tag: string) =>
@@ -1242,7 +1385,10 @@ export function createSession(options: SessionOptions): Session {
     const pending = state.timelines.get(buffer)?.pending.find((entry) => entry.tag === tag)
     const connection = stream
     const sender = accountRevision
-    if (pending === undefined || connection === null) {
+    if (pending === undefined) return
+    if (connection === null || (options.build && (state.link !== "live" || comparison))) {
+      if (pending.status === "failed") dispatch(buffer, { type: "resend", tag })
+      resends.set(tag, { buffer, attempt, cancel: null })
       return
     }
     dispatch(buffer, { type: "resend", tag })
@@ -1456,17 +1602,15 @@ export function createSession(options: SessionOptions): Session {
     start() {
       transfers.clear()
       patch({ auth: "checking" })
-      api.me().then(
-        connect,
-        (error: unknown) => {
-          if (!(error instanceof ApiError && error.failure === "unauthorized")) {
-            patch({ auth: "unreachable" })
-            return
-          }
-          void refreshAccess()
-        },
-      )
+      arrive()
     },
+    recheck() {
+      if (state.outdated === null) return
+      patch({ outdated: { ...state.outdated, checking: true, unanswered: false } })
+      forgetComparison()
+      arrive()
+    },
+    compared,
     stop() {
       disconnect()
       patch({ roster: roster.clear() })
@@ -1482,7 +1626,7 @@ export function createSession(options: SessionOptions): Session {
       parked = new Map(sends)
     },
     async setUp(credentials) {
-      connect(await api.setUp(credentials))
+      await enterWith(api.setUp(credentials))
     },
     async retryProvider() {
       if (state.auth !== "locked" || state.access.retrying) return
@@ -1491,13 +1635,13 @@ export function createSession(options: SessionOptions): Session {
     },
     async signIn(signIn) {
       if (leaving) await leaving
-      connect(await api.signIn(signIn))
+      await enterWith(api.signIn(signIn))
     },
     signOut() {
       if (transfers.mayBePublic()) patch({ notice: "Signing out stops uploads. A file may already be public." })
       transfers.clear()
       leaving ??= api.signOut().then(() => lock("signOut"), (error: unknown) => {
-        if (state.auth === "open" && error instanceof ApiError && error.failure !== "unauthorized") {
+        if ((state.auth === "open" || state.outdated?.signedIn) && error instanceof ApiError && error.failure !== "unauthorized") {
           throw new ApiError(error.failure, error.message + " You’re still signed in.", error.status)
         }
         throw error

@@ -18,6 +18,7 @@ import {
   controlsFor,
   accountPanel,
   networkEditor,
+  outdatedPanel,
   autobrrDialog,
   networkSetup,
   checkPassword,
@@ -204,13 +205,16 @@ const stream: StreamPlatform = {
     return () => { onNetworkChange = undefined }
   },
   open(path) {
-    streamId = ++next
-    effects.push({ kind: "stream", id: streamId, path })
+    const id = ++next
+    streamId = id
+    effects.push({ kind: "stream", id, path })
     return {
       addEventListener: (type, listener) => listeners.set(type, listener),
       close() {
+        if (streamId !== id) return
         listeners.clear()
         streamId = 0
+        effects.push({ kind: "hangup" })
       },
     }
   },
@@ -237,7 +241,8 @@ const api = createApi({
 })
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean }
+  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
   | { op: "authenticate"; login: SignIn }
@@ -284,6 +289,12 @@ function failed(error: unknown): string {
 }
 
 let searchVersion = 0
+
+async function refuseOutdated() {
+  await session.compared()
+  const { outdated } = session.getState()
+  if (outdated) throw new ApiError("rejected", outdatedPanel(outdated).message)
+}
 
 async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   try {
@@ -350,6 +361,14 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      pushKey: async () => {
+        await refuseOutdated()
+        return api.pushKey()
+      },
+      savePushDevice: async (device) => {
+        await refuseOutdated()
+        return api.savePushDevice(device)
+      },
       bookmark: (message, saved) => session.bookmark(message, saved),
       markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
@@ -391,7 +410,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       session = createSession({
-        api, newTag, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
+        api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
           return new Promise((resolve, reject) => {
@@ -470,6 +489,7 @@ export function input(raw: string) {
     case "answerAutobrr": session.answerAutobrr(event.accept); return
     case "cancelOperator": session.cancelOperator(); return
     case "retryProvider": void session.retryProvider(); return
+    case "recheck": session.recheck(); return
     case "authenticate": {
       const { auth: mode, access } = session.getState()
       if ("code" in event.login) {
@@ -508,8 +528,12 @@ export function input(raw: string) {
     case "visibility":
       visible = event.visible
       onShow?.()
+      if (visible) session.recheck()
       return
-    case "network": return onNetworkChange?.()
+    case "network":
+      onNetworkChange?.()
+      session.recheck()
+      return
     case "stopSearch":
       searchVersion++
       return
@@ -594,11 +618,13 @@ export function input(raw: string) {
   }
 }
 
+const holdsAccount = ({ auth }: SessionState) => auth === "open" || auth === "outdated"
+
 export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
-  if (previous?.auth === "open" && (state.auth !== "open" || previous.username !== state.username)) {
+  if (previous && holdsAccount(previous) && (!holdsAccount(state) || previous.username !== state.username)) {
     composer = createComposer(session)
     editEmoji = createEmojiEditor()
   }
@@ -650,6 +676,7 @@ export function drain() {
     view: state !== previous ? {
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null, state.attachmentMenu),
+      outdated: state.outdated && outdatedPanel(state.outdated), support: state.support,
       autobrr: autobrrDialog(state.autobrr),
       operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
       stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,

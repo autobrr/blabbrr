@@ -1,4 +1,5 @@
 export { browserStreamPlatform, siteRoot } from "./browser"
+export type { Support } from "./features"
 export { ApiError, AutobrrWarning, createApi } from "./http"
 export type { Api, ApiFailure, ApiOptions, DirectRequest, Lookups, NetworkEdit, NetworkSetup, PageCursor, PushDevice, SendBody, SetUp, SignIn, SojuLogin } from "./http"
 export { openStream } from "./stream"

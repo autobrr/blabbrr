@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::GateField;
+use blabbrr_core::{BuildVersion, GateField, OutdatedPanel};
 use settings::{body_text, feedback, settings_button};
 
 impl Window {
@@ -65,6 +65,9 @@ impl Window {
                         .w_full()
                         .on_press(Self::submit_gate),
                 );
+        }
+        if let Some(panel) = &self.chat.outdated {
+            return self.outdated_card(card, panel);
         }
         let (action, disabled, oidc) = if self.chat.auth == Auth::Server {
             card = card.child(self.gate_field("server", "Server URL", false, None, small));
@@ -183,6 +186,59 @@ impl Window {
         card
     }
 
+    fn outdated_card(&self, card: El, panel: &OutdatedPanel) -> El {
+        let rem = self.rem();
+        let leaving = self.signing_out.is_some();
+        let versions: Vec<_> = panel
+            .versions
+            .iter()
+            .map(|BuildVersion { label, version }| format!("{label}: {version}"))
+            .collect();
+        let mut versions = body_text(&versions.join(" · "), 0.8125 * rem, 400., dim())
+            .key("gate-versions")
+            .wrap()
+            .w_full();
+        let problem = panel.problem.as_deref().map(|problem| {
+            body_text(problem, rem, 400., foreground())
+                .role("alert")
+                .key("gate-feedback")
+                .absolute(0., 0.)
+        });
+        if problem.is_some() {
+            versions = versions.inert().opacity(0.);
+        }
+        let mut card = card
+            .child(
+                body_text(&panel.message, rem, 400., foreground())
+                    .role("alert")
+                    .key("gate-error")
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .min_h(layout::LINEHEIGHT * rem)
+                    .child(versions)
+                    .children(problem),
+            );
+        card = card.child(
+            settings_button("recheck-server", &panel.retry, true, rem)
+                .w_full()
+                .disabled(panel.checking || leaving)
+                .on_press(Self::recheck_versions),
+        );
+        if let Some(sign_out) = &panel.sign_out {
+            card = card.child(
+                settings_button("gate-sign-out", sign_out, false, rem)
+                    .w_full()
+                    .disabled(leaving)
+                    .on_press(Self::start_sign_out),
+            );
+        }
+        card
+    }
+
     pub(super) fn gate(&self, (width, height): (f32, f32)) -> El {
         let rem = self.rem();
         let root = col()
@@ -210,7 +266,7 @@ impl Window {
             .w((layout::GATEWIDTH * rem).min((width - 2. * rem).max(0.)))
             .h(2.5 * rem)
             .pt(0.5 * rem)
-            .disabled(self.submitting())
+            .disabled(self.submitting() || self.signing_out.is_some())
             .child(
                 label(server, 0.8125 * rem, 400., dim())
                     .truncate()
@@ -219,6 +275,7 @@ impl Window {
             .child(label("Change server", 0.8125 * rem, 500., blue()).shrink_by(0.))
             .on_press(|s: &mut Window, tx: &mut Tx| {
                 let server = s.form.get("server").to_owned();
+                s.keep_unsent();
                 s.sign_in = SignIn::Idle;
                 s.session += 1;
                 s.chat = Chat::default();

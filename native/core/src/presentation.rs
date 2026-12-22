@@ -1826,7 +1826,36 @@ pub struct Unavailable {
     pub retry: String,
 }
 
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum OutdatedSide {
+    Client,
+    Server,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutdatedPanel {
+    pub side: OutdatedSide,
+    pub message: String,
+    pub versions: Vec<BuildVersion>,
+    pub retry: String,
+    pub checking: bool,
+    pub sign_out: Option<String>,
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+pub struct BuildVersion {
+    pub label: String,
+    pub version: String,
+}
+
 impl Chat {
+    pub fn recheck(&mut self) {
+        self.apply(json!({"op":"recheck"}));
+    }
+
     pub fn gate_panel(&self, checking: bool) -> Option<GatePanel> {
         self.query(json!({"kind":"gate","checking":checking}))
     }
