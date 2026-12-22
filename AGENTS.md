@@ -28,6 +28,8 @@ Installed clients and servers update separately. Support both directions for 12 
 - Handle values you don't recognize without losing the rest of the answer.
 - If a compatibility test fails, fix the code. Never edit the test or raise a minimum version without a maintainer's approval.
 
+`make compat` tests this commit against the oldest and the newest supported release, each built from its tag. It plays `compat/script.mjs` between the released client and this server and between this client and the released server. It also compares the routes, the push alerts and the answers with the release. Before the first stable tag it only plays the script against this commit. When you add a server feature, add its request, answer and events to the script, and leave them out when the server doesn't list the feature.
+
 ## Agent skills
 
 ### Issue tracker

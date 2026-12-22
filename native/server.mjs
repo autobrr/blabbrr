@@ -13,6 +13,7 @@ const required = {
     "TestOIDCSignIn",
     "TestRuneOIDC",
     "TestPushFollowsTheSignedInDevice",
+    "TestContractRoutes",
   ],
   push: [
     "TestWithNoDeviceNothingIsSentAndNothingFails",
@@ -20,6 +21,7 @@ const required = {
     "TestADesktopAlertsWithoutWaitingForThePhoneHold",
     "TestALineThatIsReadInTimeDoesNotNotify",
     "TestOnlyALineForMeInAChannelThatIsNotMutedNotifies",
+    "TestContractPushAlert",
   ],
 }
 const packages = Object.keys(required).map(name => "./internal/" + name)
