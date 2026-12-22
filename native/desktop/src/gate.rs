@@ -189,13 +189,23 @@ impl Window {
     fn outdated_card(&self, card: El, panel: &OutdatedPanel) -> El {
         let rem = self.rem();
         let leaving = self.signing_out.is_some();
-        let mut versions = stack().key("gate-versions").w_full().gap(0.25 * rem);
-        for BuildVersion { label, version } in &panel.versions {
-            versions = versions.child(
-                body_text(&format!("{label}: {version}"), 0.875 * rem, 400., dim())
-                    .wrap()
-                    .w_full(),
-            );
+        let versions: Vec<_> = panel
+            .versions
+            .iter()
+            .map(|BuildVersion { label, version }| format!("{label}: {version}"))
+            .collect();
+        let mut versions = body_text(&versions.join(" · "), 0.8125 * rem, 400., dim())
+            .key("gate-versions")
+            .wrap()
+            .w_full();
+        let problem = panel.problem.as_deref().map(|problem| {
+            body_text(problem, rem, 400., foreground())
+                .role("alert")
+                .key("gate-feedback")
+                .absolute(0., 0.)
+        });
+        if problem.is_some() {
+            versions = versions.inert().opacity(0.);
         }
         let mut card = card
             .child(
@@ -204,10 +214,14 @@ impl Window {
                     .key("gate-error")
                     .wrap(),
             )
-            .child(versions);
-        if let Some(problem) = &panel.problem {
-            card = card.child(feedback("gate-feedback", problem, rem).color(danger()));
-        }
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .min_h(layout::LINEHEIGHT * rem)
+                    .child(versions)
+                    .children(problem),
+            );
         card = card.child(
             settings_button("recheck-server", &panel.retry, true, rem)
                 .w_full()

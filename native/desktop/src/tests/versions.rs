@@ -195,17 +195,11 @@ fn shown(rt: &Runtime<Window>, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn versions(rt: &Runtime<Window>) -> Vec<String> {
-    let elements = rt.elements();
-    let group = elements
-        .iter()
-        .find(|element| element.key.as_deref() == Some("gate-versions"))
-        .expect("missing versions");
-    elements
-        .iter()
-        .filter(|element| element.path.starts_with(&group.path))
-        .filter_map(|element| element.text.clone())
-        .collect()
+fn ink(rt: &Runtime<Window>, key: &str) -> Option<Color> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .and_then(|element| element.text_color)
 }
 
 #[test]
@@ -219,7 +213,10 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
         shown(&rt, "gate-error"),
         "This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here."
     );
-    assert_eq!(versions(&rt), ["This app: 1.5.0"]);
+    assert_eq!(
+        shown(&rt, "gate-versions"),
+        "This app: 1.5.0 · Server: 1.0.0"
+    );
     assert!(rt.find("change-server").is_some());
     assert_eq!(rt.state.form.get("server"), server.address);
     assert!(rt.state.form.get("password").is_empty());
@@ -235,6 +232,7 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
     });
     assert_eq!(rt.state.chat.auth, Auth::Outdated);
 
+    let retry = rt.find("recheck-server");
     server.change(|account| account.restarting = true);
     click(&mut rt, "recheck-server");
     wait_for(&mut rt, |s| {
@@ -245,12 +243,8 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
     });
     rt.frame(0.016);
     assert_eq!(shown(&rt, "gate-feedback"), "The server did not answer.");
-    let ink = rt
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some("gate-feedback"))
-        .and_then(|element| element.text_color);
-    assert_eq!(ink, Some(danger()));
+    assert_eq!(ink(&rt, "gate-feedback"), Some(foreground()));
+    assert_eq!(rt.find("recheck-server"), retry);
 
     server.change(|account| account.restarting = false);
     server.restart(Some("1.4.0"));
@@ -258,6 +252,49 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
     wait_for(&mut rt, |s| s.chat.synced);
     assert_eq!(rt.state.chat.auth, Auth::Open);
     assert_eq!(rt.state.chat.username.as_deref(), Some("fox"));
+}
+
+#[test]
+fn an_unanswered_try_moves_nothing_when_long_versions_wrap() {
+    let server = Server::start(Some("1.0.0-nightly.20261218153000+8d548ba"), "1.0.0");
+    let mut rt = focused_window((390., 844.));
+    rt.state.build = Build::stamped("1.5.0-nightly.20261218153000+1234567", "1.2.0");
+    rt.state.form.set("server", &server.address);
+    rt.state.check_server();
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Outdated);
+    rt.frame(0.016);
+    let element = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let places = |rt: &Runtime<Window>| {
+        [
+            "gate-brand",
+            "gate-error",
+            "gate-versions",
+            "recheck-server",
+        ]
+        .map(|key| element(rt, key))
+    };
+    let before = places(&rt);
+    assert!(before[2][3] > 32., "{:?}", before[2]);
+    server.change(|account| account.restarting = true);
+    click(&mut rt, "recheck-server");
+    wait_for(&mut rt, |s| {
+        s.chat
+            .outdated
+            .as_ref()
+            .is_some_and(|panel| panel.problem.is_some())
+    });
+    rt.frame(0.016);
+    assert_eq!(places(&rt), before);
+    let notice = element(&rt, "gate-feedback");
+    assert_eq!(notice[..2], before[2][..2]);
+    assert!(notice[1] + notice[3] <= before[3][1]);
 }
 
 #[test]
@@ -271,7 +308,10 @@ fn a_server_without_a_version_shows_the_message_that_leaves_it_out() {
         shown(&rt, "gate-error"),
         "This server is too old for this version of blabbrr. The server needs an update before you can use it here."
     );
-    assert_eq!(versions(&rt), ["This app: 1.5.0"]);
+    assert_eq!(
+        shown(&rt, "gate-versions"),
+        "This app: 1.5.0 · Needed server: 1.2.0 or newer"
+    );
     click(&mut rt, "gate-sign-out");
     wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
     assert_eq!(server.requests("/api/auth/logout").len(), 1);
@@ -294,6 +334,10 @@ fn an_older_client_looks_for_an_update_at_once() {
     assert_eq!(
         shown(&rt, "gate-error"),
         "This version of blabbrr is too old for this server. Update blabbrr to keep using it here."
+    );
+    assert_eq!(
+        shown(&rt, "gate-versions"),
+        "This app: 1.5.0 · Needed: 1.6.0 or newer"
     );
     assert!(rt.find("gate-sign-out").is_none());
     assert!(server.requests("/api/version").is_empty());

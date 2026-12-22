@@ -20,12 +20,16 @@ function reason({ side, server, needs }: Comparison): string {
 }
 
 export function outdatedPanel(comparison: Comparison) {
-  const { side, client, server, signedIn, checking, unanswered } = comparison
-  const named = server === null || (side === "server" && server === release(server))
+  const { side, client, server, needs, signedIn, checking, unanswered } = comparison
+  const needed = side === "client" ? "Needed" : server === null ? "Needed server" : null
   return {
     side,
     message: reason(comparison),
-    versions: [{ label: "This app", version: client }, ...(named ? [] : [{ label: "Server", version: server }])],
+    versions: [
+      { label: "This app", version: client },
+      ...(needed === null ? [] : [{ label: needed, version: `${release(needs)} or newer` }]),
+      ...(server === null ? [] : [{ label: "Server", version: server }]),
+    ],
     retry: checking ? "Checking" : unavailable.retry,
     checking,
     signOut: signedIn ? "Sign out" : null,
