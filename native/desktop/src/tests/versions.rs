@@ -244,9 +244,13 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
             .is_some_and(|panel| panel.problem.is_some())
     });
     rt.frame(0.016);
-    let problem = rt.find("gate-feedback").unwrap();
-    assert_eq!(problem.text.as_deref(), Some("The server did not answer."));
-    assert_eq!(problem.text_color, Some(danger()));
+    assert_eq!(shown(&rt, "gate-feedback"), "The server did not answer.");
+    let ink = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("gate-feedback"))
+        .and_then(|element| element.text_color);
+    assert_eq!(ink, Some(danger()));
 
     server.change(|account| account.restarting = false);
     server.restart(Some("1.4.0"));
