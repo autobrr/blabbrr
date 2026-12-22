@@ -50,7 +50,7 @@ export default defineConfig({
             handler: "NetworkFirst",
             options: { cacheName: "pages", networkTimeoutSeconds: 2, precacheFallback: { fallbackURL: "index.html" } },
           },
-          { urlPattern: /\/themes\/[a-z0-9-]+\.css$/, handler: "StaleWhileRevalidate", options: { cacheName: "themes" } },
+          { urlPattern: /\/themes\/[a-z0-9-]+\.css$/, handler: "StaleWhileRevalidate", options: { cacheName: "themes-v2" } },
           { urlPattern: /\/assets\/[^/]+\.woff2$/, handler: "CacheFirst", options: { cacheName: "theme-fonts", expiration: { maxEntries: 60 } } },
         ],
         importScripts: ["push.js"],

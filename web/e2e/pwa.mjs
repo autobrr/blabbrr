@@ -229,6 +229,13 @@ try {
   await page.waitForSelector(".row[data-row]")
   check(await page.evaluate(() => navigator.serviceWorker.controller !== null), "the service worker installs and takes over the page")
 
+  const sheet = await page.evaluate(async () => {
+    const address = new URL("themes/napster.css", document.baseURI).href
+    await (await caches.open("themes")).put(address, new Response("/* saved before the themes shared a font */", { headers: { "Content-Type": "text/css" } }))
+    return (await fetch(address)).text()
+  })
+  check(sheet.includes("--font-brand"), "the new service worker ignores a theme file that an older version saved", sheet.slice(0, 60))
+
   const shared = await page.evaluate(async () => {
     const answer = await fetch("api/uploads?name=note", { method: "POST", headers: { "X-Requested-With": "blabbrr" }, body: "kept on the server" })
     return new URL((await answer.json()).url, document.baseURI).href

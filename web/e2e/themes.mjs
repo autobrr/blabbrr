@@ -246,6 +246,8 @@ const drawn = async () => ({ text: await fonts.family(".stage-title .stage-where
 await show("blabbrr", "dark")
 const shared = await drawn()
 check(/^Recursive/.test(shared.name) && shared.text !== shared.name && shared.heading === shared.text, "blabbrr's own theme keeps Recursive for its name only", JSON.stringify(shared))
+const casual = await page.evaluate(() => [".brand", ".stage-title h1"].map((selector) => getComputedStyle(document.querySelector(selector)).fontVariationSettings))
+check(casual[0] === '"CASL" 1' && casual[1] === "normal", "only the blabbrr name uses the casual shapes", casual.join(", "))
 const ownFont = new Set()
 const weak = []
 for (const theme of catalog) {

@@ -108,7 +108,7 @@ export function compileTheme({ file, css, scope }) {
       if (value === `var(${declaration.prop})`) {
         continue
       }
-      if (declaration.prop === "--font-sans" && !ownFont) {
+      if (declaration.prop === "--font-brand" || (declaration.prop === "--font-sans" && !ownFont)) {
         continue
       }
       block.set(declaration.prop, fontVariables.has(declaration.prop) ? hostFonts(value) : value)

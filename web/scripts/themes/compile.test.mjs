@@ -84,9 +84,9 @@ describe("a theme file becomes a sheet that only its own theme switches on", () 
     expect(css).toContain('--font-sans: Tahoma, "Segoe UI", sans-serif')
   })
 
-  const fonts = { light: "  --font-sans: Poppins;\n  --font-mono: Hack;", dark: "  --font-sans: Outfit;\n  --font-mono: Menlo;" }
+  const fonts = { light: "  --font-sans: Poppins;\n  --font-brand: Lobster;\n  --font-mono: Hack;", dark: "  --font-sans: Outfit;\n  --font-mono: Menlo;" }
 
-  test("a theme loses its text font in both modes, so it shows the shared one, and keeps its code font", () => {
+  test("a theme loses its text and name fonts in both modes, so it shows the shared ones, and keeps its code font", () => {
     const { css } = compile(theme(fonts))
     expect(css).not.toContain("--font-sans")
     expect(css).not.toContain("--font-brand")
