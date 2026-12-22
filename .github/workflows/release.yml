@@ -18,6 +18,7 @@ on:
       - "compose.yaml"
       - "site/install.sh"
       - "native/**"
+      - "internal/compat/compat.json"
       - "web/**"
       - "!web/**/*.go"
       - "!**/*.md"

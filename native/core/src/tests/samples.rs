@@ -266,6 +266,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"pingDraft"}),
         json!({"kind":"isWordList","text":"alpha, beta"}),
         json!({"kind":"unavailable"}),
+        json!({"kind":"secure"}),
         json!({"kind":"checkPassword","lengths":{"current":8,"next":3,"again":3},"same":true}),
         json!({"kind":"checkPassword","lengths":{"current":8,"next":12,"again":12},"same":true}),
         json!({"kind":"themes","query":""}),

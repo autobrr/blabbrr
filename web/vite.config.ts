@@ -76,7 +76,7 @@ export default defineConfig({
     }),
   ],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
-  server: { port: 5178, proxy: { "/api": { target: "http://127.0.0.1:7478", changeOrigin: false } } },
+  server: { host: "127.0.0.1", port: 5178, proxy: { "/api": { target: "http://127.0.0.1:7478", changeOrigin: false } } },
   build: { outDir: "dist", emptyOutDir: true, target: "es2023" },
   test: { environment: "jsdom" },
 })

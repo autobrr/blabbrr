@@ -48,6 +48,36 @@ An IRC program, such as irssi or WeeChat, that signs in to blabbrr's IRC listene
 
 _Avoid_ downstream (except in code that also speaks to the network upstream)
 
+**Secure chat connection**
+
+A connection from a client to the blabbrr server over HTTPS, or over HTTP to a loopback address. Clients send the account password, the IRC operator password and upload destination keys only over a secure chat connection.
+
+_Avoid_ secure server, TLS mode
+
+### Clients and versions
+
+**Native client**
+
+A blabbrr app installed on a device that updates separately from the server: Rune or a phone client. The web client is not one, because the server serves it. Not an **External IRC client**.
+
+**Minimum server version**
+
+The oldest server version a native client build works with. A native client signed in to an older server asks the person to have the server updated.
+
+_Avoid_ API version, compatibility level
+
+**Minimum client version**
+
+The oldest native client version a server still works with. An older native client asks the person to update it.
+
+_Avoid_ API version, compatibility level
+
+**Server feature**
+
+A named ability that a server gained after the first stable release. A native client hides what depends on a feature its server does not list.
+
+_Avoid_ capability, which is an IRC term here
+
 ### Files and uploads
 
 **Built-in file hosting**

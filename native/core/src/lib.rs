@@ -26,6 +26,8 @@ pub use presentation::{
 };
 pub mod storage;
 mod transport;
+mod version;
+pub use version::{MINIMUM_SERVER_VERSION, VERSION};
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;

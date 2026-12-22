@@ -22,6 +22,7 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed=../../web/{input}");
     }
+    println!("cargo:rerun-if-changed=../../internal/compat/compat.json");
     let status = Command::new("node")
         .current_dir("../../web")
         .arg("scripts/rune.mjs")

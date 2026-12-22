@@ -116,8 +116,9 @@ func (s *Server) checkSetup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, http.StatusOK, struct {
 		signInReply
-		SetupRequired bool `json:"setupRequired"`
-	}{s.methods(mode), mode == auth.Setup})
+		SetupRequired        bool   `json:"setupRequired"`
+		MinimumClientVersion string `json:"minimumClientVersion"`
+	}{s.methods(mode), mode == auth.Setup, s.compat.MinimumClient})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +284,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			s.fail(w, err)
 			return
 		}
+		s.recordClient(r, session)
 		view, err := s.as(ctx, session.UserID)
 		if err != nil {
 			s.fail(w, err)

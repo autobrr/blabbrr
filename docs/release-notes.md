@@ -18,6 +18,8 @@ An open browser tab no longer reloads while you have a draft, a message that is 
 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
 
+`blabbrr list-users` now also shows which versions of Rune and the phone clients each user is signed in with. The apps send only their name and version, and the server stores them in `data/auth.db` with the sign-in and deletes them with it.
+
 ### Refused commands
 
 When an IRC server refuses a command, its server messages now show which command it refused and the server’s own reason, for example `NICK: Nickname is reserved`. Before, you saw a number and a general sentence from blabbrr.
@@ -55,6 +57,14 @@ Choose **Delete conversation and history…** in the menu of a channel or privat
 In **Edit network**, enter the bot’s nick and message without `/msg`, for example `Gate invite`. blabbrr skips saved rows that start with a slash and tells you which row to fix in the server tab.
 
 ### Breaking changes
+
+#### Password sign-in needs HTTPS from other devices
+
+The web client and Rune now send your blabbrr password only over HTTPS, or over HTTP to `127.0.0.1` or `[::1]` on the same machine. This covers signing in, creating the first account and changing your password. Plain HTTP stops working from other devices, at `http://localhost` and over VPN or tunnel addresses such as `http://100.x.y.z:7478`. The server does not redirect HTTP to HTTPS.
+
+Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working. The phone clients get this rule in a later update.
+
+Before upgrading, set up HTTPS for other devices using [Access from other devices](../README.md#access-from-other-devices). In Rune, change the saved server address with **Change server** on its sign-in screen.
 
 #### File uploads require explicit opt-in
 
