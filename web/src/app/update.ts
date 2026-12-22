@@ -1,5 +1,5 @@
 const settleMs = 5000
-const dialogs = "[role=dialog], [role=alertdialog]"
+const dialogs = "[role=dialog]:not([data-pane]), [role=alertdialog]"
 const textFields = "textarea, input:not([type=checkbox], [type=radio], [type=file], [type=hidden])"
 
 type Tab = {
@@ -14,7 +14,7 @@ export function engaged(page: Document) {
 }
 
 export function followUpdates(register: (updated: () => void) => void, { unsaved, reload, announce }: Tab) {
-  let waiting = false
+  let updated = false
   const settle = (idle: boolean) => {
     setTimeout(() => {
       const still = !unsaved()
@@ -23,12 +23,12 @@ export function followUpdates(register: (updated: () => void) => void, { unsaved
     }, settleMs)
   }
   register(() => {
-    if (waiting) return
+    if (updated) return
+    updated = true
     if (!unsaved()) {
       reload()
       return
     }
-    waiting = true
     announce(reload)
     settle(false)
   })

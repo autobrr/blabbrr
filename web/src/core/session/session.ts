@@ -980,6 +980,7 @@ export function createSession(options: SessionOptions): Session {
     const timelines = new Map(state.timelines)
     for (const buffer of gone) {
       timelines.delete(buffer)
+      parked.delete(buffer)
       roster.forget(buffer)
       reads.get(buffer)?.cancel?.()
       reads.delete(buffer)

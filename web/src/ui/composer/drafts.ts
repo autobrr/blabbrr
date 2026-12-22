@@ -23,7 +23,10 @@ export function createDrafts(port: Port) {
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
-  const unsent = () => [...drafts.values()].some(({ text, replyTo }) => text !== "" || replyTo !== null)
+  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => {
+    const { text, replyTo } = read(id)
+    return text !== "" || replyTo !== null
+  })
 
   function restoreSelection(buffer: BufferId) {
     const field = input.current

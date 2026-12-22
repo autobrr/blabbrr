@@ -19,6 +19,7 @@ it("reloads an idle tab without a notice when a new worker takes over", () => {
   const { tab, activate } = openTab(false)
   expect(tab.reload).not.toHaveBeenCalled()
   activate()
+  activate()
   expect(tab.reload).toHaveBeenCalledOnce()
   expect(tab.announce).not.toHaveBeenCalled()
 })
@@ -53,6 +54,7 @@ it("waits for a quiet spell before it reloads a tab that has nothing left to los
 
 it.each([
   ["a page with empty fields and choices", '<textarea></textarea><input><input type="checkbox" value="on"><input type="radio" value="on"><input type="hidden" value="x">', false],
+  ["a phone's side panes", '<aside role="dialog" data-pane="start"><input></aside><aside role="dialog" data-pane="end" inert></aside>', false],
   ["an open dialog", '<div role="dialog"></div>', true],
   ["an open confirmation", '<div role="alertdialog"></div>', true],
   ["a half-written message", "<textarea>hel</textarea>", true],

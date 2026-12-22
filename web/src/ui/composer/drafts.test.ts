@@ -124,18 +124,34 @@ it("lets longer raw verbs pass through while typing and drops each inline passwo
   expect(type("/oper simop sample")).toBe("/oper simop ")
 })
 
-it("counts text and a reply target in any room as unsent, and a cleared draft as nothing", () => {
+it("counts text and a reply target in any listed room as unsent, and a cleared draft as nothing", () => {
   const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
-  expect(drafts.unsent()).toBe(false)
+  const rooms = [{ id: 1 }, { id: 2 }]
+  expect(drafts.unsent(rooms)).toBe(false)
   drafts.change(1, { quote: "never" })
-  expect(drafts.unsent()).toBe(false)
+  expect(drafts.unsent(rooms)).toBe(false)
   drafts.change(1, { text: "hel" })
-  drafts.change(2, { text: "" })
-  expect(drafts.unsent()).toBe(true)
+  expect(drafts.unsent(rooms)).toBe(true)
+  expect(drafts.unsent([{ id: 2 }])).toBe(false)
   drafts.change(1, { text: "" })
-  expect(drafts.unsent()).toBe(false)
+  expect(drafts.unsent(rooms)).toBe(false)
   drafts.change(2, { replyTo: { to: 7, nick: "fir", snippet: "hello" } })
-  expect(drafts.unsent()).toBe(true)
+  expect(drafts.unsent(rooms)).toBe(true)
   drafts.change(2, { replyTo: null })
-  expect(drafts.unsent()).toBe(false)
+  expect(drafts.unsent(rooms)).toBe(false)
+})
+
+it("counts a command that is still running as unsent after its text is cleared", async () => {
+  const answer = Promise.withResolvers<boolean>()
+  const drafts = createDrafts({ send: vi.fn(), command: () => answer.promise, setConnected: vi.fn(), attach: vi.fn() })
+  const draft = { text: "/msg fir hello", quote: "auto" } as const
+  drafts.change(1, draft)
+  const room = { id: 1, network: 1, name: "#lounge", kind: "channel", closed: false } as Parameters<typeof drafts.commands.submit>[0]
+  const network = { id: 1, name: "Simnet", phase: "ready" } as Parameters<typeof drafts.commands.submit>[1]
+  const sending = drafts.commands.submit(room, network, draft, vi.fn())
+  drafts.change(1, { text: "" })
+  expect(drafts.unsent([{ id: 1 }])).toBe(true)
+  answer.resolve(true)
+  await sending
+  expect(drafts.unsent([{ id: 1 }])).toBe(false)
 })

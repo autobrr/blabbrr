@@ -4184,6 +4184,19 @@ describe("uploads", () => {
     expect(built.session.getState().auth).toBe("open")
   })
 
+  it("has nothing unsaved in a conversation that was deleted while signed out", async () => {
+    const built = await started([])
+    built.session.send(2, { text: "for a room that goes away", quote: "auto" })
+    built.sends[0]?.reject(new ApiError("unauthorized", "expired", 401))
+    await built.flush()
+    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    built.link("live")
+    expect(built.session.unsaved()).toBe(true)
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    await built.flush()
+    expect(built.session.unsaved()).toBe(false)
+  })
+
   it("has something unsaved during an upload and while any guard says so", async () => {
     const built = await started([])
     const done = built.session.attach(1, [file("a.txt")], () => undefined)

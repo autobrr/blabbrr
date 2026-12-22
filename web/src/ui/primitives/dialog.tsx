@@ -145,7 +145,7 @@ function DialogDescription({
 }
 
 function DialogFrame({ ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
-  return <DialogPrimitive.Content data-slot="dialog-content" {...props} />
+  return <DialogPrimitive.Content data-slot="dialog-content" {...props} onInteractOutside={keepUnderNotices(props.onInteractOutside)} />
 }
 
 export {

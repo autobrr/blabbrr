@@ -2,6 +2,7 @@ import type * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
 import { cn } from "./cn"
+import { keepUnderNotices } from "./notices"
 
 function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -23,6 +24,7 @@ function PopoverContent({ className, align = "center", sideOffset = 4, ...props 
           className,
         )}
         {...props}
+        onInteractOutside={keepUnderNotices(props.onInteractOutside)}
       />
     </PopoverPrimitive.Portal>
   )
