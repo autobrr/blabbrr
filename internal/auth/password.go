@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -20,6 +23,11 @@ type hashCost struct {
 const (
 	saltBytes = 16
 	keyBytes  = 32
+
+	visitorHashes    = 2
+	memberHashes     = 1
+	maxWaitingHashes = 1024
+	longestHashWait  = 5 * time.Second
 )
 
 var (
@@ -29,24 +37,95 @@ var (
 
 var errBadHash = errors.New("auth: the stored password hash cannot be read")
 
-func hashPassword(password string) (string, error) {
+type deriveKey func(password, salt []byte, passes, memoryKiB uint32, threads uint8, keyLength uint32) []byte
+
+type hasher struct {
+	derive           deriveKey
+	running, waiting chan struct{}
+}
+
+func newHasher(derive deriveKey, atOnce int) *hasher {
+	if derive == nil {
+		derive = argon2.IDKey
+	}
+	return &hasher{derive: derive, running: make(chan struct{}, atOnce), waiting: make(chan struct{}, maxWaitingHashes)}
+}
+
+func (h *hasher) hash(ctx context.Context, password string) (string, error) {
 	salt := make([]byte, saltBytes)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("auth: make a salt: %w", err)
 	}
-	key := argon2.IDKey([]byte(password), salt, currentCost.passes, currentCost.memoryKiB, currentCost.threads, keyBytes)
-	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version,
-		currentCost.memoryKiB, currentCost.passes, currentCost.threads,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
+	if err := h.enter(ctx); err != nil {
+		return "", err
+	}
+	defer h.leave()
+	key := h.derive([]byte(password), salt, currentCost.passes, currentCost.memoryKiB, currentCost.threads, keyBytes)
+	return encodeHash(salt, key), nil
 }
 
-func passwordMatches(password, encoded string) (bool, error) {
+func (h *hasher) matches(ctx context.Context, password string, currentHash func() (string, error)) (bool, error) {
+	if len(password) > maxPasswordBytes {
+		return false, nil
+	}
+	if err := h.enter(ctx); err != nil {
+		return false, err
+	}
+	defer h.leave()
+	encoded, err := currentHash()
+	if err != nil {
+		return false, err
+	}
 	cost, salt, key, err := decodeHash(encoded)
 	if err != nil {
 		return false, err
 	}
-	given := argon2.IDKey([]byte(password), salt, cost.passes, cost.memoryKiB, cost.threads, uint32(len(key)))
+	given := h.derive([]byte(password), salt, cost.passes, cost.memoryKiB, cost.threads, uint32(len(key)))
 	return subtle.ConstantTimeCompare(given, key) == 1, nil
+}
+
+func (h *hasher) enter(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case h.running <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case h.waiting <- struct{}{}:
+		defer func() { <-h.waiting }()
+	default:
+		return ErrBusy
+	}
+	select {
+	case h.running <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(longestHashWait):
+		return ErrBusy
+	}
+}
+
+func (h *hasher) leave() {
+	freeFinishedHashes()
+	<-h.running
+}
+
+func freeFinishedHashes() { runtime.GC() }
+
+func encodeHash(salt, key []byte) string {
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version,
+		currentCost.memoryKiB, currentCost.passes, currentCost.threads,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
+}
+
+func hashNoPasswordMatches() string {
+	random := make([]byte, saltBytes+keyBytes)
+	_, _ = rand.Read(random)
+	return encodeHash(random[:saltBytes], random[saltBytes:])
 }
 
 func decodeHash(encoded string) (hashCost, []byte, []byte, error) {

@@ -316,6 +316,8 @@ func (s *server) refuse(c *client, err error, numeric string) {
 	switch {
 	case errors.Is(err, auth.ErrThrottled):
 		reason = "Too many failed sign-in attempts, try again in a minute"
+	case errors.Is(err, auth.ErrBusy):
+		reason = "Server busy, try again in a few seconds"
 	case errors.Is(err, errUnknownNetwork), errors.Is(err, errChooseNetwork), errors.Is(err, errNoNetwork):
 		reason = err.Error()
 	case errors.Is(err, auth.ErrRefused):

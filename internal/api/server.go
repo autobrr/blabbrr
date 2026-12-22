@@ -88,6 +88,7 @@ type site struct {
 	uploadLimit     int64
 	web             fs.FS
 	log             zerolog.Logger
+	busyLog         zerolog.Logger
 	base            Base
 	heartbeat       time.Duration
 	sessions        *scs.SessionManager
@@ -115,6 +116,7 @@ func New(parts Parts, config Config) http.Handler {
 		uploadLimit:     parts.UploadLimit,
 		web:             parts.Web,
 		log:             parts.Log,
+		busyLog:         parts.Log.Sample(&zerolog.BurstSampler{Burst: 1, Period: time.Minute}),
 		base:            config.Base,
 		heartbeat:       cmp.Or(config.heartbeat, heartbeatInterval),
 		sessions:        sessions,
@@ -934,7 +936,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusPreconditionRequired
 	case errors.Is(err, bouncer.ErrOperatorTLS):
 		status = http.StatusPreconditionFailed
-	case errors.Is(err, auth.ErrThrottled), errors.Is(err, bouncer.ErrOperatorPending):
+	case errors.Is(err, auth.ErrThrottled), errors.Is(err, auth.ErrBusy), errors.Is(err, bouncer.ErrOperatorPending):
 		status = http.StatusTooManyRequests
 	case errors.Is(err, history.ErrNotFound):
 		status = http.StatusNotFound
