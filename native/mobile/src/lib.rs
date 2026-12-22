@@ -314,6 +314,7 @@ impl Worker {
                     None => self.emit(json!({"kind":"loginFailed","reason":""})),
                 }
             }
+            "start" => {}
             "provider" => self.start_provider(flag("remember")),
             "cancelProvider" => self.provider = None,
             "send" => {
@@ -1012,39 +1013,183 @@ mod tests {
 
     #[test]
     fn a_server_with_a_full_catalog_gives_the_phone_only_the_custom_network() {
-        let server = fixture(|line, _| match line {
+        let (_, client, call) = phone_beside_a_catalog();
+        let custom = json!({"custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[],"bots":[],"chat":[]}});
+        assert_eq!(call("presets", json!([])), custom);
+        client.send(
+            json!({"op":"start","preferred":null,"site":"http://127.0.0.1/","trackers":true}),
+        );
+        assert_eq!(call("presets", json!([])), custom);
+    }
+
+    #[test]
+    fn a_network_in_the_catalog_keeps_a_neutral_website_field_on_the_phone() {
+        let (_, client, call) = phone_beside_a_catalog();
+        let settings = call("networkSettings", json!([1]));
+        assert_eq!(settings["address"], "irc.shore.example:6697");
+        assert_eq!(settings["guessedWebsite"], "");
+        let mut draft = client.ask(json!({"kind":"initialNetwork","settings":settings}));
+        draft["website"] = json!("mine.example");
+        for guess in ["", "pinewood.example"] {
+            let mut settings = settings.clone();
+            settings["guessedWebsite"] = json!(guess);
+            let editor = client.ask(json!({"kind":"networkEditor","name":"Shore","settings":settings,"draft":draft,"saving":false}));
+            let fields = editor["form"]["fields"].as_array().unwrap();
+            let website = fields.iter().find(|f| f["key"] == "website").unwrap();
+            assert_eq!(website["kind"], "text");
+            assert_eq!(website["placeholder"], "example.org");
+            assert_eq!(website["hint"], WEBSITE_HINT);
+            assert_eq!(editor["form"]["invalid"], Value::Null);
+            assert_no_catalog(&editor);
+        }
+    }
+
+    #[test]
+    fn a_network_added_by_hand_on_the_phone_still_gets_its_icon() {
+        let (host, client, call) = phone_beside_a_catalog();
+        let preset = call("presets", json!([]))["custom"].clone();
+        let mut draft = client.ask(json!({"kind":"initialSetup","preset":preset}));
+        draft["fields"]["address"] = json!("irc.shore.example:6697");
+        call("addNetwork", json!([draft]));
+        let update = host.wait("update", |update| {
+            update["networks"][0]["icon"] == "a1b2c3d4e5f6"
+        });
+        assert_eq!(update["networks"][0]["name"], "irc.shore.example");
+        client.send(json!({"op":"picture","id":7,"network":1,"hash":"a1b2c3d4e5f6"}));
+        assert_eq!(host.wait("picture", |v| v["id"] == 7)["found"], true);
+    }
+
+    #[test]
+    fn moving_a_network_in_the_catalog_shows_no_invite_examples_on_the_phone() {
+        let (_, client, call) = phone_beside_a_catalog();
+        let login = json!({"address":"soju.example:6697","tls":true,"username":"fox","password":"disposable"});
+        let mut draft = call("reviewSoju", json!([login, "1", "Shore"]));
+        assert_eq!(draft["review"]["address"], "irc.shore.example:6697");
+        assert_eq!(draft["review"]["templates"], json!([]));
+        draft["fields"]["direct-stage"] = json!("channels");
+        draft["fields"]["direct-invite-0"] = json!("Doorman let me in");
+        let panel = client.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+        let controls = panel["controls"].as_array().unwrap();
+        assert!(controls.iter().any(|c| c["key"] == "direct-invite-0"));
+        assert!(controls.iter().all(|c| c["key"] != "templates"));
+        assert_eq!(panel["disabled"], false);
+        assert_no_catalog(&panel);
+        let confirm = client.ask(json!({"kind":"directStep","draft":draft,"stage":"confirm"}));
+        let panel = client.ask(json!({"kind":"directMove","draft":confirm,"working":false}));
+        assert!(
+            panel
+                .to_string()
+                .contains("Send 1 invite command after signing in.")
+        );
+    }
+
+    #[test]
+    fn storage_reports_hide_the_catalog_name_of_a_channel_from_the_phone() {
+        let (_, _, call) = phone_beside_a_catalog();
+        for (method, args) in [
+            ("storage", json!([])),
+            ("setChannelType", json!([2, "auto"])),
+            ("confirmRetention", json!(["checked"])),
+            ("saveLogging", json!([{"revision":1,"rule":{}}])),
+        ] {
+            let report = call(method, args);
+            assert_eq!(report["rooms"][0]["name"], "#news", "{method}: {report}");
+            assert_eq!(report["rooms"][0]["detectedBy"], "announcements");
+            assert_eq!(report["rooms"][1]["detectedBy"], "");
+        }
+    }
+
+    #[test]
+    fn jump_to_does_not_answer_to_the_word_tracker_on_the_phone() {
+        let (_, client, _) = phone_beside_a_catalog();
+        let finds_add = |query: &str| {
+            let groups = client.ask(json!({"kind":"jump","query":query,"docking":null}));
+            groups
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|group| group["items"].as_array().unwrap())
+                .any(|item| item["target"] == "Add")
+        };
+        assert!(finds_add("add a network"));
+        assert!(!finds_add("tracker"));
+    }
+
+    const WEBSITE_HINT: &str = "Its icon shows beside the network’s name. If you leave it empty, blabbrr looks for the site using the server address.";
+
+    fn assert_no_catalog(seen: &Value) {
+        let text = seen.to_string().to_lowercase();
+        for name in ["pine", "hill", "west shore", "gatekeeper", "tracker"] {
+            assert!(!text.contains(name), "{name}: {text}");
+        }
+    }
+
+    fn phone_beside_a_catalog() -> (Recorder, Arc<Client>, impl Fn(&str, Value) -> Value) {
+        const STORAGE: &str = r##"{"revision":1,"default":{"days":0,"count":0,"includeEarlier":false},
+            "expired":0,"lastCheck":0,"paused":false,"fileBytes":0,"databaseBytes":0,"walBytes":0,"reusableBytes":0,
+            "networks":[{"id":1,"name":"Shore","rule":null}],
+            "rooms":[
+                {"id":2,"network":1,"name":"#news","kind":"channel","type":"auto","detectedBy":"Pine","rule":null,
+                 "effective":{"days":0,"count":0,"includeEarlier":false},"source":"default","closed":false},
+                {"id":3,"network":1,"name":"#chat","kind":"channel","type":"auto","detectedBy":"","rule":null,
+                 "effective":{"days":0,"count":0,"includeEarlier":false},"source":"default","closed":false}]}"##;
+        let server = fixture(|line, body| match line {
             _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("POST /api/networks ") => {
+                let sent: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(sent["preset"], "custom");
+                assert_eq!(sent["address"], "irc.shore.example:6697");
+                assert_eq!(sent.get("website"), None);
+                (
+                    "201 Created",
+                    r#"{"id":1,"name":"irc.shore.example","phase":"ready","nick":"fox","icon":"a1b2c3d4e5f6","iconTone":"dark","revision":1}"#,
+                )
+            }
+            _ if line.starts_with("GET /api/networks/1/icon?v=a1b2c3d4e5f6 ") => {
+                ("200 OK", "the picture")
+            }
             _ if line.starts_with("GET /api/presets ") => (
                 "200 OK",
-                r#"{"source":"test",
+                r##"{"source":"test",
                     "presets":[
-                        {"id":"pine","name":"Pine","network":"West Shore","address":"irc.pine.example:6697","tls":true,"fields":[],"announce":[]},
+                        {"id":"pine","name":"Pine","network":"West Shore","address":"irc.shore.example:6697","tls":true,"fields":[],"announce":["#news"],"bots":["Gatekeeper"]},
                         {"id":"hill","name":"Hill","network":"West Shore","address":"irc.hill.example:6697","tls":true,"fields":[],"announce":[]}],
-                    "custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[]}}"#,
+                    "custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[]}}"##,
             ),
+            _ if line.starts_with("GET /api/networks/1 ") => (
+                "200 OK",
+                r#"{"id":1,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","account":"",
+                    "hasAccountPassword":false,"hasServerPassword":false,"inviteRevision":"1","inviteCommands":[],"invites":[],"inviteSecrets":[],
+                    "connected":true,"website":"","guessedWebsite":"pinewood.example"}"#,
+            ),
+            _ if line.starts_with("POST /api/soju/review ") => (
+                "200 OK",
+                r##"{"token":"t","name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox",
+                    "complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],
+                    "targets":[{"id":1,"name":"Shore","channels":[{"name":"#chat","state":"joined","detached":false,"hidden":false,"join":true}]}]}"##,
+            ),
+            _ if line.contains(" /api/storage") || line.starts_with("PUT /api/buffers/2/type ") => {
+                ("200 OK", STORAGE)
+            }
             _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
         });
         let host = Recorder::default();
-        let client = Client::start(host.clone(), std::env::temp_dir());
+        let client = Arc::new(Client::start(host.clone(), std::env::temp_dir()));
         client.send(json!({"op":"connect","server":server,"remember":false}));
         host.wait("update", |update| update["view"]["auth"] == "open");
-        client.send(json!({"op":"call","id":1,"method":"presets","args":[]}));
-        let reply = host.wait("event", |v| v["kind"] == "response" && v["id"] == 1);
-        assert_eq!(
-            reply["value"],
-            json!({"custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[],"bots":[],"chat":[]}})
-        );
-        let seen = json!(
-            host.0
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|(_, value)| value)
-                .collect::<Vec<_>>()
-        );
-        for name in ["pine", "hill", "west shore"] {
-            assert!(!seen.to_string().to_lowercase().contains(name), "{name}");
-        }
+        let (events, sender) = (host.clone(), client.clone());
+        let last = std::cell::Cell::new(0);
+        let call = move |method: &str, args: Value| {
+            let id = last.get() + 1;
+            last.set(id);
+            sender.send(json!({"op":"call","id":id,"method":method,"args":args}));
+            let reply = events.wait("event", |v| v["kind"] == "response" && v["id"] == id);
+            for (_, value) in events.0.lock().unwrap().iter() {
+                assert_no_catalog(value);
+            }
+            reply["value"].clone()
+        };
+        (host, client, call)
     }
 
     #[test]

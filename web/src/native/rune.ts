@@ -124,7 +124,7 @@ import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
-import { phoneWording } from "./phone"
+import { phoneWording, withoutCatalog } from "./phone"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { roomChanges } from "./sidebar"
@@ -226,7 +226,7 @@ const stream: StreamPlatform = {
 
 type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
-const api = createApi({
+const serverApi = createApi({
   site: () => site,
   exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
@@ -243,6 +243,7 @@ const api = createApi({
     })
   }),
 })
+let api = withoutCatalog(serverApi)
 
 type Input =
   | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; trackers?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
@@ -418,6 +419,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       trackers = event.trackers === true
+      api = trackers ? serverApi : withoutCatalog(serverApi)
       session = createSession({
         api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
@@ -853,7 +855,7 @@ function answer(request: QueryInput) {
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
-  if (request.kind === "directMove") return directMove.panel(request.draft, request.working, wording())
+  if (request.kind === "directMove") return directMove.panel(request.draft, request.working)
   if (request.kind === "soju") {
     return request.networks === null
       ? sojuLogin(request.working, wording())
@@ -914,7 +916,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, preferences.unreadBadges)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, preferences.unreadBadges, wording())
   }
   if (!room) return null
   if (request.kind === "gif") {

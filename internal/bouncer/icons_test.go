@@ -15,6 +15,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/icons"
+	"github.com/s0up4200/blabbrr/internal/presets"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -294,6 +295,39 @@ func TestATrackerOnASharedServerWearsTheIconOfItsOwnWebsiteOrTheOneYouGive(t *te
 	})
 	if fake.asked("p2p-network.net") != 0 {
 		t.Errorf("blabbrr fetched the icon of the shared IRC network, want only the trackers' own websites")
+	}
+}
+
+func TestANetworkAddedByHandWearsTheIconOfTheWebsiteInTheCatalog(t *testing.T) {
+	ctx := t.Context()
+	mark := icons.Icon{PNG: []byte("ab"), Hash: "dddddddddddd"}
+	fake := newFakeIcons(map[string]icons.Icon{"animebytes.tv": mark})
+	started := runWith(t, openStore(t), Options{Icons: fake, Websites: presets.Website})
+	custom, err := presets.Find(presets.CustomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom.Address = "irc.animefriends.moe:6697"
+	for _, typed := range []string{"", "My chat"} {
+		config, err := custom.Plan(presets.Setup{Name: typed, Values: map[string]string{presets.FieldNick: "reader"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.Website != "" {
+			t.Fatalf("a network added by hand starts with the website %q, want none", config.Website)
+		}
+		config.Disabled = true
+		added, err := started.bouncer.AddNetwork(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if added.Icon == mark.Hash {
+			continue
+		}
+		started.waitFor(t, "the network added by hand to wear its icon", func(event domain.Event) bool {
+			changed, ok := event.(domain.NetworkChanged)
+			return ok && changed.Status.ID == added.ID && changed.Status.Icon == mark.Hash
+		})
 	}
 }
 
