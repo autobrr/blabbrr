@@ -189,7 +189,7 @@ for (const [width, height, system] of [[390, 844, "light"], [1440, 900, "dark"]]
   })
 }
 
-test("the footer links to Privacy and Get help, which has the mail address and GitHub issues", async (t) => {
+test("the footer links to Privacy and Support, which has the mail address and GitHub issues", async (t) => {
   const { browser, page, problems } = await openPage(
     { width: 1440, height: 900 }, { offline: true, reducedMotion: "reduce" },
     { url, signedIn: false, ready: "#footer" },
