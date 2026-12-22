@@ -37,7 +37,6 @@
     --sidebar-accent-foreground: oklch(0.25 0.02 285);
     --sidebar-border: oklch(0.88 0.02 350);
     --sidebar-ring: oklch(0.5875 0.1500 350.0000);
-    --font-sans: "Inter Variable", Inter;
     --font-serif: Inter;
     --font-mono: "JetBrains Mono Variable", JetBrains Mono;
     --radius: 0.5rem;

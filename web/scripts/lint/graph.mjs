@@ -3,14 +3,10 @@ const components = ["react", "lucide-react", "radix-ui", "cmdk", "sonner", "vaul
 const fonts = [
   "@fontsource-variable/recursive",
   "@fontsource-variable/inter",
-  "@fontsource-variable/montserrat",
-  "@fontsource-variable/outfit",
-  "@fontsource-variable/geist",
   "@fontsource-variable/jetbrains-mono",
   "@fontsource-variable/fira-code",
   "@fontsource-variable/roboto-mono",
   "@fontsource-variable/source-code-pro",
-  "@fontsource/poppins",
 ]
 
 export const modules = {

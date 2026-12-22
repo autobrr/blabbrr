@@ -128,7 +128,8 @@
     --msg-dark-chroma: 0.09;
     --panel-gap: clamp(1rem, 8dvh, 5rem);
     color-scheme: light dark;
-    --font-sans: "Recursive Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", Inter, "Segoe UI", system-ui, Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+    --font-brand: "Recursive Variable", var(--font-sans);
     --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
     --radius: 0.55rem;
     --shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
@@ -217,7 +218,6 @@
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-variation-settings: "CASL" 0;
     letter-spacing: var(--tracking-normal, normal);
     font-size: 1rem;
     line-height: 1.45;
@@ -291,6 +291,7 @@
     display: flex;
     align-items: center;
     gap: 0.25em;
+    font-family: var(--font-brand);
     font-variation-settings: "CASL" 1;
     font-weight: 800;
     font-size: 1.6rem;
@@ -1128,7 +1129,6 @@
   }
 
   .stage-title h1 {
-    font-variation-settings: "CASL" 1;
     font-weight: 750;
     font-size: 1.125rem;
     line-height: 1.2;
@@ -1269,7 +1269,6 @@
   }
 
   .welcome h2 {
-    font-variation-settings: "CASL" 1;
     font-weight: 800;
     font-size: clamp(1.9rem, 1.2rem + 3vw, 2.8rem);
     line-height: 1.05;
@@ -2383,7 +2382,6 @@
 
   .sheet-title {
     flex: 1;
-    font-variation-settings: "CASL" 1;
     font-weight: 750;
     font-size: 1.125rem;
   }
@@ -3487,7 +3485,6 @@
 
   .settings-heading {
     padding: 1rem 1rem 0;
-    font-variation-settings: "CASL" 1;
     font-weight: 750;
     font-size: 1.125rem;
   }

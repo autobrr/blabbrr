@@ -1,5 +1,6 @@
 import { layout } from "../src/core/presentation/layout.ts"
-import { openPage } from "./browser.mjs"
+import { themesWithTheirOwnFont } from "../scripts/themes/compile.mjs"
+import { openPage, renderedFonts } from "./browser.mjs"
 
 const shots = process.argv.slice(2).find((arg) => !arg.startsWith("--")) ?? null
 const phone = process.argv.includes("--phone")
@@ -13,7 +14,6 @@ const check = (ok, label, detail = "") => {
 }
 
 const pictured = new Set(["blabbrr", "catppuccin", "nord", "dracula", "napster", "phosphor", "minimal", "cs-office", "autobrr"])
-const systemFonts = /^(ui-|system-ui|-apple-system|BlinkMacSystemFont|Segoe UI|Aptos|Tahoma|Georgia|Cambria|Consolas|Courier New|Times New Roman|sans-serif|serif|monospace)/
 
 const pairs = [
   ["text", "--foreground", "--background", 4.5],
@@ -146,7 +146,7 @@ const show = async (theme, mode) => {
 }
 
 const measure = (list) =>
-  page.evaluate(({ list, painted }) => {
+  page.evaluate(async ({ list, painted }) => {
     const probe = document.createElement("span")
     document.querySelector(".stage").append(probe)
     const side = document.createElement("span")
@@ -221,11 +221,13 @@ const measure = (list) =>
       }
       return null
     })()
-    const family = getComputedStyle(document.body).fontFamily.split(",")[0].trim().replace(/^["']|["']$/g, "")
+    const stacks = [document.body, document.querySelector(".brand")].map((element) => getComputedStyle(element).fontFamily).join(", ")
+    const served = Array.from(stacks.matchAll(/"([^"]+ Variable)"/g), ([, family]) => family).filter((family) => family !== "Segoe UI Variable")
+    const loaded = await Promise.all(served.map((family) => document.fonts.load(`16px "${family}"`)))
     return {
       results,
-      family,
-      fontReady: document.fonts.check(`16px "${family}"`),
+      served: served.length,
+      missing: served.filter((_, index) => loaded[index].length === 0),
       background: root.getPropertyValue("--background").trim(),
       topEdge,
       scheme: getComputedStyle(document.documentElement).colorScheme,
@@ -239,6 +241,14 @@ const measure = (list) =>
 let worst = { ratio: Infinity }
 let served = 0
 let stuck = 0
+const fonts = await renderedFonts(page)
+const drawn = async () => ({ text: await fonts.family(".stage-title .stage-where"), heading: await fonts.family(".stage-title h1"), name: await fonts.family(".brand") })
+await show("blabbrr", "dark")
+const shared = await drawn()
+check(/^Recursive/.test(shared.name) && shared.text !== shared.name && shared.heading === shared.text, "blabbrr's own theme keeps Recursive for its name only", JSON.stringify(shared))
+const casual = await page.evaluate(() => [".brand", ".stage-title h1"].map((selector) => getComputedStyle(document.querySelector(selector)).fontVariationSettings))
+check(casual[0] === '"CASL" 1' && casual[1] === "normal", "only the blabbrr name uses the casual shapes", casual.join(", "))
+const ownFont = new Set()
 const weak = []
 for (const theme of catalog) {
   for (const mode of ["light", "dark"]) {
@@ -263,9 +273,15 @@ for (const theme of catalog) {
     check(facts.background !== "", `${theme.id} ${mode} has a background`, facts.background)
     check(!phone || facts.topEdge === null, `${theme.id} ${mode} gives the iPhone an opaque bar to colour the status bar with, so iOS draws no blur there`, facts.topEdge ?? "")
     check(facts.pinned === null || facts.pinned < 2, `${theme.id} ${mode} keeps the timeline at the newest line`, `${facts.pinned}px off`)
-    const system = systemFonts.test(facts.family)
-    check(system || facts.fontReady, `${theme.id} ${mode} gets its font from blabbrr`, facts.family)
-    served += system ? 0 : 1
+    check(facts.missing.length === 0, `${theme.id} ${mode} gets its fonts from blabbrr`, facts.missing.join(", "))
+    served += facts.served > 0 ? 1 : 0
+    const now = await drawn()
+    if (themesWithTheirOwnFont.has(theme.id)) {
+      ownFont.add(theme.id)
+      check(now.heading === now.text && now.name === now.text, `${theme.id} ${mode} keeps its own font, headings and name included`, JSON.stringify(now))
+    } else {
+      check(JSON.stringify(now) === JSON.stringify(shared), `${theme.id} ${mode} shows the shared fonts`, JSON.stringify(now))
+    }
     for (const result of facts.results) {
       if (result.ratio < worst.ratio) {
         worst = { ...result, theme: theme.id, mode }
@@ -280,6 +296,8 @@ for (const theme of catalog) {
     }
   }
 }
+await fonts.close()
+check(ownFont.size === themesWithTheirOwnFont.size, "every theme with its own font is in the picker", [...ownFont].join(" "))
 check(stuck < 2, "a theme chosen elsewhere reaches this page", "stopped after two themes did not apply")
 console.log(`${catalog.length} themes checked, ${served} theme and mode pairs use a font that blabbrr serves`)
 console.log(`lowest contrast: ${worst.label} in ${worst.theme} ${worst.mode}, ${worst.ratio.toFixed(2)}`)

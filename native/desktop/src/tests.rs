@@ -3034,13 +3034,13 @@ fn preview_fonts(rt: &mut Runtime<Window>, web: &Value) {
             "chat during {state}"
         );
     };
-    rt.state.settings["theme"] = json!("meridian");
+    rt.state.settings["theme"] = json!("the-matrix");
     rt.state.settings["light"] = json!(false);
     rt.state.version += 1;
     rt.frame(0.016);
     click(rt, "appearance");
-    sample(rt, "meridian", "start");
-    sample(rt, "hackerman", "hack");
+    sample(rt, "the-matrix", "start");
+    sample(rt, "perpetuity", "perpetuity");
     sample(rt, "catppuccin", "cat");
     click(rt, "variation-peach");
     sample(rt, "catppuccin", "accent");
@@ -3048,7 +3048,8 @@ fn preview_fonts(rt: &mut Runtime<Window>, web: &Value) {
     rt.frame(0.016);
     click(rt, "appearance");
     sample(rt, "catppuccin", "reopened");
-    sample(rt, "meridian", "back");
+    sample(rt, "the-matrix", "back");
+    sample(rt, "meridian", "shared");
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::None);
@@ -3075,7 +3076,20 @@ fn compare_fonts(rt: &mut Runtime<Window>, fonts: &Value) {
             .clone()
             .find(|e| e.text.as_deref() == Some(layout::TIPS[0].0))
             .unwrap();
-        for (slot, text) in [("body", body), ("mono", mono)] {
+        let heading = visible
+            .clone()
+            .find(|e| e.key.as_deref() == Some("details"))
+            .unwrap();
+        let brand = visible
+            .clone()
+            .find(|e| e.key.as_deref() == Some("brand"))
+            .unwrap();
+        for (slot, text) in [
+            ("body", body),
+            ("mono", mono),
+            ("heading", heading),
+            ("brand", brand),
+        ] {
             let face = text.text_style.as_ref().unwrap().family.as_deref().unwrap();
             let expected = platform_family(&web[slot]);
             assert_eq!(face, expected, "{id} {} {slot}", web["mode"]);

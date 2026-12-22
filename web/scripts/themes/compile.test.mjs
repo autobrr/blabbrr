@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 
-import { compileTheme, hostedFonts, requiredVariables, slug } from "./compile.mjs"
+import { compileTheme, hostedFonts, requiredVariables, slug, themesWithTheirOwnFont } from "./compile.mjs"
 
 const colours = (value) => requiredVariables.map((name) => `  ${name}: ${value};`).join("\n")
 
@@ -62,8 +62,8 @@ describe("a theme file becomes a sheet that only its own theme switches on", () 
   })
 
   test("a variable that only names itself is dropped, because it would have no value", () => {
-    const { css } = compile(theme({ light: "  --font-sans: var(--font-sans);" }))
-    expect(css).not.toContain("--font-sans")
+    const { css } = compile(theme({ light: "  --font-mono: var(--font-mono);" }))
+    expect(css).not.toContain("--font-mono")
   })
 
   test("the id in the header wins over the name, and the licence lines stay on the sheet", () => {
@@ -74,15 +74,29 @@ describe("a theme file becomes a sheet that only its own theme switches on", () 
   })
 
   test.each(Object.entries(hostedFonts))("%s is asked for under the name that blabbrr serves it by, with the plain name behind it", (plain, hosted) => {
-    const { css } = compile(theme({ light: `  --font-sans: ${plain}, sans-serif;\n  --font-mono: '${plain}';` }))
-    const first = hosted === plain ? plain : `"${hosted}", ${plain}`
-    expect(css).toContain(`--font-sans: ${first}, sans-serif`)
-    expect(css).toContain(hosted === plain ? `--font-mono: '${plain}'` : `--font-mono: "${hosted}", '${plain}'`)
+    const { css } = compile(theme({ header: "@name: Phosphor", light: `  --font-sans: ${plain}, sans-serif;\n  --font-mono: '${plain}';` }))
+    expect(css).toContain(`--font-sans: "${hosted}", ${plain}, sans-serif`)
+    expect(css).toContain(`--font-mono: "${hosted}", '${plain}'`)
   })
 
   test("a font that is on the reader's own machine is left as it is", () => {
-    const { css } = compile(theme({ light: '  --font-sans: Tahoma, "Segoe UI", sans-serif;' }))
+    const { css } = compile(theme({ header: "@name: Napster", light: '  --font-sans: Tahoma, "Segoe UI", sans-serif;' }))
     expect(css).toContain('--font-sans: Tahoma, "Segoe UI", sans-serif')
+  })
+
+  const fonts = { light: "  --font-sans: Poppins;\n  --font-brand: Lobster;\n  --font-mono: Hack;", dark: "  --font-sans: Outfit;\n  --font-mono: Menlo;" }
+
+  test("a theme loses its text and name fonts in both modes, so it shows the shared ones, and keeps its code font", () => {
+    const { css } = compile(theme(fonts))
+    expect(css).not.toContain("--font-sans")
+    expect(css).not.toContain("--font-brand")
+    expect(css.match(/--font-mono: \w+/g)).toEqual(["--font-mono: Hack", "--font-mono: Menlo", "--font-mono: Menlo"])
+  })
+
+  test.each([...themesWithTheirOwnFont])("%s keeps its text font in both modes and uses it for the blabbrr name", (id) => {
+    const { css } = compile(theme({ ...fonts, header: `@name: X\n * @id: ${id}` }))
+    expect(css.match(/--font-sans: \w+/g)).toEqual(["--font-sans: Poppins", "--font-sans: Outfit", "--font-sans: Outfit"])
+    expect(css).toContain("--font-brand: var(--font-sans)")
   })
 })
 

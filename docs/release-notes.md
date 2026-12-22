@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### One text font for the themes
+
+Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.
+
 ### Drafts during an update
 
 An open browser tab no longer reloads while you have a draft, a message that is still sending or an open dialog. It shows **blabbrr was updated** instead, and reloads once you choose **Reload** or have nothing left to lose.
