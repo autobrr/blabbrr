@@ -233,7 +233,7 @@ func TestAPhoneThatWaitsForATurnIsConfirmedOnce(t *testing.T) {
 	})
 }
 
-func TestOnlyTheStoredPhonesWaitForAConfirmation(t *testing.T) {
+func TestRegisteringInALoopDoesNotFillTheWaitingList(t *testing.T) {
 	for _, registered := range []int{199, 200} {
 		synctest.Test(t, func(t *testing.T) {
 			hold := make(chan struct{})
@@ -300,9 +300,11 @@ func TestARegisteredBrowserConfirmsNoPhone(t *testing.T) {
 			r.always = http.StatusMethodNotAllowed
 			refuseAndRemovePhones(t, r, 16)
 			r.unlistedAfterSave = true
+			r.failing.Store(2)
 			if err := r.notifier.Register(t.Context(), newPhone(t).device("https://browser.invalid/send")); err != nil {
 				t.Fatal(err)
 			}
+			r.failing.Store(0)
 			r.unlisted.Store(false)
 			if seen := r.confirmations(); len(seen) != 0 {
 				t.Fatalf("a browser led to %d confirmations", len(seen))
@@ -365,6 +367,10 @@ func TestARegistrationThatCannotReadThePhonesChangesNothing(t *testing.T) {
 		if seen := r.confirmations(); len(seen) != 16 {
 			t.Fatalf("got %d confirmations, want one for each of the 16 phones", len(seen))
 		}
+		advance(t, 10*time.Minute-time.Second)
+		if seen := r.confirmations(); len(seen) != 0 {
+			t.Fatalf("the refused registration started the retries over: %d confirmations", len(seen))
+		}
 	})
 }
 
@@ -374,6 +380,7 @@ func TestFailedReadsDoNotLetRemovedPhonesPileUp(t *testing.T) {
 		r.start(t, nil)
 		defer r.stop()
 		registerPhones(t, r, 16)
+		advance(t, 2*time.Hour)
 		r.unlistedAfterSave = true
 		owner := newPhone(t)
 		for i := range 200 {
@@ -387,12 +394,12 @@ func TestFailedReadsDoNotLetRemovedPhonesPileUp(t *testing.T) {
 		}
 		r.confirmations()
 		r.listings.Store(0)
-		advance(t, time.Minute)
-		if seen := r.confirmations(); len(seen) != 16 {
-			t.Fatalf("got %d confirmations, want one for each of the 16 phones that are left", len(seen))
+		advance(t, 6*time.Hour)
+		if seen := r.confirmations(); len(seen) != 3*16 {
+			t.Fatalf("got %d confirmations, want three for each of the 16 phones that are left", len(seen))
 		}
-		if got := r.listings.Load(); got > 17 {
-			t.Fatalf("%d confirmations waited, want at most 17", got)
+		if got := r.listings.Load(); got > 3*16+1 {
+			t.Fatalf("the phones were read %d times for 48 confirmations", got)
 		}
 	})
 }

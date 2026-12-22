@@ -221,7 +221,7 @@ func (n *Notifier) Register(ctx context.Context, device domain.PushDevice) error
 	}
 	n.registrations.Lock()
 	defer n.registrations.Unlock()
-	if n.confirmations.full() {
+	if onRelay(device) && n.confirmations.full() {
 		stored, err := n.store.PushDevices(ctx)
 		if err != nil {
 			return err
