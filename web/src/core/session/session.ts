@@ -1607,6 +1607,7 @@ export function createSession(options: SessionOptions): Session {
     recheck() {
       if (state.outdated === null) return
       patch({ outdated: { ...state.outdated, checking: true, unanswered: false } })
+      forgetComparison()
       arrive()
     },
     compared,

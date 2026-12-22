@@ -4654,6 +4654,29 @@ describe("the version check of a native client", () => {
     expect(built.sends.map((send) => send.body.text)).toEqual(["waiting"])
   })
 
+  it.each(["account", "version"])("sends at once after a second try fits while the first one still waits for the %s", async (stuck) => {
+    const account = { username: "silt", uploadLimit, localHosting: hosting }
+    let hang = false
+    const built = checked({ me: () => hang ? new Promise(() => {}) : Promise.resolve(account) })
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    built.session.send(1, { text: "waiting", quote: "auto" })
+    await built.answer(olderServer)
+    hang = stuck === "account"
+    built.session.recheck()
+    await built.flush()
+    if (stuck === "version") expect(built.versions.splice(0)).toHaveLength(1)
+    hang = false
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    await built.snapshot()
+    built.session.send(1, { text: "new", quote: "auto" })
+    await built.flush()
+    expect(built.sends.map((send) => send.body.text)).toEqual(["waiting", "new"])
+  })
+
   it("holds new messages and due retries while it asks again after a minute", async () => {
     const built = checked()
     await built.open()
