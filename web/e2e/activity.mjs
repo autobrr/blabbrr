@@ -2222,7 +2222,18 @@ async function openMention(url) {
     await page.locator(".hit:has(.hit-unread)", { hasText: "Line 10" }).waitFor()
     assert.equal(await page.locator(".hit-unread").count(), 1)
     await page.keyboard.press("Escape")
-    await page.locator('[data-row="m210"]').evaluate(row => row.scrollIntoView({ block: "center" }))
+    const tall = page.locator('[data-row="m210"]')
+    await tall.evaluate(row => {
+      row.style.height = "5000px"
+      row.closest(".content").querySelector('[data-row="m284"]').style.height = "5000px"
+      row.closest(".scroller").scrollTop += row.getBoundingClientRect().bottom - row.closest(".scroller").getBoundingClientRect().top - 60
+    })
+    await page.waitForTimeout(700)
+    assert.equal(await badge.textContent(), "1", "The edge of a tall mention leaves it unread")
+    for (let i = 0; i < 8; i++) {
+      await tall.evaluate(row => { row.closest(".scroller").scrollTop -= 100 })
+      await page.waitForTimeout(50)
+    }
     await badge.filter({ hasText: /^77$/ }).waitFor()
   } finally {
     await browser.close()

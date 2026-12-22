@@ -52,8 +52,6 @@ function nearestRows(blocks: RowBlock[], start?: string, end?: string): PageBloc
   return blocks
 }
 
-const mentionRatios = [0, 0.25, 0.5, 0.75, 0.99]
-
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
   let low = 0
   let high = rows.length
@@ -307,18 +305,22 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
       session.showMentions(bufferId, [])
       return
     }
-    const seen = new Set<MessageId>()
-    const observer = new IntersectionObserver((entries) => {
-      for (const { target: row, intersectionRatio, intersectionRect, rootBounds } of entries) {
-        const id = Number(row.getAttribute("data-row")?.slice(1))
-        const covers = rootBounds !== null && rootBounds.height > 0 && intersectionRect.height >= rootBounds.height / 2
-        if (intersectionRatio >= 0.99 || covers) seen.add(id)
-        else seen.delete(id)
-      }
-      session.showMentions(bufferId, Array.from(seen).sort((a, b) => a - b))
-    }, { root: box, threshold: mentionRatios })
-    for (const row of rows) observer.observe(row)
-    return () => observer.disconnect()
+    const whole = new Set<MessageId>()
+    const across = new Set<MessageId>()
+    const watch = (shown: Set<MessageId>, options: IntersectionObserverInit) => {
+      const observer = new IntersectionObserver((entries) => {
+        for (const { target: row, isIntersecting, intersectionRatio } of entries) {
+          const id = Number(row.getAttribute("data-row")?.slice(1))
+          if (isIntersecting && intersectionRatio >= Number(options.threshold)) shown.add(id)
+          else shown.delete(id)
+        }
+        session.showMentions(bufferId, Array.from(new Set([...whole, ...across])).sort((a, b) => a - b))
+      }, { root: box, ...options })
+      for (const row of rows) observer.observe(row)
+      return observer
+    }
+    const observers = [watch(whole, { threshold: 0.99 }), watch(across, { rootMargin: "-50% 0px", threshold: 0 })]
+    return () => { for (const observer of observers) observer.disconnect() }
   }, [session, bufferId, mentioned, shape])
 
   const jump = useCallback((id: MessageId) => session.jump(bufferId, id), [session, bufferId])
