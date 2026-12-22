@@ -60,6 +60,7 @@ pub struct Login {
     pub server: String,
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
+    pub build: crate::Build,
 }
 
 static CODEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -290,7 +291,7 @@ impl Connection {
         let api = endpoint(&login.server)?;
         let site = format!("{}/", api.strip_suffix("/api").expect("validated API path"));
         let jar = Arc::new(Jar::default());
-        let name = HeaderValue::from_str(&format!("{}/{}", login.client, crate::VERSION))
+        let name = HeaderValue::from_str(&format!("{}/{}", login.client, login.build.version))
             .map_err(|_| "Couldn’t read this build’s version")?;
         let client = Client::builder()
             .default_headers(HeaderMap::from_iter([(
@@ -336,7 +337,7 @@ impl Connection {
                 notify(Event::Input(
                     json!({
                         "op":"start", "preferred":login.preferred, "site":site,
-                        "autobrrDialogs":login.autobrr_dialogs,
+                        "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
                     })
                     .into(),
                 ));
@@ -481,6 +482,7 @@ impl Connection {
             Effect::Result { id, error, value } => {
                 (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
+            Effect::Hangup => self.stream = None,
             Effect::Stream { id, path } => {
                 let lease = Arc::new(());
                 let token = Arc::downgrade(&lease);
@@ -877,6 +879,7 @@ mod tests {
                 server: "http://127.0.0.1/".into(),
                 store: None,
                 preferred: None,
+                build: crate::Build::default(),
             },
             move |event| {
                 if let Event::Input(Input::Response { id, status, body }) = event {
@@ -1133,6 +1136,7 @@ mod tests {
                 server,
                 store: None,
                 preferred: None,
+                build: crate::Build::default(),
             },
             move |event| {
                 tx.send(event).unwrap();

@@ -88,6 +88,7 @@ function AccountView() {
   useEffect(() => session.guard(() => drafts.unsent(session.getState().buffers)), [session, drafts])
   switch (auth) {
     case "checking":
+    case "outdated":
       return <main className="gate" aria-busy="true" />
     case "setup":
     case "locked":

@@ -15,6 +15,7 @@ mod sidebar;
 mod storage;
 mod strip;
 mod transfers;
+mod versions;
 
 fn focused_window(size: (f32, f32)) -> Runtime<Window> {
     let mut rt = app().headless_runtime(size, Env::new(true, 1.));

@@ -34,6 +34,8 @@ Start the server or Rune with `--version` to see which build you have, for examp
 
 `blabbrr list-users` now also shows which versions of Rune and the phone clients each user is signed in with. The apps send only their name and version, and the server stores them in `data/auth.db` with the sign-in and deletes them with it.
 
+If your app and your server are ever too far apart, blabbrr now says which of the two needs an update.
+
 ### Refused commands
 
 When an IRC server refuses a command, its server messages now show which command it refused and the server’s own reason, for example `NICK: Nickname is reserved`. Before, you saw a number and a general sentence from blabbrr.
