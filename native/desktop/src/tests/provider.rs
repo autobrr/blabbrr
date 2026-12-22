@@ -286,7 +286,10 @@ fn sign_out_offline() {
             } else {
                 assert!(notice.contains("Signed out on this device"));
             }
-            assert_eq!(notice.contains("until it expires"), outcome != "stalled");
+            assert_eq!(
+                notice.contains("until your password changes"),
+                outcome != "stalled"
+            );
             if outcome == "offline" {
                 assert!(notice.contains("couldn’t reach the server"));
             }

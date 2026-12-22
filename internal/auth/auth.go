@@ -32,6 +32,9 @@ const (
 	// leave the old password's grants in place.
 	revokeTimeout = 30 * time.Second
 
+	signInLifetime        = 30 * 24 * time.Hour
+	lastingSignInLifetime = 50 * 365 * 24 * time.Hour
+
 	// FirstUserMeta names the tenant id that the first user takes.
 	FirstUserMeta  = control.FirstUserMeta
 	ircTokenPrefix = "blabbrr_irc_" //nolint:gosec // G101: the marker in front of every generated IRC token, not a credential
@@ -363,8 +366,12 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ P
 	return holderOf(user), Pass(user.Stamp), nil
 }
 
-func (a *Accounts) SessionDeadline() time.Time {
-	return a.now().Add(30 * 24 * time.Hour).UTC()
+func (a *Accounts) SessionDeadline(lasting bool) time.Time {
+	lifetime := signInLifetime
+	if lasting {
+		lifetime = lastingSignInLifetime
+	}
+	return a.now().Add(lifetime).UTC()
 }
 
 func SessionID(token string) string {
@@ -376,15 +383,12 @@ func (a *Accounts) startSession(ctx context.Context, session control.NewSession)
 	if session.Token == "" || session.Stamp == "" || session.User == "" {
 		return ErrRefused
 	}
-	user, err := a.store.User(ctx, session.User)
-	if errors.Is(err, control.ErrNotFound) || (err == nil && (user.Disabled || !sameStamp(Pass(session.Stamp), user.Stamp))) {
+	session.ID = SessionID(session.Token)
+	err := a.store.SaveSession(ctx, session)
+	if errors.Is(err, control.ErrNotFound) {
 		return ErrRefused
 	}
-	if err != nil {
-		return err
-	}
-	session.ID = SessionID(session.Token)
-	return a.store.SaveSession(ctx, session)
+	return err
 }
 
 // StartSession saves a password session for user.

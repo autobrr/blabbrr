@@ -72,6 +72,10 @@ To check for updates, ask your agent to follow [the update-blabbrr skill](.agent
 
 On macOS, release builds are signed with an Apple Developer ID and notarized, so macOS can verify them and updates keep you signed in. A build from source asks for Keychain access again after each update, so choose **Always Allow** to stay signed in.
 
+### Lost devices
+
+When **Stay signed in on this device** is on (the default), a lost phone or computer running Rune or a phone client stays signed in until your password changes. On another device, open **Settings → Account → Change password** to sign out every other device. That also stops your autobrr grants, which you must [issue again](#send-live-announcements-to-autobrr). If you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices.
+
 ## Connect to IRC
 
 Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server such as `irc.example.net:6697`. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.

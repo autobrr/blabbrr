@@ -91,7 +91,7 @@ func TestAutobrrCommandsRotateAndRevokeWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"phone", "laptop"} {
-		if err := accounts.StartOIDCSession(ctx, token, holder.UserID, pass, id, []byte("device"), accounts.SessionDeadline()); err != nil {
+		if err := accounts.StartOIDCSession(ctx, token, holder.UserID, pass, id, []byte("device"), accounts.SessionDeadline(false)); err != nil {
 			t.Fatal(err)
 		}
 		device := domain.PushDevice{SessionID: auth.SessionID(token), Endpoint: "https://push.test/" + token, P256dh: "key", Auth: "secret"}
