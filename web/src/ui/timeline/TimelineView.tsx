@@ -307,6 +307,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
     }
     const whole = new Set<MessageId>()
     const across = new Set<MessageId>()
+    const answered = new Set<Set<MessageId>>()
     const watch = (shown: Set<MessageId>, options: IntersectionObserverInit) => {
       const observer = new IntersectionObserver((entries) => {
         for (const { target: row, isIntersecting, intersectionRatio } of entries) {
@@ -314,7 +315,8 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
           if (isIntersecting && intersectionRatio >= Number(options.threshold)) shown.add(id)
           else shown.delete(id)
         }
-        session.showMentions(bufferId, Array.from(new Set([...whole, ...across])).sort((a, b) => a - b))
+        answered.add(shown)
+        if (answered.size === 2) session.showMentions(bufferId, Array.from(new Set([...whole, ...across])).sort((a, b) => a - b))
       }, { root: box, ...options })
       for (const row of rows) observer.observe(row)
       return observer

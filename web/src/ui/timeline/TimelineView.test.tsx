@@ -10,7 +10,7 @@ import { ChunkView } from "./ChunkView"
 import { TimelineView } from "./TimelineView"
 
 const noNicks = { index: new Map<string, string>(), self: "" }
-const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), pageOnce: vi.fn(), status: vi.fn(() => "grouped") }))
+const session = vi.hoisted(() => ({ follow: vi.fn(), landed: vi.fn(), near: vi.fn(), pageOnce: vi.fn(), showMentions: vi.fn(), status: vi.fn(() => "grouped") }))
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Context>(),
   useSession: () => session,
@@ -442,6 +442,42 @@ it("only reads message text again when a name in it gains or loses highlighting"
     expect([...reads]).toEqual([703])
   } finally {
     act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it("keeps a tall mention on screen while messages arrive", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("ResizeObserver", class { observe() {}; disconnect() {} })
+  let waiting: (() => void)[] = []
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: unknown[]) => void, { rootMargin }: IntersectionObserverInit) {
+      const rows: Element[] = []
+      this.observe = row => { rows.push(row) }
+      waiting.push(() => callback(rows.map(target => ({ target, isIntersecting: true, intersectionRatio: rootMargin ? 0 : 0.2 }))))
+    }
+    observe: (row: Element) => void
+    disconnect() {}
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const room: Buffer = { id: 1, network: 2, name: "#lounge", kind: "channel", muted: false, closed: false, readUpTo: 0, newest: 2, unread: 2, mentions: 1 }
+  const lines = [{ ...message(1), highlight: true }, message(2)]
+  const show = (messages: Message[]) => {
+    act(() => root.render(
+      <TimelineView hasBanner={false} noHover={false} buffer={room} name={room.name} nick="me" timeline={{ ...createTimeline(null, null), status: "ready", chunks: [{ key: "a", messages }] }} nicks={noNicks} onReply={vi.fn()} onEdit={vi.fn()} />,
+    ))
+    const observers = waiting
+    waiting = []
+    for (const deliver of observers) deliver()
+  }
+  try {
+    show(lines)
+    show([...lines, message(3)])
+    expect(session.showMentions.mock.calls).toEqual([[1, [1]], [1, [1]]])
+  } finally {
+    act(() => root.unmount())
+    session.showMentions.mockReset()
     vi.unstubAllGlobals()
   }
 })
