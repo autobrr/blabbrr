@@ -5,7 +5,8 @@ import ts from "typescript"
 
 const web = path.resolve(import.meta.dirname, "../..")
 const saved = path.join(web, "src/core/transport/baseline.json")
-const neverSent = new Set(["upload.3"])
+const sentOfDestination = "upload.3.destination.version"
+const staysHere = (use) => /^upload\.3(\.|$)/.test(use) && !use.startsWith(sentOfDestination) && !sentOfDestination.startsWith(use)
 
 export function inventory(entry = path.join(web, "src/core/transport/http.ts"), files) {
   const config = ts.parseJsonConfigFileContent(ts.readConfigFile(path.join(web, "tsconfig.json"), ts.sys.readFile).config, ts.sys, web)
@@ -27,9 +28,12 @@ export function inventory(entry = path.join(web, "src/core/transport/http.ts"), 
       for (const member of type.types) walk(member, use, within)
       return
     }
-    if (neverSent.has(use) || type.getCallSignatures().length || type.symbol?.name === "AbortSignal") return
+    if (staysHere(use) || type.getCallSignatures().length || type.symbol?.name === "AbortSignal") return
     uses.add(use)
-    if (type.flags & ts.TypeFlags.BooleanLiteral) return
+    if (type.flags & ts.TypeFlags.BooleanLiteral) {
+      uses.add(`${use}=${checker.typeToString(type)}`)
+      return
+    }
     if (type.isLiteral()) {
       uses.add(`${use}=${type.value}`)
       return

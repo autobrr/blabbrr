@@ -12,6 +12,7 @@ new RuleTester().run("server-versions", serverVersions, {
   valid: ["if (state.support.pins) show()", "show(state.outdated)"],
   invalid: [
     { code: "api.serverVersion().then(show)", errors: compared },
+    { code: "api['serverVersion']().then(show)", errors: compared },
     { code: "if (setup.minimumClientVersion > '1.0.0') show()", errors: compared },
     { code: "const { minimumServerVersion: needs } = build", errors: compared },
   ],

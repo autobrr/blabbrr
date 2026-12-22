@@ -64,6 +64,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
     support: () => ({}),
+    awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
     signOut: () => Promise.resolve(undefined),
@@ -4454,13 +4455,14 @@ describe("the version check of a native client", () => {
 
   function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build) {
     const versions: Deferred<Compared>[] = []
-    const lists: (readonly string[] | null)[] = []
+    const lists: (readonly string[] | null | "waiting")[] = []
     const built = rig(log, {
       serverVersion: () => new Promise((resolve, reject) => versions.push({ resolve, reject })),
       support: (listed) => {
         lists.push(listed)
         return { pins: listed === null || listed.includes("pins") }
       },
+      awaitSupport: () => { lists.push("waiting") },
       ...accounts,
     }, undefined, undefined, undefined, undefined, made ?? undefined)
     const answer = async (server: Compared | Error) => {
@@ -4657,10 +4659,76 @@ describe("the version check of a native client", () => {
     await built.answer(inStep)
     await held
     expect(built.hold()).toBeUndefined()
+    expect(built.sends).toHaveLength(1)
+    await built.snapshot(0, true)
     expect(built.sends.slice(1).map((entry) => entry.body.text).sort()).toEqual(["before", "during"])
     expect(built.sends[1]!.body.clientTag).not.toBe(built.sends[2]!.body.clientTag)
-    await built.snapshot()
-    expect(built.sends).toHaveLength(3)
+  })
+
+  it("sends nothing to a conversation that left the list while a reconnect was checked", async () => {
+    const built = checked()
+    await built.open()
+    built.session.send(1, { text: "too late", quote: "auto" })
+    built.sends[0]!.reject(new ApiError("unavailable", "Restarting."))
+    await built.flush()
+    built.link("reconnecting")
+    void built.hold()
+    built.runTimers()
+    await built.answer(inStep)
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(2)], head: 0, preferences: defaultPreferences } })
+    await built.flush()
+    expect(built.sends).toHaveLength(1)
+  })
+
+  it("keeps newer features on screen during a reconnect while their requests wait for the new list", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    expect(built.lists.at(-1)).toBe("waiting")
+    expect(built.session.getState().support).toEqual({ pins: true })
+    await built.answer({ ...inStep, features: [] })
+    expect(built.lists.at(-1)).toEqual([])
+    expect(built.session.getState().support).toEqual({ pins: false })
+  })
+
+  it("leaves chat unread while the update screen covers it", async () => {
+    const built = checked({}, [message(5)])
+    await built.open()
+    built.session.attend(false)
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(inStep)
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1, { unread: 1, mentions: 1, newest: 6 }), buffer(2)], head: 6, preferences: defaultPreferences } })
+    await built.flush()
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(olderServer)
+    const before = built.reads.length
+    built.session.attend(true)
+    built.runTimers()
+    await built.flush()
+    expect(built.reads).toHaveLength(before)
+    expect(built.session.getState().buffers[0]).toMatchObject({ unread: 1, mentions: 1 })
+  })
+
+  it("ignores a sign-in check that answers after a later Try again", async () => {
+    const late = Promise.withResolvers<{ setupRequired: boolean; minimumClientVersion: string }>()
+    const answers = [Promise.resolve({ setupRequired: false, minimumClientVersion: "1.6.0" }), late.promise]
+    let failure = unauthorized()
+    const built = checked({ me: () => Promise.reject(failure), setupState: () => answers.shift()! })
+    built.session.start()
+    await built.flush()
+    built.session.recheck()
+    await built.flush()
+    failure = new ApiError("offline", "Gone.")
+    built.session.recheck()
+    await built.flush()
+    late.resolve({ setupRequired: false, minimumClientVersion: "1.0.0" })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "outdated", outdated: { side: "client", unanswered: true } })
   })
 
   it("closes chat on a server that became too old and sends the waiting messages after Try again", async () => {
@@ -4782,5 +4850,25 @@ describe("the version check of a native client", () => {
     await built.answer(olderServer)
     await waiting
     expect(built.session.getState().auth).toBe("outdated")
+  })
+
+  it.each([
+    ["answers", () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }), "outdated"],
+    ["is refused", () => Promise.reject(unauthorized()), "locked"],
+  ])("lets a push registration wait for a sign-in that %s", async (_, answer, auth) => {
+    const login = Promise.withResolvers<undefined>()
+    const built = checked({ me: () => Promise.reject(unauthorized()), signIn: async () => { await login.promise; return answer() } })
+    built.session.start()
+    await built.flush()
+    const entering = built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true }).catch(() => {})
+    let settled = false
+    const waiting = built.session.compared().then(() => { settled = true })
+    await built.flush()
+    expect(settled).toBe(false)
+    login.resolve(undefined)
+    await built.flush()
+    if (auth === "outdated") await built.answer(olderServer)
+    await Promise.all([entering, waiting])
+    expect(built.session.getState().auth).toBe(auth)
   })
 })

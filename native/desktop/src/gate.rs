@@ -206,7 +206,7 @@ impl Window {
             )
             .child(versions);
         if let Some(problem) = &panel.problem {
-            card = card.child(feedback("gate-feedback", problem, rem));
+            card = card.child(feedback("gate-feedback", problem, rem).color(danger()));
         }
         card = card.child(
             settings_button("recheck-server", &panel.retry, true, rem)

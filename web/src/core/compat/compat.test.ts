@@ -40,7 +40,7 @@ describe("comparing a native client with its server", () => {
     expect(outdatedClient({ ...build, version: "dev" }, "9.0.0")).toBeNull()
   })
 
-  it.each(["", "1.0", "v1.0.0", "01.0.0", "1.0.0-", "latest"])("never blocks on the unreadable version %j", (version) => {
+  it.each(["", "1.0", "v1.0.0", "01.0.0", "1.0.0-", "1.2.0-01", "1.2.0-rc.01", "latest"])("never blocks on the unreadable version %j", (version) => {
     expect(outdated(build, { ...server, version })).toBeNull()
     expect(outdated({ ...build, version }, { ...server, minimumClientVersion: "9.0.0" })).toBeNull()
     expect(outdatedClient(build, version)).toBeNull()

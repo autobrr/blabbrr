@@ -14,6 +14,7 @@ struct Account {
     minimum_client: &'static str,
     signed_in: bool,
     accepts_messages: bool,
+    restarting: bool,
     seen: Vec<String>,
     streams: Vec<TcpStream>,
 }
@@ -33,6 +34,7 @@ impl Server {
             minimum_client,
             signed_in: false,
             accepts_messages: true,
+            restarting: false,
             seen: Vec::new(),
             streams: Vec::new(),
         }));
@@ -115,6 +117,7 @@ impl Server {
                 account.signed_in = false;
                 (200, Value::Null)
             }
+            _ if account.restarting => (503, Value::Null),
             _ if !account.signed_in => refused,
             "GET /api/auth/me" => (200, profile),
             "GET /api/version" => match account.version {
@@ -232,6 +235,20 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
     });
     assert_eq!(rt.state.chat.auth, Auth::Outdated);
 
+    server.change(|account| account.restarting = true);
+    click(&mut rt, "recheck-server");
+    wait_for(&mut rt, |s| {
+        s.chat
+            .outdated
+            .as_ref()
+            .is_some_and(|panel| panel.problem.is_some())
+    });
+    rt.frame(0.016);
+    let problem = rt.find("gate-feedback").unwrap();
+    assert_eq!(problem.text.as_deref(), Some("The server did not answer."));
+    assert_eq!(problem.text_color, Some(danger()));
+
+    server.change(|account| account.restarting = false);
     server.restart(Some("1.4.0"));
     click(&mut rt, "recheck-server");
     wait_for(&mut rt, |s| s.chat.synced);

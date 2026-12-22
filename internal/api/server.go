@@ -119,7 +119,7 @@ func New(parts Parts, config Config) http.Handler {
 		sessions:        sessions,
 		public:          config.Public,
 		version:         config.Version,
-		compat:          compat.Read(),
+		compat:          compat.Read().For(config.Version),
 	}}
 
 	router := chi.NewRouter()

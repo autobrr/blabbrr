@@ -205,13 +205,16 @@ const stream: StreamPlatform = {
     return () => { onNetworkChange = undefined }
   },
   open(path) {
-    streamId = ++next
-    effects.push({ kind: "stream", id: streamId, path })
+    const id = ++next
+    streamId = id
+    effects.push({ kind: "stream", id, path })
     return {
       addEventListener: (type, listener) => listeners.set(type, listener),
       close() {
+        if (streamId !== id) return
         listeners.clear()
         streamId = 0
+        effects.push({ kind: "hangup" })
       },
     }
   },

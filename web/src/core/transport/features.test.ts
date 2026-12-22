@@ -66,6 +66,19 @@ describe("requests that need a server feature", () => {
     expect(requests).toEqual([["/api/preferences", { linkPreviews: false }], ["/api/preferences", { imageEdge: 2048 }]])
   })
 
+  it("treats a newer request as offline until a new server has sent its list", async () => {
+    const { api, requests } = rig()
+    api.support(["pins", "hover"])
+    api.awaitSupport()
+    const offline = { failure: "offline", retryable: true, message: "The server cannot be reached." }
+    await expect(api.setRelay(1, "relay", true)).rejects.toMatchObject(offline)
+    await expect(api.changePreferences({ linkPreviews: false, gifPlayback: "automatic" })).rejects.toMatchObject(offline)
+    expect(requests).toEqual([])
+    await expect(api.changePreferences({ linkPreviews: false })).rejects.toThrow("sent")
+    api.support(["pins"])
+    await expect(api.setRelay(1, "relay", true)).rejects.toThrow("sent")
+  })
+
   it("follows a new list", async () => {
     const { api } = rig()
     api.support([])

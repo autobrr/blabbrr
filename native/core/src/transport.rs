@@ -480,6 +480,7 @@ impl Connection {
             Effect::Result { id, error, value } => {
                 (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
+            Effect::Hangup => self.stream = None,
             Effect::Stream { id, path } => {
                 let lease = Arc::new(());
                 let token = Arc::downgrade(&lease);

@@ -305,6 +305,7 @@ enum Effect {
         id: u64,
         path: String,
     },
+    Hangup,
     Refused {
         error: String,
     },

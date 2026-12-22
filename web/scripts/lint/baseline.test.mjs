@@ -24,11 +24,14 @@ describe("the baseline of requests", () => {
     const entry = path.join(import.meta.dirname, "fixture.ts")
     const api = `export type Api = {
       readonly secure: () => boolean
-      readonly send: (room: number, body: { text: string; quote?: "auto" | "never"; rows: readonly { id?: string }[]; values: Record<string, boolean> }, signal?: AbortSignal, abort?: () => void) => Promise<void>
+      readonly send: (room: number, body: { text: string; quote?: "auto" | "never"; rows: readonly { id?: string }[]; values: Record<string, boolean>; follow?: true }, signal?: AbortSignal, abort?: () => void) => Promise<void>
+      readonly upload: (file: string, onCancel: () => void, hosting: null, external?: { destination: { name: string; version: { id: string } }; current: () => boolean }) => Promise<void>
     }`
     expect(inventory(entry, { [entry]: api })).toEqual([
-      "send", "send.0", "send.1", "send.1.quote", "send.1.quote=auto", "send.1.quote=never",
+      "send", "send.0", "send.1", "send.1.follow", "send.1.follow=true", "send.1.quote", "send.1.quote=auto", "send.1.quote=never",
       "send.1.rows", "send.1.rows.*", "send.1.rows.*.id", "send.1.text", "send.1.values", "send.1.values.*",
+      "send.1.values.*=false", "send.1.values.*=true",
+      "upload", "upload.0", "upload.3", "upload.3.destination", "upload.3.destination.version", "upload.3.destination.version.id",
     ])
   }, 60_000)
 

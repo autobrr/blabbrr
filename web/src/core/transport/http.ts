@@ -106,6 +106,7 @@ export class ApiError extends Error {
 
 const updateMessage = "Update or reload blabbrr to use this."
 const unsupportedMessage = "Update the blabbrr server to use this."
+const unreachableMessage = "The server cannot be reached."
 const unknownEndpoint = "no such endpoint"
 const versionTimeoutMs = 5_000
 
@@ -193,6 +194,7 @@ export type Api = {
   readonly me: () => Promise<Account>
   readonly setupState: (retry?: boolean) => Promise<SetupState>
   readonly support: (listed: readonly string[] | null) => Support
+  readonly awaitSupport: () => void
   readonly serverVersion: () => Promise<ServerVersion | null>
   readonly setUp: (credentials: Credentials) => Promise<Account>
   readonly signIn: (signIn: SignIn) => Promise<Account>
@@ -332,7 +334,7 @@ function browserExchange({ root = "", fetch: request = (input, init) => fetch(in
       if (timeout.aborted) {
         throw new ApiError("timeout", "The server took too long to answer.")
       }
-      throw new ApiError("offline", "The server cannot be reached.")
+      throw new ApiError("offline", unreachableMessage)
     }
     if (options.provider && "disposition" in options.provider) {
       if (response.status === 200 && response.body && !(await response.body.getReader().read()).done) throw new ApiError("malformed", "Unexpected upload response.")
@@ -463,12 +465,14 @@ export function createApi(options: ApiOptions = {}): Api {
       : `Connect over HTTPS to ${action}${instead}. See “Access from other devices” in the README.`)
   }
   const checkOperatorTransport = () => checkTransport("signing in as an IRC operator")
-  const features = featureGate(options.needs ?? featureNeeds, () => new ApiError("rejected", unsupportedMessage))
+  const features = featureGate(options.needs ?? featureNeeds, (waiting) =>
+    waiting ? new ApiError("offline", unreachableMessage) : new ApiError("rejected", unsupportedMessage))
   const api = features.guard<Api>({
     secure,
     me: () => request("GET", "/api/auth/me", account),
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
     support: features.support,
+    awaitSupport: features.awaitSupport,
     serverVersion: () => request("GET", "/api/version", serverVersion, { timeoutMs: versionTimeoutMs }).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 404 && error.message === unknownEndpoint) return null
       throw error
@@ -638,6 +642,7 @@ export function createApi(options: ApiOptions = {}): Api {
   return {
     ...api,
     changePreferences: (change) => {
+      if (features.waiting()) return api.changePreferences(change)
       const supported = Object.fromEntries(Object.entries(change).filter((entry) => !features.refuses("changePreferences", [Object.fromEntries([entry])])))
       return api.changePreferences(Object.keys(supported).length ? supported : change)
     },

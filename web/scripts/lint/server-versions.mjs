@@ -9,9 +9,13 @@ export const serverVersions = {
     },
   },
   create(context) {
+    const compared = (node) => context.report({ node, messageId: "compared" })
     return {
       Identifier(node) {
-        if (versions.has(node.name)) context.report({ node, messageId: "compared" })
+        if (versions.has(node.name)) compared(node)
+      },
+      Literal(node) {
+        if (versions.has(node.value)) compared(node)
       },
     }
   },
