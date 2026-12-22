@@ -846,8 +846,17 @@ mod tests {
 
     #[test]
     fn signs_in_through_the_provider_and_redeems_the_code_with_its_verifier() {
+        redeems_through_the_provider(false);
+    }
+
+    #[test]
+    fn staying_signed_in_asks_the_server_for_a_lasting_sign_in() {
+        redeems_through_the_provider(true);
+    }
+
+    fn redeems_through_the_provider(remember: bool) {
         let (host, client, redeemed) = locked_with_provider();
-        client.send(json!({"op":"provider","remember":false}));
+        client.send(json!({"op":"provider","remember":remember}));
         let opened = host.wait("event", |event| event["kind"] == "providerURL");
         let url = opened["url"].as_str().unwrap();
         assert!(url.contains("/api/auth/oidc/rune?port="));
@@ -875,7 +884,8 @@ mod tests {
         assert_eq!(failed["reason"], gate["oidc"]["failed"]);
         let body = redeemed.lock().unwrap()[0].clone();
         assert_eq!(body["code"], "from-the-provider");
-        assert_eq!(body["rememberMe"], false);
+        assert_eq!(body["rememberMe"], remember);
+        assert_eq!(body["lasting"], remember);
         let verifier = body["verifier"].as_str().unwrap();
         assert_eq!(provider::challenge(verifier), challenge);
     }

@@ -30,9 +30,9 @@ import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, w
 import {
   ApiError,
   type Api,
-  type Credentials,
   type NetworkEdit,
   type NetworkSetup,
+  type SetUp,
   type SignIn,
   type SojuLogin,
   type Stream,
@@ -193,7 +193,7 @@ export type Session = {
   readonly getState: () => SessionState
   readonly start: () => void
   readonly stop: () => void
-  readonly setUp: (credentials: Credentials) => Promise<void>
+  readonly setUp: (credentials: SetUp) => Promise<void>
   readonly retryProvider: () => Promise<void>
   readonly signIn: (signIn: SignIn) => Promise<void>
   readonly signOut: () => Promise<void>

@@ -1,0 +1,9 @@
+# Keep native clients signed in until sign-out or a password change
+
+A chat app that signs out by itself also stops its alerts, so a native client whose person chose to stay signed in gets a lasting sign-in. It ends on sign-out, a password change, a disabled user or a sign-in method that is no longer allowed. A browser keeps 30 days, because people sign in on computers they share.
+
+The client asks with `lasting`, and the server refuses when the request carries `Origin` or `Sec-Fetch-Site`. A browser adds these itself and page scripts cannot remove them. `Blabbrr-Client` plays no part, because a page script can set it. Someone who holds the password can still get a lasting sign-in with another HTTP client, which gives them nothing that the password does not.
+
+The session row holds a date 50 years ahead instead of a flag. Every check on a session stays the same for both kinds, and the cookie's `Max-Age` fits in 32 bits.
+
+A provider confirms a person only at sign-in, as in [ADR 0002](0002-provider-availability.md). blabbrr keeps no provider token that could show whether the provider's session is still valid, and an outage must not stop alerts. Removing a person at the provider therefore leaves their native clients signed in until an admin resets the password.

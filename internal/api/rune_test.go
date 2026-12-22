@@ -48,7 +48,7 @@ func TestRuneOIDC(t *testing.T) {
 	}
 	const redeem = "api/auth/oidc/rune/redeem"
 	body := func(code, proof string, remember bool) string {
-		return fmt.Sprintf(`{"code":%q,"verifier":%q,"rememberMe":%t}`, code, proof, remember)
+		return fmt.Sprintf(`{"code":%q,"verifier":%q,"rememberMe":%t,"lasting":%t}`, code, proof, remember, remember)
 	}
 	for _, name := range []string{"cancel", "Bryn", "wrong-nonce"} {
 		if attempt(name) != "" {
@@ -68,8 +68,13 @@ func TestRuneOIDC(t *testing.T) {
 	for _, remember := range []bool{true, false} {
 		code := attempt("Ada")
 		result := desktop.call(http.MethodPost, redeem, body(code, verifier, remember))
-		if result.status != 200 || !strings.Contains(result.body, `"method":"oidc"`) || len(result.cookies) != 1 || (result.cookies[0].MaxAge > 0) != remember {
+		const year = 366 * 24 * 60 * 60
+		if result.status != 200 || !strings.Contains(result.body, `"method":"oidc"`) || len(result.cookies) != 1 || (result.cookies[0].MaxAge > year) != remember {
 			t.Fatal("wrong Rune session lifetime", result.status)
+		}
+		fromPage := newBrowser(t, server, "/chat/").call(http.MethodPost, redeem, body(attempt("Ada"), verifier, true), "Origin", server.URL)
+		if fromPage.status != 200 || len(fromPage.cookies) != 1 || fromPage.cookies[0].MaxAge <= 0 || fromPage.cookies[0].MaxAge > year {
+			t.Fatal("a page got a lasting sign-in", fromPage.status)
 		}
 		other := newBrowser(t, server, "/chat/")
 		other.expect("code used twice", http.MethodPost, redeem, body(code, verifier, true), 401)

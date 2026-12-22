@@ -79,7 +79,16 @@ var owner = Credentials{Username: "silt", Password: "correct horse"}
 func startPassword(t *testing.T, accounts *Accounts, holder Holder, pass Pass) string {
 	t.Helper()
 	token := rand.Text()
-	if err := accounts.StartSession(t.Context(), token, holder.UserID, pass, []byte("password sign-in"), accounts.SessionDeadline()); err != nil {
+	if err := accounts.StartSession(t.Context(), token, holder.UserID, pass, []byte("password sign-in"), accounts.SessionDeadline(false)); err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func startLasting(t *testing.T, accounts *Accounts, holder Holder, pass Pass) string {
+	t.Helper()
+	token := rand.Text()
+	if err := accounts.StartSession(t.Context(), token, holder.UserID, pass, []byte("password sign-in"), accounts.SessionDeadline(true)); err != nil {
 		t.Fatal(err)
 	}
 	return token
@@ -195,7 +204,7 @@ func TestUsersSignInToTheirOwnAccountAndSessions(t *testing.T) {
 	if _, _, err := accounts.SignIn(ctx, Credentials{Username: "ivy", Password: owner.Password}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("ivy with silt's password gave %v, want ErrRefused", err)
 	}
-	if err := accounts.StartSession(ctx, rand.Text(), ivy.UserID, siltPass, []byte("crossed"), accounts.SessionDeadline()); !errors.Is(err, ErrRefused) {
+	if err := accounts.StartSession(ctx, rand.Text(), ivy.UserID, siltPass, []byte("crossed"), accounts.SessionDeadline(false)); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a session for ivy with silt's pass gave %v, want ErrRefused", err)
 	}
 	siltSession, err := resumePassword(t, accounts, admin, siltPass)
@@ -342,6 +351,115 @@ func TestChangingThePasswordEndsEveryOtherSignIn(t *testing.T) {
 	}
 }
 
+func TestALastingSignInOutlivesTheThirtyDaysOfABrowser(t *testing.T) {
+	accounts, _, clock := openAccounts(t)
+	ctx := t.Context()
+	start := *clock
+	holder, pass, err := accounts.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser, phone := startPassword(t, accounts, holder, pass), startLasting(t, accounts, holder, pass)
+	for _, at := range []struct {
+		days    int
+		browser error
+	}{{0, nil}, {29, nil}, {31, ErrRefused}, {365, ErrRefused}, {10 * 365, ErrRefused}} {
+		*clock = start.AddDate(0, 0, at.days)
+		if err := accounts.EndIneligible(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.Resume(ctx, browser, pass); !errors.Is(err, at.browser) {
+			t.Errorf("after %d days the browser gave %v, want %v", at.days, err, at.browser)
+		}
+		if _, err := accounts.Resume(ctx, phone, pass); err != nil {
+			t.Errorf("after %d days the phone gave %v, want it signed in", at.days, err)
+		}
+	}
+}
+
+func TestALastingSignInEndsWithItsAccess(t *testing.T) {
+	const issuer = "https://login.example.test"
+	identity := domain.SignInIdentity{Issuer: issuer, Subject: "Ada", VerifiedEmail: "ada@example.test"}
+	policy := func(subject string) OIDCPolicy {
+		t.Helper()
+		policy, err := NewOIDCPolicy(issuer, subject, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return policy
+	}
+	type lost struct {
+		*Accounts
+		token, other string
+		pass         Pass
+	}
+	for _, method := range []domain.SignInMethod{domain.Password, domain.OIDC} {
+		for name, end := range map[string]func(*testing.T, lost) error{
+			"sign-out": func(t *testing.T, a lost) error { return a.RevokeSession(t.Context(), SessionID(a.token)) },
+			"a password change on another device": func(t *testing.T, a lost) error {
+				other, err := a.Resume(t.Context(), a.other, a.pass)
+				if err != nil {
+					return err
+				}
+				_, err = a.ChangePassword(t.Context(), other, a.pass, owner.Password, "a new password")
+				return err
+			},
+			"a password reset": func(t *testing.T, a lost) error {
+				_, err := a.ResetPassword(t.Context(), owner.Username, "a new password")
+				return err
+			},
+			"a disabled account": func(t *testing.T, a lost) error { return a.SetDisabled(t.Context(), owner.Username, true) },
+			"an account that was disabled for a while": func(t *testing.T, a lost) error {
+				return errors.Join(a.SetDisabled(t.Context(), owner.Username, true), a.SetDisabled(t.Context(), owner.Username, false))
+			},
+			"a deleted account": func(t *testing.T, a lost) error {
+				_, err := a.DeleteUser(t.Context(), owner.Username)
+				return err
+			},
+			"a method that is no longer allowed": func(_ *testing.T, a lost) error {
+				a.options.DisableBuiltInLogin, a.options.OIDC = true, policy("someone else")
+				return nil
+			},
+		} {
+			t.Run(string(method)+" and "+name, func(t *testing.T) {
+				ctx := t.Context()
+				accounts, store, clock := openAccounts(t)
+				holder, pass, err := accounts.Create(ctx, owner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				accounts.options.OIDC = policy("")
+				a := lost{Accounts: accounts, pass: pass, other: startLasting(t, accounts, holder, pass)}
+				if method == domain.OIDC {
+					a.token = rand.Text()
+					err := errors.Join(
+						store.LinkIdentity(ctx, control.Identity{Issuer: issuer, Subject: identity.Subject, User: holder.UserID}),
+						accounts.StartOIDCSession(ctx, a.token, holder.UserID, pass, identity, []byte("device"), accounts.SessionDeadline(true)),
+					)
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					a.token = startLasting(t, accounts, holder, pass)
+				}
+				*clock = clock.AddDate(1, 0, 0)
+				if mine, err := accounts.SessionOf(ctx, holder.UserID, SessionID(a.token)); err != nil || !mine {
+					t.Fatalf("a year in, the lost device is signed in: %v %v, want true", mine, err)
+				}
+				if err := end(t, a); err != nil {
+					t.Fatal(err)
+				}
+				if mine, err := accounts.SessionOf(ctx, holder.UserID, SessionID(a.token)); err != nil || mine {
+					t.Fatalf("after %s an alert to the lost device is allowed: %v %v, want false", name, mine, err)
+				}
+				if _, err := accounts.Resume(ctx, a.token, pass); !errors.Is(err, ErrRefused) {
+					t.Fatalf("after %s the lost device gave %v, want ErrRefused", name, err)
+				}
+			})
+		}
+	}
+}
+
 func TestAnAccountNeedsAUsableNameAndALongEnoughPassword(t *testing.T) {
 	accounts, _, _ := openAccounts(t)
 	for _, bad := range []Credentials{
@@ -455,7 +573,7 @@ func TestStartingASessionStoresTheLoginAndItsIdentityTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := rand.Text()
-	deadline := accounts.SessionDeadline()
+	deadline := accounts.SessionDeadline(false)
 	for name, start := range map[string]func() error{
 		"no pass":    func() error { return accounts.StartSession(ctx, token, holder.UserID, "", []byte("empty"), deadline) },
 		"no user":    func() error { return accounts.StartSession(ctx, token, "", pass, []byte("empty"), deadline) },
@@ -531,10 +649,10 @@ func TestProviderIdentitiesLinkToTheirOwnUsers(t *testing.T) {
 			t.Fatalf("ada again gave %+v %v", again, err)
 		}
 		token := rand.Text()
-		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, cade, []byte("device"), accounts.SessionDeadline()); !errors.Is(err, ErrRefused) {
+		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, cade, []byte("device"), accounts.SessionDeadline(false)); !errors.Is(err, ErrRefused) {
 			t.Fatalf("a session for an unlinked identity gave %v, want ErrRefused", err)
 		}
-		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, ada, []byte("device"), accounts.SessionDeadline()); err != nil {
+		if err := accounts.StartOIDCSession(ctx, token, silt.UserID, pass, ada, []byte("device"), accounts.SessionDeadline(false)); err != nil {
 			t.Fatal(err)
 		}
 		session, err := accounts.Resume(ctx, token, pass)
@@ -744,7 +862,7 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := all.StartSession(ctx, "password", holder.UserID, pass, []byte("device"), all.SessionDeadline()); err != nil {
+	if err := all.StartSession(ctx, "password", holder.UserID, pass, []byte("device"), all.SessionDeadline(false)); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Ada", "Bryn"} {
@@ -752,7 +870,7 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 		if err := store.LinkIdentity(ctx, control.Identity{Issuer: issuer, Subject: name, User: holder.UserID}); err != nil {
 			t.Fatal(err)
 		}
-		if err := all.StartOIDCSession(ctx, name, holder.UserID, pass, id, []byte("device"), all.SessionDeadline()); err != nil {
+		if err := all.StartOIDCSession(ctx, name, holder.UserID, pass, id, []byte("device"), all.SessionDeadline(false)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -775,7 +893,7 @@ func TestStartupEndsIdleSessionsThatLoseAccess(t *testing.T) {
 	if _, err := all.CheckSession(ctx, SessionID("Ada")); err != nil {
 		t.Fatal(err)
 	}
-	*now = all.SessionDeadline().Add(time.Second)
+	*now = all.SessionDeadline(false).Add(time.Second)
 	if err := all.EndIneligible(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -814,7 +932,7 @@ func TestOIDCStartupCreatesOneAccountWithoutAPassword(t *testing.T) {
 	if err != nil || holder.HasPassword || holder.Username != "blabbrr" || holder.UserID != "upgraded" {
 		t.Fatalf("passwordless sign-in: %+v, %v, want the owner in the tenant kept for the first user", holder, err)
 	}
-	if err := oidc.StartOIDCSession(ctx, "device", holder.UserID, pass, id, []byte("device"), oidc.SessionDeadline()); err != nil {
+	if err := oidc.StartOIDCSession(ctx, "device", holder.UserID, pass, id, []byte("device"), oidc.SessionDeadline(false)); err != nil {
 		t.Fatal(err)
 	}
 	start(oidc, OIDCOnly)

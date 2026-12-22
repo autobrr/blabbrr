@@ -83,7 +83,7 @@ async function measure(mode) {
   await page.route("**/api/auth/" + mode, async (route) => {
     calls++
     const body = route.request().postDataJSON()
-    assert.equal(body.rememberMe, mode === "setup" ? undefined : false)
+    assert.deepEqual(body, { username: "demo", password: "abcdefgh", ...(mode === "login" && { rememberMe: false }) })
     await pending
     await route.fulfill({ status: 400, json: { error: "Rejected" } })
   })

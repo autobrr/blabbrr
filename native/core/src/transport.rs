@@ -215,7 +215,7 @@ impl Chat {
         let remember = store.is_some();
         self.connection.as_mut()?.store = store.map(SessionWriter::new);
         self.apply(json!({"op":"authenticate", "login":{
-            "code":code, "verifier":verifier, "rememberMe":remember
+            "code":code, "verifier":verifier, "rememberMe":remember, "lasting":remember
         }}))?;
         Some(())
     }
@@ -237,7 +237,7 @@ impl Chat {
             connection.store = store.map(SessionWriter::new);
         }
         self.apply(json!({"op":"authenticate", "login":{
-            "username":username, "password":password, "rememberMe":remember
+            "username":username, "password":password, "rememberMe":remember, "lasting":remember
         }}))
         .ok_or_else(GateProblem::default)?;
         Ok(())
