@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 const DAY: i64 = 1_750_000_000_000;
 const CATALOG_NAME: &str = "Pine Forest";
+const CATALOG_SITE: &str = "pine.example";
 const MINUTE: i64 = 60_000;
 const CERTIFICATE: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
@@ -246,7 +247,7 @@ fn questions(session: &mut Session) {
         "inviteRevision":"1","inviteCommands":[],
         "invites":[{"id":"a","template":"/msg bot invite {key}","state":"saved"},{"id":"b","once":true,"state":"saved"}],
         "inviteSecrets":[{"name":"key","state":"saved","usedBy":["a"]}],
-        "connected":true,"website":"https://example.org","guessedWebsite":""});
+        "connected":true,"website":"https://example.org","guessedWebsite":CATALOG_SITE});
     let preset = json!({"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,
         "fields":[
             {"name":"key","label":"Invite key","help":"From your profile","secret":true,"required":true,"fill":[]},
@@ -254,7 +255,7 @@ fn questions(session: &mut Session) {
             {"name":"auth.account","label":"Account","help":"Leave it empty when the network has no accounts.","secret":false,"required":false,"fill":[]}],
         "announce":["#announce"],"bots":["alphabot"],"chat":["#alpha"],"keyPage":"https://alpha.example/profile"});
     let review = json!({"token":"t","name":"soju","address":"bouncer.example:6697","tls":true,"nick":"fox","username":"fox",
-        "realname":"Fox","complete":true,"templates":["Bot enter #lounge USERNAME IRCKEY"],
+        "realname":"Fox","complete":true,"templates":[],
         "targets":[{"id":1,"name":"North","channels":[
             {"name":"#lounge","state":"joined","detached":false,"hidden":false,"join":true},
             {"name":"#old","state":"parted","detached":true,"hidden":false,"join":false}]}]});
@@ -416,9 +417,7 @@ fn questions(session: &mut Session) {
     session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
     session.ask(json!({"kind":"directStep","draft":draft,"stage":"login"}));
     let draft = json!({"review":review,"fields":{"direct-target":"1","direct-stage":"channels","direct-address":review["address"]}});
-    let panel = session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
-    let controls = panel["controls"].as_array().unwrap();
-    assert!(controls.iter().any(|control| control["key"] == "templates"));
+    session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
 }
 
 fn welcome() -> Session {
@@ -588,7 +587,9 @@ fn samples_cover_every_question_and_update() {
     for value in shown {
         let text = value.to_string();
         assert!(
-            !text.to_lowercase().contains("tracker") && !text.contains(CATALOG_NAME),
+            !text.to_lowercase().contains("tracker")
+                && !text.contains(CATALOG_NAME)
+                && !text.contains(CATALOG_SITE),
             "Give the phone clients their own wording in web/src/native/phone.ts: {text}"
         );
     }

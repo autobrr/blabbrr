@@ -798,6 +798,88 @@ fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
 }
 
 #[test]
+fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples() {
+    let shown = |trackers: bool| {
+        let mut chat = Chat {
+            model: Some(Model::new().unwrap()),
+            ..Default::default()
+        };
+        chat.input(
+            json!({"op":"start","preferred":null,"site":"http://127.0.0.1/","trackers":trackers}),
+        );
+        let me = chat.http("/auth/me");
+        chat.response(me, json!({"username":"fox"}));
+        let mut call = |id: u64, call: Call, path: &str, payload: Value| {
+            chat.request(id, call);
+            let sent = chat.http(path);
+            chat.response(sent, payload);
+            chat.effects
+                .iter()
+                .find_map(|effect| match effect {
+                    Effect::Result {
+                        id: found, value, ..
+                    } if *found == id => Some(value.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let settings = call(
+            1,
+            Call::Network(1),
+            "/networks/1",
+            json!({"id":1,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","account":"",
+                "hasAccountPassword":false,"hasServerPassword":false,"connected":true,"website":"","guessedWebsite":"pine.example"}),
+        );
+        let login = SojuLogin {
+            address: "soju.example:6697".into(),
+            username: "fox".into(),
+            password: "disposable".into(),
+            tls: true,
+        };
+        let mut draft = call(
+            2,
+            Call::ReviewSoju(login, "1".into(), "Shore".into()),
+            "/soju/review",
+            json!({"token":"t","name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox",
+                "complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],"targets":[{"id":1,"name":"Shore","channels":[]}]}),
+        );
+        draft["fields"]["direct-stage"] = json!("channels");
+        let ask = |request: Value| -> Value {
+            let model = chat.model.as_ref().unwrap();
+            serde_json::from_str(&model.query_raw(&request.to_string()).unwrap()).unwrap()
+        };
+        let edit = ask(json!({"kind":"initialNetwork","settings":settings}));
+        let editor = ask(
+            json!({"kind":"networkEditor","name":"Shore","settings":settings,"draft":edit,"saving":false}),
+        );
+        let find = |rows: &Value, key: &str| {
+            let rows = rows.as_array().unwrap();
+            rows.iter().find(|row| row["key"] == key).cloned()
+        };
+        let website = find(&editor["form"]["fields"], "website").unwrap();
+        let direct = ask(json!({"kind":"directMove","draft":draft,"working":false}));
+        let examples = find(&direct["controls"], "templates").map(|hint| hint["text"].clone());
+        let jump = ask(json!({"kind":"jump","query":"tracker","docking":null}));
+        (website, examples, jump.to_string().contains(r#""Add""#))
+    };
+    let (website, examples, add) = shown(true);
+    assert_eq!(website["placeholder"], "pine.example");
+    assert_eq!(
+        website["hint"],
+        "Its icon shows beside the network’s name. Leave it empty to use pine.example."
+    );
+    assert_eq!(
+        examples.unwrap(),
+        "Invite examples from the matching tracker. Replace the placeholders before sending.\nGatekeeper enter #pine USERNAME IRCKEY"
+    );
+    assert!(add);
+    let (website, examples, add) = shown(false);
+    assert_eq!(website["placeholder"], "example.org");
+    assert_eq!(examples, None);
+    assert!(!add);
+}
+
+#[test]
 fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
     let chat = connected();
     let preset = json!({"id":"example","name":"Example","tls":true,"chat":["#test"],"address":"irc.example.test:6697","announce":[],

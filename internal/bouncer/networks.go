@@ -256,7 +256,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 	if edit.Website = strings.TrimSpace(edit.Website); edit.Website != "" {
 		site, ok := publicweb.Site(edit.Website)
 		if !ok {
-			return domain.NetworkStatus{}, fmt.Errorf("%w: the website needs a public address, such as hdbits.org", ErrInvalid)
+			return domain.NetworkStatus{}, fmt.Errorf("%w: the website needs a public address, such as example.org", ErrInvalid)
 		}
 		edit.Website = site
 	}

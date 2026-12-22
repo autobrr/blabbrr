@@ -2,6 +2,7 @@ import type { Buffer, NetworkStatus } from "@/protocol"
 import { toolLabels } from "./layout.ts"
 import { quietTitle } from "./quiet.ts"
 import type { SettingsSection } from "./settings"
+import type { Wording } from "./wording"
 
 export type Score = (value: string, query: string) => number
 
@@ -52,7 +53,7 @@ function toggle<K extends "channels" | "people">(target: "Channels" | "People", 
   return entry(target, key, title, title.toLowerCase() + " " + terms)
 }
 
-function entries(channel: boolean, docking: Docking | null, unread: boolean) {
+function entries(channel: boolean, docking: Docking | null, unread: boolean, wording: Wording) {
   return [
     entry("Search", "search", toolLabels.search, "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
@@ -62,7 +63,7 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean) {
     entry("Quiet", "quiet", quietTitle, "do not disturb dnd pause resume alerts notifications"),
     entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
-    entry("Add", "add", toolLabels.add, "add a network tracker"),
+    entry("Add", "add", toolLabels.add, wording.add),
     entry("Themes", "appearance", toolLabels.themes, "appearance theme colours light dark"),
     settings(null, "settings", toolLabels.settings, "settings preferences options", panelKeys.settings),
     settings("notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
@@ -79,9 +80,9 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean) {
   ].filter((item) => item !== null)
 }
 
-export function actions(score: Score, query: string, channel: boolean, docking: Docking | null, unread: boolean): Action[] {
+export function actions(score: Score, query: string, channel: boolean, docking: Docking | null, unread: boolean, wording: Wording): Action[] {
   const wanted = query.trim()
-  const items = entries(channel, docking, unread)
+  const items = entries(channel, docking, unread, wording)
   const ranked: Action[] = rank(items, wanted, (item) => score(item.terms, wanted)).map(item => item.action)
   if (wanted) ranked.push({ target: "SearchFor", key: "history", title: 'Search history for "' + wanted + '"' })
   return ranked
