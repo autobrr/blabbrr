@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +70,7 @@ type Options struct {
 	CheckSession func(context.Context, string) (bool, error)
 	DoNotDisturb func() bool
 	Contact      string
+	Version      string
 	Hold         time.Duration
 	Timeout      time.Duration
 	Client       *http.Client
@@ -126,7 +128,11 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		options.Timeout = defaultTimeout
 	}
 	client := *cmp.Or(options.Client, &http.Client{})
-	client.Transport = pushTransport{cmp.Or(client.Transport, http.DefaultTransport)}
+	version, _, _ := strings.Cut(options.Version, "+")
+	client.Transport = pushTransport{
+		transport: cmp.Or(client.Transport, http.DefaultTransport),
+		agent:     "blabbrr/" + version + " (" + runtime.GOOS + " " + runtime.GOARCH + ")",
+	}
 	options.Client = &client
 	return &Notifier{
 		store:   store,
