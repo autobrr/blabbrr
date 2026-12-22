@@ -410,6 +410,20 @@ export function createSession(options: SessionOptions): Session {
   const requireRoom = (id: BufferId) => {
     if (!bufferOf(id)) throw new Error("This conversation is no longer available.")
   }
+  const heardRooms = new Map<BufferId, number>()
+  const hearRoom = (id: BufferId) => heardRooms.set(id, (heardRooms.get(id) ?? 0) + 1)
+  const checkRoom = (id: BufferId) => {
+    const connection = stream
+    const heard = heardRooms.get(id)
+    return (reply: Buffer | null) => {
+      const room = bufferOf(id)
+      if (connection !== stream || !room || heardRooms.get(id) !== heard) return
+      if (reply === null) drop(new Set([id]), room.network)
+      else if (reply.previews === "unknown") {
+        patch({ buffers: state.buffers.map(entry => entry.id === id ? { ...entry, previews: "unknown" } : entry) })
+      }
+    }
+  }
   const openChannel = (id: BufferId) => {
     const buffer = bufferOf(id)
     return buffer?.kind === "channel" && !buffer.closed
@@ -959,6 +973,7 @@ export function createSession(options: SessionOptions): Session {
 
   const applyBuffer = (buffer: Buffer) => {
     const was = bufferOf(buffer.id)
+    hearRoom(buffer.id)
     if (buffer.closed) roster.forget(buffer.id)
     reconcileRead(buffer.id, buffer)
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
@@ -1033,7 +1048,10 @@ export function createSession(options: SessionOptions): Session {
         const first = !state.synced
         const current = state.active === null ? undefined : bufferOf(state.active)
         const previous = new Map(state.buffers.map(room => [room.id, room]))
-        for (const buffer of event.snapshot.buffers) reconcileRead(buffer.id, buffer)
+        for (const buffer of event.snapshot.buffers) {
+          hearRoom(buffer.id)
+          reconcileRead(buffer.id, buffer)
+        }
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
@@ -1691,7 +1709,7 @@ export function createSession(options: SessionOptions): Session {
       if (!bufferOf(buffer)) return
       const connection = stream
       const refused = requestFailure()
-      api.muteFor(buffer, minutes).catch((error: unknown) => {
+      api.muteFor(buffer, minutes).then(checkRoom(buffer)).catch((error: unknown) => {
         if (connection === stream && !refused(error)) patch({ notice: "Could not mute that conversation." })
       })
     },
@@ -1709,7 +1727,7 @@ export function createSession(options: SessionOptions): Session {
       })
       const name = network?.name ?? bufferOf("buffer" in target ? target.buffer : -1)?.name ?? "That"
       const refused = requestFailure()
-      const request = "buffer" in target ? api.muteBuffer(target.buffer, muted) : api.muteNetwork(target.network, muted)
+      const request = "buffer" in target ? api.muteBuffer(target.buffer, muted).then(checkRoom(target.buffer)) : api.muteNetwork(target.network, muted)
       request.then(
         () => {
           if (muteTurns.get(key) === turn) {
@@ -1742,7 +1760,9 @@ export function createSession(options: SessionOptions): Session {
         const result = { requested, saved, confirmed: false }
         previewSaves.set(buffer, result)
         const refused = requestFailure()
+        const check = checkRoom(buffer)
         const failure = await api.choosePreviews(buffer, requested).then(room => {
+          check(room)
           if (!room || room.previews === "unknown") result.saved = "unknown"
           return null
         }, (error: unknown) => ({ error }))

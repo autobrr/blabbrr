@@ -239,7 +239,34 @@ it.each([
   first.resolve({ status: 200, payload: { ...room, previews: "off", ...unknown } })
   await settle()
   expect(requests).toHaveLength(1)
-  expect(state()).toMatchObject({ pendingPreviews: new Map(), buffers: [{ previews: "unknown" }, {}] })
+  expect(state().pendingPreviews.size).toBe(0)
+  expect(state().buffers.find(entry => entry.id === 1)?.previews).toBe("kind" in unknown ? undefined : "unknown")
+})
+
+it.each(["mute", "pause"] as const)("reads what an answer to %s says about a room before the stream returns", async change => {
+  const ask = (session: Awaited<ReturnType<typeof started>>["session"]) => change === "mute" ? session.mute({ buffer: 2 }, true) : session.pause(2, 60)
+  let payload: object = { ...room, id: 2, name: "#help", previews: "private" }
+  const { session, state, dropLink, emit, requests, settle } = await started({
+    answer: (method, path) => method === "PUT" && path.endsWith("/muted") ? { status: 200, payload } : undefined,
+  })
+  const help = () => state().buffers.find(entry => entry.id === 2)
+  dropLink()
+  await settle()
+  ask(session)
+  await settle()
+  expect(help()?.previews).toBe("unknown")
+  session.choosePreviews(2, "on")
+  expect(requests).toHaveLength(1)
+  payload = { ...payload, kind: "thread" }
+  ask(session)
+  await emit("buffer", { ...room, id: 2, name: "#help" })
+  expect(help()?.previews).toBeUndefined()
+  ask(session)
+  await settle()
+  expect(help()).toBeUndefined()
+  await expect(session.deleteConversation(2)).rejects.toThrow("no longer available")
+  expect(requests).toHaveLength(3)
+  session.stop()
 })
 
 it("never writes a preview choice over one it cannot read", async () => {
