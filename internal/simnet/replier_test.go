@@ -14,7 +14,25 @@ type reply struct {
 	nick, target, text string
 }
 
-func hearReplies(t *testing.T, write func(hear func(from, text string)), target string) []reply {
+type writer struct {
+	server *Server
+	client *client
+	hear   func(text string)
+}
+
+func (w writer) rename(nick string) {
+	w.server.mu.Lock()
+	defer w.server.mu.Unlock()
+	w.client.nick = nick
+}
+
+func (w writer) disconnect() {
+	w.server.mu.Lock()
+	defer w.server.mu.Unlock()
+	delete(w.server.clients, w.client)
+}
+
+func hearReplies(t *testing.T, target string, act func(you writer)) []reply {
 	t.Helper()
 	var said []reply
 	synctest.Test(t, func(t *testing.T) {
@@ -22,12 +40,15 @@ func hearReplies(t *testing.T, write func(hear func(from, text string)), target 
 		defer stop()
 		started := time.Now()
 		heard := make(chan reply, 16)
-		answering := newReplier(NewCorpus(uint64(len(target))), func(nick, target, text string) {
+		you := &client{nick: "silt"}
+		server := &Server{clients: map[*client]struct{}{you: {}}}
+		answering := &replier{corpus: NewCorpus(uint64(len(target))), nickOf: server.nickOf, say: func(nick, target, text string) {
 			heard <- reply{time.Since(started), nick, target, text}
-		})
-		write(func(from, text string) {
-			answering.hear(ctx, Heard{From: from, Command: "PRIVMSG", Target: target, Text: text})
-		})
+		}}
+		act(writer{server, you, func(text string) {
+			nick, _ := server.nickOf(you)
+			answering.hear(ctx, Heard{From: nick, Command: "PRIVMSG", Target: target, Text: text, by: you})
+		}})
 		<-time.After(time.Minute)
 		synctest.Wait()
 		close(heard)
@@ -40,7 +61,7 @@ func hearReplies(t *testing.T, write func(hear func(from, text string)), target 
 
 func TestDemoMentionsYouAgainAfterTheQuickAnswer(t *testing.T) {
 	for _, text := range []string{"hello from my phone", "ZEPH: are you around?"} {
-		said := hearReplies(t, func(hear func(from, text string)) { hear("silt", text) }, LoungeChannel)
+		said := hearReplies(t, LoungeChannel, func(you writer) { you.hear(text) })
 		if len(said) != 2 {
 			t.Fatalf("%q gets %v, want a quick answer and one more mention", text, said)
 		}
@@ -67,22 +88,46 @@ func TestDemoMentionsYouAgainAfterTheQuickAnswer(t *testing.T) {
 
 func TestDemoMentionsYouAgainOnceABurst(t *testing.T) {
 	const gap = 10 * time.Second
-	said := hearReplies(t, func(hear func(from, text string)) {
-		for index, nick := range []string{"silt", "Silt", "SILT", "silt"} {
+	said := hearReplies(t, HelpChannel, func(you writer) {
+		for index, nick := range []string{"silt_0", "silt", "Silt", "silt"} {
 			if index > 0 {
 				<-time.After(gap)
 			}
-			hear(nick, "one more thing")
+			you.rename(nick)
+			you.hear("one more thing")
 		}
-	}, HelpChannel)
+	})
 	last := said[len(said)-1]
 	if since := last.after - 3*gap; len(said) != 5 || since < 15*time.Second || since > 25*time.Second {
 		t.Fatalf("four messages in a row get %v, want four answers and one more mention 15 to 25 seconds after the last message", said)
 	}
 }
 
+func TestDemoMentionsYouAgainUnderYourNewNick(t *testing.T) {
+	said := hearReplies(t, LoungeChannel, func(you writer) {
+		you.rename("silt_0")
+		you.hear("hello")
+		<-time.After(5 * time.Second)
+		you.rename("silt")
+	})
+	if len(said) != 2 || !strings.HasPrefix(said[0].text, "silt_0: ") || !strings.HasPrefix(said[1].text, "silt: ") {
+		t.Fatalf("got %v, want an answer to silt_0 and one more mention of silt", said)
+	}
+}
+
+func TestDemoStaysQuietAfterYouDisconnect(t *testing.T) {
+	said := hearReplies(t, LoungeChannel, func(you writer) {
+		you.hear("bye")
+		<-time.After(5 * time.Second)
+		you.disconnect()
+	})
+	if len(said) != 1 {
+		t.Fatalf("got %v, want only the quick answer", said)
+	}
+}
+
 func TestDemoAnswersAPrivateMessageOnce(t *testing.T) {
-	said := hearReplies(t, func(hear func(from, text string)) { hear("silt", "hi") }, "zeph")
+	said := hearReplies(t, "zeph", func(you writer) { you.hear("hi") })
 	if len(said) != 1 || said[0].nick != "zeph" || said[0].target != "silt" {
 		t.Fatalf("a private message to zeph gets %v, want one answer from zeph", said)
 	}
@@ -92,7 +137,7 @@ func TestDemoSecondMentionsComeFromOnePersonEach(t *testing.T) {
 	corpus, speakers := NewCorpus(42), make(map[string]string)
 	for round := range 40 * len(seconds) {
 		first := regulars[round%len(regulars)]
-		nick, text := corpus.Second("silt", first)
+		nick, text := corpus.Second(first)
 		if by, known := speakers[text]; nick == first || known && by != nick {
 			t.Fatalf("%s says %q after %s, which is a line of %s", nick, text, first, by)
 		}
