@@ -204,7 +204,7 @@ await page.locator(".row").filter({ hasText: "Welcome to Simnet" }).last().waitF
 check(await page.locator(".row").filter({ hasText: "Welcome to Simnet" }).count() === 1, "the server returns one message of the day")
 await page.fill(".composer textarea", "/xTest   Target :  private example  ")
 await page.keyboard.press("Enter")
-await page.locator(".row").filter({ hasText: "Unknown command" }).last().waitFor()
+await page.locator(".row .body").filter({ hasText: /^XTEST: Unknown command$/ }).last().waitFor()
 check((await page.locator(".row").filter({ hasText: "private example" }).count()) === 0, "the server’s unknown command reply omits the submitted arguments")
 await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "")
 await page.keyboard.press("ArrowUp")
