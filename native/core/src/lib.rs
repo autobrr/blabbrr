@@ -9,25 +9,25 @@ mod images;
 pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
-    AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, ChannelPanel, Choice, CommandItem,
-    ComposerBody, ComposerPanel, Control, ConversationForm, DeletionPrompt, Destination,
-    DestinationPanel, DeviceState, DirectControl, DirectDraft, DirectPanel, Edit, EmojiAction,
-    EmojiEdit, EmojiPicker, GateField, GatePanel, GateProblem, GifInput, GifState, ImageViewer,
-    MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption, MentionPanel,
-    MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt,
-    MuteTarget, NetworkCommand, NetworkCommandRow, NetworkDraft, NetworkEditor, NetworkField,
-    NetworkForm, NetworkSection, NickAction, NickCommand, Palette, PaletteGlyph, Pane,
-    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
-    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable, ViewerCommand,
-    ViewerNotices,
+    AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, BuildVersion, ChannelPanel,
+    Choice, CommandItem, ComposerBody, ComposerPanel, Control, ConversationForm, DeletionPrompt,
+    Destination, DestinationPanel, DeviceState, DirectControl, DirectDraft, DirectPanel, Edit,
+    EmojiAction, EmojiEdit, EmojiPicker, GateField, GatePanel, GateProblem, GifInput, GifState,
+    ImageViewer, MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption,
+    MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
+    ModerationPrompt, MuteTarget, NetworkCommand, NetworkCommandRow, NetworkDraft, NetworkEditor,
+    NetworkField, NetworkForm, NetworkSection, NickAction, NickCommand, OutdatedPanel,
+    OutdatedSide, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
+    PingHit, Placed, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand,
+    RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView,
+    SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar,
+    SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, ThemeMode, TrackerPicker, Trackers,
+    TransferControls, Unavailable, ViewerCommand, ViewerNotices,
 };
 pub mod storage;
 mod transport;
 mod version;
-pub use version::{MINIMUM_SERVER_VERSION, VERSION};
+pub use version::{Build, VERSION};
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
@@ -177,6 +177,7 @@ pub enum Auth {
     Setup,
     Locked,
     Unreachable,
+    Outdated,
     Open,
 }
 
@@ -375,6 +376,9 @@ pub struct UploadDetail {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub outdated: Option<OutdatedPanel>,
+    /// Whether the server has each feature that came after the first stable release.
+    pub support: std::collections::HashMap<String, bool>,
     pub autobrr: Option<AutobrrDialog>,
     pub operator: Option<OperatorPanel>,
     pub upload: Option<UploadDialog>,

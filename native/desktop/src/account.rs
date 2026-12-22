@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{Login, SessionStore};
+use blabbrr_core::{Login, OutdatedSide, SessionStore};
 use rune::credentials::Credentials;
 use std::{fs, path::PathBuf, sync::Arc};
 
@@ -126,12 +126,19 @@ impl Window {
             self.sign_out();
             return;
         }
-        self.park_draft(self.chat.active);
+        self.keep_unsent();
         let drafts = std::mem::take(&mut self.drafts);
-        let sends = self.chat.interrupted_sends();
+        let sends = std::mem::take(&mut self.interrupted_sends);
         self.sign_out();
         self.drafts = drafts;
         self.interrupted_sends = sends;
+    }
+
+    pub(super) fn keep_unsent(&mut self) {
+        if self.chat.username.is_some() {
+            self.park_draft(self.chat.active);
+            self.interrupted_sends = self.chat.interrupted_sends();
+        }
     }
 
     pub(super) fn start_sign_out(&mut self) {
@@ -167,6 +174,8 @@ impl Window {
             keyring: self.keyring.take(),
             session: self.session + 1,
             demo: self.demo,
+            build: self.build.clone(),
+            update_check: self.update_check,
             focused: self.focused,
             hidden: self.hidden,
             ..Default::default()
@@ -207,6 +216,7 @@ impl Window {
                 None
             },
             store: self.session_store(known && self.settings["remember"] == true),
+            build: self.build.clone(),
         };
         self.session += 1;
         self.refresh_permission();
@@ -240,7 +250,9 @@ impl Window {
     }
 
     pub(super) fn auth_changed(&mut self, previous: Auth, tx: &mut Tx) {
-        if previous == Auth::Open {
+        let signed_in = matches!(self.chat.auth, Auth::Open | Auth::Outdated);
+        let left = previous == Auth::Outdated && self.chat.username.is_some();
+        if !signed_in && (previous == Auth::Open || left) {
             self.session_expired();
             return;
         }
@@ -263,36 +275,71 @@ impl Window {
                     tx.focus("username", false);
                 }
             }
+            Auth::Outdated => {
+                if previous == Auth::Open {
+                    self.close_chat(tx);
+                } else if self.chat.username.is_some() {
+                    self.keep_account();
+                }
+                self.sign_in = SignIn::Idle;
+                if self.chat.username.is_some() {
+                    self.form = Form::default();
+                    self.form.set("server", string(&self.settings["server"]));
+                }
+            }
             Auth::Open => {
-                let server = self.form.get("server");
-                let username = self.chat.username.clone().unwrap_or_default();
-                let sends = std::mem::take(&mut self.interrupted_sends);
-                let same = !username.is_empty()
-                    && blabbrr_core::same_server(string(&self.settings["server"]), server)
-                    && self.settings["username"] == username;
-                if !same {
-                    self.drafts.clear();
-                    self.settings["folded"] = json!([]);
-                    self.settings["active"] = Value::Null;
-                } else if !sends.is_empty() {
-                    self.chat.apply(json!({"op":"restoreSends","sends":sends}));
-                }
-                self.settings["server"] = json!(server);
-                self.settings["username"] = json!(username);
-                if !same || self.submitting() || !self.settings["notificationSession"].is_string() {
-                    self.reset_notification_session();
-                } else {
-                    self.restore_notification();
-                }
-                if self.submitting() {
-                    self.settings["remember"] = json!(self.form.on("remember"));
-                    self.persist();
-                }
+                self.keep_account();
                 self.sign_in = SignIn::Idle;
                 self.form = Form::default();
             }
             Auth::Unreachable => self.sign_in = SignIn::Idle,
             _ => {}
+        }
+    }
+
+    fn close_chat(&mut self, tx: &mut Tx) {
+        self.overlay = None;
+        self.viewer = None;
+        self.show(Screen::None, tx);
+    }
+
+    pub(super) fn client_outdated(&self) -> bool {
+        self.chat
+            .outdated
+            .as_ref()
+            .is_some_and(|panel| panel.side == OutdatedSide::Client)
+    }
+
+    pub(super) fn recheck_versions(&mut self) {
+        if self.chat.auth == Auth::Outdated && self.signing_out.is_none() {
+            self.chat.recheck();
+        }
+    }
+
+    fn keep_account(&mut self) {
+        let server = self.form.get("server");
+        let username = self.chat.username.clone().unwrap_or_default();
+        let sends = std::mem::take(&mut self.interrupted_sends);
+        let same = !username.is_empty()
+            && blabbrr_core::same_server(string(&self.settings["server"]), server)
+            && self.settings["username"] == username;
+        if !same {
+            self.drafts.clear();
+            self.settings["folded"] = json!([]);
+            self.settings["active"] = Value::Null;
+        } else if !sends.is_empty() {
+            self.chat.apply(json!({"op":"restoreSends","sends":sends}));
+        }
+        self.settings["server"] = json!(server);
+        self.settings["username"] = json!(username);
+        if !same || self.submitting() || !self.settings["notificationSession"].is_string() {
+            self.reset_notification_session();
+        } else {
+            self.restore_notification();
+        }
+        if self.submitting() {
+            self.settings["remember"] = json!(self.form.on("remember"));
+            self.persist();
         }
     }
 

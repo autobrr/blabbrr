@@ -1,0 +1,342 @@
+use super::*;
+use blabbrr_core::Build;
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+struct Account {
+    version: Option<&'static str>,
+    minimum_client: &'static str,
+    signed_in: bool,
+    accepts_messages: bool,
+    seen: Vec<String>,
+    streams: Vec<TcpStream>,
+}
+
+#[derive(Clone)]
+struct Server {
+    address: String,
+    account: Arc<Mutex<Account>>,
+}
+
+impl Server {
+    fn start(version: Option<&'static str>, minimum_client: &'static str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let account = Arc::new(Mutex::new(Account {
+            version,
+            minimum_client,
+            signed_in: false,
+            accepts_messages: true,
+            seen: Vec::new(),
+            streams: Vec::new(),
+        }));
+        let server = Self { address, account };
+        let handler = server.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let handler = handler.clone();
+                std::thread::spawn(move || handler.answer(stream));
+            }
+        });
+        server
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Account)) {
+        change(&mut self.account.lock().unwrap());
+    }
+
+    fn restart(&self, version: Option<&'static str>) {
+        self.change(|account| {
+            account.version = version;
+            for stream in account.streams.drain(..) {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        });
+    }
+
+    fn requests(&self, path: &str) -> Vec<String> {
+        let account = self.account.lock().unwrap();
+        account
+            .seen
+            .iter()
+            .filter(|seen| seen.contains(path))
+            .cloned()
+            .collect()
+    }
+
+    fn answer(&self, mut stream: TcpStream) {
+        let mut request = Vec::new();
+        let mut chunk = [0; 4096];
+        let whole = loop {
+            let text = String::from_utf8_lossy(&request).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")?
+                            .trim()
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break text;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(count) => request.extend_from_slice(&chunk[..count]),
+            }
+        };
+        let line = whole.lines().next().unwrap_or_default().to_owned();
+        let body = whole.split_once("\r\n\r\n").unwrap().1.to_owned();
+        let mut account = self.account.lock().unwrap();
+        account.seen.push(format!("{line}\n{body}"));
+        let profile = json!({"username":"fox"});
+        let refused = (401, json!({"error":"unauthorized"}));
+        let route = line.rsplit_once(' ').unwrap().0;
+        let (status, payload) = match route {
+            "GET /api/auth/check-setup" => (
+                200,
+                json!({"setupRequired":false,"minimumClientVersion":account.minimum_client}),
+            ),
+            "POST /api/auth/login" => {
+                account.signed_in = true;
+                (200, profile)
+            }
+            "POST /api/auth/logout" => {
+                account.signed_in = false;
+                (200, Value::Null)
+            }
+            _ if !account.signed_in => refused,
+            "GET /api/auth/me" => (200, profile),
+            "GET /api/version" => match account.version {
+                Some(version) => (
+                    200,
+                    json!({"version":version,"minimumClientVersion":account.minimum_client,"features":[]}),
+                ),
+                None => (404, json!({"error":"no such endpoint"})),
+            },
+            "GET /api/mention-words" => (200, json!({"words":[]})),
+            "POST /api/buffers/3/messages" if !account.accepts_messages => {
+                (503, json!({"error":"restarting"}))
+            }
+            "POST /api/buffers/3/messages" => {
+                let sent: Value = serde_json::from_str(&body).unwrap();
+                (
+                    200,
+                    json!({"partial":false,"messages":[{
+                        "id":7,"buffer":3,"ts":1_000,"kind":"message","nick":"fox","text":sent["text"],
+                        "self":true,"highlight":false,"clientTag":sent["clientTag"],
+                    }]}),
+                )
+            }
+            _ if route.contains("/messages?") => (
+                200,
+                json!({"messages":[],"hasOlder":false,"hasNewer":false,"head":0}),
+            ),
+            _ if route.starts_with("GET /api/events") => {
+                let snapshot = json!({"head":0,"networks":[
+                    {"id":2,"name":"Simnet","nick":"fox","phase":"ready","muted":false,"revision":1}],
+                    "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,
+                        "closed":false,"readUpTo":0,"newest":0,"unread":0,"mentions":0}]});
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: snapshot\ndata: {snapshot}\n\n"
+                )
+                .unwrap();
+                account.streams.push(stream);
+                return;
+            }
+            _ => (404, json!({"error":"no such endpoint"})),
+        };
+        drop(account);
+        let payload = payload.to_string();
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nSet-Cookie: session=fixture; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+    }
+}
+
+fn open_window(server: &Server) -> Runtime<Window> {
+    let mut rt = focused_window((1280., 800.));
+    rt.state.build = Build::stamped("1.5.0", "1.2.0");
+    rt.state.form.set("server", &server.address);
+    rt.state.check_server();
+    rt
+}
+
+fn sign_in(rt: &mut Runtime<Window>) {
+    wait_for(rt, |s| s.chat.auth == Auth::Locked);
+    replace_input(rt, "username", "fox");
+    replace_input(rt, "password", "local fixture");
+    click(rt, "login");
+}
+
+fn shown(rt: &Runtime<Window>, key: &str) -> String {
+    rt.elements()
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .text
+        .clone()
+        .unwrap_or_default()
+}
+
+fn versions(rt: &Runtime<Window>) -> Vec<String> {
+    let elements = rt.elements();
+    let group = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("gate-versions"))
+        .expect("missing versions");
+    elements
+        .iter()
+        .filter(|element| element.path.starts_with(&group.path))
+        .filter_map(|element| element.text.clone())
+        .collect()
+}
+
+#[test]
+fn an_older_server_shows_what_it_needs_until_it_is_updated() {
+    let server = Server::start(Some("1.0.0"), "1.0.0");
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Outdated);
+    rt.frame(0.016);
+    assert_eq!(
+        shown(&rt, "gate-error"),
+        "This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here."
+    );
+    assert_eq!(versions(&rt), ["This app: 1.5.0", "Server: 1.0.0"]);
+    assert!(rt.find("change-server").is_some());
+    assert_eq!(rt.state.form.get("server"), server.address);
+    assert!(rt.state.form.get("password").is_empty());
+    assert_eq!(rt.state.settings["server"], server.address);
+    assert!(server.requests("/api/events").is_empty());
+
+    click(&mut rt, "recheck-server");
+    wait_for(&mut rt, |s| {
+        s.chat
+            .outdated
+            .as_ref()
+            .is_some_and(|panel| !panel.checking)
+    });
+    assert_eq!(rt.state.chat.auth, Auth::Outdated);
+
+    server.restart(Some("1.4.0"));
+    click(&mut rt, "recheck-server");
+    wait_for(&mut rt, |s| s.chat.synced);
+    assert_eq!(rt.state.chat.auth, Auth::Open);
+    assert_eq!(rt.state.chat.username.as_deref(), Some("fox"));
+}
+
+#[test]
+fn a_server_without_a_version_shows_the_message_that_leaves_it_out() {
+    let server = Server::start(None, "1.0.0");
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Outdated);
+    rt.frame(0.016);
+    assert_eq!(
+        shown(&rt, "gate-error"),
+        "This server is too old for this version of blabbrr. The server needs an update before you can use it here."
+    );
+    assert_eq!(versions(&rt), ["This app: 1.5.0"]);
+    click(&mut rt, "gate-sign-out");
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
+    assert_eq!(server.requests("/api/auth/logout").len(), 1);
+    assert!(rt.state.chat.username.is_none());
+}
+
+#[test]
+fn an_older_client_looks_for_an_update_at_once() {
+    static CHECKS: AtomicUsize = AtomicUsize::new(0);
+    let server = Server::start(Some("2.0.0"), "1.6.0");
+    let mut rt = focused_window((1280., 800.));
+    rt.state.build = Build::stamped("1.5.0", "1.2.0");
+    rt.state.update_check = Some(|_, _| {
+        CHECKS.fetch_add(1, Ordering::Relaxed);
+    });
+    rt.state.form.set("server", &server.address);
+    rt.state.check_server();
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Outdated);
+    rt.frame(0.016);
+    assert_eq!(
+        shown(&rt, "gate-error"),
+        "This version of blabbrr is too old for this server. Update blabbrr to keep using it here."
+    );
+    assert!(rt.find("gate-sign-out").is_none());
+    assert!(server.requests("/api/version").is_empty());
+    assert_eq!(CHECKS.load(Ordering::Relaxed), 1);
+
+    let asked = server.requests("/api/auth/check-setup").len();
+    rt.window_focus(false);
+    rt.window_focus(true);
+    wait_for(&mut rt, |s| {
+        s.chat
+            .outdated
+            .as_ref()
+            .is_some_and(|panel| !panel.checking)
+            && server.requests("/api/auth/check-setup").len() > asked
+    });
+    assert_eq!(CHECKS.load(Ordering::Relaxed), 1);
+    server.change(|account| account.minimum_client = "1.0.0");
+    click(&mut rt, "recheck-server");
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+}
+
+#[test]
+fn a_draft_and_a_waiting_message_survive_a_server_that_became_too_old() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced && s.chat.active == Some(3));
+    server.change(|account| account.accepts_messages = false);
+    replace_input(&mut rt, "composer", "sent before the restart");
+    rt.key(Key::Enter.into());
+    wait_for(&mut rt, |s| {
+        s.chat.pending.len() == 1 && !server.requests("POST /api/buffers/3/messages").is_empty()
+    });
+    replace_input(&mut rt, "composer", "still typing");
+    server.restart(Some("1.0.0"));
+    wait_for(&mut rt, |s| s.chat.auth == Auth::Outdated);
+    let streams = server.requests("/api/events").len();
+    let sent = server.requests("POST /api/buffers/3/messages");
+
+    server.change(|account| {
+        account.accepts_messages = true;
+        account.version = Some("1.4.0");
+    });
+    rt.window_focus(false);
+    rt.window_focus(true);
+    wait_for(&mut rt, |s| {
+        s.chat.link == Link::Live
+            && server.requests("POST /api/buffers/3/messages").len() > sent.len()
+    });
+    assert_eq!(server.requests("/api/events").len(), streams + 1);
+    assert_eq!(rt.state.draft.text, "still typing");
+    let tag = |request: &String| {
+        let body: Value = serde_json::from_str(request.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(body["text"], "sent before the restart");
+        body["clientTag"].clone()
+    };
+    let resent = server.requests("POST /api/buffers/3/messages");
+    assert_eq!(
+        resent
+            .iter()
+            .map(tag)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        1
+    );
+}

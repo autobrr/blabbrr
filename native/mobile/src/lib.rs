@@ -2,8 +2,8 @@ mod ffi;
 mod provider;
 
 use blabbrr_core::{
-    Attachment, BridgeQuestion, Chat, Event, GateProblem, Login, PendingReply, Picture, QuoteMode,
-    SessionStore, layout, upload_approval,
+    Attachment, BridgeQuestion, Build, Chat, Event, GateProblem, Login, PendingReply, Picture,
+    QuoteMode, SessionStore, layout, upload_approval,
 };
 use serde_json::{Value, json};
 use std::{
@@ -112,6 +112,10 @@ pub struct Client {
 
 impl Client {
     pub fn start(host: impl Host, data: PathBuf) -> Self {
+        Self::start_build(host, data, Build::default())
+    }
+
+    fn start_build(host: impl Host, data: PathBuf, build: Build) -> Self {
         let (jobs, inbox) = mpsc::channel();
         let sender = jobs.clone();
         let gate = Arc::new(Gate::new(host));
@@ -123,6 +127,7 @@ impl Client {
                 chat: Chat::default(),
                 session: 0,
                 data,
+                build,
                 provider: None,
                 attempts: 0,
             };
@@ -188,6 +193,7 @@ struct Worker {
     chat: Chat,
     session: u64,
     data: PathBuf,
+    build: Build,
     provider: Option<Waiting>,
     attempts: u64,
 }
@@ -242,6 +248,7 @@ impl Worker {
             server: server.to_owned(),
             store: self.store(command),
             preferred: command["preferred"].as_u64(),
+            build: self.build.clone(),
         };
         self.session += 1;
         let (session, jobs) = (self.session, self.jobs.clone());
@@ -725,12 +732,12 @@ mod tests {
         assert_eq!(client.ask(same()), json!(true));
     }
 
-    fn account_server() -> (String, Arc<Mutex<Vec<Value>>>) {
+    fn fixture(
+        answer: impl Fn(&str, &[u8]) -> (&'static str, &'static str) + Send + 'static,
+    ) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
-        let redeemed = Arc::new(Mutex::new(Vec::new()));
-        let seen = redeemed.clone();
         thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let mut request = Vec::new();
@@ -761,41 +768,48 @@ mod tests {
                     }
                     request.extend_from_slice(&buf[..count]);
                 }
-                let line = head.lines().next().unwrap_or_default().to_owned();
-                let (status, body) = if line.starts_with("GET /api/auth/check-setup") {
-                    (
-                        "200 OK",
-                        r#"{"setupRequired":false,"mode":"oidc","oidcAvailable":true}"#,
-                    )
-                } else if line.starts_with("GET /api/push ") {
-                    (
-                        "200 OK",
-                        r#"{"publicKey":"test-key","session":"tag","recordSize":2048}"#,
-                    )
-                } else if line.starts_with("PUT /api/push/devices ") {
-                    let body = serde_json::from_slice(&request[head.len()..]).unwrap();
-                    seen.lock().unwrap().push(body);
-                    ("204 No Content", "")
-                } else if line.starts_with("DELETE /api/push/devices?") {
-                    seen.lock().unwrap().push(json!(line));
-                    ("204 No Content", "")
-                } else if line.starts_with("POST /api/auth/oidc/rune/redeem ") {
-                    let body = serde_json::from_slice(&request[head.len()..]).unwrap_or_default();
-                    seen.lock().unwrap().push(body);
-                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
-                } else if line.starts_with("GET /api/auth/me ") {
-                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
-                } else {
-                    ("404 Not Found", r#"{"error":"not found"}"#)
-                };
+                let line = head.lines().next().unwrap_or_default();
+                let (status, body) = answer(line, &request[head.len()..]);
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                if line.starts_with("DELETE /api/push/devices?") {
-                    break;
+            }
+        });
+        server
+    }
+
+    fn account_server() -> (String, Arc<Mutex<Vec<Value>>>) {
+        let redeemed = Arc::new(Mutex::new(Vec::new()));
+        let seen = redeemed.clone();
+        let server = fixture(move |line, body| {
+            let parsed = || serde_json::from_slice(body).unwrap_or_default();
+            match line {
+                _ if line.starts_with("GET /api/auth/check-setup") => (
+                    "200 OK",
+                    r#"{"setupRequired":false,"mode":"oidc","oidcAvailable":true}"#,
+                ),
+                _ if line.starts_with("GET /api/push ") => (
+                    "200 OK",
+                    r#"{"publicKey":"test-key","session":"tag","recordSize":2048}"#,
+                ),
+                _ if line.starts_with("PUT /api/push/devices ") => {
+                    seen.lock().unwrap().push(parsed());
+                    ("204 No Content", "")
                 }
+                _ if line.starts_with("DELETE /api/push/devices?") => {
+                    seen.lock().unwrap().push(json!(line));
+                    ("204 No Content", "")
+                }
+                _ if line.starts_with("POST /api/auth/oidc/rune/redeem ") => {
+                    seen.lock().unwrap().push(parsed());
+                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                }
+                _ if line.starts_with("GET /api/auth/me ") => {
+                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                }
+                _ => ("404 Not Found", r#"{"error":"not found"}"#),
             }
         });
         (server, redeemed)
@@ -842,6 +856,43 @@ mod tests {
         let sent = requests.lock().unwrap();
         assert_eq!(sent[0], device);
         assert!(sent[1].as_str().unwrap().starts_with("DELETE /api/push/devices?endpoint=https%3A%2F%2Fpush.example.invalid%2Fv1%2Fpush%2Fabc "));
+    }
+
+    #[test]
+    fn an_older_server_reaches_the_phone_as_a_state_with_its_own_panel() {
+        let current = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let updated = current.clone();
+        let server = fixture(move |line, _| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/version ") => (
+                "200 OK",
+                if updated.load(std::sync::atomic::Ordering::Relaxed) {
+                    r#"{"version":"1.4.0","minimumClientVersion":"1.0.0","features":[]}"#
+                } else {
+                    r#"{"version":"1.0.0","minimumClientVersion":"1.0.0","features":[]}"#
+                },
+            ),
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let host = Recorder::default();
+        let build = Build::stamped("1.5.0", "1.2.0");
+        let client = Client::start_build(host.clone(), std::env::temp_dir(), build);
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        let update = host.wait("update", |update| update["view"]["auth"] == "outdated");
+        assert_eq!(
+            update["view"]["outdated"],
+            json!({
+                "side":"server",
+                "message":"This server runs 1.0.0. This version of blabbrr needs 1.2.0 or newer. The server needs an update before you can use it here.",
+                "versions":[{"label":"This app","version":"1.5.0"},{"label":"Server","version":"1.0.0"}],
+                "retry":"Try again","checking":false,"signOut":"Sign out","problem":null,
+            })
+        );
+        assert_eq!(update["view"]["support"], json!({}));
+
+        current.store(true, std::sync::atomic::Ordering::Relaxed);
+        client.send(json!({"op":"recheck"}));
+        host.wait("update", |update| update["view"]["auth"] == "open");
     }
 
     #[test]

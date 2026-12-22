@@ -35,13 +35,13 @@ type Rig = {
   uploads: Array<{ file: Attachment; destination?: string; aborted: boolean } & Deferred<Uploaded>>
   timers: Array<{ run(): void; delayMs: number; cancelled: boolean }>
   probes: { count: number }
-  pendingRenewal: () => Promise<unknown> | undefined
+  hold: () => Promise<unknown> | undefined
   log: Message[]
   flush: () => Promise<void>
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"]): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"]): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -62,6 +62,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   const api: SessionOptions["api"] = {
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
+    serverVersion: () => Promise.reject(new Error("Unexpected version check")),
+    support: () => ({}),
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
     signOut: () => Promise.resolve(undefined),
@@ -113,7 +115,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
   let tags = 0
   const session = createSession({
-    api, prepareUpload: prepare, uploadDevice: device, image,
+    api, prepareUpload: prepare, uploadDevice: device, image, build,
     openStream: (given) => {
       handlers = given
       return {
@@ -154,7 +156,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     uploads,
     timers,
     probes,
-    pendingRenewal: () => handlers?.pendingRenewal?.(),
+    hold: () => handlers?.hold?.(),
     log,
     flush,
     runTimers: () => {
@@ -2707,7 +2709,7 @@ describe("signing in", () => {
     const changing = built.session.changePassword("before", "after")
     await built.session.signOut()
     await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
-    expect(built.pendingRenewal()).toBeUndefined()
+    expect(built.hold()).toBeUndefined()
     built.link("live")
     change.reject(new ApiError("unauthorized", "expired", 401))
     await expect(changing).rejects.toThrow("expired")
@@ -4440,5 +4442,345 @@ describe("autobrr access", () => {
     expect(await saving).toBe(false)
     expect(session.getState().autobrr).toBeNull()
     expect(calls).toBe(1)
+  })
+})
+
+describe("the version check of a native client", () => {
+  type Compared = { version: string; minimumClientVersion: string; features: string[] } | null
+  const build = { version: "1.5.0", minimumServerVersion: "1.2.0" }
+  const inStep: Compared = { version: "1.4.0", minimumClientVersion: "1.0.0", features: ["pins"] }
+  const olderServer: Compared = { ...inStep, version: "1.0.0" }
+  const unauthorized = () => new ApiError("unauthorized", "Sign in again.", 401)
+
+  function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build) {
+    const versions: Deferred<Compared>[] = []
+    const lists: (readonly string[] | null)[] = []
+    const built = rig(log, {
+      serverVersion: () => new Promise((resolve, reject) => versions.push({ resolve, reject })),
+      support: (listed) => {
+        lists.push(listed)
+        return { pins: listed === null || listed.includes("pins") }
+      },
+      ...accounts,
+    }, undefined, undefined, undefined, undefined, made ?? undefined)
+    const answer = async (server: Compared | Error) => {
+      const request = versions.shift()
+      if (server instanceof Error) request!.reject(server)
+      else request!.resolve(server)
+      await built.flush()
+    }
+    const snapshot = async (head = 0, resumed = false) => {
+      built.link("live")
+      built.emit({ type: "snapshot", resumed, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head, preferences: defaultPreferences } })
+      await built.flush()
+    }
+    const open = async () => {
+      built.session.start()
+      await built.flush()
+      await answer(inStep)
+      await snapshot()
+      built.session.open(1)
+      await built.flush()
+    }
+    return { ...built, versions, lists, answer, snapshot, open }
+  }
+
+  it("never runs in the web client, which has every feature", async () => {
+    const built = checked({}, [], null)
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true }, outdated: null })
+    expect(built.versions).toHaveLength(0)
+    built.link("reconnecting")
+    expect(built.hold()).toBeUndefined()
+    expect(built.lists).toEqual([null])
+  })
+
+  it("opens chat only after a restored session is in step", async () => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "checking", support: { pins: false } })
+    await built.answer(inStep)
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true }, outdated: null })
+    expect(built.hold()).toBeUndefined()
+  })
+
+  it.each([
+    ["sign in", (session: Session) => session.signIn({ username: "silt", password: "hunter22", rememberMe: true })],
+    ["set up", (session: Session) => session.setUp({ username: "silt", password: "hunter22" })],
+  ])("checks after %s and settles the form once the outcome is known", async (_, enter) => {
+    const built = checked({ me: () => Promise.reject(unauthorized()) })
+    built.session.start()
+    await built.flush()
+    let settled = false
+    const entering = enter(built.session).then(() => { settled = true })
+    await built.flush()
+    expect(built.session.getState().auth).toBe("locked")
+    expect(settled).toBe(false)
+    await built.answer(olderServer)
+    await entering
+    expect(built.session.getState()).toMatchObject({
+      auth: "outdated", username: "silt", link: "idle",
+      outdated: { side: "server", client: "1.5.0", server: "1.0.0", needs: "1.2.0", signedIn: true, checking: false, unanswered: false },
+    })
+  })
+
+  it.each([
+    ["an older server", olderServer, { side: "server", server: "1.0.0", needs: "1.2.0" }],
+    ["a server without the version endpoint", null, { side: "server", server: null, needs: "1.2.0" }],
+    ["a server that needs a newer client", { ...inStep, minimumClientVersion: "1.6.0" }, { side: "client", server: "1.4.0", needs: "1.6.0" }],
+  ])("keeps chat closed on %s", async (_, server, found) => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    await built.answer(server)
+    expect(built.session.getState()).toMatchObject({ auth: "outdated", outdated: { ...found, client: "1.5.0", signedIn: true } })
+  })
+
+  it.each([
+    ["a dev server", { version: "dev", minimumClientVersion: "9.0.0", features: ["pins"] }, build, true],
+    ["a dev client", { ...inStep, version: "0.0.1", minimumClientVersion: "9.0.0" }, { ...build, version: "dev" }, true],
+    ["a server without the endpoint before any minimum", null, { ...build, minimumServerVersion: "0.0.0" }, false],
+  ])("never blocks %s", async (_, server, made, pins) => {
+    const built = checked({}, [], made)
+    built.session.start()
+    await built.flush()
+    await built.answer(server)
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins }, outdated: null })
+  })
+
+  it.each(["timeout", "offline", "unavailable", "malformed", "rejected"] as const)("opens chat without newer features after a %s failure and asks again", async (failure) => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    await built.answer(new ApiError(failure, "No version."))
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: false }, outdated: null })
+    await built.snapshot()
+    built.runTimers()
+    await built.answer(inStep)
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true } })
+    built.runTimers()
+    expect(built.versions).toHaveLength(0)
+  })
+
+  it("closes chat when the server turns out to be too old after an unanswered check", async () => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    await built.answer(new ApiError("timeout", "No version."))
+    await built.snapshot()
+    built.runTimers()
+    await built.answer(olderServer)
+    expect(built.session.getState()).toMatchObject({ auth: "outdated", link: "idle" })
+  })
+
+  it("asks for a new sign-in when the check finds an expired one", async () => {
+    const built = checked()
+    built.session.start()
+    await built.flush()
+    await built.answer(unauthorized())
+    expect(built.session.getState()).toMatchObject({ auth: "locked", outdated: null })
+    const entering = built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true })
+    const refused = expect(entering).rejects.toThrow("The server ended this sign-in. Try again.")
+    await built.flush()
+    await built.answer(unauthorized())
+    await refused
+    expect(built.session.getState().auth).toBe("locked")
+  })
+
+  it.each([
+    ["1.6.0", false, { auth: "outdated", outdated: { side: "client", server: null, needs: "1.6.0", signedIn: false } }],
+    ["1.6.0", true, { auth: "outdated", outdated: { side: "client", server: null, needs: "1.6.0", signedIn: false } }],
+    ["1.5.0", false, { auth: "locked", outdated: null }],
+    ["1.5.0", true, { auth: "setup", outdated: null }],
+    [undefined, false, { auth: "locked", outdated: null }],
+  ])("compares with the minimum %s of the sign-in check, setup %s", async (minimumClientVersion, setupRequired, expected) => {
+    const built = checked({ me: () => Promise.reject(unauthorized()), setupState: () => Promise.resolve({ setupRequired, minimumClientVersion }) })
+    built.session.start()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject(expected)
+    expect(built.versions).toHaveLength(0)
+  })
+
+  it("returns to the sign-in form once the client is new enough again", async () => {
+    let minimumClientVersion = "1.6.0"
+    const built = checked({ me: () => Promise.reject(unauthorized()), setupState: () => Promise.resolve({ setupRequired: false, minimumClientVersion }) })
+    built.session.start()
+    await built.flush()
+    minimumClientVersion = "1.5.0"
+    built.session.recheck()
+    expect(built.session.getState().outdated).toMatchObject({ checking: true })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", outdated: null })
+  })
+
+  it("ignores an answer from before a reconnect", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    built.link("reconnecting")
+    const current = built.hold()
+    expect(built.versions).toHaveLength(2)
+    await built.answer(olderServer)
+    expect(built.session.getState().auth).toBe("open")
+    expect(built.hold()).toBe(current)
+    await built.answer(inStep)
+    expect(built.session.getState().auth).toBe("open")
+    expect(built.hold()).toBeUndefined()
+  })
+
+  it("ignores an answer that arrives after signing out", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    void built.hold()
+    await built.session.signOut()
+    await built.answer(olderServer)
+    expect(built.session.getState()).toMatchObject({ auth: "locked", outdated: null })
+  })
+
+  it("holds the stream and every waiting send until a reconnect has been checked", async () => {
+    const built = checked()
+    await built.open()
+    built.session.send(1, { text: "before", quote: "auto" })
+    built.sends[0]!.reject(new ApiError("offline", "The server cannot be reached."))
+    await built.flush()
+    built.link("reconnecting")
+    built.session.send(1, { text: "during", quote: "auto" })
+    const held = built.hold()
+    expect(held).toBeDefined()
+    built.runTimers()
+    await built.flush()
+    expect(built.sends).toHaveLength(1)
+    await built.answer(inStep)
+    await held
+    expect(built.hold()).toBeUndefined()
+    expect(built.sends.slice(1).map((entry) => entry.body.text).sort()).toEqual(["before", "during"])
+    expect(built.sends[1]!.body.clientTag).not.toBe(built.sends[2]!.body.clientTag)
+    await built.snapshot()
+    expect(built.sends).toHaveLength(3)
+  })
+
+  it("closes chat on a server that became too old and sends the waiting messages after Try again", async () => {
+    const built = checked({}, [message(5)])
+    await built.open()
+    built.session.send(1, { text: "in flight", quote: "auto" })
+    built.session.send(1, { text: "waiting", quote: "auto" })
+    built.sends[1]!.reject(new ApiError("offline", "The server cannot be reached."))
+    await built.flush()
+    const tags = built.sends.map((entry) => entry.body.clientTag)
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(olderServer)
+    expect(built.session.getState()).toMatchObject({ auth: "outdated", username: "silt", active: 1, link: "idle", offline: false })
+    built.runTimers()
+    await built.flush()
+    expect(built.sends).toHaveLength(2)
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    expect(built.session.getState()).toMatchObject({ auth: "open", active: 1, outdated: null })
+    expect(built.sends).toHaveLength(2)
+    await built.snapshot(5)
+    expect(built.sends.slice(2).map((entry) => entry.body.clientTag).sort()).toEqual([...tags].sort())
+    expect(shown(built, 1)).toEqual([5])
+  })
+
+  it("drops a waiting message that the earlier connection did deliver", async () => {
+    const built = checked()
+    await built.open()
+    built.session.send(1, { text: "delivered", quote: "auto" })
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(olderServer)
+    const delivered = message(6, { text: "delivered", self: true })
+    built.log.push(delivered)
+    built.sends[0]!.resolve({ messages: [delivered], partial: false })
+    await built.flush()
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    await built.snapshot(6)
+    expect(built.sends).toHaveLength(1)
+    expect(built.session.getState().timelines.get(1)?.pending).toEqual([])
+  })
+
+  it("keeps a setting that was not saved from blocking the next one", async () => {
+    const built = checked()
+    await built.open()
+    built.session.changePreferences({ statusMessages: "each" })
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(olderServer)
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    await built.snapshot()
+    built.session.changePreferences({ statusMessages: "hidden" })
+    expect(built.settings.map((entry) => entry.change).at(-1)).toEqual({ statusMessages: "hidden" })
+  })
+
+  it("stays closed while the server does not answer and says so", async () => {
+    let reachable = true
+    const built = checked({ me: () => reachable ? Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }) : Promise.reject(new ApiError("offline", "Gone.")) })
+    built.session.start()
+    await built.flush()
+    await built.answer(olderServer)
+    reachable = false
+    built.session.recheck()
+    expect(built.session.getState().outdated).toMatchObject({ checking: true, unanswered: false })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "outdated", outdated: { side: "server", checking: false, unanswered: true } })
+    reachable = true
+    built.session.recheck()
+    await built.flush()
+    await built.answer(olderServer)
+    expect(built.session.getState().outdated).toMatchObject({ checking: false, unanswered: false })
+  })
+
+  it("asks for a sign-in that expired meanwhile and signs out on request", async () => {
+    let signedIn = true
+    const built = checked({ me: () => signedIn ? Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }) : Promise.reject(unauthorized()) })
+    built.session.start()
+    await built.flush()
+    await built.answer(olderServer)
+    signedIn = false
+    built.session.recheck()
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "locked", username: "silt", outdated: null })
+
+    const other = checked()
+    other.session.start()
+    await other.flush()
+    await other.answer(olderServer)
+    await other.session.signOut()
+    expect(other.session.getState()).toMatchObject({ auth: "locked", username: null, outdated: null })
+  })
+
+  it("only checks again from the outdated state", async () => {
+    const built = checked()
+    await built.open()
+    built.session.recheck()
+    await built.flush()
+    expect(built.versions).toHaveLength(0)
+    expect(built.session.getState().auth).toBe("open")
+  })
+
+  it("lets a push registration wait for the outcome", async () => {
+    const built = checked()
+    await built.open()
+    built.link("reconnecting")
+    let settled = false
+    const waiting = built.session.compared().then(() => { settled = true })
+    await built.flush()
+    expect(settled).toBe(false)
+    built.link("reconnecting")
+    await built.answer(inStep)
+    expect(settled).toBe(false)
+    await built.answer(olderServer)
+    await waiting
+    expect(built.session.getState().auth).toBe("outdated")
   })
 })

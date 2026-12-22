@@ -79,6 +79,7 @@ import {
 } from "@/protocol"
 
 import { s3MaxBytes, uploadService, type ProviderUpload } from "../uploads"
+import { featureGate, featureNeeds, type Needs, type Support } from "./features"
 
 const defaultTimeoutMs = 15_000
 const sendTimeoutMs = 25_000
@@ -104,6 +105,9 @@ export class ApiError extends Error {
 }
 
 const updateMessage = "Update or reload blabbrr to use this."
+const unsupportedMessage = "Update the blabbrr server to use this."
+const unknownEndpoint = "no such endpoint"
+const versionTimeoutMs = 5_000
 
 export type { PageCursor }
 
@@ -188,7 +192,8 @@ export type Api = {
   readonly secure: () => boolean
   readonly me: () => Promise<Account>
   readonly setupState: (retry?: boolean) => Promise<SetupState>
-  readonly serverVersion: () => Promise<ServerVersion>
+  readonly support: (listed: readonly string[] | null) => Support
+  readonly serverVersion: () => Promise<ServerVersion | null>
   readonly setUp: (credentials: Credentials) => Promise<Account>
   readonly signIn: (signIn: SignIn) => Promise<Account>
   readonly signOut: () => Promise<undefined>
@@ -262,7 +267,7 @@ type RequestOptions = { provider?: ProviderUpload; onCancel?: (abort: () => void
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
-export type ApiOptions = { readonly root?: string; readonly site?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+export type ApiOptions = { readonly needs?: Needs; readonly root?: string; readonly site?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
 
 async function providerResponse(response: Response): Promise<unknown> {
   const reader = response.body?.getReader()
@@ -458,11 +463,16 @@ export function createApi(options: ApiOptions = {}): Api {
       : `Connect over HTTPS to ${action}${instead}. See “Access from other devices” in the README.`)
   }
   const checkOperatorTransport = () => checkTransport("signing in as an IRC operator")
-  return {
+  const features = featureGate(options.needs ?? featureNeeds, () => new ApiError("rejected", unsupportedMessage))
+  const api = features.guard<Api>({
     secure,
     me: () => request("GET", "/api/auth/me", account),
     setupState: (retry) => request("GET", retry ? "/api/auth/check-setup?retry=true" : "/api/auth/check-setup", setupState),
-    serverVersion: () => request("GET", "/api/version", serverVersion),
+    support: features.support,
+    serverVersion: () => request("GET", "/api/version", serverVersion, { timeoutMs: versionTimeoutMs }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404 && error.message === unknownEndpoint) return null
+      throw error
+    }),
     setUp: async (credentials) => {
       checkPassword("create your account", ", or run “blabbrr create-user” on the server")
       return request("POST", "/api/auth/setup", account, { session: "save", body: credentials })
@@ -623,6 +633,13 @@ export function createApi(options: ApiOptions = {}): Api {
         throw new ApiError("malformed", "The server did not return a file link.")
       }
       return { ...saved, url: whole ? saved.url : `${options.site?.() ?? ""}${saved.url}` }
+    },
+  })
+  return {
+    ...api,
+    changePreferences: (change) => {
+      const supported = Object.fromEntries(Object.entries(change).filter((entry) => !features.refuses("changePreferences", [Object.fromEntries([entry])])))
+      return api.changePreferences(Object.keys(supported).length ? supported : change)
     },
   }
 }

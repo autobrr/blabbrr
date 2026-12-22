@@ -89,6 +89,96 @@ fn connected_at(initial: Value, site: &str) -> Chat {
     chat
 }
 
+fn comparing() -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new().unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({
+        "op":"start","preferred":3,"site":"http://127.0.0.1/","build":Build::stamped("1.5.0", "1.2.0"),
+    }));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat
+}
+
+fn running(version: &str) -> Value {
+    json!({"version":version,"minimumClientVersion":"1.0.0","features":[]})
+}
+
+fn asks_for(chat: &Chat, wanted: &str) -> bool {
+    chat.effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Http { path, .. } if path.contains(wanted)))
+}
+
+fn streams(chat: &Chat) -> usize {
+    chat.effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Stream { .. }))
+        .count()
+}
+
+#[test]
+fn chat_and_push_wait_for_the_version_check() {
+    let mut chat = comparing();
+    chat.input(json!({"op":"call","id":1,"method":"pushKey","args":[]}));
+    assert_eq!(chat.auth, Auth::Checking);
+    assert_eq!(streams(&chat), 0);
+    assert!(!asks_for(&chat, "/push"));
+    let version = chat.http("/version");
+    chat.response(version, running("1.4.0"));
+    assert_eq!(chat.auth, Auth::Open);
+    assert_eq!(streams(&chat), 1);
+    assert!(asks_for(&chat, "/push"));
+}
+
+#[test]
+fn an_older_server_gets_no_stream_and_no_push_registration() {
+    let mut chat = comparing();
+    chat.input(json!({"op":"call","id":1,"method":"savePushDevice","args":[{}]}));
+    let version = chat.http("/version");
+    chat.response(version, running("1.0.0"));
+    assert_eq!(chat.auth, Auth::Outdated);
+    assert_eq!(streams(&chat), 0);
+    assert!(!asks_for(&chat, "/push"));
+    let panel = chat.outdated.as_ref().unwrap();
+    assert_eq!(panel.side, OutdatedSide::Server);
+    let message = panel.message.clone();
+    assert!(message.starts_with("This server runs 1.0.0."));
+    assert!(chat.effects.iter().any(|effect| matches!(effect,
+        Effect::Result { id: 1, error: Some(reason), .. } if *reason == message)));
+
+    chat.input(json!({"op":"call","id":2,"method":"dropPushDevice","args":["https://push.test/"]}));
+    assert!(asks_for(&chat, "/push/devices"));
+
+    chat.recheck();
+    assert!(chat.outdated.as_ref().unwrap().checking);
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    let version = chat.http("/version");
+    chat.response(version, running("1.2.0"));
+    assert_eq!(chat.auth, Auth::Open);
+    assert!(chat.outdated.is_none());
+    assert_eq!(streams(&chat), 1);
+}
+
+#[test]
+fn a_network_change_or_a_visible_window_checks_an_older_server_again() {
+    for again in [
+        json!({"op":"network"}),
+        json!({"op":"visibility","visible":true}),
+    ] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        chat.response(version, running("1.0.0"));
+        chat.input(json!({"op":"visibility","visible":false}));
+        assert!(!asks_for(&chat, "/auth/me"));
+        chat.input(again);
+        assert!(asks_for(&chat, "/auth/me"));
+    }
+}
+
 #[test]
 fn operator_sign_in_does_not_prompt_or_send_over_remote_http() {
     let mut initial = snapshot(6);
@@ -1384,6 +1474,7 @@ fn check_session_storage(writable: bool) {
                 server: server.clone(),
                 store: Some(store.clone()),
                 preferred: None,
+                build: Build::default(),
             },
             move |event| {
                 let _ = tx.send(event);

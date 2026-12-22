@@ -11,6 +11,7 @@ const fonts = [
 
 export const modules = {
   protocol: { imports: [], packages: ["zod"] },
+  "core/compat": { imports: ["protocol"], packages: [] },
   "core/uploads": { imports: ["protocol"], packages: [] },
   "core/transport": { imports: ["core/uploads", "protocol"], packages: [] },
   "core/timeline": { imports: ["protocol"], packages: [] },
@@ -18,7 +19,7 @@ export const modules = {
   "core/emoji": { imports: [], packages: [] },
   "core/presentation": { imports: ["core/emoji", "core/uploads", "core/roster", "protocol", "core/timeline"], packages: [] },
   "core/media": { imports: ["protocol"], packages: ["magic-bytes.js"] },
-  "core/session": { imports: ["core/uploads", "core/media", "core/roster", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
+  "core/session": { imports: ["core/compat", "core/uploads", "core/media", "core/roster", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
   "core/alerts": { imports: [], packages: [] },
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },

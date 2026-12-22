@@ -10,8 +10,9 @@ import { fixedValues } from "./scripts/lint/fixed-values.mjs"
 import { modules, testPackages } from "./scripts/lint/graph.mjs"
 import { moduleGraph } from "./scripts/lint/module-graph.mjs"
 import { noComments } from "./scripts/lint/no-comments.mjs"
+import { serverVersions } from "./scripts/lint/server-versions.mjs"
 
-const blabbrr = { rules: { "module-graph": moduleGraph, "no-comments": noComments } }
+const blabbrr = { rules: { "module-graph": moduleGraph, "no-comments": noComments, "server-versions": serverVersions } }
 
 function banned(names, message) {
   return names.map(name => ({ name, message }))
@@ -103,6 +104,11 @@ export default defineConfig([
       "no-restricted-syntax": previewPictures,
       "blabbrr/module-graph": ["error", { root: path.join(import.meta.dirname, "src"), alias: "@", modules, testPackages }],
     },
+  },
+  {
+    files: ["src/ui/**", "src/app/**", "src/native/**", "src/core/presentation/**"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: { "blabbrr/server-versions": "error" },
   },
   {
     files: ["src/**/*.test.{ts,tsx}"],
