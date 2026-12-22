@@ -438,28 +438,42 @@ func TestALateListingLeavesWaitingRetriesAlone(t *testing.T) {
 }
 
 func TestARemovedPhoneDoesNotHurryTheRetryOfAnother(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := &relayRun{always: http.StatusMethodNotAllowed}
-		r.start(t, nil)
-		defer r.stop()
-		refuseAndRemovePhones(t, r, 15)
-		advance(t, 10*time.Second)
-		for _, address := range []string{relayAddress, "https://browser.invalid/send"} {
-			if err := r.notifier.Register(t.Context(), newPhone(t).device(address)); err != nil {
-				t.Fatal(err)
-			}
-			synctest.Wait()
-		}
-		r.confirmations()
-		advance(t, 59*time.Second)
-		if seen := r.confirmations(); len(seen) != 0 {
-			t.Fatalf("got %d confirmations before the minute was over", len(seen))
-		}
-		advance(t, time.Second)
-		if seen := r.confirmations(); len(seen) != 1 {
-			t.Fatalf("got %d confirmations after a minute, want 1", len(seen))
-		}
-	})
+	for name, left := range map[string][]string{"no phone is left": nil, "one phone is left": {relayAddress}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				turns := make(chan struct{}, 1)
+				r := &relayRun{always: http.StatusMethodNotAllowed}
+				r.start(t, turns)
+				defer r.stop()
+				refuseAndRemovePhones(t, r, 16-len(left))
+				advance(t, 10*time.Second)
+				for _, address := range left {
+					if err := r.notifier.Register(t.Context(), newPhone(t).device(address)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				advance(t, 49*time.Second)
+				r.confirmations()
+				hold := make(chan struct{})
+				busy := &relayRun{hold: hold}
+				busy.start(t, turns, newPhone(t).device(relayAddress))
+				defer busy.stop()
+				advance(t, time.Second)
+				r.unsaved = true
+				if err := r.notifier.Register(t.Context(), newPhone(t).device(relayAddress+"/unsaved")); err == nil {
+					t.Fatal("the phone was told that it is registered")
+				}
+				close(hold)
+				if seen := r.confirmations(); len(seen) != 0 {
+					t.Fatalf("got %d confirmations before the minute was over", len(seen))
+				}
+				advance(t, 10*time.Second)
+				if seen := r.confirmations(); len(seen) != len(left) {
+					t.Fatalf("got %d confirmations after a minute, want %d", len(seen), len(left))
+				}
+			})
+		})
+	}
 }
 
 func refuseAndRemovePhones(t *testing.T, r *relayRun, total int) {

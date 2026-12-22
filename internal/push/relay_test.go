@@ -45,6 +45,7 @@ type relayRun struct {
 	failing   atomic.Int64
 
 	unlistedAfterSave bool
+	unsaved           bool
 	quiet             atomic.Bool
 	buffers           rooms
 	mentions          atomic.Int64
@@ -120,6 +121,9 @@ func (r *relayRun) RenewPushSession(ctx context.Context, previous, current strin
 
 func (r *relayRun) SavePushDevice(ctx context.Context, device domain.PushDevice, now domain.UnixMilli, limit int) error {
 	r.unlisted.Store(r.unlistedAfterSave)
+	if r.unsaved {
+		return errors.New("the device cannot be saved")
+	}
 	return r.memory.SavePushDevice(ctx, device, now, limit)
 }
 
