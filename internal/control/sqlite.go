@@ -353,8 +353,12 @@ func (s *SQLite) ReplacePassword(ctx context.Context, change PasswordChange) (bo
 		return false, err
 	}
 	if change.KeepSession != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET stamp = ? WHERE sign_in_id = ? AND user_id = ?`, change.Stamp, change.KeepSession, change.User); err != nil {
+		result, err := tx.ExecContext(ctx, `UPDATE sessions SET stamp = ? WHERE sign_in_id = ? AND user_id = ?`, change.Stamp, change.KeepSession, change.User)
+		if err != nil {
 			return false, fmt.Errorf("keep the renewing session: %w", err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO autobrr_revocations (user_id, stamp) VALUES (?, ?)
@@ -435,7 +439,23 @@ func (s *SQLite) SaveSession(ctx context.Context, session NewSession) error {
 	if session.Token == "" || session.ID == "" || session.User == "" {
 		return errors.New("control: a session needs a token, an id and a user")
 	}
-	return insertSession(ctx, s.writer, session)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND stamp = ? AND NOT disabled)`,
+		session.User, session.Stamp).Scan(&allowed); err != nil {
+		return fmt.Errorf("check the user of a session: %w", err)
+	}
+	if !allowed {
+		return ErrNotFound
+	}
+	if err := insertSession(ctx, tx, session); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const sessionColumns = `s.sign_in_id, s.stamp, s.method, s.issuer, s.subject, s.verified_email, s.client, s.expiry,

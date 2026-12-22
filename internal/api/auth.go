@@ -180,7 +180,7 @@ func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, user string
 			return false
 		}
 	}
-	if !s.holdPass(w, r, user, pass, wanted.Lasting && !fromBrowser(r)) {
+	if !s.holdPass(w, r, user, pass, wanted.Lasting && wanted.RememberMe && !fromBrowser(r)) {
 		return false
 	}
 	s.sessions.RememberMe(r.Context(), wanted.RememberMe)

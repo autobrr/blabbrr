@@ -192,7 +192,8 @@ type ControlStore interface {
 	// stays retired.
 	FinishDeletion(ctx context.Context, id string) error
 	// ReplacePassword applies change and records a pending Revocation in the
-	// same transaction. It reports false when the stamp moved on.
+	// same transaction. It reports false when the stamp moved on or
+	// KeepSession has ended.
 	ReplacePassword(ctx context.Context, change PasswordChange) (bool, error)
 	PendingRevocations(ctx context.Context) ([]Revocation, error)
 	// ClearRevocation forgets revocation unless a later change replaced it.
@@ -202,6 +203,9 @@ type ControlStore interface {
 
 	// Logins serves the session data for the HTTP session manager.
 	Logins() LoginStore
+	// SaveSession saves session only while its user is enabled and still has
+	// its stamp, so a sign-in in flight cannot outlive a password change or a
+	// disabled user. It reports ErrNotFound otherwise.
 	SaveSession(ctx context.Context, session NewSession) error
 	Session(ctx context.Context, id string) (Session, error)
 	SetSessionClient(ctx context.Context, id, client string) error

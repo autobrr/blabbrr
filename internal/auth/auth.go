@@ -383,15 +383,12 @@ func (a *Accounts) startSession(ctx context.Context, session control.NewSession)
 	if session.Token == "" || session.Stamp == "" || session.User == "" {
 		return ErrRefused
 	}
-	user, err := a.store.User(ctx, session.User)
-	if errors.Is(err, control.ErrNotFound) || (err == nil && (user.Disabled || !sameStamp(Pass(session.Stamp), user.Stamp))) {
+	session.ID = SessionID(session.Token)
+	err := a.store.SaveSession(ctx, session)
+	if errors.Is(err, control.ErrNotFound) {
 		return ErrRefused
 	}
-	if err != nil {
-		return err
-	}
-	session.ID = SessionID(session.Token)
-	return a.store.SaveSession(ctx, session)
+	return err
 }
 
 // StartSession saves a password session for user.

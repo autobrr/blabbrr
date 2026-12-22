@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
@@ -2701,19 +2701,6 @@ describe("signing in", () => {
     expect(built.session.getState().auth).toBe("locked")
   })
 
-  it("opens a new stream before the previous sign-in's password change finishes", async () => {
-    const change = Promise.withResolvers<never>()
-    const built = await started([], {}, { changePassword: () => change.promise })
-    const changing = built.session.changePassword("before", "after")
-    await built.session.signOut()
-    await built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
-    expect(built.pendingRenewal()).toBeUndefined()
-    built.link("live")
-    change.reject(new ApiError("unauthorized", "expired", 401))
-    await expect(changing).rejects.toThrow("expired")
-    expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
-  })
-
   it.each([
     ["offline", "The server cannot be reached."],
     ["timeout", "The server took too long to answer."],
@@ -2727,6 +2714,26 @@ describe("signing in", () => {
       failure, message: reason + " You’re still signed in.",
     })
     expect(session.getState()).toMatchObject({ auth: "open", username: "silt" })
+  })
+
+  it.each(["accepted", "refused", "unauthorized"] as const)("signs out once a pending password change is over and leaves the next sign-in alone (%s)", async (outcome) => {
+    const change = Promise.withResolvers<{ username: string; uploadLimit: number }>()
+    const signOut = vi.fn(() => Promise.resolve(undefined))
+    const built = await started([], {}, { changePassword: () => change.promise, signOut })
+    const changing = built.session.changePassword("before", "after").catch(() => undefined)
+    const leaving = Promise.all([built.session.signOut(), built.session.signOut()])
+    const signingIn = built.session.signIn({ username: "silt", password: "local fixture", rememberMe: false })
+    await built.flush()
+    expect(signOut).not.toHaveBeenCalled()
+    if (outcome === "accepted") change.resolve({ username: "silt", uploadLimit })
+    else change.reject(new ApiError(outcome === "refused" ? "rejected" : outcome, "no", 401))
+    await Promise.all([changing, leaving])
+    expect(signOut).toHaveBeenCalledOnce()
+    await signingIn
+    expect(built.pendingRenewal()).toBeUndefined()
+    built.link("live")
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", link: "live" })
   })
 
   it("finishes a pending logout before opening a new session after expiry", async () => {

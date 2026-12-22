@@ -460,30 +460,84 @@ func TestALastingSignInEndsWithItsAccess(t *testing.T) {
 	}
 }
 
-func TestALastingSignInSavedAfterAPasswordChangeIsRefused(t *testing.T) {
-	accounts, store, _ := openAccounts(t)
+func TestALastingSignInEndsAsSoonAsThePasswordIsReplaced(t *testing.T) {
+	for name, check := range map[string]func(*Accounts, string, Pass) error{
+		"opening the app": func(a *Accounts, token string, pass Pass) error {
+			_, err := a.Resume(t.Context(), token, pass)
+			return err
+		},
+		"an alert": func(a *Accounts, token string, _ Pass) error {
+			_, err := a.CheckSession(t.Context(), SessionID(token))
+			return err
+		},
+	} {
+		accounts, store, _ := openAccounts(t)
+		holder, pass, err := accounts.Create(t.Context(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := startLasting(t, accounts, holder, pass)
+		change := control.PasswordChange{User: holder.UserID, From: string(pass), Hash: "hash", Stamp: "later"}
+		if replaced, err := store.ReplacePassword(t.Context(), change); err != nil || !replaced {
+			t.Fatalf("replacing the password gave %v %v", replaced, err)
+		}
+		if err := check(accounts, token, pass); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s gave %v, want ErrRefused", name, err)
+		}
+	}
+}
+
+func TestASignInInFlightDoesNotOutliveALossOfAccess(t *testing.T) {
+	for name, lose := range map[string]func(*Accounts) error{
+		"a password reset": func(a *Accounts) error {
+			_, err := a.ResetPassword(t.Context(), owner.Username, "a new password")
+			return err
+		},
+		"a disabled account": func(a *Accounts) error { return a.SetDisabled(t.Context(), owner.Username, true) },
+	} {
+		accounts, _, _ := openAccounts(t)
+		if _, _, err := accounts.Create(t.Context(), owner); err != nil {
+			t.Fatal(err)
+		}
+		holder, pass, err := accounts.SignIn(t.Context(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lose(accounts); err != nil {
+			t.Fatal(err)
+		}
+		err = accounts.StartSession(t.Context(), "late", holder.UserID, pass, []byte("device"), accounts.SessionDeadline(true))
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("%s before the sign-in was saved gave %v, want ErrRefused", name, err)
+		}
+		if err := accounts.SetDisabled(t.Context(), owner.Username, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.CheckSession(t.Context(), SessionID("late")); !errors.Is(err, ErrRefused) {
+			t.Errorf("after %s the late sign-in gave %v, want ErrRefused", name, err)
+		}
+	}
+}
+
+func TestASignOutStopsThePasswordChangeOfThatDevice(t *testing.T) {
+	accounts, _, _ := openAccounts(t)
 	ctx := t.Context()
 	holder, pass, err := accounts.Create(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.ResetPassword(ctx, owner.Username, "a new password"); err != nil {
+	session, err := accounts.Resume(ctx, startLasting(t, accounts, holder, pass), pass)
+	if err != nil {
 		t.Fatal(err)
 	}
-	late := control.NewSession{
-		Token: "late", ID: SessionID("late"), User: holder.UserID, Stamp: string(pass),
-		Method: domain.Password, Data: []byte("device"), Expiry: accounts.SessionDeadline(true),
+	if err := accounts.RevokeSession(ctx, session.SessionID); err != nil {
+		t.Fatal(err)
 	}
-	for name, check := range map[string]func() error{
-		"opening the app": func() error { _, err := accounts.Resume(ctx, late.Token, pass); return err },
-		"an alert":        func() error { _, err := accounts.CheckSession(ctx, late.ID); return err },
-	} {
-		if err := store.SaveSession(ctx, late); err != nil {
-			t.Fatal(err)
-		}
-		if err := check(); !errors.Is(err, ErrRefused) {
-			t.Errorf("%s gave %v, want ErrRefused", name, err)
-		}
+	if _, err := accounts.ChangePassword(ctx, session, pass, owner.Password, "a new password"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a password change that was under way gave %v, want ErrRefused", err)
+	}
+	if _, _, err := accounts.SignIn(ctx, owner); err != nil {
+		t.Fatalf("the old password gave %v, want it kept", err)
 	}
 }
 
