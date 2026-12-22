@@ -26,7 +26,7 @@ const options = new Map([["account", "--account"], ["colours", "--quiet"], ["fol
 const labels = new Map([["colours", "colour"], ["networks", "network"], ["themes", "theme"]])
 const completed = new Set()
 
-const large = new Set(["panes", "scroll", "chat", "search"])
+const large = new Set(["panes", "scroll", "viewport", "chat", "search"])
 
 async function check(name, variant, env = {}) {
   const id = [name, variant].filter(Boolean).join(" ")
