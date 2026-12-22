@@ -11,13 +11,14 @@ import { createSession } from "@/core/session"
 import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/transport"
 import { followVisibleHeight, ServicesProvider, stored } from "@/ui/kit"
 import { TooltipProvider } from "@/ui/primitives"
-import { AppNotices, AppShell } from "@/ui/shell"
+import { announceUpdate, AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
 
 import { prepareImage } from "./image"
 import { browserSignIn } from "./oidc"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
+import { engaged, followUpdates } from "./update"
 
 const lastRoom = stored<number | null>("snug.lastRoom", (value) => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null, null)
 const tooltipDelayMs = 350
@@ -94,5 +95,10 @@ if (signIn === null) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  registerServiceWorker()
+  session.guard(() => engaged(document))
+  followUpdates(registerServiceWorker, {
+    unsaved: session.unsaved,
+    reload: () => location.reload(),
+    announce: announceUpdate,
+  })
 }
