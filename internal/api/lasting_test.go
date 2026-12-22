@@ -88,6 +88,10 @@ func TestOnlyANativeClientGetsALastingSignIn(t *testing.T) {
 		ends(name, device, tc.lasts)
 	}
 
+	brief := newBrowser(t, server, "/")
+	brief.expect("signing in without staying signed in", http.MethodPost, login, `{"username":"silt","password":"correct horse","lasting":true}`, http.StatusOK)
+	ends("a native client that asks but does not stay signed in", brief, false)
+
 	reused := newBrowser(t, server, "/")
 	signIn(reused, login, asks("correct horse"))
 	signIn(reused, login, remembered("correct horse"))
