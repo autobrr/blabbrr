@@ -63,7 +63,10 @@ export function contractChanges(released, current) {
 }
 
 export function answerChanges(released, current) {
-  return Object.entries(released).flatMap(([name, fields]) => {
+  return Object.entries(released).flatMap(([name, recorded]) => {
+    const kinds = new Set(Object.keys(recorded).filter((field) => field.endsWith(">")).map((field) => field.slice(0, field.lastIndexOf("<"))))
+    const merged = (field) => [...kinds].some((path) => [".", "["].some((next) => field.startsWith(path + next)))
+    const fields = Object.fromEntries(Object.entries(recorded).filter(([field]) => !merged(field)))
     const gone = Object.keys(fields).filter((field) => !current[name]?.[field])
     const topmost = Object.fromEntries(Object.entries(fields).filter(([field]) =>
       !gone.some((other) => other !== "" && field !== other && [".", "[", "<"].some((next) => field.startsWith(other + next)))))

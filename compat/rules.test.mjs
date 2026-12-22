@@ -77,6 +77,14 @@ test("an answer that lost, renamed or changed a field fails, and an added one pa
     "The answer of GET /api/me 200 changed .rooms[].id from number to string",
   ])
   assert.deepEqual(answerChanges(answers, { "GET /api/me 200": { "": ["object"], ".name": ["string"] } }), ["The answer of GET /api/me 200 no longer has .rooms"])
+  const list = (fields) => ({ "event rooms": { "": ["array"], "[]": ["object"], ...fields } })
+  const plain = list({ "[].id": ["number"] })
+  const kinds = list({ "[].id": ["number"], "[].kind": ["string"], "[].topic": ["string", "missing"], "[]<channel>": ["object"], "[]<channel>.id": ["number"], "[]<channel>.topic": ["string"] })
+  assert.deepEqual(answerChanges(plain, kinds), [])
+  assert.deepEqual(answerChanges(kinds, kinds), [])
+  assert.deepEqual(answerChanges(kinds, list({ ...kinds["event rooms"], "[].id": ["number", "missing"], "[]<bot>": ["object"] })), [])
+  assert.deepEqual(answerChanges(kinds, list({ ...kinds["event rooms"], "[]<channel>.topic": ["string", "missing"] })), ["The answer of event rooms changed []<channel>.topic from string to missing or string"])
+  assert.deepEqual(answerChanges(kinds, plain), ["The answer of event rooms no longer has []<channel>"])
   const sometimes = { "GET /api/me 200": { ...answers["GET /api/me 200"], ".name": ["string", "missing"] } }
   assert.deepEqual(answerChanges(answers, sometimes), ["The answer of GET /api/me 200 changed .name from string to missing or string"])
   assert.deepEqual(answerChanges(sometimes, sometimes), [])

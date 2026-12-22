@@ -46,13 +46,18 @@ function recorder() {
     if (!kinds.includes(kind)) kinds.push(kind)
   }
   const add = (name, value, path) => {
-    const fields = answers[name] ??= {}
     const kind = kindOf(value)
-    note(fields, path, kind)
+    note(answers[name] ??= {}, path, kind)
     if (kind === "array") for (const entry of value) add(name, entry, path + "[]")
     if (kind !== "object") return
+    addFields(name, value, path)
     const variant = variantOf(value)
-    if (variant) note(fields, path += variant, kind)
+    if (!variant) return
+    note(answers[name], path + variant, kind)
+    addFields(name, value, path + variant)
+  }
+  const addFields = (name, value, path) => {
+    const fields = answers[name]
     const keys = Object.keys(value).map((key) => /^\d+$/.test(key) ? "*" : key)
     const known = (objects[name] ??= {})[path]
     for (const key of known ?? []) if (!keys.includes(key)) note(fields, path + "." + key, "missing")
@@ -255,8 +260,11 @@ export async function play({ root, irc, version }) {
     await line("line " + chatter, "the newest page")
     await members()
     assert(!lines().some((message) => message.text === "line 1"), "The first page already holds every line, so paging proves nothing")
-    session.pageOnce(room().id, "older")
-    const first = await line("line 1", "the earlier page")
+    const first = await until(() => {
+      const found = lines().find((message) => message.text === "line 1")
+      if (!found) session.pageOnce(room().id, "older")
+      return found
+    }, "the earlier pages")
     session.follow(room().id, true)
 
     session.send(room().id, { text: "a needle in the haystack", quote: "never" })
@@ -266,8 +274,11 @@ export async function play({ root, irc, version }) {
     peer.say("silt: did you find it?")
     await until(() => alerts.length === 1, "the alert for a mention")
     peer.say("only for you", "silt")
-    await until(() => state().buffers.find((buffer) => buffer.kind === "query"), "a private conversation")
+    const conversation = () => state().buffers.find((buffer) => buffer.kind === "query")
+    await until(() => conversation()?.unread, "a private conversation")
     await until(() => alerts.length === 2, "the alert for a private message")
+    await api.markRead(conversation().id, conversation().newest, conversation().readVersion ?? 0)
+    await until(() => conversation().unread === 0, "a conversation that another device read")
 
     await until(() => room().readUpTo >= sent.id && answers["PUT /api/buffers/*/read 200"], "the read marker")
     const { hits } = await api.search("needle", room().id, null)
@@ -277,7 +288,8 @@ export async function play({ root, irc, version }) {
     session.changePreferences({ emoticons })
     await until(() => state().savedPreferences.emoticons === emoticons, "the saved preference")
     assert.equal(state().preferencesProblem, null)
-    await until(() => answers["event preferences"], "the event for the saved preference")
+    await api.changePreferences({ emoticons: !emoticons })
+    await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
 
     await chat("back in a minute")
     wire.connect(false)
@@ -292,7 +304,7 @@ export async function play({ root, irc, version }) {
     await delivered((message) => message.text === "written offline", "a line that waited for the reconnect")
     await live()
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
-    assert.equal(state().savedPreferences.emoticons, emoticons, "The reconnect lost the saved preference")
+    assert.equal(state().savedPreferences.emoticons, !emoticons, "The reconnect lost the saved preference")
 
     await chat("good night")
     assert.deepEqual(refused(), [], "The server turned a request down")
