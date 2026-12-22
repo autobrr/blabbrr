@@ -157,19 +157,24 @@ fn certificates(rt: &mut Runtime<Window>, web: &Value) {
     assert!(rt.state.form.busy.is_none());
     assert!(!rt.state.form.error.is_empty());
     assert_focused(rt, "pinText");
-    replace_input(rt, "field-nick", " ");
-    rt.key(Key::Backspace.into());
-    rt.frame(0.016);
-    assert_eq!(rt.state.form.get("field-nick"), "");
-    edit_click(rt, "pinText");
-    rt.key(Key::End.into());
-    for _ in 0.."ab:cd".len() {
-        rt.key(Key::Backspace.into());
-    }
-    rt.frame(0.016);
-    assert_eq!(rt.state.form.get("pinText"), "");
+    let clear = |rt: &mut Runtime<Window>, key: &str| {
+        edit_click(rt, key);
+        rt.key(Key::End.into());
+        for _ in 0..rt.state.form.get(key).len() {
+            rt.key(Key::Backspace.into());
+        }
+        rt.frame(0.016);
+        assert_eq!(rt.state.form.get(key), "");
+    };
+    clear(rt, "pinText");
     assert!(rt.state.form.error.is_empty());
     assert!(rt.find("pinText").is_some());
+    replace_input(rt, "pinText", "ab:cd");
+    click(rt, "create");
+    assert!(!rt.state.form.error.is_empty());
+    clear(rt, "field-nick");
+    clear(rt, "pinText");
+    assert!(rt.state.form.error.is_empty());
     replace_input(rt, "field-nick", "willow");
     edit_click(rt, "more");
     assert!(rt.find("pinText").is_none());

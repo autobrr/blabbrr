@@ -115,8 +115,8 @@ export function panel(draft: Draft, saving: boolean, checkedDay: (day: string) =
   const server: Control[] = [address, { kind: "check", key: "tls", label: "Encrypt the connection (TLS)" }]
   const pins: Control[] = draft.tls || fields.pinText ? [{ ...input(pinField.key, pinField.label, false), ...pinField }] : []
   const named: Control = {
-    ...input(nameKey, "Name (optional)", false, false, "My hiking group"),
-    hint: "Only you see this name. Leave it empty to use the server address without the port.",
+    ...input(nameKey, "Name (optional)", false, false, "irc.example.net"),
+    hint: "What blabbrr calls this network. Leave it empty to use the server's address.",
   }
   const main: Control[] = unlisted ? [...server] : []
   const more: Control[] = []
