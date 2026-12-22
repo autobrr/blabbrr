@@ -101,7 +101,7 @@ export function SearchBody({ request, scope, onJump, embedded = false }: {
       const page = await searchPage(pageParam.before, before => {
         reads++
         return lookups.search(asked, inside, before, signal)
-      }, () => signal.aborted || started !== revision.current, refreshReads)
+      }, () => session.getState().buffers, () => signal.aborted || started !== revision.current, refreshReads)
       return { ...page, reads, history: pageParam.index === 0 ? history : undefined }
     },
     initialPageParam: { before: null as MessageId | null, index: 0 },

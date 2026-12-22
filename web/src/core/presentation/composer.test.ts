@@ -44,9 +44,9 @@ it("distinguishes server commands from ordinary drafts while a network reconnect
 })
 
 it("offers to attach a file only where a message can carry its link", () => {
-  const taking = { limit: 25 << 20, progress: null }
+  const taking = { access: "ready", progress: null } as const
   expect(composerPanel(room, ready, "", false).attach).toBeNull()
-  expect(composerPanel(room, ready, "", false, { limit: 0, progress: null }).attach).toBeNull()
+  expect(composerPanel(room, ready, "", false, { access: "off", progress: null }).attach).toBeNull()
   expect(composerPanel(room, ready, "", false, taking).attach).toEqual({ label: "Attach a file", hint: "Attach a file, or paste or drop one" })
   expect(composerPanel({ ...room, kind: "query" }, ready, "", true, taking).attach).not.toBeNull()
   expect(composerPanel({ ...room, kind: "server" }, ready, "", false, taking).attach).toBeNull()
@@ -54,14 +54,14 @@ it("offers to attach a file only where a message can carry its link", () => {
 
 it("keeps cancel and dismiss available while IRC is stopped without enabling chat", () => {
   const network = { ...ready, phase: "stopped" } as const
-  expect(composerPanel(room, network, "", false, { limit: 10, progress: { name: "a.txt", index: 1, total: 1 } }))
+  expect(composerPanel(room, network, "", false, { access: "ready", progress: { name: "a.txt", index: 1, total: 1 } }))
     .toMatchObject({ kind: "connect", action: "Connect", transfer: { note: "Uploading a.txt…", stop: "Cancel upload" } })
-  expect(composerPanel(room, network, "", false, { limit: 10, progress: { attempt: 7, name: "a.txt", failure: "unconfirmed" } }))
+  expect(composerPanel(room, network, "", false, { access: "ready", progress: { attempt: 7, name: "a.txt", failure: "unconfirmed" } }))
     .toMatchObject({ kind: "connect", transfer: { compact: "a.txt may be public.", stop: "Dismiss", retry: null } })
 })
 
 it("keeps the file name and exposure warning in the compact upload notice", () => {
-  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { attempt: 7, name: "cat.png", failure: "unconfirmed" } }))
+  expect(composerPanel(room, ready, "", false, { access: "ready", progress: { attempt: 7, name: "cat.png", failure: "unconfirmed" } }))
     .toMatchObject({
       note: "Couldn’t confirm the upload of cat.png. It may be public.",
       transfer: { retry: "Choose again", stop: "Dismiss", compact: "cat.png may be public." },
@@ -69,7 +69,7 @@ it("keeps the file name and exposure warning in the compact upload notice", () =
 })
 
 it("points to the Public file URL setting when Zipline returns a link outside it", () => {
-  expect(composerPanel(room, ready, "", false, { limit: 10, progress: { attempt: 7, name: "cat.png", failure: "publicUrlMismatch" } }))
+  expect(composerPanel(room, ready, "", false, { access: "ready", progress: { attempt: 7, name: "cat.png", failure: "publicUrlMismatch" } }))
     .toMatchObject({
       note: "Zipline accepted cat.png, but the link did not match the Public file URL. The file can already be public. Update the Public file URL in Settings.",
       transfer: { retry: "Choose again", stop: "Dismiss", compact: null },
@@ -77,11 +77,11 @@ it("points to the Public file URL setting when Zipline returns a link outside it
 })
 
 it("names the file on its way up ahead of any word on the connection", () => {
-  const upload = (index: number, total: number) => ({ limit: 1, progress: { name: "cat.png", index, total } })
+  const upload = (index: number, total: number) => ({ access: "ready" as const, progress: { name: "cat.png", index, total } })
   expect(composerPanel(room, ready, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")
   expect(composerPanel(room, ready, "", false, upload(2, 3)).note).toBe("Uploading cat.png (2 of 3)…")
   expect(composerPanel(room, { ...ready, phase: "waiting" }, "", false, upload(1, 1)).note).toBe("Uploading cat.png…")
-  expect(composerPanel(room, { ...ready, phase: "waiting" }, "", false, { limit: 1, progress: null }).note).toContain("is reconnecting")
+  expect(composerPanel(room, { ...ready, phase: "waiting" }, "", false, { access: "ready", progress: null }).note).toContain("is reconnecting")
 })
 
 it("keeps the message being answered without quoting its own reply prefix", () => {

@@ -150,7 +150,13 @@ function destinationHint(rows: DestinationRow[], current?: string) {
   return "Choose where pasted and dropped files go on all your devices. Until you set a default, blabbrr asks each time."
 }
 
-export function destinationPanel(list: DestinationList, local?: Hosting) {
+const labels = {
+  title: "Destinations", serviceLabel: "Upload service", edit: "Edit", remove: "Remove", confirm: "Remove destination?",
+  cancel: "Cancel", save: "Save", setDefault: "Set as default", selected: "Default",
+}
+
+export function destinationPanel(list: DestinationList | null, local?: Hosting) {
+  if (!list) return { ...labels, newTitle: "", forms: [], add: null, rows: [], hint: "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr." }
   const forms = uploadServices.filter(service => list.services.includes(service.id)).map(service => {
     const { id, label, form } = service
     return {
@@ -165,10 +171,9 @@ export function destinationPanel(list: DestinationList, local?: Hosting) {
   if (!forms.length && !rows.length && !list.default) return null
   const hint = destinationHint(rows, list.default)
   return {
-    title: "Destinations", newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
-    forms, serviceLabel: "Upload service", add: forms.length ? "Add a destination" : null,
+    ...labels, newTitle: forms.length === 1 && forms[0] ? "Add " + forms[0].label : "Add a destination",
+    forms, add: forms.length ? "Add a destination" : null,
     hint: rows.some(row => row.editable) && list.default !== undefined ? hint + " External services set their own limits and expiry." : hint,
-    edit: "Edit", remove: "Remove", confirm: "Remove destination?", cancel: "Cancel", save: "Save",
-    setDefault: "Set as default", selected: "Default", rows,
+    rows,
   }
 }

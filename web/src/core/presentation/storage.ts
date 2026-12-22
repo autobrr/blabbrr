@@ -259,6 +259,10 @@ function isConflict(error: unknown) {
   return error instanceof Error && "status" in error && error.status === 409
 }
 
+function isOutdated(error: unknown): error is Error {
+  return error instanceof Error && "failure" in error && error.failure === "outdated"
+}
+
 export function createStorageEditor(port: Port) {
   let state = start
   let turn = 0
@@ -279,7 +283,7 @@ export function createStorageEditor(port: Port) {
       } catch (error) {
         if (tick !== id) return
         failure(error)
-        if (tick === id) update({ problem: "Couldn’t check progress. Reopen Storage to try again." })
+        if (tick === id) update({ problem: isOutdated(error) ? error.message : "Couldn’t check progress. Reopen Storage to try again." })
       }
     }
     timer = setTimeout(() => { void read() }, 1000)

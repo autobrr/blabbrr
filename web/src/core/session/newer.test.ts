@@ -1,0 +1,145 @@
+import { afterEach, expect, it, vi } from "vitest"
+
+import { defaultPreferences } from "@/protocol"
+
+import { createApi, openStream, type StreamFrame } from "../transport"
+import { uploadAccess } from "./routes"
+import { createSession } from "./session"
+
+const network = { id: 1, name: "Simnet", phase: "ready", nick: "silt", revision: 5 }
+const room = { id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 0, unread: 0, mentions: 0 }
+const line = { id: 9, buffer: 1, ts: 9000, kind: "message", nick: "zeph", text: "morning", self: false, highlight: false }
+const photos = {
+  version: { id: "p", configuration: "first", credential: "one" }, service: "chibisafe", name: "Photos", credential: "saved", allowed: true,
+  uploadBase: "https://photos.test/", readBase: "https://public.test/",
+}
+const readable = { services: ["chibisafe"], destinations: [photos] }
+const unreadable = { services: ["chibisafe"], destinations: [{ ...photos, version: { by: "a newer server" } }] }
+const signedIn = { username: "silt", uploadLimit: 0, mode: "password", method: "password" }
+const notes = { name: "notes.txt", size: 3, file: null }
+
+afterEach(() => { vi.restoreAllMocks() })
+
+async function started({ account = {}, snapshot = {}, answer }: {
+  account?: object
+  snapshot?: object
+  answer?: (method: string, path: string, body: unknown) => { status: number; payload: unknown } | undefined
+} = {}) {
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const requests: { method: string; path: string; body: unknown }[] = []
+  const listeners = new Map<string, (frame: StreamFrame) => void>()
+  const api = createApi({
+    site: () => "https://chat.example/",
+    exchange: (method, path, { body }) => {
+      const known = path === "/api/auth/me" ? { status: 200, payload: { ...signedIn, ...account } }
+        : path.includes("/messages?") ? { status: 200, payload: { messages: [], hasOlder: false, hasNewer: false } }
+        : path.endsWith("/members") ? { status: 200, payload: { members: [] } } : undefined
+      const reply = answer?.(method, path, body) ?? known
+      if (!known) requests.push({ method, path, body })
+      return Promise.resolve(reply ?? { status: 404, payload: {} })
+    },
+  })
+  const session = createSession({
+    api, newTag: () => "tag", uploadDevice: { site: "https://chat.example/", approval: () => true },
+    openStream: handlers => openStream(handlers, {
+      open: () => ({ addEventListener: (type, listener) => { listeners.set(type, listener) }, close: () => undefined }),
+      visible: () => true, onShow: () => () => undefined, onNetworkChange: () => () => undefined,
+    }),
+  })
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+  const emit = async (type: string, data: unknown) => {
+    listeners.get(type)?.({ type, data: JSON.stringify(data) })
+    await settle()
+  }
+  session.start()
+  await settle()
+  await emit("snapshot", { networks: [network], buffers: [room, { ...room, id: 2, name: "#help" }], head: 8, preferences: defaultPreferences, ...snapshot })
+  return { session, requests, warnings, emit, settle, state: session.getState }
+}
+
+it("opens chat for a saved sign-in with an unknown mode and an unknown method", async () => {
+  const { state } = await started({ account: { mode: "passkey", method: "passkey" } })
+  expect(state()).toMatchObject({ auth: "open", synced: true, method: "unknown", access: { mode: "unknown" } })
+  expect(state().buffers).toHaveLength(2)
+})
+
+it("turns uploads off for an unreadable destination list and never picks another destination", async () => {
+  const { session, state, emit, settle, requests, warnings } = await started({
+    account: { localHosting: { status: "enabled", limit: 256, readBase: "chat" } },
+    snapshot: { uploads: unreadable },
+  })
+  expect(state()).toMatchObject({ auth: "open", synced: true, destinations: null, localHosting: { status: "enabled" } })
+  const refused = async () => {
+    expect(uploadAccess(state())).toBe("off")
+    await session.attach(1, [notes], () => {})
+    expect(state()).toMatchObject({ notice: "Uploads are off. Update or reload blabbrr.", uploads: new Map() })
+    session.dismissNotice()
+  }
+  await refused()
+  await emit("upload-destinations", readable)
+  expect(uploadAccess(state())).toBe("ready")
+  await emit("upload-destinations", unreadable)
+  await refused()
+  await emit("message", line)
+  expect(state().buffers[0]).toMatchObject({ newest: 9 })
+  await settle()
+  expect(requests).toEqual([])
+  expect(warnings).not.toHaveBeenCalled()
+})
+
+it("stops a waiting upload when the destination list becomes unreadable", async () => {
+  const { session, state, emit, requests } = await started({
+    account: { localHosting: { status: "enabled", limit: 256, readBase: "chat" } },
+    snapshot: { uploads: readable },
+  })
+  const waiting = session.attach(1, [notes], () => {})
+  await emit("preferences", defaultPreferences)
+  expect(state().uploads.get(1)).toMatchObject({ prompt: { kind: "route" } })
+  await emit("upload-destinations", unreadable)
+  await waiting
+  expect(state()).toMatchObject({ uploads: new Map(), notice: "Upload settings changed. Uploads were stopped." })
+  expect(requests).toEqual([])
+})
+
+it("leaves out a conversation of an unknown kind without an error or a notification", async () => {
+  const thread = { ...room, id: 3, name: "a thread", kind: "thread", unread: 4, mentions: 2 }
+  const { session, state, emit, warnings } = await started({ snapshot: { buffers: [room, thread, { ...room, id: 2, name: "#help" }] } })
+  const before = state()
+  expect(before.buffers.map(({ id }) => id)).toEqual([1, 2])
+  await emit("buffer", { ...thread, newest: 9 })
+  await emit("message", { ...line, buffer: 3, highlight: true })
+  session.queueNotification(3, 9)
+  expect(session.followNotification()).toBe(false)
+  expect(state()).toMatchObject({ buffers: before.buffers, active: before.active, notice: null })
+  expect(state().timelines.has(3)).toBe(false)
+  await emit("message", { ...line, id: 10 })
+  expect(state().buffers[0]).toMatchObject({ id: 1, newest: 10 })
+  expect(warnings).not.toHaveBeenCalled()
+})
+
+it("shows a network in an unknown phase as waiting, with the server’s detail", async () => {
+  const { state } = await started({ snapshot: { networks: [{ ...network, phase: "paused", detail: "Paused until noon" }, { ...network, id: 2 }] } })
+  expect(state().networks).toMatchObject([{ id: 1, phase: "waiting", detail: "Paused until noon" }, { id: 2, phase: "ready" }])
+})
+
+it("saves one setting without sending the value it could not read in another", async () => {
+  const saved = { ...defaultPreferences, statusMessages: "digest", imageMode: "vector" }
+  const { session, state, requests, settle } = await started({
+    snapshot: { preferences: saved },
+    answer: (method) => method === "PATCH" ? { status: 200, payload: { ...saved, linkPreviews: false } } : undefined,
+  })
+  session.changePreferences({ linkPreviews: false })
+  await settle()
+  expect(requests).toEqual([{ method: "PATCH", path: "/api/preferences", body: { linkPreviews: false } }])
+  expect(state()).toMatchObject({ notice: null, preferences: { linkPreviews: false, statusMessages: defaultPreferences.statusMessages } })
+})
+
+it("says a file was not uploaded when the upload grant needs a newer client", async () => {
+  const { session, state, requests } = await started({
+    snapshot: { uploads: readable },
+    answer: (_, path) => path.endsWith("/grant") ? { status: 200, payload: { ...photos, service: "tape", reel: 4 } } : undefined,
+  })
+  await session.attach(1, [notes], () => {})
+  expect(requests.map(({ path }) => path)).toEqual(["/api/upload-destinations/p/grant"])
+  expect(state()).toMatchObject({ uploads: new Map(), notice: "notes.txt was not uploaded. Update or reload blabbrr to use this destination." })
+})

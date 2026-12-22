@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createPingEditor } from "./pings"
+import { createPingEditor, pingPanel } from "./pings"
 
 const empty = { count: 0, scanned: 30, hits: [] }
 const saved = (words: readonly string[]) => Promise.resolve(words)
@@ -130,4 +130,13 @@ describe("the mention editor", () => {
     await Promise.resolve()
     expect(editor.get()).toMatchObject({ ready: false, summary: null, loading: false, hits: [] })
   })
+})
+
+it("leaves out example messages from a conversation this client does not show", () => {
+  const room = { id: 1, network: 1, name: "#chat", kind: "channel", muted: false, closed: false, readUpTo: 0, newest: 0, unread: 0, mentions: 0 } as const
+  const hit = (id: number, buffer: number) => ({
+    message: { id, buffer, ts: 1, kind: "message" as const, nick: "ivy", text: "sun", self: false, highlight: false }, before: "", match: "sun", after: "",
+  })
+  const state = { ready: true, words: ["sun"], draft: "", removed: null, problem: null, summary: null, hits: [hit(1, 1), hit(2, 8)], loading: false }
+  expect(pingPanel(state, [], [room]).hits.map(({ id }) => id)).toEqual([1])
 })

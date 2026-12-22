@@ -444,3 +444,21 @@ describe("deleting a hidden conversation", () => {
     expect(panel().usage).toContain("removing 1 deleted conversation")
   })
 })
+
+it("says that blabbrr needs an update when it cannot read the storage settings or the cleanup progress", async () => {
+  vi.useFakeTimers()
+  try {
+    const outdated = Object.assign(new Error("Update blabbrr."), { failure: "outdated" })
+    const data = fixture()
+    data.cleanup = { id: "review", state: "running", total: 17, removed: 2 }
+    const { panel, dispatch, read, cleanupStatus } = await start(data)
+    cleanupStatus.mockRejectedValue(outdated)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(panel().problem).toBe("Update blabbrr.")
+    expect(cleanupStatus).toHaveBeenCalledTimes(1)
+    read.mockRejectedValue(outdated)
+    dispatch({ kind: "enter" })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel()).toMatchObject({ problem: "Update blabbrr.", busy: null, review: null, scope: null })
+  } finally { vi.useRealTimers() }
+})

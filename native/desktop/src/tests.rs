@@ -8,6 +8,7 @@ mod conversations;
 mod direct;
 mod emoji;
 mod gifs;
+mod newer;
 mod provider;
 mod sidebar;
 mod storage;
@@ -5237,9 +5238,7 @@ fn window_focus_during_sign_in() {
     assert!(rt.state.focused, "focus lost on returning to sign in");
 }
 
-#[test]
-#[ignore = "web/e2e/activity.mjs supplies a passwordless account after provider removal"]
-fn passwordless_account() {
+fn closed_gate() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_for(&mut rt, |s| s.chat.auth == Auth::Locked);
@@ -5256,9 +5255,16 @@ fn passwordless_account() {
         "login",
         "retry-provider",
         "gate-oidc",
+        "sign-in-oidc",
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a passwordless account after provider removal"]
+fn passwordless_account() {
+    closed_gate();
 }
 
 #[test]

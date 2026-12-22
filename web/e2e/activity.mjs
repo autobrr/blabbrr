@@ -244,21 +244,21 @@ function failingHistory() {
   }
 }
 
-function removedProvider() {
+function lockedOut(mode) {
   return (path, res) => {
     if (path === "/api/auth/me") res.writeHead(401).end('{"error":"Sign in again."}')
-    else if (path === "/api/auth/check-setup") res.end(JSON.stringify({ setupRequired: false, mode: "none", oidcAvailable: false, autoRedirect: false }))
+    else if (path === "/api/auth/check-setup") res.end(JSON.stringify({ setupRequired: false, mode, oidcAvailable: false, autoRedirect: false }))
     else return false
     return true
   }
 }
 
-async function passwordlessAccount(url) {
+async function closedGate(url, expected) {
   const { browser, page } = await openHistory(url, ".gate-card .setup-hint")
   try {
     const gate = page.locator(".gate-card")
     const hint = await gate.locator(".setup-hint").textContent()
-    assert.equal(hint, "Sign-in is unavailable.")
+    assert.equal(hint, expected)
     assert.equal(await gate.locator("input, button").count(), 0)
     return { hint }
   } finally {
@@ -3641,6 +3641,97 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
   })
 }
 
+const newerText = "This needs a newer version of blabbrr. Update or reload blabbrr."
+const newerLines = [
+  ...messages.slice(-8, -3),
+  { ...messages[81], kind: "poll", text: "Lunch at noon?" },
+  { ...messages[82], nick: "elm", role: "helper", reply: { to: 7, nick: "maple", snippet: "Line 7", certainty: "likely" } },
+  { ...messages[83], text: "Notes at " + previewLink },
+]
+
+function newerStream() {
+  const thread = { id: 9, network: 1, kind: "thread", name: "quiet corner", readUpTo: 0, newest: head, unread: 4, mentions: 2 }
+  const uploads = { services: ["chibisafe"], destinations: [{ version: { by: "a newer server" }, name: "Photos" }] }
+  const stream = controlledStream([{
+    head, uploads, preferences: { revision: 1, statusMessages: "digest", linkPreviews: true },
+    networks: [...snapshot.networks, { id: 2, name: "South", nick: "fox", phase: "paused", detail: "back at noon", revision: 1 }],
+    buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, thread, north.buffers[1]],
+  }, emit => {
+    emit("buffer", { ...thread, newest: head + 1, unread: 5 })
+    emit("message", { ...messages[83], id: head + 1, buffer: thread.id, text: "Not for this client", highlight: true })
+    emit("upload-destinations", uploads)
+    emit("message", { ...messages[83], id: head + 2, text: "Still here" })
+  }])
+  const answers = {
+    "/api/auth/me": { username: "fox", mode: "passkey", method: "passkey", uploadLimit: 1024, localHosting: { status: "enabled", readBase: "chat", configuration: "first", limit: 1024 } },
+    "/api/buffers/3/members": { members: [{ nick: "elm", role: "helper" }, { nick: "maple", role: "op" }] },
+    "/api/buffers/3/preview": { link: previewLink, site: "example.invalid", kind: "video", title: "A newer card" },
+    "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79]], empty: false },
+    "/api/storage": {
+      revision: 0, default: { days: 0, count: 0, includeEarlier: false }, pressure: "tight",
+      fileBytes: 4096, databaseBytes: 4096, walBytes: 0, reusableBytes: 0, expired: 0, paused: false, lastCheck: 0, networks: [], rooms: [],
+    },
+  }
+  let previews = 0
+  const respond = (path, res) => {
+    if (path === "/api/buffers/3/preview") previews++
+    if (!answers[path]) return stream(path, res)
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify(answers[path]))
+    return true
+  }
+  respond.verify = () => assert(previews > 0, "Never asked for the link preview")
+  return respond
+}
+
+async function newerServer(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  try {
+    const rooms = () => page.locator(".sidebar .room").evaluateAll(items => items.map(item => item.querySelector(".room-name").textContent).sort())
+    const names = await rooms()
+    assert.deepEqual(names, ["#test", "spruce"])
+    const network = page.locator(".sidebar .network-head", { hasText: "South" })
+    const waiting = await network.getAttribute("title")
+    assert.equal(waiting, "Reconnecting: back at noon")
+    assert.equal(await page.locator('[data-row="m82"]').getAttribute("data-kind"), "notice")
+    assert.equal(await page.locator('[data-row="m83"] .reply-snippet').textContent(), "Line 7")
+    assert.equal(await page.locator('[data-row="m84"]').getByRole("link").getAttribute("href"), previewLink)
+    assert.equal(await page.getByRole("button", { name: "Attach a file" }).count(), 0)
+    await advance(url)
+    await page.locator('[data-row="m86"]').waitFor()
+    assert.deepEqual(await rooms(), names)
+    assert.equal(await page.getByText("Not for this client").count(), 0)
+    assert.equal(await page.locator("[data-sonner-toast]").count(), 0)
+
+    await page.keyboard.press("Control+f")
+    const input = page.getByRole("searchbox", { name: "Search history" })
+    await input.fill("line")
+    await page.locator(".hit-text").first().waitFor()
+    const hits = await page.locator(".hit-text").allTextContents()
+    assert.deepEqual(hits, ["Line 80"])
+    await dismissPanel(page, "search")
+
+    const settings = await openSettings(page, "account")
+    const account = await settings.locator(".settings-section[data-section='account'] .settings-hint").textContent()
+    assert.equal(account, "You are signed in as fox.")
+    assert.equal(await settings.locator(".account-form").count(), 0)
+    await openSettings(page, "uploads")
+    const destinations = settings.getByRole("region", { name: "Destinations", exact: true })
+    const uploads = await destinations.locator(".settings-hint").textContent()
+    assert.equal(uploads, "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr.")
+    assert.equal(await destinations.getByRole("button").count(), 0)
+    await openSettings(page, "storage")
+    const storage = await settings.locator(".storage-settings").getByRole("alert").textContent()
+    assert.equal(storage, newerText)
+    await dismissPanel(page, "settings")
+    await page.locator('[data-row="m86"]').waitFor()
+    assert.equal(await page.locator(".link-preview").count(), 0)
+    return { names, waiting, hits, account, uploads, storage }
+  } finally {
+    await browser.close()
+  }
+}
+
 function deviceStream(unreadChannel) {
   const stream = controlledStream([unreadChannel])
   const changes = [Promise.withResolvers(), Promise.withResolvers()]
@@ -4890,7 +4981,9 @@ try {
     ...line, text: "This message should wrap to a different height when switching layouts. ".repeat(1 + i % 4) + line.text,
   })
   await signOutOffline()
-  await run("passwordless_account", passwordlessAccount, removedProvider)
+  await run("passwordless_account", url => closedGate(url, "Sign-in is unavailable."), () => lockedOut("none"))
+  await run("newer::sign_in", url => closedGate(url, "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr."), () => lockedOut("passkey"))
+  await run("newer::chat", newerServer, newerStream, newerLines)
   await run("provider_account", providerAccount, providerSession)
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)

@@ -232,9 +232,9 @@ export function pingPanel(state: State, networks: readonly NetworkStatus[], buff
     problem: state.problem,
     summary: state.summary,
     loading: state.loading,
-    hits: state.hits.map(({ message, before, match, after }) => {
+    hits: state.hits.flatMap(({ message, before, match, after }) => {
       const room = buffers.find((entry) => entry.id === message.buffer)
-      return { id: message.id, buffer: message.buffer, nick: message.nick, where: room ? placeName(room, networks) : "", before, match, after }
+      return room ? [{ id: message.id, buffer: message.buffer, nick: message.nick, where: placeName(room, networks), before, match, after }] : []
     }),
   }
 }

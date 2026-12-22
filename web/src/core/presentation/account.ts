@@ -17,7 +17,7 @@ const fields = [
 ] as const
 
 export function accountPanel(username: string | null, method: Account["method"] | null, mode: Mode, uploads = 0) {
-  const how = method === "oidc" ? "OpenID Connect" : "your password"
+  const how = method === "oidc" ? " with OpenID Connect" : method === "unknown" ? "" : " with your password"
   const who = username === null ? "" : ` as ${username}`
   return {
     fields: method === "password" && allowsPassword(mode) ? fields : [],
@@ -25,7 +25,7 @@ export function accountPanel(username: string | null, method: Account["method"] 
     change: "Change password",
     changing: "Changing the password",
     device: "This device",
-    signedIn: `You are signed in${who} with ${how}.` + (uploads > 0 ? " Files may stay public after you sign out." : ""),
+    signedIn: `You are signed in${who}${how}.` + (uploads > 0 ? " Files may stay public after you sign out." : ""),
     logout: "Sign out",
     leaving: "Signing out",
   }
@@ -75,7 +75,8 @@ export const unavailable = { message: "The server did not answer.", retry: "Try 
 
 export function gatePanel(mode: GateMode, checking: boolean, access: Access = { mode: "password", oidcAvailable: false }) {
   const { busy, action, ...panel } = mode === "setup" ? setup : login
-  const form = mode === "setup" || allowsPassword(access.mode)
+  const outdated = access.mode === "unknown"
+  const form = !outdated && (mode === "setup" || allowsPassword(access.mode))
   const oidc = mode === "locked" && (access.mode === "both" || access.mode === "oidc") ? {
     action: access.oidcAvailable ? "Sign in with OpenID Connect" : access.retrying ? "Checking…" : unavailable.retry,
     unavailable: access.oidcAvailable ? undefined : "OpenID Connect is unavailable.",
@@ -88,7 +89,7 @@ export function gatePanel(mode: GateMode, checking: boolean, access: Access = { 
   return {
     ...panel, oidc,
     fields: form ? panel.fields : [],
-    hint: !form && !oidc ? "Sign-in is unavailable." : panel.hint,
+    hint: outdated ? "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr." : !form && !oidc ? "Sign-in is unavailable." : panel.hint,
     remember: form || (oidc && !oidc.unavailable) ? panel.remember : undefined,
     action: form ? (checking ? busy : action) : undefined,
     disabled: checking || access.retrying === true,

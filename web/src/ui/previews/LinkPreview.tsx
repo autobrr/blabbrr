@@ -60,8 +60,8 @@ function Fetched({ buffer, message, link }: Row & { readonly link: string }) {
     retry: false,
   })
   const preview = read.data
-  const hidden = useSessionState((state) => preview !== undefined && hiddenSite(state.preferences, preview))
-  if (preview === undefined || hidden) return null
+  const hidden = useSessionState((state) => !!preview && hiddenSite(state.preferences, preview))
+  if (!preview || hidden) return null
   return <Card buffer={buffer} message={message} link={link} preview={preview} />
 }
 

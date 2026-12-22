@@ -3126,7 +3126,7 @@ describe("uploads", () => {
       built.uploads[index]!.resolve(link("one"))
       await done
     }
-    expect(built.session.getState().destinations.default).toBe("p")
+    expect(built.session.getState().destinations?.default).toBe("p")
   })
 
   it("asks on a fresh session with built-in hosting disabled and only one approved service", async () => {
@@ -3171,7 +3171,7 @@ describe("uploads", () => {
     built.emit({ type: "destinations", list: { ...collection(photos), default: "built-in" } })
     reply.resolve(undefined)
     await write
-    expect(built.session.getState().destinations.default).toBe("built-in")
+    expect(built.session.getState().destinations?.default).toBe("built-in")
   })
 
   it("withdraws Zipline when a capability refresh disables it and leaves the draft alone", async () => {

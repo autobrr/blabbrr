@@ -96,7 +96,7 @@ export type SessionState = {
   }
   readonly method: NonNullable<Account["method"]> | null
   readonly username: string | null
-  readonly destinations: DestinationList
+  readonly destinations: DestinationList | null
   readonly localHosting: ReturnType<typeof hostingFor> | typeof checkingHosting
   readonly imageMode: ImageMode | null
   readonly attachmentMenu: boolean
@@ -376,7 +376,7 @@ export function createSession(options: SessionOptions): Session {
     if (next === state) {
       return
     }
-    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || (next.localHosting.status === "disabled" && !next.destinations.services.length) ||
+    if ((next.imageMode || next.attachmentMenu) && (next.active !== state.active || next.auth !== "open" || !next.destinations || (next.localHosting.status === "disabled" && !next.destinations.services.length) ||
         (next.buffers !== state.buffers && !next.buffers.some(room => room.id === next.active && !room.closed)))) {
       next = { ...next, imageMode: null, attachmentMenu: false }
     }
@@ -1035,7 +1035,7 @@ export function createSession(options: SessionOptions): Session {
         patch({
           synced: true,
           roster: roster.clear(),
-          destinations: event.snapshot.uploads ?? { services: [], destinations: [] },
+          destinations: event.snapshot.uploads === undefined ? initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
@@ -1807,7 +1807,7 @@ export function createSession(options: SessionOptions): Session {
     setChannelType: (buffer, type) => api.setChannelType(buffer, type),
     confirmRetention: (confirmation) => api.confirmRetention(confirmation),
     saveDestination: async change => {
-      if (!change.version && change.service === "gofile" && state.destinations.destinations.some(d => d.service === "gofile")) {
+      if (!change.version && change.service === "gofile" && state.destinations?.destinations.some(d => d.service === "gofile")) {
         throw Error("You already have a Gofile destination. Edit it to rename it or reset the guest account.")
       }
       return api.saveDestination(change)
@@ -1815,7 +1815,7 @@ export function createSession(options: SessionOptions): Session {
     async setUploadDefault(version) {
       const { destinations } = state
       await api.setUploadDefault(version)
-      if (state.destinations === destinations && state.auth === "open") {
+      if (destinations && state.destinations === destinations && state.auth === "open") {
         patch({ destinations: { ...destinations, default: version.id } })
       }
     },

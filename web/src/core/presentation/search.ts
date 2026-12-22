@@ -125,10 +125,16 @@ export function searchPanel(plan: ReturnType<typeof searchPlan>, name: string, c
 
 export async function searchPage(
   before: MessageId | null,
-  read: (before: MessageId | null) => Promise<SearchResult>,
+  search: (before: MessageId | null) => Promise<SearchResult>,
+  buffers: () => readonly Buffer[],
   canceled: () => boolean,
   refreshReads = 0,
 ): Promise<SearchResult> {
+  const read = async (from: MessageId | null) => {
+    const found = await search(from)
+    const rooms = new Set(buffers().map(room => room.id))
+    return { ...found, hits: found.hits.filter(hit => rooms.has(hit.buffer)) }
+  }
   let page = await read(before)
   const earlier: SearchResult["hits"] = []
   let cursor = before

@@ -62,3 +62,11 @@ it("offers a Gofile name with fixed addresses and no key, then an explicit reset
   const saved = { ...change, name: draft.name, version: { id: "guest", configuration: "fixed", credential: "one" }, credential: "saved" as const, allowed: true }
   expect(destinationChange({ ...draft, saved, clear: true })).toMatchObject({ version: saved.version, apiKey: "" })
 })
+
+it("explains that uploads are off when it cannot read the destinations", () => {
+  const local = { status: "enabled" as const, readBase: "chat", limit: 1024, configuration: "rev" }
+  expect(destinationPanel(null, local)).toMatchObject({
+    title: "Destinations", forms: [], rows: [], add: null,
+    hint: "Uploads are off. Your destinations need a newer version of blabbrr. Update or reload blabbrr.",
+  })
+})
