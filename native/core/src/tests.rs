@@ -170,8 +170,11 @@ fn a_server_found_too_old_after_chat_opened_loses_the_stream() {
             .count()
     };
     assert_eq!((streams(&chat), hangups(&chat)), (1, 0));
-    chat.advance_clock(61_000);
-    chat.input(json!({"op":"tick"}));
+    for _ in 0..2 {
+        chat.advance_clock(30_500);
+        chat.frame("ping", json!({}));
+        chat.input(json!({"op":"tick"}));
+    }
     let version = chat.http("/version");
     chat.response(version, running("1.0.0"));
     assert_eq!(chat.auth, Auth::Outdated);
@@ -1415,15 +1418,22 @@ fn sign_out_stops_new_requests_until_the_logout_result() {
     chat.request(1, Call::Logout);
     let logout = chat.http("/auth/logout");
     chat.request(2, Call::Password("before".into(), "after".into()));
-    assert!(chat.effects.is_empty(), "{:?}", chat.effects);
+    assert!(
+        matches!(&chat.effects[..], [Effect::Hangup]),
+        "{:?}",
+        chat.effects
+    );
     chat.http_result(logout, 204, Value::Null);
     assert!(matches!(
         &chat.effects[..],
-        [Effect::Result {
-            id: 1,
-            error: None,
-            ..
-        }]
+        [
+            Effect::Hangup,
+            Effect::Result {
+                id: 1,
+                error: None,
+                ..
+            }
+        ]
     ));
 }
 
@@ -1440,8 +1450,13 @@ fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
         let mut chat = connected();
         chat.effects.clear();
         chat.request(1, call);
+        let requests: Vec<_> = chat
+            .effects
+            .iter()
+            .filter(|effect| !matches!(effect, Effect::Hangup))
+            .collect();
         assert!(
-            matches!(&chat.effects[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
+            matches!(&requests[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
         );
     }
 }

@@ -1369,7 +1369,7 @@ export function createSession(options: SessionOptions): Session {
     const connection = stream
     const sender = accountRevision
     if (pending === undefined) return
-    if (connection === null || (options.build && state.link === "reconnecting")) {
+    if (connection === null || (options.build && state.link !== "live")) {
       if (pending.status === "failed") dispatch(buffer, { type: "resend", tag })
       resends.set(tag, { buffer, attempt, cancel: null })
       return

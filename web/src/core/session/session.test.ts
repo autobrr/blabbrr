@@ -4738,6 +4738,28 @@ describe("the version check of a native client", () => {
     expect(built.sends.map((entry) => entry.body.clientTag)).toEqual([tag, tag])
   })
 
+  it("waits for the rooms of an updated server before Try again sends a message", async () => {
+    const built = checked()
+    await built.open()
+    built.session.send(1, { text: "refused", quote: "auto" })
+    built.sends[0]!.reject(new ApiError("rejected", "No."))
+    await built.flush()
+    built.link("reconnecting")
+    void built.hold()
+    await built.answer(olderServer)
+    built.session.recheck()
+    await built.flush()
+    await built.answer(inStep)
+    built.link("connecting")
+    built.session.resend(1, built.sends[0]!.body.clientTag)
+    await built.flush()
+    expect(built.sends).toHaveLength(1)
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(2)], head: 0, preferences: defaultPreferences } })
+    await built.flush()
+    expect(built.sends).toHaveLength(1)
+  })
+
   it("ignores an expired sign-in reported to an earlier connection", async () => {
     const late = Promise.withResolvers<never>()
     let answers = 0
