@@ -595,11 +595,16 @@ export function createSession(options: SessionOptions): Session {
     return [...held]
   }
 
+  const cancelComparisonRetry = () => {
+    comparisonRetry?.()
+    comparisonRetry = undefined
+  }
+
   const forgetComparison = () => {
     comparisonTurn++
     comparison = undefined
     comparisonDue = false
-    comparisonRetry?.()
+    cancelComparisonRetry()
   }
 
   const disconnect = () => {
@@ -1261,7 +1266,7 @@ export function createSession(options: SessionOptions): Session {
     }
     const turn = ++comparisonTurn
     const refused = requestFailure()
-    comparisonRetry?.()
+    cancelComparisonRetry()
     let listed: readonly string[] = []
     try {
       const server = await api.serverVersion()
@@ -1317,6 +1322,7 @@ export function createSession(options: SessionOptions): Session {
       } else {
         retryHosting()
       }
+      if (comparisonRetry) void compare(() => {})
     }
     if (status === "reconnecting") void checkSession()
   }
