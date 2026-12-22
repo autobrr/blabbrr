@@ -5,6 +5,8 @@ on:
     outputs:
       desktop:
         value: ${{ jobs.changes.outputs.desktop }}
+      macos:
+        value: ${{ jobs.changes.outputs.macos }}
     secrets:
       MACOS_SIGNING_P12:
         required: false
@@ -30,6 +32,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       desktop: ${{ steps.files.outputs.desktop }}
+      macos: ${{ steps.files.outputs.macos }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,13 +41,21 @@ jobs:
           persist-credentials: false
       - id: files
         run: |
-          desktop=true
-          if [[ $GITHUB_EVENT_NAME == pull_request ]] &&
-            git diff --quiet HEAD^1 HEAD -- native web Makefile .github/package-desktop.sh .github/macos-signing.sh \
-              .github/workflows/{client-parity,release}.yml .goreleaser.yaml ':(exclude)web/*.go' ':(exclude)*.md'; then
-            desktop=false
+          changed() {
+            [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- "$@" ':(exclude)*.md'
+          }
+          packaging=(Makefile .goreleaser.yaml .github/package-desktop.sh .github/macos-signing.sh
+            .github/workflows/{client-parity,release}.yml)
+          desktop=false
+          macos=false
+          if changed "${packaging[@]}" native web ':(exclude)web/*.go'; then
+            desktop=true
           fi
-          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          if changed "${packaging[@]}" native web/scripts web/public/icon-mac.png web/package.json web/pnpm-lock.yaml \
+            ':(exclude,glob)native/*.mjs' ':(exclude,glob)native/**/tests.rs' ':(exclude,glob)native/**/tests/**'; then
+            macos=true
+          fi
+          printf '%s\n' "desktop=$desktop" "macos=$macos" >> "$GITHUB_OUTPUT"
 
   clients:
     needs: changes
@@ -52,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-24.04", "macos-15"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 'release' || '' }}
     timeout-minutes: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 75 || 40 }}
