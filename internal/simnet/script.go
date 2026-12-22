@@ -22,7 +22,7 @@ var loungeTalks = [][]line{
 		{1, "luck. did you write down which ports you used?"},
 		{0, "yes, in a text file, on the home server"},
 		{2, "so close"},
-		{1, "put the compose file in git too, future you will want to know why port 8099 is a thing"},
+		{1, "maybe put it in git too, future you will want to know why port 8099 is a thing"},
 	},
 	{
 		{0, "book club is on thursday, we are up to chapter nine"},
@@ -55,14 +55,14 @@ var loungeTalks = [][]line{
 	{
 		{0, "rode to work for the first time since autumn, forgot how much of it is uphill"},
 		{1, "both ways, somehow"},
-		{2, "check the chain before tomorrow. after a winter in the shed mine sounded like a drawer full of spoons"},
-		{0, "it does have a certain spoon quality, yes"},
+		{2, "mine had a winter in the shed, and the chain sounded like a drawer full of spoons until I oiled it"},
+		{0, "now that you say it, there is a certain spoon quality"},
 		{2, "two drops of oil, then wipe it off again. people always skip the wiping"},
 	},
 	{
 		{0, "finished soldering the keyboard. every key works except the one I need for my password"},
 		{1, "change the password"},
-		{2, "hold the iron on the pad a second longer, it is nearly always a cold joint"},
+		{2, "when mine did that it was a cold joint, one more second with the iron fixed it"},
 		{0, "it was a cold joint"},
 		{1, "changing the password would have been faster"},
 	},
@@ -90,8 +90,8 @@ var loungeTalks = [][]line{
 	{
 		{0, "the 3d printer has been going for eleven hours and so far it has made a very nice bowl of spaghetti"},
 		{1, "is the bed level?"},
-		{2, "or there is a draft from the window. I put a cardboard box around mine and it has behaved ever since"},
-		{0, "box it is. the spaghetti goes on the shelf with the others"},
+		{2, "mine did that next to a drafty window. I moved it across the room and it has behaved ever since"},
+		{0, "moving it is. the spaghetti goes on the shelf with the others"},
 	},
 	{
 		{0, "we are two strings away from a full finnish translation"},
@@ -202,9 +202,9 @@ var helpTalks = [][]line{
 	},
 	{
 		{0, "my reverse proxy drops the websocket after a minute, where do I start?"},
-		{1, "the read timeout, nearly always. the default is sixty seconds"},
-		{2, "send a ping every thirty seconds as well, then a quiet chat stays open"},
-		{0, "raised it to an hour and it has been up since lunch"},
+		{1, "the read timeout, nearly always. a lot of them give up after sixty seconds"},
+		{2, "I had the same, and a ping every thirty seconds keeps it open even when nobody talks"},
+		{0, "raised the read timeout to an hour and it has been up since lunch"},
 	},
 	{
 		{0, "rsync copies everything again each night instead of using hardlinks, any ideas?"},
@@ -216,7 +216,7 @@ var helpTalks = [][]line{
 	{
 		{0, "ssh still asks for a password even though I copied my key over"},
 		{1, "check who can write to the .ssh folder, it has to be you and nobody else"},
-		{2, "run it with -v too, it tells you which keys it offers"},
+		{2, "and ssh -v tells you which keys it offers, that is how I found mine"},
 		{0, "the folder was open to everyone. works now, thanks"},
 	},
 	{
@@ -236,9 +236,9 @@ var helpTalks = [][]line{
 	{
 		{0, "how do I change my nick here?"},
 		{1, "type /nick and the new name after it"},
-		{0, "and can I keep it?"},
-		{2, "register it with NickServ, then nobody else can take it while you are away"},
-		{0, "done, thanks for the patience"},
+		{0, "and if I want the old one back?"},
+		{2, "the same again, as long as nobody else took it in the meantime"},
+		{0, "nobody did. thanks for the patience"},
 	},
 	{
 		{0, "is there a way to mute the announce channel without leaving it?"},
@@ -256,12 +256,12 @@ var helpTalks = [][]line{
 		{1, "does it come back if you turn wifi off and on?"},
 		{0, "yes, after ten seconds or so"},
 		{1, "power saving on the wifi card, then. turn that off and see if a day goes by"},
-		{0, "a day went by"},
+		{0, "a day went by and it is still connected"},
 	},
 	{
 		{0, "my script works when I run it myself but not from cron"},
 		{1, "cron starts with almost nothing set up, so use full paths for everything"},
-		{2, "and send the output to a file, then you can read what it complained about"},
+		{2, "I send the output to a file as well, then I can read what it complained about"},
 		{0, "it could not find python. the full path fixed it"},
 	},
 	{

@@ -13,9 +13,15 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 	private := regexp.MustCompile(`(?i)torrent|tracker|leech|\bseed|\bpeers?\b|\bratio\b|\bupload|\bdownload|remux|blu-?ray|web-?dl|\d{3,4}p\b|x26[45]|release (name|group)|magnet|usenet|\bnzb|(son|rad)arr|qbit|hit and run|\bhnr\b|grabbed`)
 	links := regexp.MustCompile(`https?://\S+`)
 	local := regexp.MustCompile(`^https://[a-z]+\.test/`)
+	relayed := regexp.MustCompile(`^\[(\w+)\] (.+)$`)
 	corpus := NewCorpus(42)
 	shapes := make(map[string]int)
-	last := make(map[string]string)
+	last, lastText := make(map[string]string), make(map[string]string)
+	for range 1_000 {
+		if answer := corpus.Answer(); private.MatchString(answer) {
+			t.Fatalf("a member answers you with %q", answer)
+		}
+	}
 	for range 20_000 {
 		talk := corpus.Next("silt")
 		plain := codes.ReplaceAllString(talk.Text, "")
@@ -25,13 +31,16 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 		if strings.Contains(plain, releaseMark) {
 			t.Fatalf("%s names no release in %q", talk.Nick, plain)
 		}
-		for _, link := range links.FindAllString(plain, -1) {
+		linked := links.FindAllString(plain, -1)
+		for _, link := range linked {
 			if !local.MatchString(link) {
 				t.Fatalf("%s links to %s, want a .test address", talk.Nick, link)
 			}
-			shapes["link in "+talk.Channel]++
 		}
 		if talk.Channel == AnnounceChannel {
+			if len(linked) != 1 {
+				t.Fatalf("the announcement %q has %d links, want one", plain, len(linked))
+			}
 			switch {
 			case strings.HasPrefix(talk.Text, "\x0309,12"):
 				shapes["announcement on a color"]++
@@ -43,7 +52,11 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 		nick, text := talk.Nick, talk.Text
 		if nick == BridgeBot {
 			shapes["bridge"]++
-			nick, text, _ = strings.Cut(strings.TrimPrefix(text, "["), "] ")
+			parts := relayed.FindStringSubmatch(text)
+			if parts == nil {
+				t.Fatalf("the bridge says %q, want [nick] and the line", text)
+			}
+			nick, text = parts[1], parts[2]
 		}
 		if nick == last[talk.Channel] {
 			t.Fatalf("%s speaks twice in a row in %s: %q", nick, talk.Channel, plain)
@@ -59,16 +72,19 @@ func TestDemoChatIsEverydayTalkInEveryShape(t *testing.T) {
 				}
 				if reference.QuotePrefix != "" {
 					shapes["quote"]++
+					if !strings.HasPrefix(lastText[talk.Channel], reference.QuotePrefix) {
+						t.Fatalf("%q quotes something other than %q", text, lastText[talk.Channel])
+					}
 				}
 			}
 		}
 		if len(plain) > 150 {
 			shapes["long line"]++
 		}
-		last[talk.Channel] = nick
+		last[talk.Channel], lastText[talk.Channel] = nick, text
 	}
 	for _, shape := range []string{
-		"announcement in bold and colors", "announcement on a color", "link in " + AnnounceChannel, "bridge", "mention",
+		"announcement in bold and colors", "announcement on a color", "bridge", "mention",
 		"reply", "reply through the bridge", "quote", "long line",
 	} {
 		if shapes[shape] == 0 {
