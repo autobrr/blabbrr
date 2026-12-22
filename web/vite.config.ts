@@ -31,7 +31,7 @@ export default defineConfig({
       injectRegister: null,
       devOptions: { enabled: false },
       workbox: {
-        globPatterns: ["*.{js,html,svg,png}", "assets/*.{js,css}", "assets/recursive-*.woff2"],
+        globPatterns: ["*.{js,html,svg,png}", "assets/*.{js,css}", "assets/{inter,recursive}-*.woff2"],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => {
@@ -50,7 +50,7 @@ export default defineConfig({
             handler: "NetworkFirst",
             options: { cacheName: "pages", networkTimeoutSeconds: 2, precacheFallback: { fallbackURL: "index.html" } },
           },
-          { urlPattern: /\/themes\/[a-z0-9-]+\.css$/, handler: "StaleWhileRevalidate", options: { cacheName: "themes" } },
+          { urlPattern: /\/themes\/[a-z0-9-]+\.css$/, handler: "StaleWhileRevalidate", options: { cacheName: "themes-v2" } },
           { urlPattern: /\/assets\/[^/]+\.woff2$/, handler: "CacheFirst", options: { cacheName: "theme-fonts", expiration: { maxEntries: 60 } } },
         ],
         importScripts: ["push.js"],

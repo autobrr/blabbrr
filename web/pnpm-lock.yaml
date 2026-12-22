@@ -23,19 +23,10 @@ importers:
       '@fontsource-variable/fira-code':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/geist':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource-variable/inter':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/jetbrains-mono':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/montserrat':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/outfit':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/recursive':
@@ -47,9 +38,6 @@ importers:
       '@fontsource-variable/source-code-pro':
         specifier: ^5.3.2
         version: 5.3.2
-      '@fontsource/poppins':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@jsquash/webp':
         specifier: 1.5.0
         version: 1.5.0
@@ -769,20 +757,11 @@ packages:
   '@fontsource-variable/fira-code@5.3.1':
     resolution: {integrity: sha512-oAo260uOuppbU9jM3fHISk7EFMiV2Rl9s1Lfd5NGVS9yJIUAjdtraTTz1iCL/glrum7T8oWOuiqj2MnoSdBIrg==}
 
-  '@fontsource-variable/geist@5.3.1':
-    resolution: {integrity: sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w==}
-
   '@fontsource-variable/inter@5.3.1':
     resolution: {integrity: sha512-McJ04rv2/XRd98ijTMKdCTKTDn3DLEiKQ3ZwZ2/DZ+SZPLDVyBkmECYEOV322SwIljiiUzis+IZ6NxZ7+bUPQQ==}
 
   '@fontsource-variable/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
-
-  '@fontsource-variable/montserrat@5.3.1':
-    resolution: {integrity: sha512-KlgXE1upHkZ4oVuzjI1RgIvHweICnltgti0Z5UA+Yq9bUuHb/1KL9NSeQlqNWLFNmvyfoeffak00DBmW1XfQRg==}
-
-  '@fontsource-variable/outfit@5.3.1':
-    resolution: {integrity: sha512-o4c2iq5H9aqz5Rwq+JIG+HWDWms24n1FBPsAFp8r5a02iez7e6OYfv5bjpopzeDEhm+UC2k4azdkyMyFlLNfxg==}
 
   '@fontsource-variable/recursive@5.3.1':
     resolution: {integrity: sha512-y9DBsexPQeQTUpIJ/mJf1Tap+mkylAipDpEDILrcFYhi3LHGSfS84MVxvByyfJbtkEbX+L7SI+fhycHcivaGag==}
@@ -792,9 +771,6 @@ packages:
 
   '@fontsource-variable/source-code-pro@5.3.2':
     resolution: {integrity: sha512-d5aBcYiBCGDznB0+IHHCr21nhSBNM21BlhP4oD4Bu1h9TotB2Cwma4YYC3kKp8tAZXh/siMZ/sseOBvTOGMBAQ==}
-
-  '@fontsource/poppins@5.3.1':
-    resolution: {integrity: sha512-sH7ktN6Hs8VatX6SgvQCVDXk3HonZZNMPhjJT3PaY/4qhzDWKDcqydQG/550sqbjiSLrEqHTsr0EnAT+zcgq/A==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -4424,23 +4400,15 @@ snapshots:
 
   '@fontsource-variable/fira-code@5.3.1': {}
 
-  '@fontsource-variable/geist@5.3.1': {}
-
   '@fontsource-variable/inter@5.3.1': {}
 
   '@fontsource-variable/jetbrains-mono@5.3.1': {}
-
-  '@fontsource-variable/montserrat@5.3.1': {}
-
-  '@fontsource-variable/outfit@5.3.1': {}
 
   '@fontsource-variable/recursive@5.3.1': {}
 
   '@fontsource-variable/roboto-mono@5.3.1': {}
 
   '@fontsource-variable/source-code-pro@5.3.2': {}
-
-  '@fontsource/poppins@5.3.1': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

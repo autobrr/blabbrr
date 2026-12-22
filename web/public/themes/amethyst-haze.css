@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.3394 0.0441 1.7583);
     --sidebar-border: oklch(0.8719 0.0198 302.1690);
     --sidebar-ring: oklch(0.5579 0.0767 299.7335);
-    --font-sans: "Geist Variable", Geist, sans-serif;
     --font-serif: "Lora", Georgia, serif;
     --font-mono: "Fira Code Variable", "Fira Code", "Courier New", monospace;
     --radius: 0.5rem;
@@ -93,7 +92,6 @@
         --sidebar-accent-foreground: oklch(0.8391 0.0692 2.6681);
         --sidebar-border: oklch(0.2847 0.0346 291.2726);
         --sidebar-ring: oklch(0.7058 0.0777 302.0489);
-        --font-sans: "Geist Variable", Geist, sans-serif;
         --font-serif: "Lora", Georgia, serif;
         --font-mono: "Fira Code Variable", "Fira Code", "Courier New", monospace;
         --radius: 0.5rem;
@@ -146,7 +144,6 @@
     --sidebar-accent-foreground: oklch(0.8391 0.0692 2.6681);
     --sidebar-border: oklch(0.2847 0.0346 291.2726);
     --sidebar-ring: oklch(0.7058 0.0777 302.0489);
-    --font-sans: "Geist Variable", Geist, sans-serif;
     --font-serif: "Lora", Georgia, serif;
     --font-mono: "Fira Code Variable", "Fira Code", "Courier New", monospace;
     --radius: 0.5rem;

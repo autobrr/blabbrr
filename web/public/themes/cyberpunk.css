@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.1649 0.0352 281.8285);
     --sidebar-border: oklch(0.9205 0.0086 225.0878);
     --sidebar-ring: oklch(0.6026 0.2601 341.4084);
-    --font-sans: "Outfit Variable", Outfit, sans-serif;
     --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
     --font-mono: "Fira Code Variable", Fira Code, monospace;
     --radius: 0.5rem;
@@ -93,7 +92,6 @@
         --sidebar-accent-foreground: oklch(0.9513 0.0074 260.7315);
         --sidebar-border: oklch(0.3279 0.0832 280.7890);
         --sidebar-ring: oklch(0.6726 0.2903 341.4084);
-        --font-sans: "Outfit Variable", Outfit, sans-serif;
         --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
         --font-mono: "Fira Code Variable", Fira Code, monospace;
         --radius: 0.5rem;
@@ -146,7 +144,6 @@
     --sidebar-accent-foreground: oklch(0.9513 0.0074 260.7315);
     --sidebar-border: oklch(0.3279 0.0832 280.7890);
     --sidebar-ring: oklch(0.6726 0.2903 341.4084);
-    --font-sans: "Outfit Variable", Outfit, sans-serif;
     --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
     --font-mono: "Fira Code Variable", Fira Code, monospace;
     --radius: 0.5rem;

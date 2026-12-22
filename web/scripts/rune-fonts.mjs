@@ -4,8 +4,6 @@ import postcss from "postcss"
 
 const families = {
   "Recursive Variable": "Recursive Sans Linear Light",
-  "Montserrat Variable": "Montserrat Thin",
-  "Outfit Variable": "Outfit Thin",
   "Fira Code Variable": "Fira Code Light",
   "Source Code Pro Variable": "Source Code Pro ExtraLight",
 }
@@ -45,7 +43,7 @@ export async function embedFonts(output) {
   const sans = mac ? "System Font" : "Liberation Sans"
   const mono = mac ? "Menlo" : "Liberation Mono"
   const platform = { "ui-monospace": mono }
-  if (mac) Object.assign(platform, { "-apple-system": sans, "ui-sans-serif": sans })
+  if (mac) platform["-apple-system"] = sans
   if (!mac) Object.assign(platform, { Arial: sans, "Courier New": mono })
   return (names) => {
     if (mac && platform[names[0].name] === sans) return sans

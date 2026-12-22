@@ -1138,7 +1138,7 @@ async function measureFonts() {
         document.querySelector(".search-filter code").getBoundingClientRect()
         await document.fonts.ready
       })
-      result.push({ id, mode, body: await family(".search-tips p"), mono: await family(".search-filter code") })
+      result.push({ id, mode, body: await family(".search-tips p"), heading: await family(".stage-title h1"), brand: await family(".brand"), mono: await family(".search-filter code") })
     }
   }
   await page.evaluate(() => {

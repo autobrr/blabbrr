@@ -2570,8 +2570,12 @@ async function previewFonts(page) {
     }
   }
   await open()
-  const start = await sample("meridian")
-  const hack = await sample("hackerman")
+  await sample("the-matrix")
+  await field.press("Enter")
+  await panel.waitFor({ state: "hidden" })
+  await open()
+  const start = await sample("the-matrix")
+  const perpetuity = await sample("perpetuity")
   const cat = await sample("catppuccin")
   await panel.getByRole("radio", { name: "peach", exact: true }).click()
   const accent = await sample("catppuccin")
@@ -2579,21 +2583,22 @@ async function previewFonts(page) {
   await panel.waitFor({ state: "hidden" })
   await open()
   const reopened = await sample("catppuccin")
-  const back = await sample("meridian")
+  const back = await sample("the-matrix")
+  const shared = await sample("meridian")
   await field.press("Enter")
   await panel.waitFor({ state: "hidden" })
   await fonts.close()
   assert.equal(start.chat, start.picker)
-  assert.notEqual(hack.chat, start.chat)
-  assert.notEqual(cat.chat, start.chat)
-  for (const view of [hack, cat, accent]) {
+  assert.equal(new Set([start.chat, perpetuity.chat, cat.chat]).size, 3)
+  assert.equal(shared.chat, cat.chat)
+  for (const view of [perpetuity, cat, accent]) {
     assert.equal(view.picker, start.picker)
     assert.deepEqual(view.bounds, start.bounds)
   }
   assert.equal(reopened.picker, cat.chat)
   assert.equal(back.picker, cat.chat)
   assert.equal(back.chat, start.chat)
-  return { start, hack, cat, accent, reopened, back }
+  return { start, perpetuity, cat, accent, reopened, back, shared }
 }
 
 async function jumpActions(url) {

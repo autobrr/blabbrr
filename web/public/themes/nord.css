@@ -38,7 +38,6 @@
     --sidebar-accent-foreground: oklch(0.9513 0.0074 260.7315);
     --sidebar-border: oklch(0.8993 0.0164 262.7493);
     --sidebar-ring: oklch(0.7746 0.0622 217.4690);
-    --font-sans: "Inter Variable", 'Inter', sans-serif;
     --font-serif: 'Lora', serif;
     --font-mono: "Fira Code Variable", 'Fira Code', monospace;
     --radius: 0.5rem;
@@ -99,7 +98,6 @@
         --sidebar-accent-foreground: oklch(0.9513 0.0074 260.7315);
         --sidebar-border: oklch(0.4523 0.0352 264.1312);
         --sidebar-ring: oklch(0.7746 0.0622 217.4690);
-        --font-sans: "Inter Variable", 'Inter', sans-serif;
         --font-serif: 'Lora', serif;
         --font-mono: "Fira Code Variable", 'Fira Code', monospace;
         --radius: 0.5rem;
@@ -158,7 +156,6 @@
     --sidebar-accent-foreground: oklch(0.9513 0.0074 260.7315);
     --sidebar-border: oklch(0.4523 0.0352 264.1312);
     --sidebar-ring: oklch(0.7746 0.0622 217.4690);
-    --font-sans: "Inter Variable", 'Inter', sans-serif;
     --font-serif: 'Lora', serif;
     --font-mono: "Fira Code Variable", 'Fira Code', monospace;
     --radius: 0.5rem;

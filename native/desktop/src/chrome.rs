@@ -231,7 +231,7 @@ pub fn brand(rem: f32, ink: Color) -> El {
         .child(
             text("blabbrr")
                 .key("brand")
-                .font(TextStyle::new(size, 800.).lh(size).tracking(-0.02 * size))
+                .font(theme::brand(size).lh(size).tracking(-0.02 * size))
                 .color(ink),
         )
 }

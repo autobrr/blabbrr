@@ -82,7 +82,7 @@ if (phoneLines !== null) {
   check(targets[0].bottom <= run.texts[0].top + 2 && targets[0].top <= run.header.top, "the first reply sits beside the nickname")
   check(run.texts.every((text, i) => text.right > targets[i].left + 20), "each message gets the space under Reply")
   check(apart && inside, "the reply buttons of neighbouring lines never overlap, and each stays on its own line", JSON.stringify(targets.map((target) => target && [Math.round(target.top), Math.round(target.bottom)])))
-  const wrapped = "A longer message " + "with words to wrap ".repeat(7) + "at the end."
+  const wrapped = "A longer message " + "with words to wrap ".repeat(10) + "at the end."
   await phone.page.locator(".composer textarea").fill(wrapped)
   await phone.page.keyboard.press("Enter")
   const followup = phone.page.locator("article.row[data-self]:not([data-pending])", { hasText: wrapped })
