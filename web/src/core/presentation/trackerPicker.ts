@@ -2,12 +2,14 @@ import type { Preset } from "@/protocol"
 import { toolLabels } from "./layout.ts"
 import { matchScore } from "./match.ts"
 
+export const sojuTitle = "Import from soju"
+
 export const trackerPanel = {
   title: toolLabels.add,
   loading: "Loading the tracker list",
   error: "The tracker list could not be loaded.",
   retry: "Load it again",
-  soju: "Import from soju",
+  soju: sojuTitle,
   detail: "Every network at once",
 }
 

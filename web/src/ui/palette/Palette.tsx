@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, toolLabels, type Action, type Docking, type SettingsSection } from "@/core/presentation"
+import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, toolLabels, trackerWording, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, NetworkMark, Panel, useSession, useSessionState } from "../kit"
@@ -42,7 +42,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
   const marked = useSessionState((state) => state.preferences.networkIcons)
   const [query, setQuery] = useState("")
 
-  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking, unreadBadges)
+  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking, trackerWording, unreadBadges)
   const choices = groups.map((group) => group.items).flat()
   const [selected, setSelected] = useState("")
   const current = choices.find((choice) => choice.key === selected) ?? choices[0]

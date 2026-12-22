@@ -678,10 +678,18 @@ pub struct Changes {
 
 type Mirror = Box<dyn FnMut(&str)>;
 
+#[derive(Clone, Copy)]
+pub struct Script(&'static str);
+
+impl Script {
+    pub const DESKTOP: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/client.js")));
+    pub const PHONE: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/phone.js")));
+}
+
 #[derive(Clone)]
 struct Model(Context);
 impl Model {
-    fn new() -> Result<Self, String> {
+    fn new(script: Script) -> Result<Self, String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
         runtime.set_max_stack_size(1024 * 1024);
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
@@ -701,7 +709,7 @@ impl Model {
             ctx.globals()
                 .set("newTag", tag)
                 .map_err(|e| e.to_string())?;
-            ctx.eval::<(), _>(include_str!(concat!(env!("OUT_DIR"), "/client.js")))
+            ctx.eval::<(), _>(script.0)
                 .catch(&ctx)
                 .map_err(|e| e.to_string())
         })?;
@@ -852,7 +860,7 @@ impl Chat {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         Ok(Self {
-            model: Some(Model::new()?),
+            model: Some(Model::new(login.script)?),
             connection: Some(Connection::connect(login, notify)?),
             view: View {
                 auth: Auth::Checking,

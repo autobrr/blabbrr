@@ -3,7 +3,7 @@ import type { CleanupCommand, CleanupRequest, CleanupPreview, CleanupStatus, Eve
 import { type CleanupDraft, cleanupEditor, cleanupProgress, eventChoices, removing, toggleEvent } from "./eventLogging"
 import { deleteConversation } from "./deletion"
 import { roomLabels } from "./layout"
-import { trackerWording } from "./wording"
+import type { Wording } from "./wording"
 
 type Port = {
   previewCleanup: (request: CleanupRequest) => Promise<CleanupPreview>
@@ -201,7 +201,7 @@ function reviewPanel(review: Review, all: Scope[], scope: Scope) {
   }
 }
 
-export function storagePanel(state: State, wording = trackerWording) {
+export function storagePanel(state: State, wording: Wording) {
   const { data, draft, review, search, offset } = state
   const all = data ? scopes(data) : []
   const scope = all.find(item => item.key === state.selected)

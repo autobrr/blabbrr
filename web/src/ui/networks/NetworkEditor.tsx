@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Ellipsis, Plus, Undo2, X } from "lucide-react"
 import { useId, useState } from "react"
 
-import { layout, networkEditor } from "@/core/presentation"
+import { layout, networkEditor, trackerWording } from "@/core/presentation"
 import type { NetworkId } from "@/protocol"
 
 import { CertificateNotice, Fingerprint, Panel, SecretInput, SheetForm, TextInput, useLookups, useMediaQuery, useSession, useSessionState } from "../kit"
@@ -85,7 +85,7 @@ function EditorBody({ network, name, onDone }: { network: NetworkId; name: strin
   const settings = query.data
   const draft = edited ?? networkEditor.initial(settings)
   const saving = state.kind === "saving"
-  const panel = networkEditor.panel(settings, draft, saving)
+  const panel = networkEditor.panel(settings, draft, saving, trackerWording)
   const update = (patch: Partial<networkEditor.Draft>) => {
     let next = { ...draft, ...patch }
     for (const key of Object.keys(patch)) {

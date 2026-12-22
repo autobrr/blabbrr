@@ -78,7 +78,7 @@ fn connected_with(initial: Value) -> Chat {
 
 fn connected_at(initial: Value, site: &str) -> Chat {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":site}));
@@ -91,7 +91,7 @@ fn connected_at(initial: Value, site: &str) -> Chat {
 
 fn comparing() -> Chat {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({
@@ -136,7 +136,7 @@ fn chat_and_push_wait_for_the_version_check() {
 #[test]
 fn a_push_registration_waits_for_a_sign_in_that_is_under_way() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({
@@ -760,14 +760,12 @@ fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
     let entry = |id: &str, address: &str| json!({"id":id,"name":id,"network":"West Shore","address":address,"tls":true,"fields":[],"announce":[],"bots":[],"chat":[]});
     let catalog = json!({"source":"test","custom":entry("custom", ""),
         "presets":[entry("pine", "irc.pine.example:6697"),entry("hill", "irc.hill.example:6697")]});
-    let started = |trackers: Value| {
+    let started = |script: Script| {
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(script).unwrap()),
             ..Default::default()
         };
-        chat.input(
-            json!({"op":"start","preferred":null,"site":"http://127.0.0.1/","trackers":trackers}),
-        );
+        chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
         let me = chat.http("/auth/me");
         chat.response(me, json!({"username":"fox"}));
         chat.request(1, Call::Presets);
@@ -787,26 +785,22 @@ fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
             .back;
         (received, back)
     };
-    let (received, back) = started(json!(true));
+    let (received, back) = started(Script::DESKTOP);
     assert_eq!(received, catalog);
     assert_eq!(back, "Back to the tracker list");
-    for absent in [json!(false), Value::Null] {
-        let (received, back) = started(absent);
-        assert_eq!(received, json!({"custom":catalog["custom"]}));
-        assert_eq!(back, "Back to Add a network");
-    }
+    let (received, back) = started(Script::PHONE);
+    assert_eq!(received, json!({"custom":catalog["custom"]}));
+    assert_eq!(back, "Back to Add a network");
 }
 
 #[test]
 fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples() {
-    let shown = |trackers: bool| {
+    let shown = |script: Script| {
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(script).unwrap()),
             ..Default::default()
         };
-        chat.input(
-            json!({"op":"start","preferred":null,"site":"http://127.0.0.1/","trackers":trackers}),
-        );
+        chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
         let me = chat.http("/auth/me");
         chat.response(me, json!({"username":"fox"}));
         let mut call = |id: u64, call: Call, path: &str, payload: Value| {
@@ -862,7 +856,7 @@ fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples()
         let jump = ask(json!({"kind":"jump","query":"tracker","docking":null}));
         (website, examples, jump.to_string().contains(r#""Add""#))
     };
-    let (website, examples, add) = shown(true);
+    let (website, examples, add) = shown(Script::DESKTOP);
     assert_eq!(website["placeholder"], "pine.example");
     assert_eq!(
         website["hint"],
@@ -873,7 +867,7 @@ fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples()
         "Invite examples from the matching tracker. Replace the placeholders before sending.\nGatekeeper enter #pine USERNAME IRCKEY"
     );
     assert!(add);
-    let (website, examples, add) = shown(false);
+    let (website, examples, add) = shown(Script::PHONE);
     assert_eq!(website["placeholder"], "example.org");
     assert_eq!(examples, None);
     assert!(!add);
@@ -1332,7 +1326,7 @@ fn resume_connects_the_network_once_without_submitting_a_draft() {
 fn the_server_selects_the_form_before_submission() {
     for setup in [true, false] {
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(Script::DESKTOP).unwrap()),
             ..Default::default()
         };
         chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
@@ -1421,7 +1415,7 @@ fn staying_signed_in_asks_the_server_for_a_lasting_sign_in() {
             || stay.then(|| std::sync::Arc::new(Keyring) as std::sync::Arc<dyn SessionStore>);
         for (setup, path) in [(true, "/api/auth/setup"), (false, "/api/auth/login")] {
             let mut chat = Chat {
-                model: Some(Model::new().unwrap()),
+                model: Some(Model::new(Script::DESKTOP).unwrap()),
                 ..Default::default()
             };
             chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
@@ -1457,7 +1451,7 @@ fn remote_http_refuses_the_account_password_before_any_request() {
     ] {
         for setup in [true, false] {
             let mut chat = Chat {
-                model: Some(Model::new().unwrap()),
+                model: Some(Model::new(Script::DESKTOP).unwrap()),
                 ..Default::default()
             };
             chat.input(json!({"op":"start","preferred":null,"site":site}));
@@ -1494,7 +1488,7 @@ fn remote_http_refuses_the_account_password_before_any_request() {
 #[test]
 fn an_openid_connect_code_is_redeemed_over_remote_http() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":null,"site":"http://192.0.2.10:7478/"}));
@@ -1626,7 +1620,7 @@ fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
 #[test]
 fn unreachable_servers_do_not_offer_login_or_setup() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
@@ -1693,7 +1687,7 @@ fn check_session_storage(writable: bool) {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
-                trackers: false,
+                script: Script::DESKTOP,
                 server: server.clone(),
                 store: Some(store.clone()),
                 preferred: None,
@@ -2006,7 +2000,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
 #[test]
 fn reconnect_refreshes_hosting_after_a_failed_probe() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     let checking_uploads = |chat: &Chat| {
@@ -2056,7 +2050,7 @@ fn reconnect_refreshes_hosting_after_a_failed_probe() {
 #[test]
 fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/blabbrr/"}));
@@ -2135,7 +2129,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
 #[test]
 fn unavailable_encoder_offers_a_cleaned_copy_and_still_warns_for_the_original() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));
@@ -2183,7 +2177,7 @@ fn unavailable_encoder_offers_a_cleaned_copy_and_still_warns_for_the_original() 
 #[test]
 fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));

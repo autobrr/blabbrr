@@ -105,8 +105,7 @@ import {
   imageViewer,
   scheduleFlashEnd,
   targetMemory,
-  trackerPicker,
-  trackerWording,
+  type Wording,
   importedNetworks,
   directMove,
   sojuLogin,
@@ -117,14 +116,13 @@ import {
 } from "@/core/presentation"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
-import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
+import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
 import { openChannel, type ChannelDrafts } from "./channel"
 import { moderation, people as groupPeople } from "./members"
-import { phoneWording, withoutCatalog } from "./phone"
 import { createTranscript } from "./rows"
 import { copySelection } from "./selection"
 import { roomChanges } from "./sidebar"
@@ -150,8 +148,7 @@ let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let signingOut = false
 let site = ""
-let trackers = false
-const wording = () => trackers ? trackerWording : phoneWording
+let edition: Edition
 let last: {
   state: SessionState
   name: string
@@ -243,10 +240,21 @@ const serverApi = createApi({
     })
   }),
 })
-let api = withoutCatalog(serverApi)
+let api: Api
+
+export type Edition = {
+  readonly wording: Wording
+  readonly api: (server: Api) => Api
+  readonly presets: (catalog: PresetCatalog) => Partial<PresetCatalog>
+}
+
+export function configure(chosen: Edition) {
+  edition = chosen
+  api = chosen.api(serverApi)
+}
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; trackers?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -306,10 +314,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
     const handlers = {
       ...api,
       ...session,
-      presets: async () => {
-        const catalog = await api.presets()
-        return trackers ? catalog : { custom: catalog.custom }
-      },
+      presets: async () => edition.presets(await api.presets()),
       signOut: async (): Promise<undefined> => {
         signingOut = true
         session.stop()
@@ -418,8 +423,6 @@ export function input(raw: string) {
   switch (event.op) {
     case "start": {
       site = event.site
-      trackers = event.trackers === true
-      api = trackers ? serverApi : withoutCatalog(serverApi)
       session = createSession({
         api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
@@ -633,7 +636,7 @@ const holdsAccount = ({ auth }: SessionState) => auth === "open" || auth === "ou
 
 function stageFor(state: SessionState) {
   const stage = stageContent(state)
-  return stage.kind === "welcome" ? { ...stage, description: wording().welcome } : stage
+  return stage.kind === "welcome" ? { ...stage, description: edition.wording.welcome } : stage
 }
 
 export function drain() {
@@ -753,7 +756,6 @@ export type QueryInput =
   | { kind: "directMove"; draft: directMove.Draft; working: boolean }
   | { kind: "directStep"; draft: directMove.Draft; stage: string }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
-  | { kind: "trackers"; trackers: Pick<Preset, "id" | "name" | "network">[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
@@ -772,7 +774,7 @@ export type QueryInput =
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
-function answer(request: QueryInput) {
+export function answer(request: QueryInput) {
   if (request.kind === "interruptedSends") return session.interruptedSends()
   if (request.kind === "beginCopy") return copies.begin(request.id)
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
@@ -783,7 +785,7 @@ function answer(request: QueryInput) {
   if (request.kind === "networkEditor") {
     return {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
-      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving, wording()),
+      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving, edition.wording),
     }
   }
   if (request.kind === "composerPaste") return composerPaste(request).kind === "upload"
@@ -834,7 +836,7 @@ function answer(request: QueryInput) {
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
-    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get(), wording())) : null
+    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get(), edition.wording)) : null
     return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
@@ -855,18 +857,14 @@ function answer(request: QueryInput) {
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
-  if (request.kind === "directMove") return directMove.panel(request.draft, request.working)
+  if (request.kind === "directMove") return directMove.panel(request.draft, request.working, edition.wording)
   if (request.kind === "soju") {
     return request.networks === null
-      ? sojuLogin(request.working, wording())
-      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, wording())
-  }
-  if (request.kind === "trackers") {
-    const picker = trackerPicker(request.trackers, request.open, request.query)
-    return { ...picker, choices: picker.choices.map(({ index }) => index) }
+      ? sojuLogin(request.working, edition.wording)
+      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording)
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
-  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, wording())
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
   const { active, timelines, buffers, networks, preferences, roster } = session.getState()
   if (request.kind === "networkMenu") {
@@ -916,7 +914,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, preferences.unreadBadges, wording())
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges)
   }
   if (!room) return null
   if (request.kind === "gif") {

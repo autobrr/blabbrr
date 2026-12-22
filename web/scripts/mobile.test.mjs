@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 
+import { bundleRune } from "./rune-bundle.mjs"
+
 describe("the Swift files for the phone clients", () => {
   const directory = mkdtempSync(join(tmpdir(), "blabbrr-mobile-"))
   afterAll(() => rmSync(directory, { recursive: true }))
@@ -25,3 +27,9 @@ describe("the Swift files for the phone clients", () => {
     expect(group).toContain('"You can also add networks in the browser."')
   })
 })
+
+it("builds the tracker list into the desktop client and leaves it out of the phone clients", async () => {
+  const code = async (entry) => (await bundleRune(entry)).output[0].code
+  expect(await code("src/native/desktopClient.ts")).toMatch(/tracker/i)
+  expect(await code("src/native/phoneClient.ts")).not.toMatch(/tracker/i)
+}, 60_000)
