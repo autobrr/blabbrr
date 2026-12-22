@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/prepare-server
       - name: Build Linux servers
@@ -30,16 +31,19 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: linux
         run: |
+          version=$(sh .github/version.sh)
+          echo "BLABBRR__VERSION=$version" >> "$GITHUB_ENV"
           for arch in amd64 arm64; do
-            GOARCH="$arch" go build -trimpath -ldflags="-s -w" \
+            GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$version" \
               -o "$RUNNER_TEMP/image/linux/$arch/blabbrr" ./cmd/blabbrr
           done
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - name: Check that the server image serves the web client
+      - name: Check that the server image reports its version and serves the web client
         shell: bash
         run: |
           docker buildx build --load --platform linux/amd64 --tag blabbrr:smoke \
             --file Dockerfile "$RUNNER_TEMP/image"
+          test "$(docker run --rm blabbrr:smoke --version)" = "blabbrr version $BLABBRR__VERSION"
           container=$(docker run -d --read-only --cap-drop=ALL --security-opt=no-new-privileges \
             --tmpfs /data:uid=65532,gid=65532,mode=0700 -p 127.0.0.1::7478 blabbrr:smoke)
           trap 'docker rm -f "$container"' EXIT

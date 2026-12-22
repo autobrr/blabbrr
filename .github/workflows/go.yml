@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &server
       - ".github/workflows/go.yml"
+      - ".github/version.sh"
       - ".golangci.yml"
       - "Makefile"
       - "native/with-soju.sh"
@@ -30,12 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: make check-env
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
       - run: make backend
+      - name: Check the server version
+        run: test "$(./blabbrr --version)" = "blabbrr version $(sh .github/version.sh)"
       - run: bash native/with-soju.sh make test-go
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
         with:

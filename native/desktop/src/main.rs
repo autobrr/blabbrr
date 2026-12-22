@@ -45,6 +45,7 @@ mod theme;
 mod titlebar;
 mod topic;
 mod tray;
+mod version;
 mod viewer;
 use blabbrr_core::{
     PendingReply, QuoteMode, RoleMark,
@@ -983,6 +984,10 @@ fn app() -> App<Window> {
 const APP_ID: &str = "org.autobrr.blabbrr";
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some("--version".as_ref()) {
+        print!("{}", version::text());
+        return;
+    }
     #[cfg(not(target_os = "macos"))]
     if env::args_os().nth(1).as_deref() == Some("--heic-licenses".as_ref()) {
         print!("{}", include_str!("../../../web/public/heic-licenses.txt"));

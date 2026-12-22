@@ -12,6 +12,13 @@ if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
 else
     make web-deps
 fi
+BLABBRR__VERSION=$(sh .github/version.sh)
+if [[ ${GITHUB_REF_TYPE:-} == tag && $BLABBRR__VERSION != "${GITHUB_REF_NAME#v}" ]]; then
+    echo "The tag $GITHUB_REF_NAME does not match the version $BLABBRR__VERSION" >&2
+    exit 1
+fi
+BLABBRR__COMMIT=$(git rev-parse HEAD)
+export BLABBRR__VERSION BLABBRR__COMMIT
 cargo build --profile "$profile" --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 binary="$CARGO_TARGET_DIR/${profile/dev/debug}/blabbrr-desktop"
 
@@ -34,13 +41,9 @@ EOF
         image="$output/blabbrr-linux-x86_64.AppImage"
         ARCH=x86_64 ./appimagetool --appimage-extract-and-run --runtime-file "$work/runtime" "$app" "$image"
         "$image" --appimage-extract-and-run --font-licenses > licenses.txt
+        "$image" --appimage-extract-and-run --version > version.txt
         ;;
     "Darwin arm64")
-        version=0.0.0
-        if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
-            version=${GITHUB_REF_NAME#v}
-        fi
-        export BLABBRR__VERSION=${version%%[-+]*}
         identity=${BLABBRR__SIGN_IDENTITY:-}
         team=${BLABBRR__SIGN_TEAM:-}
         if [[ ${GITHUB_REF_TYPE:-} == tag && -z $team ]]; then
@@ -92,11 +95,15 @@ EOF
             grep -Fxq "Authority=$identity" <<< "$signature"
             grep -Eq '^designated => identifier "org\.autobrr\.blabbrr" and certificate leaf = H"[0-9a-f]{40}"$' <<< "$signature"
         fi
-        test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$BLABBRR__VERSION"
+        test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${BLABBRR__VERSION%%[-+]*}"
+        test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$(git log -1 --format=%ct)"
         test -s "$app/Contents/Resources/blabbrr.icns"
         "$app/Contents/MacOS/blabbrr" --font-licenses > "$work/licenses.txt"
+        "$app/Contents/MacOS/blabbrr" --version > "$work/version.txt"
         ;;
     *) echo "Unsupported desktop platform" >&2; exit 1 ;;
 esac
+grep -Fxq "blabbrr version $BLABBRR__VERSION" "$work/version.txt"
+grep -Fxq "Commit: $BLABBRR__COMMIT" "$work/version.txt"
 test -s "$work/licenses.txt"
 "$binary" --font-licenses | cmp - "$work/licenses.txt"

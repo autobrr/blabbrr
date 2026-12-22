@@ -1,5 +1,7 @@
 .PHONY: check-env build web backend demo dev lint lint-go lint-web test test-go test-web test-deadlock test-race bench e2e presets themes precommit
 
+stamp = BLABBRR__VERSION=$$(sh .github/version.sh) && BLABBRR__COMMIT=$$(git rev-parse HEAD) || BLABBRR__VERSION= BLABBRR__COMMIT=; export BLABBRR__VERSION BLABBRR__COMMIT
+
 build: web backend
 
 web-deps:
@@ -9,7 +11,7 @@ web: web-deps
 	cd web && pnpm build
 
 backend:
-	go build -o blabbrr ./cmd/blabbrr
+	$(stamp); go build -ldflags "-X main.version=$${BLABBRR__VERSION:-dev}" -o blabbrr ./cmd/blabbrr
 
 demo: web
 	go run ./cmd/blabbrr demo
@@ -64,14 +66,14 @@ precommit: check-env web-deps lint-go test-go lint-web test-web
 .NOTPARALLEL: parity parity-macos rune-check
 
 desktop: web-deps
-	cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
+	$(stamp); cargo run --config native/runner.toml --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop
 
 mac-app: web-deps
-	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
+	$(stamp); cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}" && \
 	bash native/macos.sh --package "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
 
 linux-app: web-deps
-	cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
+	$(stamp); cargo build --release --locked --manifest-path native/Cargo.toml -p blabbrr-desktop --target-dir "$${CARGO_TARGET_DIR:-native/target}"
 	bash native/linux.sh "$${CARGO_TARGET_DIR:-native/target}/release/blabbrr-desktop"
 
 rune-demo: backend web-deps

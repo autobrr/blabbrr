@@ -44,6 +44,8 @@ const (
 	iconAgent      = "Mozilla/5.0 (compatible; blabbrr)"
 )
 
+var version = "dev"
+
 type settings struct {
 	OIDC                                        oidcSettings
 	User                                        string
@@ -88,7 +90,7 @@ func rootCommand() *cobra.Command {
 		})
 	}
 
-	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", SilenceUsage: true}
+	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", Version: version, SilenceUsage: true}
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
 	root.PersistentFlags().String("data-dir", "data", "folder for auth.db and each user's history under users/")
 	root.PersistentFlags().String("user", "", "user whose data a command reads or changes; may be left out when the server has one user")
@@ -281,7 +283,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 			Autobrr:         extra.autobrr.Listen != "", Icons: extra.icons, Previews: extra.previews,
 			Websites: presets.Website, InviteEditor: presets.InviteEditor,
 		},
-		Push:        push.Options{Contact: config.PushContact},
+		Push:        push.Options{Contact: config.PushContact, Version: version},
 		UploadLimit: limit,
 		Uploads:     policy,
 		Storage:     limits,
