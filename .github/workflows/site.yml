@@ -6,12 +6,17 @@ on:
       - "site/**"
       - "compose.yaml"
       - ".github/workflows/site.yml"
+      - ".github/newest-release.sh"
+      - ".github/point-site-at-release.sh"
   push:
     branches: [main]
     paths:
       - "site/**"
       - "compose.yaml"
       - ".github/workflows/site.yml"
+      - ".github/newest-release.sh"
+      - ".github/point-site-at-release.sh"
+  workflow_dispatch:
 
 permissions:
   packages: write
@@ -27,6 +32,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Point the installer at the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/point-site-at-release.sh site/install.sh
       - name: Version the stylesheet and script URLs
         working-directory: site
         run: |
@@ -66,13 +75,13 @@ jobs:
           strictEqual(example.replaceAll(/<\/?em>/g, '') + '\n', readFileSync('compose.yaml', 'utf8'))
           JS
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the tested image
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main'
         run: |
           image=ghcr.io/autobrr/blabbrr-site
           docker tag "$image:$GITHUB_SHA" "$image:main"

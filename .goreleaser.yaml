@@ -32,7 +32,7 @@ dockers_v2:
     platforms: [linux/amd64, linux/arm64]
     tags:
       - '{{ if .IsSnapshot }}test{{ else }}{{ .Tag }}{{ end }}'
-      - '{{ if and (not .IsSnapshot) (not .Prerelease) }}latest{{ end }}'
+      - '{{ if and (not .IsSnapshot) (or (not .Prerelease) (eq .Env.BLABBRR__STABLE_EXISTS "false")) }}latest{{ end }}'
     labels:
       org.opencontainers.image.source: https://github.com/autobrr/blabbrr
       org.opencontainers.image.revision: "{{ .FullCommit }}"

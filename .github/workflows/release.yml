@@ -9,6 +9,8 @@ on:
       - ".github/workflows/release.yml"
       - ".github/workflows/client-parity.yml"
       - ".github/check-install.sh"
+      - ".github/newest-release.sh"
+      - ".github/point-site-at-release.sh"
       - ".github/check-env.sh"
       - ".github/package-desktop.sh"
       - ".github/version.sh"
@@ -45,6 +47,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: ${{ github.ref_type == 'tag' && 'publish-release' || format('package-{0}', github.run_id) }}
     permissions:
       contents: write
       packages: write
@@ -79,6 +83,13 @@ jobs:
         run: |
           version=$(sh .github/version.sh)
           echo "BLABBRR__VERSION=$version" >> "$GITHUB_ENV"
+      - name: Find out whether a stable release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(sh .github/newest-release.sh)
+          case "$newest" in ''|*-*) stable=false ;; *) stable=true ;; esac
+          echo "BLABBRR__STABLE_EXISTS=$stable" >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
         with:
           version: v2.20.6
@@ -88,7 +99,7 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/package-desktop.sh .github/version.sh .github/macos-signing.sh native/macos.sh native/dmg/update.sh native/linux.sh
+          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/newest-release.sh .github/point-site-at-release.sh .github/package-desktop.sh .github/version.sh .github/macos-signing.sh native/macos.sh native/dmg/update.sh native/linux.sh
           sh .github/check-install.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
@@ -106,3 +117,16 @@ jobs:
           url=http://127.0.0.1:7478/
           curl -fsS --retry 8 --retry-all-errors --retry-delay 1 --max-time 2 -o /dev/null "$url"
           curl -fsS --max-time 5 "$url" | cmp - web/dist/index.html
+
+  site:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild the landing page for this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
