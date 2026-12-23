@@ -297,13 +297,12 @@ pre code { font-size: clamp(14px, 1.15vw, 16px); }
 pre b { color: light-dark(#612aad, #c5a8ff); }
 pre em { color: light-dark(#006a62, #95e7dc); font-style: normal; }
 #curl pre { text-wrap: balance; }
+#compose pre { white-space: pre; overflow-x: auto; }
 .installer p { font-size: 15px; }
-.installer .release-note { margin: 0 0 16px; color: var(--code); }
-.installer:has([value=source]:checked) .release-note { display: none; }
 #support { border-bottom: var(--line); }
 .apps { display: grid; gap: 10px; overflow-wrap: anywhere; }
-.apps .upcoming, .apps details, .apps > a { background: light-dark(white, #18162c); border: var(--line); border-radius: 15px; }
-.apps .upcoming, .apps summary, .apps > a {
+.apps details, .apps > a { background: light-dark(white, #18162c); border: var(--line); border-radius: 15px; }
+.apps summary, .apps > a {
   display: flex;
   align-items: center;
   gap: 20px;
@@ -313,15 +312,16 @@ pre em { color: light-dark(#006a62, #95e7dc); font-style: normal; }
   cursor: pointer;
   border-radius: 15px;
 }
-.apps .upcoming { cursor: default; }
 .apps .arrow { flex-shrink: 0; margin-left: auto; }
-.apps .availability { color: var(--accent); text-align: right; }
 .apps summary::-webkit-details-marker { display: none; }
 .apps small { display: block; color: var(--muted); font-size: 14px; font-weight: 440; }
 .apps .platform { flex-shrink: 0; width: 28px; height: 28px; stroke-width: 1.65; }
-.availability, .chevron { margin-left: auto; color: var(--accent); }
+.apps > a > span { margin-right: auto; }
+.apps .download { flex-shrink: 0; color: var(--accent); }
+.chevron { margin-left: auto; color: var(--accent); }
 .apps details[open] .chevron { transform: rotate(180deg); }
 .apps p { margin: 0 22px 16px; font-size: 15px; }
+.apps p code { white-space: nowrap; }
 footer { gap: 24px; padding: 36px 0; font-size: 14px; color: var(--muted); }
 .byline { display: flex; align-items: center; gap: 10px; margin-right: auto; }
 footer .brand { font-size: 21px; color: var(--text); }
@@ -414,11 +414,10 @@ dialog button:last-child { margin-left: 16px; }
   .methods label { font-size: clamp(12px, 3.55vw, 15px); padding-inline: 6px; flex: auto; }
   .terminal div { padding-left: 14px; font-size: 13px; }
   .terminal button { font-size: 13px; padding-inline: 6px; }
-  .apps .upcoming, .apps summary, .apps > a { padding: 14px 16px; gap: 16px; }
+  .apps summary, .apps > a { padding: 14px 16px; gap: 16px; }
   pre { padding: 16px 14px; }
-  pre code { font-size: clamp(12px, 3.3vw, 14px); }
-  #curl pre { padding-inline: 8px; }
-  #curl code { font-size: clamp(12px, 3.08vw, 14px); }
+  .apps p { margin-inline: 16px; }
+  pre code { font-size: clamp(12px, 3.2vw, 14px); }
   footer { gap: 14px; font-size: 12px; }
   footer .brand { font-size: 17px; }
 }
@@ -438,7 +437,7 @@ dialog button:last-child { margin-left: 16px; }
 
 @media (max-width: 380px) {
   .actions a { padding-inline: 10px; font-size: 14px; }
-  .apps .upcoming, .apps summary, .apps > a { gap: 10px; }
+  .apps summary, .apps > a { gap: 10px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

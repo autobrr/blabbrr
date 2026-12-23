@@ -32,10 +32,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Point the installer at the newest release
+      - name: Point the downloads at the newest release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh .github/point-site-at-release.sh site/install.sh
+        run: sh .github/point-site-at-release.sh site/install.sh site/index.html
+      - name: Check that each download answers
+        run: |
+          links=$(grep -o 'https://github.com/autobrr/blabbrr/releases/[^"]*/blabbrr-[^"]*' site/index.html)
+          for link in $links; do curl -fsSIL --retry 3 --max-time 30 -o /dev/null "$link"; done
       - name: Version the stylesheet and script URLs
         working-directory: site
         run: |

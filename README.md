@@ -9,7 +9,28 @@ blabbrr is a self-hosted client for any IRC network. Its server stays connected 
 
 ## Run your own server
 
-The container image `ghcr.io/autobrr/blabbrr:main` tracks unreleased changes on the `main` branch and may break at any time. To stay on a specific build, use `ghcr.io/autobrr/blabbrr:sha-<short>` with the first seven characters of the commit SHA.
+### Quick install on Linux
+
+On x86_64 or ARM64, install blabbrr in `~/.local/bin` and start the server.
+
+```sh
+curl -fsSL https://blabbrr.app/install.sh | sh
+"$HOME/.local/bin/blabbrr" serve --data-dir "$HOME/.local/share/blabbrr"
+```
+
+### Docker Compose
+
+Save [compose.yaml](compose.yaml) and run this command in the same directory.
+
+```sh
+docker compose up -d
+```
+
+It uses `ghcr.io/autobrr/blabbrr:latest`, the newest release. Until the first stable release, that's the newest beta. To stay on one release, use its tag, such as `v0.1.0-beta.1`.
+
+`ghcr.io/autobrr/blabbrr:main` tracks unreleased changes on the `main` branch and may break at any time. To stay on a specific build, use `ghcr.io/autobrr/blabbrr:sha-<short>` with the first seven characters of the commit SHA.
+
+### Build from source
 
 Install Go, Node.js, pnpm, Make, Rust and Cargo, then add the WebAssembly target with `rustup target add wasm32-unknown-unknown`. Run these commands from the repository root.
 
@@ -19,7 +40,9 @@ make build
 ./blabbrr serve
 ```
 
-Open <http://127.0.0.1:7478> and sign in. The first user is an admin. Each user has their own networks, history, settings, uploads and alerts, and no user can see another's. On a password-only install, the first visitor can claim the server if you skip `create-user`.
+### First sign-in
+
+Open <http://127.0.0.1:7478> on the server and create your account. If you ran `create-user`, sign in instead. The first user is an admin. Each user has their own networks, history, settings, uploads and alerts, and no user can see another's. On a password-only install, the first visitor can claim the server if you skip `create-user`.
 
 To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenID Connect guide](docs/oidc.md). On a server with one user, every admitted identity reaches that user, so restrict access in both your provider and blabbrr before exposing the server. On a fresh OIDC install, skip `create-user` so blabbrr creates the first user without a password at startup. If you remove the provider, [set a password from the command line](docs/oidc.md#recover-a-passwordless-server-or-reset-a-forgotten-password) to regain access.
 
@@ -27,7 +50,7 @@ To sign in with Authentik or Authelia in the browser and Rune, follow [the OpenI
 
 The web client and Rune send your blabbrr password only over HTTPS, or over HTTP to `127.0.0.1` or `[::1]` on the same machine. This covers signing in, creating the first account and changing your password. They refuse plain HTTP to any other address, including `http://localhost`. They also refuse plain HTTP over a VPN or tunnel, such as `http://100.x.y.z:7478`, because they cannot see the tunnel. Use `http://127.0.0.1` with the same port locally. An SSH tunnel to `127.0.0.1` also works.
 
-To use a reverse proxy, point it at `127.0.0.1:7478` and start blabbrr with `./blabbrr serve --secure-cookies`. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy), point your domain at the server and put this in a `Caddyfile`. Caddy gets the certificate itself.
+To use a reverse proxy, point it at `127.0.0.1:7478`. Add `--secure-cookies` to the `serve` command or set `BLABBRR__SECURE_COOKIES=true` in the server's environment. With [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy), point your domain at the server and put this in a `Caddyfile`. Caddy gets the certificate itself.
 
 ```caddyfile
 chat.example.com {
@@ -48,6 +71,8 @@ Each user's data sits in its own folder, `data/users/<id>/`, with its own `blabb
 - `./blabbrr reset-password --username NAME` sets a new password, signs out that user's devices and revokes their autobrr grants. `change-password` is the same command.
 - `./blabbrr delete-user NAME --yes` removes a user, their sign-ins and their folder for good. Stop blabbrr first. If the folder cannot be removed, blabbrr retries at its next start. No later user gets a deleted user's folder.
 - `./blabbrr irc-token create --name DEVICE` prints a password for one external IRC client, and `irc-token list` and `irc-token revoke ID` manage them. See [Use your own IRC client](#use-your-own-irc-client).
+
+These commands use `./blabbrr` from a source build. After a quick install, use `"$HOME/.local/bin/blabbrr"` and add `--data-dir "$HOME/.local/share/blabbrr"`. With Docker Compose, use `docker compose run --rm blabbrr`, such as `docker compose run --rm blabbrr list-users`.
 
 Commands that work on one user's data, such as `storage`, `encryption`, `autobrr` and the importers, take `--user NAME` when the server has more than one user. The importers call it `--into-user`, because their own `--user` picks the user in the source.
 
@@ -75,6 +100,16 @@ On macOS, release builds are signed with an Apple Developer ID and notarized, so
 ### Lost devices
 
 When **Stay signed in on this device** is on (the default), a lost phone or computer running Rune or a phone client stays signed in until your password changes. On another device, open **Settings → Account → Change password** to sign out every other device. That also stops your autobrr grants, which you must [issue again](#send-live-announcements-to-autobrr). If you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices.
+
+## Get Rune for desktop
+
+[Download Rune](https://blabbrr.app/#clients) for macOS (Apple silicon) or Linux (x86_64 AppImage). On Linux, make the AppImage executable before you open it.
+
+```sh
+chmod +x blabbrr-linux-x86_64.AppImage
+```
+
+Open Rune, enter your server address and sign in.
 
 ## Connect to IRC
 
