@@ -91,7 +91,7 @@ function screenshot(scene, preview, mode = theme) {
 }
 
 const visibleScreenshots = new Set()
-const preparedPairs = new Set()
+const preparedPairs = new Map()
 let toggleVisible = false
 
 function preloadScreenshots() {
@@ -102,8 +102,8 @@ function preloadScreenshots() {
   for (const image of visibleScreenshots) {
     const dark = image.src
     if (!image.naturalWidth || preparedPairs.has(dark)) continue
-    preparedPairs.add(dark)
     const alternate = new Image()
+    preparedPairs.set(dark, alternate)
     alternate.fetchPriority = "low"
     alternate.src = theme === "light" ? dark : image.previousElementSibling.srcset
     alternate.decode().catch(() => preparedPairs.delete(dark))
