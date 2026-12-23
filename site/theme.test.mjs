@@ -199,6 +199,7 @@ test("the Support section has the mail address and GitHub issues", async (t) => 
     "mailto:support@blabbrr.app",
     "https://github.com/autobrr/blabbrr/issues",
   ])
+  assert.equal(await page.locator("#footer").getByRole("link", { name: "Privacy", exact: true }).getAttribute("href"), "/privacy/")
   assert.deepEqual(problems, [])
 })
 

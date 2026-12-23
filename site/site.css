@@ -529,15 +529,6 @@ body.doc .theme-toggle::before { inset: -34%; }
   line-height: 1.6;
 }
 .policy .meta { margin-top: 16px; font-size: 14px; color: var(--muted); }
-.policy .placeholder {
-  display: inline-block;
-  padding: 0 6px;
-  border-radius: 6px;
-  background: var(--selected);
-  color: var(--code);
-  font-size: .92em;
-  font-weight: 560;
-}
 .policy section {
   padding-top: 32px;
   margin-top: 32px;
