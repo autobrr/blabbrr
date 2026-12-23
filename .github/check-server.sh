@@ -18,7 +18,15 @@ graceful=true
 binary=./blabbrr
 case "$package" in
     *.tar.gz) tar -xzf "$package" -C "$work" ;;
-    *.zip) unzip -q "$package" -d "$work"; binary=./blabbrr.exe; graceful=false ;;
+    *.zip)
+        if command -v cygpath >/dev/null; then
+            MSYS2_ARG_CONV_EXCL='*' "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$package")" -C "$(cygpath -w "$work")"
+        else
+            unzip -q "$package" -d "$work"
+        fi
+        binary=./blabbrr.exe
+        graceful=false
+        ;;
     *) cp "$package" "$work/blabbrr"; chmod +x "$work/blabbrr" ;;
 esac
 cd "$work"

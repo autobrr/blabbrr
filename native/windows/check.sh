@@ -32,7 +32,12 @@ shortcut="$roaming/Microsoft/Windows/Start Menu/Programs/blabbrr.lnk"
 settings="$local_data/blabbrr/desktop.json"
 
 mkdir "$work/zip"
-unzip -q "$packages/blabbrr-windows-x86_64.zip" -d "$work/zip"
+archive="$packages/blabbrr-windows-x86_64.zip"
+if [[ ${#run[@]} == 0 ]]; then
+    "$(cygpath -S)/tar.exe" -xf "$(native_path "$archive")" -C "$(native_path "$work/zip")"
+else
+    unzip -q "$archive" -d "$work/zip"
+fi
 check_program() {
     local option
     "${run[@]}" "$1/blabbrr.exe" --version | tr -d '\r' > "$work/version"
