@@ -208,7 +208,10 @@ impl Window {
             return None;
         }
         let keyring = self.keyring.clone()?;
-        Some(match self.settings["sessionSlot"].as_str() {
+        let slot = self.settings["sessionSlot"]
+            .as_str()
+            .or(cfg!(windows).then_some("local"));
+        Some(match slot {
             Some(id) => Arc::new(SessionSlot {
                 keyring,
                 id: id.to_owned(),
