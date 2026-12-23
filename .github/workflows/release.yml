@@ -170,7 +170,7 @@ jobs:
             package: blabbrr-linux-arm64
           - os: macos-15-intel
             package: blabbrr-server-macos-x86_64.tar.gz
-          - os: macos-15
+          - os: macos-26
             package: blabbrr-server-macos-arm64.tar.gz
           - os: windows-2025
             package: blabbrr-server-windows-x86_64.zip

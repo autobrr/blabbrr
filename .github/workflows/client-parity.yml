@@ -63,10 +63,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-24.04", "macos-15"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-24.04", "macos-26"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 'release' || '' }}
-    timeout-minutes: ${{ github.ref_type == 'tag' && matrix.os == 'macos-15' && 75 || 40 }}
+    environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-26' && 'release' || '' }}
+    timeout-minutes: ${{ github.ref_type == 'tag' && matrix.os == 'macos-26' && 75 || 40 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 3
