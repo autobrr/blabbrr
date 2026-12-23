@@ -107,21 +107,35 @@ impl Source {
     fn read_image(self, size: u64) -> Option<Bytes> {
         match self {
             Self::Bytes(bytes) => (bytes.len() as u64 == size).then_some(bytes),
-            #[cfg(unix)]
             Self::File(file, modified) => {
-                use std::os::unix::fs::FileExt;
                 let meta = file.metadata().ok()?;
                 if meta.len() != size || meta.modified().ok() != modified {
                     return None;
                 }
                 let mut read = vec![0; usize::try_from(size).ok()?];
-                file.read_exact_at(&mut read, 0).ok()?;
+                read_from_start(&file, &mut read).ok()?;
                 Some(read.into())
             }
-            #[cfg(not(unix))]
-            Self::File(..) => None,
         }
     }
+}
+
+#[cfg(unix)]
+fn read_from_start(file: &std::fs::File, read: &mut [u8]) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, read, 0)
+}
+
+#[cfg(windows)]
+fn read_from_start(file: &std::fs::File, read: &mut [u8]) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    let mut done = 0;
+    while done < read.len() {
+        match file.seek_read(&mut read[done..], done as u64)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => done += n,
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct Connection {
