@@ -65,10 +65,14 @@ pub(super) fn opening_settings() -> Value {
 }
 
 fn config() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))
-        .map(|p| p.join("blabbrr/desktop.json"))
+    let folder = if cfg!(windows) {
+        env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))
+    };
+    folder.map(|p| p.join("blabbrr/desktop.json"))
 }
 
 impl Window {

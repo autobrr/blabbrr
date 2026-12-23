@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use blabbrr_core::{
     Auth, Chat, DirectDraft, Event, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin,
@@ -1037,7 +1038,7 @@ fn main() {
         return;
     }
     rune::set_app_id(APP_ID);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if !rune::is_headless() && account::demo().is_none() && !rune::single_instance(APP_ID) {
         return;
     }
