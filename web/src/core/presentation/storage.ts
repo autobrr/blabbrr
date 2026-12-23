@@ -3,6 +3,7 @@ import type { CleanupCommand, CleanupRequest, CleanupPreview, CleanupStatus, Eve
 import { type CleanupDraft, cleanupEditor, cleanupProgress, eventChoices, removing, toggleEvent } from "./eventLogging"
 import { deleteConversation } from "./deletion"
 import { roomLabels } from "./layout"
+import type { Wording } from "./wording"
 
 type Port = {
   previewCleanup: (request: CleanupRequest) => Promise<CleanupPreview>
@@ -200,7 +201,7 @@ function reviewPanel(review: Review, all: Scope[], scope: Scope) {
   }
 }
 
-export function storagePanel(state: State) {
+export function storagePanel(state: State, wording: Wording) {
   const { data, draft, review, search, offset } = state
   const all = data ? scopes(data) : []
   const scope = all.find(item => item.key === state.selected)
@@ -244,7 +245,7 @@ export function storagePanel(state: State) {
       label: scope.label, current: current(scope), inherited: scope.parent ? "Inherit from " + scope.source : null,
       channel: room?.kind === "channel" ? {
         type: room.type,
-        auto: source ? "Auto detects announcements using " + source + "." : "Auto treats this channel as chat.",
+        auto: source ? wording.announces(source) : "Auto treats this channel as chat.",
       } : null,
       next: picked ? describe(picked) : null,
       deletion: room?.closed && room.kind !== "server" ? {

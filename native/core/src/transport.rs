@@ -1,5 +1,5 @@
 use crate::images::{self, Prepared};
-use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input};
+use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input, Script};
 use bytes::Bytes;
 use reqwest::{
     Url,
@@ -57,9 +57,11 @@ const CLIENT_HEADER: &str = "blabbrr-client";
 pub struct Login {
     pub client: &'static str,
     pub autobrr_dialogs: bool,
+    pub script: Script,
     pub server: String,
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
+    pub build: crate::Build,
 }
 
 static CODEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -131,6 +133,7 @@ pub(crate) struct Connection {
     stream: Option<Arc<()>>,
     jar: Arc<Jar>,
     store: Option<Arc<SessionWriter>>,
+    session_change: Option<mpsc::Receiver<()>>,
     held: HashMap<String, Held>,
     transfers: HashMap<String, tokio::sync::oneshot::Sender<()>>,
     uploader: reqwest::Client,
@@ -215,7 +218,7 @@ impl Chat {
         let remember = store.is_some();
         self.connection.as_mut()?.store = store.map(SessionWriter::new);
         self.apply(json!({"op":"authenticate", "login":{
-            "code":code, "verifier":verifier, "rememberMe":remember
+            "code":code, "verifier":verifier, "rememberMe":remember, "lasting":remember
         }}))?;
         Some(())
     }
@@ -237,7 +240,7 @@ impl Chat {
             connection.store = store.map(SessionWriter::new);
         }
         self.apply(json!({"op":"authenticate", "login":{
-            "username":username, "password":password, "rememberMe":remember
+            "username":username, "password":password, "rememberMe":remember, "lasting":remember
         }}))
         .ok_or_else(GateProblem::default)?;
         Ok(())
@@ -289,7 +292,7 @@ impl Connection {
         let api = endpoint(&login.server)?;
         let site = format!("{}/", api.strip_suffix("/api").expect("validated API path"));
         let jar = Arc::new(Jar::default());
-        let name = HeaderValue::from_str(&format!("{}/{}", login.client, crate::VERSION))
+        let name = HeaderValue::from_str(&format!("{}/{}", login.client, login.build.version))
             .map_err(|_| "Couldn’t read this build’s version")?;
         let client = Client::builder()
             .default_headers(HeaderMap::from_iter([(
@@ -314,6 +317,7 @@ impl Connection {
             notify,
             jar: jar.clone(),
             store: login.store.clone().map(SessionWriter::new),
+            session_change: None,
             timer,
             stream: None,
             held: HashMap::new(),
@@ -334,7 +338,7 @@ impl Connection {
                 notify(Event::Input(
                     json!({
                         "op":"start", "preferred":login.preferred, "site":site,
-                        "autobrrDialogs":login.autobrr_dialogs,
+                        "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
                     })
                     .into(),
                 ));
@@ -479,6 +483,7 @@ impl Connection {
             Effect::Result { id, error, value } => {
                 (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
+            Effect::Hangup => self.stream = None,
             Effect::Stream { id, path } => {
                 let lease = Arc::new(());
                 let token = Arc::downgrade(&lease);
@@ -547,6 +552,11 @@ impl Connection {
                     req = req.json(&body)
                 }
                 let target = Arc::downgrade(&self.notify);
+                let (finished, finishing) = mpsc::channel::<()>();
+                let earlier = session
+                    .is_some()
+                    .then(|| self.session_change.replace(finishing))
+                    .flatten();
                 let pending = session
                     .zip(self.store.clone())
                     .map(|(change, store)| (change, store, self.api.clone(), self.jar.clone()));
@@ -557,6 +567,11 @@ impl Connection {
                     _ => None,
                 };
                 thread::spawn(move || {
+                    if let Some(earlier) = earlier {
+                        let waiting = Instant::now();
+                        let _ = earlier.recv_timeout(timeout / 2);
+                        req = req.timeout(timeout.saturating_sub(waiting.elapsed()));
+                    }
                     let (status, body) = match req.send() {
                         Ok(mut r) => {
                             let mut body = String::new();
@@ -567,6 +582,7 @@ impl Connection {
                         }
                         Err(e) => (if e.is_timeout() { -1 } else { 0 }, String::new()),
                     };
+                    drop(finished);
                     let removed = removal.is_none_or(|(started, rx)| {
                         rx.recv_timeout(timeout.saturating_sub(started.elapsed())) == Ok(true)
                     });
@@ -861,9 +877,11 @@ mod tests {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                script: Script::DESKTOP,
                 server: "http://127.0.0.1/".into(),
                 store: None,
                 preferred: None,
+                build: crate::Build::default(),
             },
             move |event| {
                 if let Event::Input(Input::Response { id, status, body }) = event {
@@ -1117,9 +1135,11 @@ mod tests {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                script: Script::DESKTOP,
                 server,
                 store: None,
                 preferred: None,
+                build: crate::Build::default(),
             },
             move |event| {
                 tx.send(event).unwrap();
@@ -1137,6 +1157,129 @@ mod tests {
         assert!(
             matches!(event, Event::Input(Input::Frames { id: 7, kind, .. }) if kind == "error")
         );
+    }
+
+    #[test]
+    fn a_sign_out_ends_the_session_that_a_pending_password_change_renewed() {
+        use std::{io::Write, net::TcpListener};
+
+        struct StalledKeyring(Mutex<mpsc::Receiver<()>>);
+        impl SessionStore for StalledKeyring {
+            fn load(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn save(&self, _: &str, _: Option<&str>) -> bool {
+                let _ = self.0.lock().unwrap().recv();
+                true
+            }
+        }
+
+        let (mut connection, _received) = upload_connection();
+        let (_stalled, keyring) = mpsc::channel();
+        connection.store = Some(SessionWriter::new(Arc::new(StalledKeyring(Mutex::new(
+            keyring,
+        )))));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        connection.jar.add_cookie_str(
+            "session=before; Path=/",
+            &Url::parse(&connection.api).unwrap(),
+        );
+        let (heads, seen) = mpsc::channel();
+        let (answer, answered) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            let answered = Arc::new(Mutex::new(answered));
+            for mut client in listener.incoming().flatten() {
+                let (heads, answered) = (heads.clone(), answered.clone());
+                thread::spawn(move || {
+                    let head: Vec<_> = BufReader::new(client.try_clone().unwrap())
+                        .lines()
+                        .map_while(Result::ok)
+                        .take_while(|line| !line.is_empty())
+                        .collect();
+                    let cookie = head.iter().find(|line| line.starts_with("cookie: "));
+                    heads
+                        .send((head[0].clone(), cookie.cloned().unwrap_or_default()))
+                        .unwrap();
+                    if head[0].starts_with("PUT ") {
+                        let _ = answered.lock().unwrap().recv();
+                    }
+                    let _ = client.write_all(
+                        b"HTTP/1.1 204 No Content\r\nSet-Cookie: session=after; Path=/\r\nConnection: close\r\n\r\n",
+                    );
+                });
+            }
+        });
+        for (id, method, path, session) in [
+            (1, "PUT", "/api/auth/password", "save"),
+            (2, "POST", "/api/auth/logout", "clear"),
+        ] {
+            connection.perform(
+                serde_json::from_value(json!({
+                    "kind":"http", "id":id, "method":method, "path":path,
+                    "timeoutMs":5000, "session":session,
+                }))
+                .unwrap(),
+            );
+        }
+        let next = || seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            next(),
+            (
+                "PUT /api/auth/password HTTP/1.1".into(),
+                "cookie: session=before".into()
+            )
+        );
+        assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+        answer.send(()).unwrap();
+        assert_eq!(
+            next(),
+            (
+                "POST /api/auth/logout HTTP/1.1".into(),
+                "cookie: session=after".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_that_stops_answering_does_not_hold_up_a_sign_out() {
+        use std::{io::Read, net::TcpListener};
+
+        let (mut connection, received) = upload_connection();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        let (heads, seen) = mpsc::channel();
+        thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut client in listener.incoming().flatten() {
+                let mut head = [0; 5];
+                client.read_exact(&mut head).unwrap();
+                heads.send(head).unwrap();
+                open.push(client);
+            }
+        });
+        let mut change = |id, method, path, session, timeout| {
+            connection.perform(
+                serde_json::from_value(json!({
+                    "kind":"http", "id":id, "method":method, "path":path,
+                    "timeoutMs":timeout, "session":session,
+                }))
+                .unwrap(),
+            );
+        };
+        let next = || seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        change(1, "PUT", "/api/auth/password", "save", 15_000);
+        assert_eq!(&next(), b"PUT /");
+        let started = Instant::now();
+        change(2, "POST", "/api/auth/logout", "clear", 2_000);
+        assert_eq!(&next(), b"POST ");
+        let sent = started.elapsed();
+        assert!(sent >= Duration::from_secs(1), "sent after {sent:?}");
+        let (id, status, _) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((id, status), (2, -1));
+        let ended = started.elapsed();
+        assert!(ended < Duration::from_secs(3), "ended after {ended:?}");
+        assert!(seen.try_recv().is_err());
     }
 
     #[test]

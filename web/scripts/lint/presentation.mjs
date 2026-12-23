@@ -27,9 +27,13 @@ const web = presentation(await build({
 const rune = presentation(await bundleRune())
 const bindings = presentation(await build({ ...options, build: { write: false, ssr: "scripts/rune.mjs" } }))
 
+const nativeOnly = ["src/core/presentation/outdated.ts"]
+const isNativeOnly = (name) => nativeOnly.includes(name.split("#")[0])
+
 const problems = [
+  ...Array.from(web).filter(isNativeOnly).map((name) => name + " belongs to the native clients. The server serves the web client, so the two always match"),
   ...Array.from(web.difference(rune).difference(bindings), (name) => name + " needs a consumer in src/native or the Rust bindings"),
-  ...Array.from(rune.difference(web), (name) => name + " needs a consumer in the web client"),
+  ...Array.from(rune.difference(web)).filter((name) => !isNativeOnly(name)).map((name) => name + " needs a consumer in the web client"),
 ]
 const desktop = resolve("../native/desktop/src")
 for (const file of globSync("**/*.rs", { cwd: desktop })) {

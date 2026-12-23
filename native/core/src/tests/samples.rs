@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const DAY: i64 = 1_750_000_000_000;
+const CATALOG_NAME: &str = "Pine Forest";
+const CATALOG_SITE: &str = "pine.example";
 const MINUTE: i64 = 60_000;
 const CERTIFICATE: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
@@ -18,7 +20,7 @@ impl Session {
     fn new() -> Self {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(Script::PHONE).unwrap()),
             ..Default::default()
         };
         let heard = seen.clone();
@@ -243,11 +245,12 @@ fn questions(session: &mut Session) {
         "inviteRevision":"1","inviteCommands":[],
         "invites":[{"id":"a","template":"/msg bot invite {key}","state":"saved"},{"id":"b","once":true,"state":"saved"}],
         "inviteSecrets":[{"name":"key","state":"saved","usedBy":["a"]}],
-        "connected":true,"website":"https://example.org","guessedWebsite":""});
-    let preset = json!({"id":"alpha","name":"Alpha","network":"AlphaNet","address":"irc.alpha.example:6697","tls":true,
+        "connected":true,"website":"https://example.org","guessedWebsite":CATALOG_SITE});
+    let preset = json!({"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,
         "fields":[
             {"name":"key","label":"Invite key","help":"From your profile","secret":true,"required":true,"fill":[]},
-            {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true}],
+            {"name":"invite_command","label":"Chat invite","default":"Bot join USERNAME IRCKEY","fill":["USERNAME","IRCKEY"],"required":true,"secret":true},
+            {"name":"auth.account","label":"Account","help":"Leave it empty when the network has no accounts.","secret":false,"required":false,"fill":[]}],
         "announce":["#announce"],"bots":["alphabot"],"chat":["#alpha"],"keyPage":"https://alpha.example/profile"});
     let review = json!({"token":"t","name":"soju","address":"bouncer.example:6697","tls":true,"nick":"fox","username":"fox",
         "realname":"Fox","complete":true,"templates":[],
@@ -313,8 +316,6 @@ fn questions(session: &mut Session) {
             {"id":"a","name":"North","host":"irc.example.org","nick":"fox","state":"connected","added":false},
             {"id":"b","name":"South","host":"irc.south.example","nick":"fox","state":"connected","added":true},
             {"direct":true,"name":"Direct","host":"irc.direct.example","nick":"fox","state":"connected","added":false}]}),
-        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"},{"id":"beta","name":"Beta","network":"BetaNet"}],"open":true,"query":""}),
-        json!({"kind":"trackers","trackers":[{"id":"alpha","name":"Alpha","network":"AlphaNet"}],"open":true,"query":"zzz"}),
         json!({"kind":"wheel","origin":"chat","dx":12.0,"at":0.0}),
         json!({"kind":"wheel","origin":"chat","dx":600.0,"at":5000.0}),
         json!({"kind":"quiet","room":null}),
@@ -362,6 +363,21 @@ fn questions(session: &mut Session) {
             session.ask(json!({"kind":"settings","chosen":chosen,"split":false,"size":1,"device":device,"now":DAY}));
         }
     }
+    session.chat.storage(crate::storage::StorageAction::Enter);
+    let report = session.chat.http("/storage");
+    let forever = json!({"days":0,"count":0,"includeEarlier":false});
+    session.chat.response(
+        report,
+        json!({"revision":1,"default":forever,"expired":0,"lastCheck":0,"paused":false,"fileBytes":4096,"databaseBytes":4096,"walBytes":0,"reusableBytes":0,
+            "networks":[{"id":1,"name":"North","rule":null}],
+            "rooms":[{"id":2,"network":1,"name":"#lounge","kind":"channel","type":"auto","detectedBy":CATALOG_NAME,
+                "rule":null,"effective":forever,"source":"default","closed":false}]}),
+    );
+    session
+        .chat
+        .storage(crate::storage::StorageAction::Select("room-2"));
+    let panel = session.ask(json!({"kind":"settings","chosen":"storage","split":false,"size":1,"device":"off","now":DAY}));
+    assert!(panel["storage"]["scope"]["channel"]["auto"].is_string());
     let attempt = session.ask(json!({"kind":"beginCopy","id":12}));
     session.ask(json!({"kind":"finishCopy","id":12,"attempt":attempt.as_u64().unwrap_or(1),"accepted":true}));
     let draft = session.ask(json!({"kind":"initialNetwork","settings":settings}));
@@ -398,6 +414,25 @@ fn questions(session: &mut Session) {
     let draft = json!({"review":review,"fields":{}});
     session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
     session.ask(json!({"kind":"directStep","draft":draft,"stage":"login"}));
+    let draft = json!({"review":review,"fields":{"direct-target":"1","direct-stage":"channels","direct-address":review["address"]}});
+    session.ask(json!({"kind":"directMove","draft":draft,"working":false}));
+}
+
+fn welcome() -> Session {
+    let mut session = Session::new();
+    let chat = &mut session.chat;
+    chat.input(json!({"op":"start","preferred":null,"site":"https://chat.example/blabbrr/"}));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat.frame("snapshot", json!({"head":0,"networks":[],"buffers":[]}));
+    session.keep("welcome");
+    let stages = &session.updates["welcome"];
+    assert!(
+        stages
+            .iter()
+            .any(|update| update["view"]["stage"]["kind"] == "welcome")
+    );
+    session
 }
 
 fn locked() -> Session {
@@ -526,6 +561,7 @@ fn samples_cover_every_question_and_update() {
     let locked = locked();
     let mut updates = open.updates;
     updates.extend(locked.updates);
+    updates.extend(welcome().updates);
     let mut answers = open.answers;
     answers.extend(locked.answers);
 
@@ -541,6 +577,20 @@ fn samples_cover_every_question_and_update() {
         asked, known,
         "Give every question a sample in native/core/src/tests/samples.rs"
     );
+
+    let shown = updates
+        .values()
+        .flatten()
+        .chain(answers.values().flatten().map(|sample| &sample["answer"]));
+    for value in shown {
+        let text = value.to_string();
+        assert!(
+            !text.to_lowercase().contains("tracker")
+                && !text.contains(CATALOG_NAME)
+                && !text.contains(CATALOG_SITE),
+            "Give the phone clients their own wording in web/src/native/phone.ts: {text}"
+        );
+    }
 
     let mut found = BTreeMap::new();
     for update in updates.values().flatten() {

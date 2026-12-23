@@ -78,6 +78,9 @@ struct Window {
     sign_in: SignIn,
     keyring: Option<std::sync::Arc<dyn blabbrr_core::SessionStore>>,
     demo: bool,
+    build: blabbrr_core::Build,
+    /// Looks for a newer Rune once the server no longer accepts this one. Issue #205 supplies it.
+    update_check: Option<fn(&mut Window, &mut Tx)>,
     session: u64,
     signing_out: Option<(u64, Option<String>)>,
     changing_password: Option<(u64, String)>,
@@ -133,6 +136,7 @@ impl Window {
         self.focused = focused;
         if focused {
             self.check_device(tx);
+            self.recheck_versions();
         } else {
             self.save_frame();
         }
@@ -211,6 +215,7 @@ impl Window {
             Event::Input(input) => input,
         };
         let auth = self.chat.auth;
+        let replaced = self.client_outdated();
         let previous = self.chat.active;
         let had_autobrr = self.chat.autobrr.is_some();
         let signing_in_operator = self.chat.operator.as_ref().is_some_and(|form| form.busy);
@@ -221,6 +226,12 @@ impl Window {
         };
         if auth != self.chat.auth {
             self.auth_changed(auth, tx);
+        }
+        if !replaced
+            && self.client_outdated()
+            && let Some(check) = self.update_check
+        {
+            check(self, tx);
         }
         if self.chat.auth != Auth::Open {
             return;
@@ -615,6 +626,18 @@ fn line(
     let mut author = row().min_w(0.);
     let action = item.inline_author.is_some();
     if item.lead && (compact || !action) {
+        if let Some(via) = m.via.as_ref().filter(|_| !compact) {
+            author = author.child(
+                row()
+                    .key(format!("via-mark-{id}"))
+                    .label(format!("via {via}"))
+                    .help(format!("via {via}"))
+                    .h((size * layout::LINEHEIGHT).round())
+                    .items_center()
+                    .pr(0.25 * rem)
+                    .child(rune::icon(&chrome::RELAY_ON, 0.75 * rem).color(dim())),
+            );
+        }
         if let Some(mark) = &item.mark {
             author = author.child(
                 role_label(mark, size)
@@ -640,7 +663,7 @@ fn line(
                 }
             });
         }
-        if let Some(via) = &m.via {
+        if let Some(via) = m.via.as_ref().filter(|_| compact) {
             author = author.child(
                 label(format!("via {via}"), 0.75 * rem, 500., dim())
                     .key(format!("via-{id}"))
@@ -946,11 +969,15 @@ fn app() -> App<Window> {
         if s.chat.auth == Auth::Open {
             s.chat.apply(json!({"op":"visibility","visible":visible}));
             s.read();
+        } else if visible {
+            s.recheck_versions();
         }
     })
     .on_network_change(|s, _, _| {
         if s.chat.auth == Auth::Open {
             s.chat.apply(json!({"op":"network"}));
+        } else {
+            s.recheck_versions();
         }
     })
     .on_key_capture(Window::panel_shortcut)

@@ -1,4 +1,4 @@
-import { directMove, importedNetworks, initialSojuLogin, sojuLogin, sojuPicker } from "@/core/presentation"
+import { directMove, importedNetworks, initialSojuLogin, sojuLogin, sojuPicker, trackerWording } from "@/core/presentation"
 import type { SojuLogin } from "@/core/transport"
 import type { SojuNetwork } from "@/protocol"
 
@@ -60,7 +60,7 @@ export function SojuImport({ state, onChange, onDone }: Props) {
       })} />
   }
 
-  const { rows, names, hint, action, disabled, list, another } = sojuPicker(networks, login.username, skipped, working)
+  const { rows, names, hint, action, disabled, list, another } = sojuPicker(networks, login.username, skipped, working, trackerWording)
   const inspect = (id: string, name: string) => run("checking", async () => {
     const review = await lookups.reviewSoju(login, id, name)
     choose({ ...picker, draft: directMove.initial(review) })
@@ -120,7 +120,7 @@ export function SojuImport({ state, onChange, onDone }: Props) {
 type LoginProps = { login: SojuLogin; working: boolean; error: string | null; onChange: (login: SojuLogin) => void; onSubmit: () => void }
 
 function SojuLoginForm({ login, onChange, working, error, onSubmit }: LoginProps) {
-  const panel = sojuLogin(working)
+  const panel = sojuLogin(working, trackerWording)
   return (
     <SheetForm onSubmit={onSubmit} error={error} actions={<Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
       <p className="setup-hint">{panel.hint}</p>

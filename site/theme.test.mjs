@@ -189,6 +189,19 @@ for (const [width, height, system] of [[390, 844, "light"], [1440, 900, "dark"]]
   })
 }
 
+test("the Support section has the mail address and GitHub issues", async (t) => {
+  const { browser, page, problems } = await openPage(
+    { width: 1440, height: 900 }, { offline: true, reducedMotion: "reduce" },
+    { url, signedIn: false, ready: "#support" },
+  )
+  t.after(() => browser.close())
+  assert.deepEqual(await page.locator("#support a").evaluateAll((links) => links.map((a) => a.href)), [
+    "mailto:support@blabbrr.app",
+    "https://github.com/autobrr/blabbrr/issues",
+  ])
+  assert.deepEqual(problems, [])
+})
+
 test("history and autobrr setup links fit beside the other features", async (t) => {
   const { browser, page, problems } = await openPage(
     { width: 1280, height: 900 }, { offline: true, reducedMotion: "reduce" },

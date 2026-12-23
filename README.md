@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **blabbrr is not ready for production.** Use it at your own risk.
 
-blabbrr is a self-hosted IRC client for tracker chat. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
+blabbrr is a self-hosted client for any IRC network. Its server stays connected for the browser and Rune desktop clients. You can [send live announcements to autobrr](#send-live-announcements-to-autobrr) over that same IRC connection and [choose how much history to keep](#manage-message-history).
 
 ![The #lounge conversation in blabbrr on desktop](site/screenshots/showcase/chat.png)
 
@@ -72,9 +72,13 @@ To check for updates, ask your agent to follow [the update-blabbrr skill](.agent
 
 On macOS, release builds are signed with an Apple Developer ID and notarized, so macOS can verify them and updates keep you signed in. A build from source asks for Keychain access again after each update, so choose **Always Allow** to stay signed in.
 
+### Lost devices
+
+When **Stay signed in on this device** is on (the default), a lost phone or computer running Rune or a phone client stays signed in until your password changes. On another device, open **Settings → Account → Change password** to sign out every other device. That also stops your autobrr grants, which you must [issue again](#send-live-announcements-to-autobrr). If you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices.
+
 ## Connect to IRC
 
-Choose **Add a network** in the sidebar. Pick a tracker or enter an IRC server such as `irc.example.net:6697`. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
+Choose **Add a network** in the sidebar. Choose **Another network** to enter any IRC server address, such as `irc.example.net:6697`, or pick a tracker from the list. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
 
 If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
 
@@ -576,7 +580,7 @@ location /blabbrr/ {
 
 Install Rust, Cargo and the [WebAssembly target](#run-your-own-server) before running `make demo` or `make dev` from the repository root, or `pnpm dev` from `web/`.
 
-The demo uses a local IRC simulator with 250,000 messages. No tracker account needed.
+The demo uses a local IRC simulator with 250,000 messages. You do not need an IRC account.
 
 | Command | Action |
 | --- | --- |

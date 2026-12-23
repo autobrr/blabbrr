@@ -18,6 +18,7 @@ import {
   controlsFor,
   accountPanel,
   networkEditor,
+  outdatedPanel,
   autobrrDialog,
   networkSetup,
   checkPassword,
@@ -104,7 +105,7 @@ import {
   imageViewer,
   scheduleFlashEnd,
   targetMemory,
-  trackerPicker,
+  type Wording,
   importedNetworks,
   directMove,
   sojuLogin,
@@ -115,8 +116,8 @@ import {
 } from "@/core/presentation"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
-import { ApiError, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
+import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -147,6 +148,7 @@ let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let signingOut = false
 let site = ""
+let edition: Edition
 let last: {
   state: SessionState
   name: string
@@ -204,13 +206,16 @@ const stream: StreamPlatform = {
     return () => { onNetworkChange = undefined }
   },
   open(path) {
-    streamId = ++next
-    effects.push({ kind: "stream", id: streamId, path })
+    const id = ++next
+    streamId = id
+    effects.push({ kind: "stream", id, path })
     return {
       addEventListener: (type, listener) => listeners.set(type, listener),
       close() {
+        if (streamId !== id) return
         listeners.clear()
         streamId = 0
+        effects.push({ kind: "hangup" })
       },
     }
   },
@@ -218,7 +223,7 @@ const stream: StreamPlatform = {
 
 type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
-const api = createApi({
+const serverApi = createApi({
   site: () => site,
   exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
@@ -235,9 +240,22 @@ const api = createApi({
     })
   }),
 })
+let api: Api
+
+export type Edition = {
+  readonly wording: Wording
+  readonly api: (server: Api) => Api
+  readonly presets: (catalog: PresetCatalog) => Partial<PresetCatalog>
+}
+
+export function configure(chosen: Edition) {
+  edition = chosen
+  api = chosen.api(serverApi)
+}
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean }
+  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
   | { op: "authenticate"; login: SignIn }
@@ -285,11 +303,18 @@ function failed(error: unknown): string {
 
 let searchVersion = 0
 
+async function refuseOutdated() {
+  await session.compared()
+  const { outdated } = session.getState()
+  if (outdated) throw new ApiError("rejected", outdatedPanel(outdated).message)
+}
+
 async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   try {
     const handlers = {
       ...api,
       ...session,
+      presets: async () => edition.presets(await api.presets()),
       signOut: async (): Promise<undefined> => {
         signingOut = true
         session.stop()
@@ -300,7 +325,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
           const reason = error instanceof ApiError && (error.failure === "offline" || error.failure === "timeout")
             ? "We couldn’t reach the server"
             : "The server didn’t confirm sign-out"
-          throw new Error(`Signed out on this device. ${reason}, so your session there may stay active until it expires.`, { cause: error })
+          throw new Error(`Signed out on this device. ${reason}, so your session there may stay active until your password changes.`, { cause: error })
         }
       },
       saveDestination: draft => session.submitForm(session.saveDestination(destinationChange(draft))),
@@ -350,6 +375,14 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
       importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      pushKey: async () => {
+        await refuseOutdated()
+        return api.pushKey()
+      },
+      savePushDevice: async (device) => {
+        await refuseOutdated()
+        return api.savePushDevice(device)
+      },
       bookmark: (message, saved) => session.bookmark(message, saved),
       markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
@@ -391,7 +424,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       session = createSession({
-        api, newTag, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
+        api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
           return new Promise((resolve, reject) => {
@@ -470,6 +503,7 @@ export function input(raw: string) {
     case "answerAutobrr": session.answerAutobrr(event.accept); return
     case "cancelOperator": session.cancelOperator(); return
     case "retryProvider": void session.retryProvider(); return
+    case "recheck": session.recheck(); return
     case "authenticate": {
       const { auth: mode, access } = session.getState()
       if ("code" in event.login) {
@@ -482,8 +516,8 @@ export function input(raw: string) {
         return
       }
       if (mode !== "locked" && mode !== "setup") return
-      const { username, password } = event.login
-      const login = mode === "setup" ? session.setUp({ username, password }) : session.signIn(event.login)
+      const { username, password, lasting } = event.login
+      const login = mode === "setup" ? session.setUp({ username, password, lasting }) : session.signIn(event.login)
       login.catch((error: unknown) => effects.push({ kind: "refused", error: failed(error) }))
       return
     }
@@ -508,8 +542,12 @@ export function input(raw: string) {
     case "visibility":
       visible = event.visible
       onShow?.()
+      if (visible) session.recheck()
       return
-    case "network": return onNetworkChange?.()
+    case "network":
+      onNetworkChange?.()
+      session.recheck()
+      return
     case "stopSearch":
       searchVersion++
       return
@@ -594,11 +632,18 @@ export function input(raw: string) {
   }
 }
 
+const holdsAccount = ({ auth }: SessionState) => auth === "open" || auth === "outdated"
+
+function stageFor(state: SessionState) {
+  const stage = stageContent(state)
+  return stage.kind === "welcome" ? { ...stage, description: edition.wording.welcome } : stage
+}
+
 export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
   const state = session.getState()
-  if (previous?.auth === "open" && (state.auth !== "open" || previous.username !== state.username)) {
+  if (previous && holdsAccount(previous) && (!holdsAccount(state) || previous.username !== state.username)) {
     composer = createComposer(session)
     editEmoji = createEmojiEditor()
   }
@@ -650,9 +695,10 @@ export function drain() {
     view: state !== previous ? {
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null, state.attachmentMenu),
+      outdated: state.outdated && outdatedPanel(state.outdated), support: state.support,
       autobrr: autobrrDialog(state.autobrr),
       operator: state.operatorPrompt && operatorPanel(state.operatorPrompt),
-      stage: stageContent(state), banner: stageBanner(state), sessionNotice: state.notice,
+      stage: stageFor(state), banner: stageBanner(state), sessionNotice: state.notice,
       jumps: timeline && room ? timelineJumps(timeline, room.kind) : {},
       pending: timeline?.pending.map(({ error, status, ...line }) => ({ ...line, nick: me, ...delivery({ status, error }) })) ?? [],
       loading: !!timeline && Object.values(timeline.inflight).some(Boolean),
@@ -710,7 +756,6 @@ export type QueryInput =
   | { kind: "directMove"; draft: directMove.Draft; working: boolean }
   | { kind: "directStep"; draft: directMove.Draft; stage: string }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
-  | { kind: "trackers"; trackers: Pick<Preset, "id" | "name" | "network">[]; open: boolean; query: string }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
@@ -729,18 +774,22 @@ export type QueryInput =
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
 
-function answer(request: QueryInput) {
+export function answer(request: QueryInput) {
   if (request.kind === "interruptedSends") return session.interruptedSends()
   if (request.kind === "beginCopy") return copies.begin(request.id)
   if (request.kind === "finishCopy") return copies.finish(request.id, request.attempt, request.accepted)
-  if (request.kind === "copySelection") return copySelection(request.parts)
+  if (request.kind === "copySelection") {
+    const { active, timelines } = session.getState()
+    const timeline = active === null ? undefined : timelines.get(active)
+    return copySelection(request.parts, (id) => timeline && messagesOf(timeline).find((message) => message.id === id)?.via)
+  }
   if (request.kind === "wheel") return scrollPane(request.origin, session.getState().roster.state !== "none", request.dx, request.at)
   if (request.kind === "mentionTrigger") return mentionTrigger(request.text, request.caret)
   if (request.kind === "initialNetwork") return networkEditor.initial(request.settings)
   if (request.kind === "networkEditor") {
     return {
       title: networkEditor.title(request.name), loading: networkEditor.loading, retry: networkEditor.retry,
-      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving),
+      form: request.settings && networkEditor.panel(request.settings, request.draft, request.saving, edition.wording),
     }
   }
   if (request.kind === "composerPaste") return composerPaste(request).kind === "upload"
@@ -791,7 +840,7 @@ function answer(request: QueryInput) {
       ? { ...pingPanel(pings.get(), state.networks, state.buffers), device: device() }
       : null
     const exceptions = panel.shown === "chat" ? previewExceptions(state.preferences.neverPreview, state.buffers, state.networks) : []
-    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get())) : null
+    const history = panel.shown === "storage" ? (cachedStorage ??= storagePanel(storage.get(), edition.wording)) : null
     return { ...panel, menu, textSetting, destinations: panel.shown === "uploads" ? destinationPanel(state.destinations, state.localHosting) : null, account, alerts, storage: history, example, exceptions, problem: state.preferencesProblem }
   }
   if (request.kind === "themes") return matchingThemes(commandScore, catalog.themes, request.query).map((entry) => entry.id)
@@ -812,18 +861,14 @@ function answer(request: QueryInput) {
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
-  if (request.kind === "directMove") return directMove.panel(request.draft, request.working)
+  if (request.kind === "directMove") return directMove.panel(request.draft, request.working, edition.wording)
   if (request.kind === "soju") {
     return request.networks === null
-      ? sojuLogin(request.working)
-      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working)
-  }
-  if (request.kind === "trackers") {
-    const picker = trackerPicker(request.trackers, request.open, request.query)
-    return { ...picker, choices: picker.choices.map(({ index }) => index) }
+      ? sojuLogin(request.working, edition.wording)
+      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording)
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
-  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay)
+  if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
   const { active, timelines, buffers, networks, preferences, roster } = session.getState()
   if (request.kind === "networkMenu") {
@@ -873,7 +918,7 @@ function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, preferences.unreadBadges)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges)
   }
   if (!room) return null
   if (request.kind === "gif") {

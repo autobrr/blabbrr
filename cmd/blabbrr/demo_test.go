@@ -4,18 +4,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+	"unicode"
 
+	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/replies"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "seed")
 	const address = "127.0.0.1:16710"
-	if err := createDemoHistory(t.Context(), dir, address, "silt", 51); err != nil {
+	if err := createDemoHistory(t.Context(), dir, address, "silt", 51, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := createDemoHistory(t.Context(), dir, address, "other", 1); !errors.Is(err, os.ErrExist) {
+	if err := createDemoHistory(t.Context(), dir, address, "other", 1, false); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("reused an existing directory: %v", err)
 	}
 
@@ -57,5 +64,102 @@ func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 	}
 	if head, err := store.Reader().Head(t.Context()); err != nil || head != 51 {
 		t.Fatalf("got head %d, want all 51 messages: %v", head, err)
+	}
+}
+
+func TestDemoHistoryStoresAnnouncementsWithTheirColors(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := seedDemo(t.Context(), store, simnet.NewCorpus(demoSeed), "127.0.0.1:16710", "silt", 200, false); err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err := store.Reader().Since(t.Context(), 0, 200)
+	if err != nil || len(messages) != 200 {
+		t.Fatalf("got %d messages, want 200: %v", len(messages), err)
+	}
+	bold := func(span domain.Span) bool { return span.Bold && span.Fg != "" && span.Text == "New release:" }
+	filled := func(span domain.Span) bool { return span.Bg != "" && span.Fg != "" }
+	releases, calls := 0, 0
+	for _, message := range messages {
+		if strings.ContainsFunc(message.Text, unicode.IsControl) {
+			t.Fatalf("%s shows raw formatting codes in %q", message.Nick, message.Text)
+		}
+		if message.Nick != simnet.AnnounceBot {
+			if message.Style != nil {
+				t.Fatalf("%s has a style on the plain line %q", message.Nick, message.Text)
+			}
+			continue
+		}
+		switch {
+		case slices.ContainsFunc(message.Style, bold):
+			releases++
+		case slices.ContainsFunc(message.Style, filled):
+			calls++
+		default:
+			t.Fatalf("the announcement %q lost its colors", message.Text)
+		}
+	}
+	if releases == 0 || calls == 0 {
+		t.Fatalf("got %d releases and %d calls for help, want both kinds", releases, calls)
+	}
+}
+
+func TestFreshDemoReadsLikeOneChat(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	const total = 5000
+	started := time.Now()
+	if err := seedDemo(t.Context(), store, simnet.NewCorpus(demoSeed), "127.0.0.1:16710", "silt", total, false); err != nil {
+		t.Fatal(err)
+	}
+	messages, _, err := store.Reader().Since(t.Context(), 0, total)
+	if err != nil || len(messages) != total {
+		t.Fatalf("got %d messages, want %d: %v", len(messages), total, err)
+	}
+	previous, speakers := make(map[domain.BufferID]domain.Message), make(map[string]string)
+	var before domain.UnixMilli
+	quotes := 0
+	for _, message := range messages {
+		if message.Time < before || message.Time > domain.UnixMilli(started.Add(time.Minute).UnixMilli()) {
+			t.Fatalf("%q comes at %d, after a message at %d", message.Text, message.Time, before)
+		}
+		before = message.Time
+		if message.Nick == simnet.AnnounceBot {
+			continue
+		}
+		quoted := previous[message.Buffer]
+		previous[message.Buffer] = message
+		if nick, repeated := speakers[message.Text]; repeated {
+			t.Fatalf("%s says %q, which %s said before", message.Nick, message.Text, nick)
+		}
+		speakers[message.Text] = message.Nick
+		reference, found := replies.Detect(message.Text)
+		if !found || reference.QuotePrefix == "" {
+			continue
+		}
+		quotes++
+		if quoted.Nick != reference.Nick || !strings.HasPrefix(quoted.Text, reference.QuotePrefix) {
+			t.Fatalf("%q quotes %s, but the history shows %q from %s", message.Text, reference.Nick, quoted.Text, quoted.Nick)
+		}
+		if message.Reply == nil || message.Reply.To != quoted.ID {
+			t.Fatalf("%q does not link to the line it quotes", message.Text)
+		}
+	}
+	if quotes == 0 {
+		t.Fatal("nobody quotes a line")
 	}
 }

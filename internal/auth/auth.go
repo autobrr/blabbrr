@@ -32,6 +32,9 @@ const (
 	// leave the old password's grants in place.
 	revokeTimeout = 30 * time.Second
 
+	signInLifetime        = 30 * 24 * time.Hour
+	lastingSignInLifetime = 50 * 365 * 24 * time.Hour
+
 	// FirstUserMeta names the tenant id that the first user takes.
 	FirstUserMeta  = control.FirstUserMeta
 	ircTokenPrefix = "blabbrr_irc_" //nolint:gosec // G101: the marker in front of every generated IRC token, not a credential
@@ -44,6 +47,7 @@ var (
 	ErrRefused       = errors.New("auth: wrong username or password")
 	ErrWrongPassword = errors.New("auth: the current password is wrong")
 	ErrThrottled     = errors.New("auth: too many failed attempts, try again in a minute")
+	ErrBusy          = errors.New("auth: server busy, try again in a few seconds")
 	ErrNoUser        = errors.New("auth: no such user")
 	ErrUserExists    = errors.New("auth: a user with that name already exists")
 )
@@ -124,6 +128,8 @@ type Options struct {
 	// tenant can revoke the access that the old password granted. Until it
 	// succeeds the change stays pending, and FeedsBlocked reports the user.
 	PasswordChanged func(context.Context, string) error
+
+	derive deriveKey
 }
 
 type Accounts struct {
@@ -132,6 +138,8 @@ type Accounts struct {
 	now      func() time.Time
 	mu       guard.Mutex
 	failures *throttle
+	visitors *hasher
+	members  *hasher
 	decoy    string
 	// access wakes the IRC connections when a credential may have stopped
 	// working, so they check theirs again at once.
@@ -143,8 +151,10 @@ func New(store control.ControlStore, options Options) *Accounts {
 	if now == nil {
 		now = time.Now
 	}
-	decoy, _ := hashPassword(rand.Text())
-	return &Accounts{store: store, options: options, now: now, decoy: decoy, failures: newThrottle()}
+	return &Accounts{
+		store: store, options: options, now: now, decoy: hashNoPasswordMatches(), failures: newThrottle(),
+		visitors: newHasher(options.derive, visitorHashes), members: newHasher(options.derive, memberHashes),
+	}
 }
 
 func (a *Accounts) passwordAllowed(hasPassword bool) bool {
@@ -282,7 +292,7 @@ func (a *Accounts) Create(ctx context.Context, given Credentials) (Holder, Pass,
 	if ready, err := a.Ready(ctx); err != nil || ready {
 		return Holder{}, "", cmp.Or(err, ErrSetUp)
 	}
-	hash, err := hashPassword(given.Password)
+	hash, err := a.visitors.hash(ctx, given.Password)
 	if err != nil {
 		return Holder{}, "", err
 	}
@@ -307,7 +317,7 @@ func (a *Accounts) AddUser(ctx context.Context, given Credentials, role control.
 	if err := checkPassword(given.Password); err != nil {
 		return Holder{}, err
 	}
-	hash, err := hashPassword(given.Password)
+	hash, err := a.members.hash(ctx, given.Password)
 	if err != nil {
 		return Holder{}, err
 	}
@@ -336,24 +346,34 @@ func (a *Accounts) AddUser(ctx context.Context, given Credentials, role control.
 // that username, so guesses against one account leave every other alone.
 func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ Pass, err error) {
 	username := strings.TrimSpace(given.Username)
-	attempt, err := a.failures.begin(passwordKey(username), a.now())
-	if err != nil {
+	if utf8.RuneCountInString(username) > maxUsernameLength {
+		return Holder{}, "", ErrRefused
+	}
+	if err := a.failures.check(passwordKey(username), a.now()); err != nil {
 		return Holder{}, "", err
 	}
+	var attempt attempt
 	defer func() { attempt.end(errors.Is(err, ErrRefused)) }()
 	if ready, err := a.Ready(ctx); err != nil || !ready {
 		return Holder{}, "", cmp.Or(err, ErrNoAccount)
 	}
-	user, err := a.store.UserByName(ctx, username)
-	found := err == nil
-	if err != nil && !errors.Is(err, control.ErrNotFound) {
-		return Holder{}, "", fmt.Errorf("auth: %w", err)
-	}
-	hash := user.PasswordHash
-	if !found || !user.HasPassword() {
-		hash = a.decoy
-	}
-	matched, err := matches(given.Password, hash)
+	var user control.User
+	found := false
+	matched, err := a.visitors.matches(ctx, given.Password, func() (string, error) {
+		var err error
+		if attempt, err = a.failures.begin(passwordKey(username), a.now()); err != nil {
+			return "", err
+		}
+		stored, err := a.store.UserByName(ctx, username)
+		if err != nil && !errors.Is(err, control.ErrNotFound) {
+			return "", fmt.Errorf("auth: %w", err)
+		}
+		user, found = stored, err == nil
+		if !found || !user.HasPassword() {
+			return a.decoy, nil
+		}
+		return user.PasswordHash, nil
+	})
 	if err != nil {
 		return Holder{}, "", err
 	}
@@ -363,8 +383,12 @@ func (a *Accounts) SignIn(ctx context.Context, given Credentials) (_ Holder, _ P
 	return holderOf(user), Pass(user.Stamp), nil
 }
 
-func (a *Accounts) SessionDeadline() time.Time {
-	return a.now().Add(30 * 24 * time.Hour).UTC()
+func (a *Accounts) SessionDeadline(lasting bool) time.Time {
+	lifetime := signInLifetime
+	if lasting {
+		lifetime = lastingSignInLifetime
+	}
+	return a.now().Add(lifetime).UTC()
 }
 
 func SessionID(token string) string {
@@ -376,15 +400,12 @@ func (a *Accounts) startSession(ctx context.Context, session control.NewSession)
 	if session.Token == "" || session.Stamp == "" || session.User == "" {
 		return ErrRefused
 	}
-	user, err := a.store.User(ctx, session.User)
-	if errors.Is(err, control.ErrNotFound) || (err == nil && (user.Disabled || !sameStamp(Pass(session.Stamp), user.Stamp))) {
+	session.ID = SessionID(session.Token)
+	err := a.store.SaveSession(ctx, session)
+	if errors.Is(err, control.ErrNotFound) {
 		return ErrRefused
 	}
-	if err != nil {
-		return err
-	}
-	session.ID = SessionID(session.Token)
-	return a.store.SaveSession(ctx, session)
+	return err
 }
 
 // StartSession saves a password session for user.
@@ -628,15 +649,18 @@ func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pas
 	if err != nil {
 		return "", err
 	}
-	attempt, err := a.failures.begin(passwordKey(user.Username), a.now())
-	if err != nil {
+	if err := a.failures.check(passwordKey(user.Username), a.now()); err != nil {
 		return "", err
 	}
 	if !a.passwordAllowed(user.HasPassword()) || !sameStamp(pass, user.Stamp) {
-		attempt.end(false)
 		return "", ErrRefused
 	}
-	matched, err := matches(current, user.PasswordHash)
+	var attempt attempt
+	matched, err := a.members.matches(ctx, current, func() (string, error) {
+		var err error
+		attempt, err = a.failures.begin(passwordKey(user.Username), a.now())
+		return user.PasswordHash, err
+	})
 	attempt.end(err == nil && !matched)
 	if err != nil {
 		return "", err
@@ -644,11 +668,15 @@ func (a *Accounts) ChangePassword(ctx context.Context, session Session, pass Pas
 	if !matched {
 		return "", ErrWrongPassword
 	}
+	hash, err := a.members.hash(ctx, next)
+	if err != nil {
+		return "", err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// The current session moves to the new stamp with the password, so a
 	// check on it while it renews does not end it and drop its devices.
-	stamp, err := a.replace(ctx, user, next, session.SessionID)
+	stamp, err := a.replace(ctx, user, hash, session.SessionID)
 	if err != nil {
 		return "", err
 	}
@@ -684,13 +712,17 @@ func (a *Accounts) ResetPassword(ctx context.Context, username, next string) (Ho
 	if err := checkPassword(next); err != nil {
 		return Holder{}, err
 	}
+	hash, err := a.members.hash(ctx, next)
+	if err != nil {
+		return Holder{}, err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	user, err := a.Find(ctx, username)
 	if err != nil {
 		return Holder{}, err
 	}
-	stamp, err := a.replace(ctx, user, next, "")
+	stamp, err := a.replace(ctx, user, hash, "")
 	if err != nil {
 		return Holder{}, err
 	}
@@ -749,11 +781,7 @@ func (a *Accounts) SetDisabled(ctx context.Context, username string, disabled bo
 
 // replace sets a new password. The control store records a pending autobrr
 // revocation with it, which revoke clears.
-func (a *Accounts) replace(ctx context.Context, user control.User, next, keep string) (Pass, error) {
-	hash, err := hashPassword(next)
-	if err != nil {
-		return "", err
-	}
+func (a *Accounts) replace(ctx context.Context, user control.User, hash, keep string) (Pass, error) {
 	stamp := rand.Text()
 	replaced, err := a.store.ReplacePassword(ctx, control.PasswordChange{User: user.ID, From: user.Stamp, Hash: hash, Stamp: stamp, KeepSession: keep})
 	if err != nil {
@@ -984,13 +1012,6 @@ func (a *Accounts) SignInIRC(ctx context.Context, username, secret string) (_ IR
 func ircTokenHash(secret string) string {
 	digest := sha256.Sum256([]byte("irc-token:" + secret))
 	return hex.EncodeToString(digest[:])
-}
-
-func matches(password, hash string) (bool, error) {
-	if len(password) > maxPasswordBytes {
-		return false, nil
-	}
-	return passwordMatches(password, hash)
 }
 
 func sameStamp(pass Pass, stamp string) bool {

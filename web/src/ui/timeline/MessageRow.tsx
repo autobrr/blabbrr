@@ -1,12 +1,18 @@
 import { Check, Copy, CornerDownRight, Reply } from "lucide-react"
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react"
 
 import type { Message, MessageId } from "@/protocol"
 
-import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, RoleSymbol, useSession } from "../kit"
+import { ActionMenuButton, clockTime, fullTime, messageMenu, nickHue, relayIcon, RoleSymbol, useSession } from "../kit"
 import { LinkPreviews } from "../previews"
 import { createCopyFeedback, layout, messageActions, type messageBody, messageLabels, sameMessageLayout, type MessageLayout } from "@/core/presentation"
 import { messagePieces } from "./text"
+
+const RelayMark = relayIcon(true)
+
+function explainCutNick({ currentTarget: name }: PointerEvent<HTMLElement>, nick: string) {
+  name.title = name.scrollWidth > name.clientWidth ? nick : ""
+}
 
 type Props = MessageLayout & {
   readonly flash: boolean
@@ -73,7 +79,12 @@ export const MessageRow = memo(function MessageRow({ message, lead, showReply, f
       <time dateTime={new Date(message.ts).toISOString()} title={fullTime(message.ts)}>
         {clockTime(message.ts)}
       </time>
-      <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties}>
+      <span className="nick" style={{ "--hue": nickHue(message.nick) } as CSSProperties} onPointerEnter={(event) => explainCutNick(event, message.nick)}>
+        {message.via !== undefined && (
+          <span className="via-mark" title={`via ${message.via}`}>
+            <RelayMark aria-hidden />
+          </span>
+        )}
         <RoleSymbol role={message.role} />
         {message.nick}
         {message.via !== undefined && <span className="via">via {message.via}</span>}

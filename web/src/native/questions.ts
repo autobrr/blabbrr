@@ -50,7 +50,6 @@ export const questions = {
   directMove: { draft: "Value", working: "bool" },
   directStep: { draft: "Value", stage: "String" },
   soju: { networks: "Value", username: "String", skipped: "Vec<String>", working: "bool" },
-  trackers: { trackers: "Value", open: "bool", query: "String" },
   initialSetup: { preset: "Value" },
   setup: { draft: "Value", saving: "bool" },
   whole: { draft: "Value", key: "String" },

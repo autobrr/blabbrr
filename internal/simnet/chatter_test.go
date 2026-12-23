@@ -45,13 +45,18 @@ func TestAStillDemoLeavesTheChannelToYou(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		RunChatter(stopped, server, ChatterOptions{UserNick: "silt", HoldNick: time.Hour, Still: still})
+		RunChatter(stopped, server, NewCorpus(1), ChatterOptions{UserNick: "silt", HoldNick: time.Hour, Still: still})
 		members := server.Members(LoungeChannel)
 		if !slices.Contains(members, regulars[0]) || !slices.Contains(members, BridgeBot) {
 			t.Errorf("still %t: %s holds %v, want the regulars and the relay in it", still, LoungeChannel, members)
 		}
 		server.mu.Lock()
 		answering := server.heard != nil
+		for _, role := range demoRoles {
+			if server.channelLocked(role.channel).roles[domain.Fold(role.nick)] == "" {
+				t.Errorf("still %t: %s has no %s in %s", still, role.nick, role.change, role.channel)
+			}
+		}
 		server.mu.Unlock()
 		if answering == still || slices.Contains(members, "silt") == still {
 			t.Errorf("still %t: answering %t and your nick held %t, want members that answer you and hold your nick only when the demo is not still", still, answering, slices.Contains(members, "silt"))

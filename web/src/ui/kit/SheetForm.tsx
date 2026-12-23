@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 
 type Props = {
-  readonly onSubmit: () => void
+  readonly onSubmit: (form: HTMLFormElement) => void
   readonly error: string | null
   readonly actions: ReactNode
   readonly children: ReactNode
@@ -14,7 +14,7 @@ export function SheetForm({ onSubmit, error, actions, children }: Props) {
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault()
-        onSubmit()
+        onSubmit(event.currentTarget)
       }}
     >
       <div className="sheet-body">

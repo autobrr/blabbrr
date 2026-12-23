@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { CleanupCommand, CleanupPreview, CleanupRequest, CleanupStatus, LoggingChange, RetentionChange, RetentionPreview, StorageReport } from "@/protocol"
 
 import { createStorageEditor, storagePanel } from "./storage"
+import { trackerWording } from "./wording"
 
 const forever = { days: 0, count: 0, includeEarlier: false }
 const year = { ...forever, days: 365 }
@@ -40,7 +41,7 @@ async function start(data = fixture()) {
     previewCleanup, confirmCleanup, cleanupStatus, formFailure: () => () => {} })
   editor.dispatch({ kind: "enter" })
   await Promise.resolve()
-  const panel = () => storagePanel(editor.get())
+  const panel = () => storagePanel(editor.get(), trackerWording)
   return { data, panel, dispatch: editor.dispatch, confirm, preview, setType, read, saveLogging, previewCleanup, confirmCleanup, cleanupStatus }
 }
 

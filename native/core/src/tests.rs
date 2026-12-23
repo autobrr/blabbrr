@@ -78,7 +78,7 @@ fn connected_with(initial: Value) -> Chat {
 
 fn connected_at(initial: Value, site: &str) -> Chat {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":site}));
@@ -87,6 +87,144 @@ fn connected_at(initial: Value, site: &str) -> Chat {
     chat.frame("snapshot", initial);
     assert_eq!(chat.active, Some(3), "{}", chat.problem);
     chat
+}
+
+fn comparing() -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({
+        "op":"start","preferred":3,"site":"http://127.0.0.1/","build":Build::stamped("1.5.0", "1.2.0"),
+    }));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    chat
+}
+
+fn running(version: &str) -> Value {
+    json!({"version":version,"minimumClientVersion":"1.0.0","features":[]})
+}
+
+fn asks_for(chat: &Chat, wanted: &str) -> bool {
+    chat.effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Http { path, .. } if path.contains(wanted)))
+}
+
+fn streams(chat: &Chat) -> usize {
+    chat.effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Stream { .. }))
+        .count()
+}
+
+#[test]
+fn chat_and_push_wait_for_the_version_check() {
+    let mut chat = comparing();
+    chat.input(json!({"op":"call","id":1,"method":"pushKey","args":[]}));
+    assert_eq!(chat.auth, Auth::Checking);
+    assert_eq!(streams(&chat), 0);
+    assert!(!asks_for(&chat, "/push"));
+    let version = chat.http("/version");
+    chat.response(version, running("1.4.0"));
+    assert_eq!(chat.auth, Auth::Open);
+    assert_eq!(streams(&chat), 1);
+    assert!(asks_for(&chat, "/push"));
+}
+
+#[test]
+fn a_push_registration_waits_for_a_sign_in_that_is_under_way() {
+    let mut chat = Chat {
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({
+        "op":"start","preferred":null,"site":"http://127.0.0.1/","build":Build::stamped("1.5.0", "1.2.0"),
+    }));
+    let me = chat.http("/auth/me");
+    chat.http_result(me, 401, json!({"error":"unauthorized"}));
+    let setup = chat.http("/check-setup");
+    chat.response(setup, json!({"setupRequired":false}));
+    chat.input(json!({"op":"authenticate","login":{"username":"fox","password":"hunter22","rememberMe":true}}));
+    chat.input(json!({"op":"call","id":1,"method":"pushKey","args":[]}));
+    assert!(!asks_for(&chat, "/push"));
+    let login = chat.http("/auth/login");
+    chat.response(login, json!({"username":"fox"}));
+    let version = chat.http("/version");
+    chat.response(version, running("1.0.0"));
+    assert_eq!(chat.auth, Auth::Outdated);
+    assert!(!asks_for(&chat, "/push"));
+}
+
+#[test]
+fn a_server_found_too_old_after_chat_opened_loses_the_stream() {
+    let mut chat = comparing();
+    let version = chat.http("/version");
+    chat.http_result(version, 0, Value::Null);
+    assert_eq!(chat.auth, Auth::Open);
+    let hangups = |chat: &Chat| {
+        chat.effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Hangup))
+            .count()
+    };
+    assert_eq!((streams(&chat), hangups(&chat)), (1, 0));
+    for _ in 0..2 {
+        chat.advance_clock(30_500);
+        chat.frame("ping", json!({}));
+        chat.input(json!({"op":"tick"}));
+    }
+    let version = chat.http("/version");
+    chat.response(version, running("1.0.0"));
+    assert_eq!(chat.auth, Auth::Outdated);
+    assert_eq!((streams(&chat), hangups(&chat)), (1, 1));
+}
+
+#[test]
+fn an_older_server_gets_no_stream_and_no_push_registration() {
+    let mut chat = comparing();
+    chat.input(json!({"op":"call","id":1,"method":"savePushDevice","args":[{}]}));
+    let version = chat.http("/version");
+    chat.response(version, running("1.0.0"));
+    assert_eq!(chat.auth, Auth::Outdated);
+    assert_eq!(streams(&chat), 0);
+    assert!(!asks_for(&chat, "/push"));
+    let panel = chat.outdated.as_ref().unwrap();
+    assert_eq!(panel.side, OutdatedSide::Server);
+    let message = panel.message.clone();
+    assert!(message.starts_with("This server runs 1.0.0."));
+    assert!(chat.effects.iter().any(|effect| matches!(effect,
+        Effect::Result { id: 1, error: Some(reason), .. } if *reason == message)));
+
+    chat.input(json!({"op":"call","id":2,"method":"dropPushDevice","args":["https://push.test/"]}));
+    assert!(asks_for(&chat, "/push/devices"));
+
+    chat.recheck();
+    assert!(chat.outdated.as_ref().unwrap().checking);
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox"}));
+    let version = chat.http("/version");
+    chat.response(version, running("1.2.0"));
+    assert_eq!(chat.auth, Auth::Open);
+    assert!(chat.outdated.is_none());
+    assert_eq!(streams(&chat), 1);
+}
+
+#[test]
+fn a_network_change_or_a_visible_window_checks_an_older_server_again() {
+    for again in [
+        json!({"op":"network"}),
+        json!({"op":"visibility","visible":true}),
+    ] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        chat.response(version, running("1.0.0"));
+        chat.input(json!({"op":"visibility","visible":false}));
+        assert!(!asks_for(&chat, "/auth/me"));
+        chat.input(again);
+        assert!(asks_for(&chat, "/auth/me"));
+    }
 }
 
 #[test]
@@ -618,6 +756,124 @@ fn tracker_list_starts_closed_and_matches_words_across_name_and_network() {
 }
 
 #[test]
+fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
+    let entry = |id: &str, address: &str| json!({"id":id,"name":id,"network":"West Shore","address":address,"tls":true,"fields":[],"announce":[],"bots":[],"chat":[]});
+    let catalog = json!({"source":"test","custom":entry("custom", ""),
+        "presets":[entry("pine", "irc.pine.example:6697"),entry("hill", "irc.hill.example:6697")]});
+    let started = |script: Script| {
+        let mut chat = Chat {
+            model: Some(Model::new(script).unwrap()),
+            ..Default::default()
+        };
+        chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
+        let me = chat.http("/auth/me");
+        chat.response(me, json!({"username":"fox"}));
+        chat.request(1, Call::Presets);
+        let presets = chat.http("/presets");
+        chat.response(presets, catalog.clone());
+        let received = chat
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Result { id: 1, value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let back = chat
+            .soju_panel(&Value::Null, "", &Default::default(), false)
+            .unwrap()
+            .back;
+        (received, back)
+    };
+    let (received, back) = started(Script::DESKTOP);
+    assert_eq!(received, catalog);
+    assert_eq!(back, "Back to the tracker list");
+    let (received, back) = started(Script::PHONE);
+    assert_eq!(received, json!({"custom":catalog["custom"]}));
+    assert_eq!(back, "Back to Add a network");
+}
+
+#[test]
+fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples() {
+    let shown = |script: Script| {
+        let mut chat = Chat {
+            model: Some(Model::new(script).unwrap()),
+            ..Default::default()
+        };
+        chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
+        let me = chat.http("/auth/me");
+        chat.response(me, json!({"username":"fox"}));
+        let mut call = |id: u64, call: Call, path: &str, payload: Value| {
+            chat.request(id, call);
+            let sent = chat.http(path);
+            chat.response(sent, payload);
+            chat.effects
+                .iter()
+                .find_map(|effect| match effect {
+                    Effect::Result {
+                        id: found, value, ..
+                    } if *found == id => Some(value.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let settings = call(
+            1,
+            Call::Network(1),
+            "/networks/1",
+            json!({"id":1,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","account":"",
+                "hasAccountPassword":false,"hasServerPassword":false,"connected":true,"website":"","guessedWebsite":"pine.example"}),
+        );
+        let login = SojuLogin {
+            address: "soju.example:6697".into(),
+            username: "fox".into(),
+            password: "disposable".into(),
+            tls: true,
+        };
+        let mut draft = call(
+            2,
+            Call::ReviewSoju(login, "1".into(), "Shore".into()),
+            "/soju/review",
+            json!({"token":"t","name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox",
+                "complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],"targets":[{"id":1,"name":"Shore","channels":[]}]}),
+        );
+        draft["fields"]["direct-stage"] = json!("channels");
+        let ask = |request: Value| -> Value {
+            let model = chat.model.as_ref().unwrap();
+            serde_json::from_str(&model.query_raw(&request.to_string()).unwrap()).unwrap()
+        };
+        let edit = ask(json!({"kind":"initialNetwork","settings":settings}));
+        let editor = ask(
+            json!({"kind":"networkEditor","name":"Shore","settings":settings,"draft":edit,"saving":false}),
+        );
+        let find = |rows: &Value, key: &str| {
+            let rows = rows.as_array().unwrap();
+            rows.iter().find(|row| row["key"] == key).cloned()
+        };
+        let website = find(&editor["form"]["fields"], "website").unwrap();
+        let direct = ask(json!({"kind":"directMove","draft":draft,"working":false}));
+        let examples = find(&direct["controls"], "templates").map(|hint| hint["text"].clone());
+        let jump = ask(json!({"kind":"jump","query":"tracker","docking":null}));
+        (website, examples, jump.to_string().contains(r#""Add""#))
+    };
+    let (website, examples, add) = shown(Script::DESKTOP);
+    assert_eq!(website["placeholder"], "pine.example");
+    assert_eq!(
+        website["hint"],
+        "Its icon shows beside the network’s name. Leave it empty to use pine.example."
+    );
+    assert_eq!(
+        examples.unwrap(),
+        "Invite examples from the matching tracker. Replace the placeholders before sending.\nGatekeeper enter #pine USERNAME IRCKEY"
+    );
+    assert!(add);
+    let (website, examples, add) = shown(Script::PHONE);
+    assert_eq!(website["placeholder"], "example.org");
+    assert_eq!(examples, None);
+    assert!(!add);
+}
+
+#[test]
 fn setup_drafts_keep_unfilled_parts_and_mask_completed_keys() {
     let chat = connected();
     let preset = json!({"id":"example","name":"Example","tls":true,"chat":["#test"],"address":"irc.example.test:6697","announce":[],
@@ -1070,7 +1326,7 @@ fn resume_connects_the_network_once_without_submitting_a_draft() {
 fn the_server_selects_the_form_before_submission() {
     for setup in [true, false] {
         let mut chat = Chat {
-            model: Some(Model::new().unwrap()),
+            model: Some(Model::new(Script::DESKTOP).unwrap()),
             ..Default::default()
         };
         chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
@@ -1138,7 +1394,45 @@ fn the_server_selects_the_form_before_submission() {
         assert_eq!(request.1["username"], "demo");
         assert!(request.1["password"] == password);
         assert_eq!(request.1.get("rememberMe").is_none(), setup);
+        assert_eq!(request.1["lasting"], false);
         assert!(request.1.get("again").is_none());
+    }
+}
+
+#[test]
+fn staying_signed_in_asks_the_server_for_a_lasting_sign_in() {
+    struct Keyring;
+    impl SessionStore for Keyring {
+        fn load(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn save(&self, _: &str, _: Option<&str>) -> bool {
+            true
+        }
+    }
+    for stay in [true, false] {
+        let store =
+            || stay.then(|| std::sync::Arc::new(Keyring) as std::sync::Arc<dyn SessionStore>);
+        for (setup, path) in [(true, "/api/auth/setup"), (false, "/api/auth/login")] {
+            let mut chat = Chat {
+                model: Some(Model::new(Script::DESKTOP).unwrap()),
+                ..Default::default()
+            };
+            chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
+            let me = chat.http("/auth/me");
+            chat.http_result(me, 401, json!(null));
+            let check = chat.http("/auth/check-setup");
+            chat.response(check, json!({"setupRequired":setup}));
+            chat.authenticate("demo", "abcdefgh", "abcdefgh", store())
+                .unwrap();
+            let body = chat.effects.iter().find_map(|e| match e {
+                Effect::Http {
+                    path: sent, body, ..
+                } if sent == path => body.as_ref(),
+                _ => None,
+            });
+            assert_eq!(body.unwrap()["lasting"], stay, "{path}");
+        }
     }
 }
 
@@ -1157,7 +1451,7 @@ fn remote_http_refuses_the_account_password_before_any_request() {
     ] {
         for setup in [true, false] {
             let mut chat = Chat {
-                model: Some(Model::new().unwrap()),
+                model: Some(Model::new(Script::DESKTOP).unwrap()),
                 ..Default::default()
             };
             chat.input(json!({"op":"start","preferred":null,"site":site}));
@@ -1194,7 +1488,7 @@ fn remote_http_refuses_the_account_password_before_any_request() {
 #[test]
 fn an_openid_connect_code_is_redeemed_over_remote_http() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":null,"site":"http://192.0.2.10:7478/"}));
@@ -1280,15 +1574,22 @@ fn sign_out_stops_new_requests_until_the_logout_result() {
     chat.request(1, Call::Logout);
     let logout = chat.http("/auth/logout");
     chat.request(2, Call::Password("before".into(), "after".into()));
-    assert!(chat.effects.is_empty(), "{:?}", chat.effects);
+    assert!(
+        matches!(&chat.effects[..], [Effect::Hangup]),
+        "{:?}",
+        chat.effects
+    );
     chat.http_result(logout, 204, Value::Null);
     assert!(matches!(
         &chat.effects[..],
-        [Effect::Result {
-            id: 1,
-            error: None,
-            ..
-        }]
+        [
+            Effect::Hangup,
+            Effect::Result {
+                id: 1,
+                error: None,
+                ..
+            }
+        ]
     ));
 }
 
@@ -1305,8 +1606,13 @@ fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
         let mut chat = connected();
         chat.effects.clear();
         chat.request(1, call);
+        let requests: Vec<_> = chat
+            .effects
+            .iter()
+            .filter(|effect| !matches!(effect, Effect::Hangup))
+            .collect();
         assert!(
-            matches!(&chat.effects[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
+            matches!(&requests[..], [Effect::Http { session: Some(actual), .. }] if actual == &change)
         );
     }
 }
@@ -1314,7 +1620,7 @@ fn password_rotation_replaces_the_saved_session_and_logout_clears_it() {
 #[test]
 fn unreachable_servers_do_not_offer_login_or_setup() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":null,"site":"http://127.0.0.1/"}));
@@ -1381,9 +1687,11 @@ fn check_session_storage(writable: bool) {
             Login {
                 client: "test",
                 autobrr_dialogs: false,
+                script: Script::DESKTOP,
                 server: server.clone(),
                 store: Some(store.clone()),
                 preferred: None,
+                build: Build::default(),
             },
             move |event| {
                 let _ = tx.send(event);
@@ -1692,7 +2000,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
 #[test]
 fn reconnect_refreshes_hosting_after_a_failed_probe() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     let checking_uploads = |chat: &Chat| {
@@ -1742,7 +2050,7 @@ fn reconnect_refreshes_hosting_after_a_failed_probe() {
 #[test]
 fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/blabbrr/"}));
@@ -1821,7 +2129,7 @@ fn an_upload_returns_its_link_on_the_site_and_releases_the_file() {
 #[test]
 fn unavailable_encoder_offers_a_cleaned_copy_and_still_warns_for_the_original() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));
@@ -1869,7 +2177,7 @@ fn unavailable_encoder_offers_a_cleaned_copy_and_still_warns_for_the_original() 
 #[test]
 fn cancelled_upload_releases_its_handle_once_and_ignores_a_late_link() {
     let mut chat = Chat {
-        model: Some(Model::new().unwrap()),
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
         ..Default::default()
     };
     chat.input(json!({"op":"start","preferred":3,"site":"https://chat.example/"}));

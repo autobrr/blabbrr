@@ -51,7 +51,7 @@ export type StreamEvent =
 export type StreamStatus = "connecting" | "live" | "reconnecting"
 
 export type StreamHandlers = {
-  pendingRenewal?: () => Promise<unknown> | undefined
+  hold?: () => Promise<unknown> | undefined
   onNotification?: (note: ChatNotification) => void
   onEvent(event: StreamEvent): void
   onStatus(status: StreamStatus): void
@@ -105,9 +105,9 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
 
   const connect = () => {
     if (closed || source !== null) return
-    const renewal = handlers.pendingRenewal?.()
-    if (renewal) {
-      void renewal.then(connect, connect)
+    const held = handlers.hold?.()
+    if (held) {
+      void held.then(connect, connect)
       return
     }
     const resumed = lastSeen !== null

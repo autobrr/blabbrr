@@ -214,10 +214,15 @@ func (r *relayRun) send(t *testing.T, owner phone, nick, text string) {
 
 func (r *relayRun) mention(t *testing.T, id domain.MessageID, nick, text string) {
 	t.Helper()
+	r.say(t, mention(id, 1, nick, text))
+}
+
+func (r *relayRun) say(t *testing.T, event domain.Event) {
+	t.Helper()
 	select {
-	case r.events <- mention(id, 1, nick, text):
+	case r.events <- event:
 	case <-t.Context().Done():
-		t.Fatal("could not queue mention")
+		t.Fatal("could not queue an event")
 	}
 	advance(t, 3*time.Second)
 }

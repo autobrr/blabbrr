@@ -348,6 +348,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		Addr:                         config.Listen,
 		Handler:                      api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies, Version: version}),
 		ReadHeaderTimeout:            10 * time.Second,
+		MaxHeaderBytes:               64 << 10,
 		IdleTimeout:                  3 * time.Minute,
 	}
 

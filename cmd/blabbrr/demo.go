@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"net/http"
 	"net/netip"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/mentions"
 	"github.com/s0up4200/blabbrr/internal/previews"
 	"github.com/s0up4200/blabbrr/internal/publicweb"
@@ -28,8 +30,11 @@ const (
 	demoNetworkName = "Simnet"
 	demoAccountPass = "correct horse"
 	demoInviteKey   = "demo-irc-key"
+	demoSeed        = 42
 	seedBatch       = 5000
 	seedSpan        = 400 * 24 * time.Hour
+	chatSpan        = 300 * 24 * time.Hour
+	chatPace        = 30 * time.Second
 )
 
 func demoCommand(load func() settings) *cobra.Command {
@@ -39,6 +44,7 @@ func demoCommand(load func() settings) *cobra.Command {
 		seedOnly  bool
 		talkEvery time.Duration
 		still     bool
+		repeat    bool
 		simListen string
 	)
 	command := &cobra.Command{
@@ -50,17 +56,18 @@ func demoCommand(load func() settings) *cobra.Command {
 				config.DataDir = "demo-data-PROTOTYPE-wipe-me"
 			}
 			if seedOnly {
-				return createDemoHistory(command.Context(), config.DataDir, simListen, nick, seed)
+				return createDemoHistory(command.Context(), config.DataDir, simListen, nick, seed, repeat)
 			}
 			var server *simnet.Server
+			var corpus *simnet.Corpus
 			return run(command.Context(), config, hooks{
 				refusedJoinWait: 500 * time.Millisecond,
 				beforeStart: func(ctx context.Context, store *history.Store, log zerolog.Logger) (err error) {
-					server, err = prepareDemo(ctx, store, log, simListen, nick, seed)
+					server, corpus, err = prepareDemo(ctx, store, log, simListen, nick, seed, repeat)
 					return err
 				},
 				alongside: func(ctx context.Context) {
-					simnet.RunChatter(ctx, server, simnet.ChatterOptions{UserNick: nick, HoldNick: 8 * time.Second, TalkEvery: talkEvery, Still: still})
+					simnet.RunChatter(ctx, server, corpus, simnet.ChatterOptions{UserNick: nick, HoldNick: 8 * time.Second, TalkEvery: talkEvery, Still: still})
 				},
 				previews: previews.New(publicweb.Unguarded(&http.Client{Transport: demoWeb()}, "blabbrr-demo")),
 			})
@@ -69,44 +76,45 @@ func demoCommand(load func() settings) *cobra.Command {
 	command.Flags().StringVar(&nick, "nick", "silt", "your nick on the simulated network")
 	command.Flags().BoolVar(&seedOnly, "seed-only", false, "write a fresh history to a new data directory without starting the simulator")
 	command.Flags().IntVar(&seed, "seed", 250_000, "messages of history to generate on the first run")
+	command.Flags().BoolVar(&repeat, "repeat-chat", false, "repeat the chat until it fills the history, for tests that scroll far back")
 	command.Flags().DurationVar(&talkEvery, "talk-every", 1500*time.Millisecond, "pause between simulated lines")
 	command.Flags().BoolVar(&still, "still", false, "keep the simulated members silent, so the only new lines are your own")
 	command.Flags().StringVar(&simListen, "sim-listen", "127.0.0.1:16697", "address of the simulated IRC network; a second demo needs its own, with its own --listen and --data-dir")
 	return command
 }
 
-func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, address, nick string, seed int) (*simnet.Server, error) {
+func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, address, nick string, seed int, repeat bool) (*simnet.Server, *simnet.Corpus, error) {
 	saved, err := store.Networks(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(saved) > 0 && saved[0].Config.Address != address {
-		return nil, fmt.Errorf("the demo data in this folder is for a simulated network at %s: pass --sim-listen %s or another --data-dir", saved[0].Config.Address, saved[0].Config.Address)
+		return nil, nil, fmt.Errorf("the demo data in this folder is for a simulated network at %s: pass --sim-listen %s or another --data-dir", saved[0].Config.Address, saved[0].Config.Address)
 	}
 	direct, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
 		Channels: []simnet.ChannelOptions{{Name: "#beacon"}, {Name: "#berth", Key: "ticket"}},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	endpoint, err := netip.ParseAddrPort(direct.Addr())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cert, err := simnet.Certificate(time.Now().Add(24 * time.Hour))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	harbor, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
 		TLS:      &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}},
 		Channels: []simnet.ChannelOptions{{Name: "#dock"}},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	secure, err := netip.ParseAddrPort(harbor.Addr())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	server, err := simnet.Listen(ctx, address, simnet.Options{
 		Accounts:  map[string]string{nick: demoAccountPass},
@@ -119,7 +127,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 				InviteOnly: true, TopicLocked: true, Access: map[string]string{nick: "o"},
 			},
 			{Name: simnet.HelpChannel, Topic: "Ask here, wait for an answer.", TopicBy: "ops", TopicLocked: true, Access: map[string]string{nick: "v"}},
-			{Name: simnet.AnnounceChannel, Topic: "New uploads.", TopicBy: "ops"},
+			{Name: simnet.AnnounceChannel, Topic: "New releases from open source projects.", TopicBy: "ops"},
 		},
 		Motd: []string{
 			"\x02Welcome to Simnet\x02, the network blabbrr's demo runs on.",
@@ -129,7 +137,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 			"  2. Ask in #help, then give people a while to answer.",
 			"  3. No spoilers in #lounge.",
 			"",
-			"New uploads are announced in #announce. Mute it if it gets loud.",
+			"New open source releases are announced in #announce. Mute it if it gets loud.",
 			"Rules in full: https://simnet.test/rules",
 		},
 		MotdOnAsk: true,
@@ -139,21 +147,22 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w (is another demo running? give this one its own --sim-listen, --listen and --data-dir)", err)
+		return nil, nil, fmt.Errorf("%w (is another demo running? give this one its own --sim-listen, --listen and --data-dir)", err)
 	}
 	simnet.SeatLurkers(server, simnet.HelpChannel)
 	if len(saved) > 0 {
-		return server, nil
+		return server, simnet.NewCorpus(uint64(time.Now().UnixNano())), nil
 	}
 	started := time.Now()
-	if err := seedDemo(ctx, store, address, nick, seed); err != nil {
-		return nil, err
+	corpus := simnet.NewCorpus(demoSeed)
+	if err := seedDemo(ctx, store, corpus, address, nick, seed, repeat); err != nil {
+		return nil, nil, err
 	}
 	log.Info().Int("messages", seed).Dur("took", time.Since(started)).Msg("demo history seeded")
-	return server, nil
+	return server, corpus, nil
 }
 
-func createDemoHistory(ctx context.Context, dir, address, nick string, seed int) error {
+func createDemoHistory(ctx context.Context, dir, address, nick string, seed int, repeat bool) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return fmt.Errorf("create new demo directory: %w", err)
 	}
@@ -161,10 +170,10 @@ func createDemoHistory(ctx context.Context, dir, address, nick string, seed int)
 	if err != nil {
 		return err
 	}
-	return errors.Join(seedDemo(ctx, store, address, nick, seed), store.Close(context.WithoutCancel(ctx)))
+	return errors.Join(seedDemo(ctx, store, simnet.NewCorpus(demoSeed), address, nick, seed, repeat), store.Close(context.WithoutCancel(ctx)))
 }
 
-func seedDemo(ctx context.Context, store *history.Store, address, nick string, seed int) error {
+func seedDemo(ctx context.Context, store *history.Store, corpus *simnet.Corpus, address, nick string, seed int, repeat bool) error {
 	if seed < 1 {
 		return errors.New("demo history needs at least one message")
 	}
@@ -197,41 +206,89 @@ func seedDemo(ctx context.Context, store *history.Store, address, nick string, s
 		}
 		byName[channel.Name] = buffer.ID
 	}
-	return seedHistory(ctx, store, byName, nick, seed)
+	return seedHistory(ctx, store, corpus, byName, nick, seed, repeat)
 }
 
-func seedHistory(ctx context.Context, store *history.Store, byName map[string]domain.BufferID, nick string, total int) error {
-	corpus := simnet.NewCorpus(42)
+type seededTalk struct {
+	at   time.Time
+	talk simnet.Talk
+}
+
+func demoTimeline(corpus *simnet.Corpus, nick string, total int, repeat bool, now time.Time) iter.Seq[seededTalk] {
+	return func(yield func(seededTalk) bool) {
+		evenly := func(count int, span time.Duration, next func() simnet.Talk) bool {
+			at := now.Add(-seedSpan)
+			for range count {
+				at = at.Add(span / time.Duration(count))
+				if !yield(seededTalk{at, next()}) {
+					return false
+				}
+			}
+			return true
+		}
+		var script [][]simnet.Talk
+		older := total
+		if !repeat {
+			script = corpus.Backlog(nick)
+			for _, conversation := range script {
+				older -= len(conversation)
+			}
+		}
+		if repeat || older < 0 {
+			evenly(total, seedSpan, func() simnet.Talk { return corpus.Next(nick) })
+			return
+		}
+		if !evenly(older, seedSpan-chatSpan, corpus.Announcement) {
+			return
+		}
+		for index, conversation := range script {
+			left := float64(len(script)-index) / float64(len(script))
+			at := now.Add(-time.Duration(left * left * float64(chatSpan)))
+			for _, talk := range conversation {
+				if !yield(seededTalk{at, talk}) {
+					return
+				}
+				at = at.Add(chatPace)
+			}
+		}
+	}
+}
+
+func seedHistory(ctx context.Context, store *history.Store, corpus *simnet.Corpus, byName map[string]domain.BufferID, nick string, total int, repeat bool) error {
 	var nickOnly mentions.Rule
-	step := seedSpan / time.Duration(total)
-	moment := time.Now().Add(-seedSpan)
 	drafts := make([]history.Draft, 0, seedBatch)
-	for index := range total {
-		talk := corpus.Next(nick)
-		moment = moment.Add(step)
-		_, mentioned := nickOnly.Find(talk.Text, nick)
+	for seeded := range demoTimeline(corpus, nick, total, repeat, time.Now()) {
+		talk := seeded.talk
+		text, style := ircconn.Styled(talk.Text)
+		_, mentioned := nickOnly.Find(text, nick)
 		draft := history.Draft{
 			Buffer:    byName[talk.Channel],
-			Time:      domain.UnixMilli(moment.UnixMilli()),
+			Time:      domain.UnixMilli(seeded.at.UnixMilli()),
 			Kind:      domain.KindMessage,
 			Nick:      talk.Nick,
-			Text:      talk.Text,
+			Text:      text,
+			Style:     style,
 			Highlight: mentioned,
 		}
-		if reference, found := replies.Detect(talk.Text); found && talk.Channel != simnet.AnnounceChannel {
+		if reference, found := replies.Detect(text); found && talk.Channel != simnet.AnnounceChannel {
 			draft.Reply = history.ReplyTarget{
 				Nick:        reference.Nick,
 				QuotePrefix: reference.QuotePrefix,
 				Within:      6 * time.Hour,
-				Lead:        len(talk.Text) - len(replies.Body(talk.Text)),
+				Lead:        len(text) - len(replies.Body(text)),
 			}
 		}
 		drafts = append(drafts, draft)
-		if len(drafts) == seedBatch || index == total-1 {
+		if len(drafts) == seedBatch {
 			if _, err := store.Append(ctx, drafts...); err != nil {
 				return err
 			}
 			drafts = drafts[:0]
+		}
+	}
+	if len(drafts) > 0 {
+		if _, err := store.Append(ctx, drafts...); err != nil {
+			return err
 		}
 	}
 	for _, buffer := range byName {

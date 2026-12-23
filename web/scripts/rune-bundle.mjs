@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "vite"
 
-export async function bundleRune(entry = "src/native/rune.ts") {
+export async function bundleRune(entry = "src/native/desktopClient.ts") {
   const scorer = fileURLToPath(new URL("./command-score.mjs", import.meta.resolve("cmdk")))
   const [bundle] = await build({
     configFile: false,

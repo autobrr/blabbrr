@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Stay signed in on Rune and the phone clients
+
+Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.
+
+A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a phone client with that option off, and the app forgets it when it closes. The change takes effect at the next sign-in with an updated server and an updated app. A device already signed in keeps its 30 days and then asks once more.
+
+**A lost phone or computer stays signed in until your password changes.** On another device, open **Settings → Account → Change password**. That signs out every other device and stops your autobrr grants, which you must [issue again](../README.md#send-live-announcements-to-autobrr).
+
+If you cannot change it there because you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices. Because blabbrr asks an OpenID Connect provider only at sign-in, removing or blocking a person at the provider does not sign out a Rune or phone client that is already signed in.
+
+### Sign-ins take turns on a busy server
+
+blabbrr now checks two sign-in passwords at a time and lets the others wait up to 5 seconds. Before, many attempts at once could use up the server's memory. If you see "server busy, try again in a few seconds", blabbrr has not checked your password yet, so sign in again.
+
+### Everyday chat in the demo
+
+`blabbrr demo` now fills its simulated network with chat about tech, hobbies and open source. Each chat message appears once in the history of a new demo, so a search finds different messages. A demo folder from an earlier version keeps its old history, so pass a new `--data-dir` to see only the new chat.
+
+To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
+
+### Names from a relay
+
+In a wide chat, a small icon now marks a name that comes through a relay, so “via” and the relay’s name no longer cut the name short. Point at the icon to see which relay it is.
+
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
@@ -19,6 +43,8 @@ An open browser tab no longer reloads while you have a draft, a message that is 
 Start the server or Rune with `--version` to see which build you have, for example for a bug report. A build that cannot read the Git tags, such as one from a source archive, says `dev`.
 
 `blabbrr list-users` now also shows which versions of Rune and the phone clients each user is signed in with. The apps send only their name and version, and the server stores them in `data/auth.db` with the sign-in and deletes them with it.
+
+If your app and your server are ever too far apart, blabbrr now says which of the two needs an update.
 
 ### Refused commands
 
@@ -62,7 +88,7 @@ In **Edit network**, enter the bot’s nick and message without `/msg`, for exam
 
 The web client and Rune now send your blabbrr password only over HTTPS, or over HTTP to `127.0.0.1` or `[::1]` on the same machine. This covers signing in, creating the first account and changing your password. Plain HTTP stops working from other devices, at `http://localhost` and over VPN or tunnel addresses such as `http://100.x.y.z:7478`. The server does not redirect HTTP to HTTPS.
 
-Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working. The phone clients get this rule in a later update.
+Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working.
 
 Before upgrading, set up HTTPS for other devices using [Access from other devices](../README.md#access-from-other-devices). In Rune, change the saved server address with **Change server** on its sign-in screen.
 
