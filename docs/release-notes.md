@@ -88,7 +88,7 @@ In **Edit network**, enter the bot’s nick and message without `/msg`, for exam
 
 The web client and Rune now send your blabbrr password only over HTTPS, or over HTTP to `127.0.0.1` or `[::1]` on the same machine. This covers signing in, creating the first account and changing your password. Plain HTTP stops working from other devices, at `http://localhost` and over VPN or tunnel addresses such as `http://100.x.y.z:7478`. The server does not redirect HTTP to HTTPS.
 
-Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working. The phone clients get this rule in a later update.
+Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working.
 
 Before upgrading, set up HTTPS for other devices using [Access from other devices](../README.md#access-from-other-devices). In Rune, change the saved server address with **Change server** on its sign-in screen.
 
