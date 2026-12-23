@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#0b0a19" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f7f8ff">
+    <title>Privacy Policy — blabbrr</title>
+    <meta name="description" content="What the blabbrr app for iPhone and iPad stores on your device, what it sends to your server, and what the push relay handles.">
+    <link rel="canonical" href="https://blabbrr.app/privacy">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://blabbrr.app/privacy">
+    <meta property="og:site_name" content="blabbrr">
+    <meta property="og:title" content="Privacy Policy — blabbrr">
+    <meta property="og:description" content="What the blabbrr app for iPhone and iPad stores on your device, what it sends to your server, and what the push relay handles.">
+    <link rel="icon" href="../assets/blabbrr.svg" type="image/svg+xml">
+    <script>
+      try {
+        const theme = localStorage.getItem("blabbrr.site.theme")
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="../site.css">
+  </head>
+  <body id="top" class="doc">
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    </svg>
+
+    <header>
+      <a class="brand" href="../"><img src="../assets/blabbrr.svg" width="40" height="40" alt="">blabbrr</a>
+      <nav aria-label="Main">
+        <a href="../#features">Features</a>
+        <a href="../#screenshots">Screenshots</a>
+        <a href="../#install">Install</a>
+        <a href="../#clients">Apps</a>
+      </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch color scheme" disabled></button>
+    </header>
+
+    <main class="policy">
+      <div class="policy-head">
+        <h1>How does blabbrr handle your data?</h1>
+        <p class="lead">This privacy policy covers our iPhone and iPad app and relay at <code>push.blabbrr.app</code>. The blabbrr project is responsible for both.</p>
+        <p class="meta">Effective 23 December 2026.</p>
+      </div>
+
+      <section id="summary">
+        <h2>In short, what should I know?</h2>
+        <ul>
+          <li>Each server belongs to its operator, and we neither host your chat nor see your messages.</li>
+          <li>The app has no ads, tracking, analytics or crash-reporting tools.</li>
+          <li>Your phone saves your server address, settings and any sign-in cookie or push keys but never your password.</li>
+          <li>Encrypted alerts go through Cloudflare to our relay in Germany and then directly to Apple, so neither Cloudflare nor the relay nor Apple can read your messages.</li>
+          <li>You can turn off notifications to remove your relay registration and push keys, sign out to clear your saved sign-in and uninstall to clear local settings.</li>
+        </ul>
+      </section>
+
+      <section id="on-your-phone">
+        <h2>What stays on my device?</h2>
+        <p>The app saves your server address, username, alert IDs, settings and a scrambled record of each upload service you approve. Device backups, including iCloud Backup, can contain this data.</p>
+        <p>Apple’s Keychain saves a cookie if you stay signed in. While notifications are on, it holds decryption keys, your server’s public push key, a sign-in ID, push address and management secret. These Keychain items never sync to iCloud.</p>
+        <p>Chat history, drafts, room and member lists, icons and previews stay in memory only. Decrypted alerts stay in Notification Center until cleared. Your settings control lock screen previews.</p>
+        <p>The app reads only photos, files and clipboard items you pick, drop or paste. You choose where to save pictures. Temporary copies may remain. The app tries to delete them after each upload and when you first open a conversation after the app starts.</p>
+      </section>
+
+      <section id="your-server">
+        <h2>What goes to my server?</h2>
+        <p>Chat goes directly to your server and on to IRC networks under their rules. Password sign-in sends your username and password directly to your server, which logs your IP address on failure. Your server also gets any IRC passwords you enter. It saves your platform and app version for administrators.</p>
+        <p>Signing in through another service (OpenID Connect) opens a window that shares browser cookies. The app gets a one-time code. Your server learns which service you used, your ID there and any verified email the service supplies.</p>
+        <p>Links open in your browser. Your server fetches and caches previews from sites or embed services and sends images to the app.</p>
+        <h3>Who receives my files?</h3>
+        <p>Built-in uploads go to your server with your cookie and app version and never expire on their own. External upload services get files directly and see your IP address but get neither your cookie nor the app version. Pasting or dropping an image can upload it to an approved service automatically. <strong>Files can go public before you tap Send and stay public after a failed send, cancellation or sign-out.</strong> Original photos may include your location unless you send a cleaned copy.</p>
+      </section>
+
+      <section id="push-relay">
+        <h2>How do notifications work?</h2>
+        <p>Our relay runs on a server in Germany. It supports Google’s push service for a future Android app. The app contacts the relay only while notifications are on or to remove your registration. iOS adds the app name, build number, system software versions and preferred languages to these requests.</p>
+        <p>Your phone sends the relay its platform, Apple device token and your account’s public signing key. The relay returns a random push address and management secret. Your phone uses the secret to update keys or tokens, unregister and regularly check if a sending limit paused alerts.</p>
+        <p>Your server gets the push address, public encryption key and authentication secret. It never gets the management secret or private key. It encrypts the sender, conversation, message preview, unread mention count and an ID linking the alert to your sign-in.</p>
+        <p>Every request to the relay passes through Cloudflare, which ends the encrypted connection before the relay. Cloudflare sees what the relay sees, plus the IP address of each phone and server that connects. It sees the device token when a phone registers. It cannot read alerts, because they stay encrypted for your phone.</p>
+        <h3>What can the relay see?</h3>
+        <p>For alerts and confirmations, the relay sees the time, push address, account’s public signing key, server IP address and the server’s software version, operating system and processor type. The key tells the relay which phones share an account.</p>
+        <p>The relay sees each alert’s encrypted size, priority and delivery time limit. An unencrypted grouping code reveals the server’s numeric conversation ID. The relay cannot read the sender’s nickname, conversation name or message. If the server operator sets a contact address, each alert carries it. The relay never uses or stores it.</p>
+        <p>Your server checks that your phone is registered and signed in when the server starts, after registration and after password changes. It confirms this to the relay so phones without alerts stay registered. Confirmations carry no alert, grouping code or contact address and trigger no country lookup or contact with push services.</p>
+        <h3>What does Apple receive?</h3>
+        <p>Apple receives every encrypted alert directly from the relay with the device token, app ID, delivery settings, grouping code and fallback text “blabbrr” and “Someone mentioned you.” Your phone shows this text only if decryption fails or times out or no sign-in matches.</p>
+        <p>Cloudflare, Apple and our hosting providers handle this data under terms that protect it at least as well as this policy describes.</p>
+      </section>
+
+      <section id="retention">
+        <h2>How long does the relay keep data?</h2>
+        <p>Relay registrations contain no name, email address or server address. Cleanup runs at startup and hourly.</p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">What does the relay keep?</th>
+              <th scope="col">Why does it keep this data and for how long?</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Each registration holds a random address ID, a hash of the management secret, platform, device token, account public key, creation time, revision number and last-used UTC day.</td>
+              <td>The relay needs this for delivery. It saves only the day of the last accepted alert or confirmation without saying which. It deletes registrations on request or if the push service reports an invalid or unregistered token. Other refusals leave them intact. A registration expires after <strong>24 hours</strong> only if the relay has never accepted an alert or confirmation for it. Otherwise it expires after <strong>60 UTC days</strong> without another accepted alert or confirmation.</td>
+            </tr>
+            <tr>
+              <td>Each account record holds the public key, block status, last active UTC day, daily alert count, last accepted alert time and per-second counts for the minute ending then.</td>
+              <td>Accepted alerts update the time and counts to enforce limits. Once the last phone leaves, the relay deletes the key after the last active UTC day and the next UTC day pass. Blocked keys stay until unblocked and then follow this rule.</td>
+            </tr>
+            <tr>
+              <td>The relay keeps each phone’s IP address and registration attempt count.</td>
+              <td>To limit attempts, it keeps both in memory for at most about two minutes. A restart clears both.</td>
+            </tr>
+            <tr>
+              <td>The relay counts confirmations by account public key and server IP address. It uses only the first half of an IPv6 address.</td>
+              <td>To limit confirmations, the relay counts the first one per registration each UTC day unless the relay already accepted an alert for it that day. These details stay in memory for at most about an hour. A restart clears them.</td>
+            </tr>
+            <tr>
+              <td>The relay totals accepted, refused and failed alerts daily. It counts active accounts by server version and country on their first accepted alert each UTC day.</td>
+              <td>We keep totals indefinitely to plan capacity. They contain no key, phone ID, push address or IP address.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>For alerts only, the relay checks the server’s country locally in memory and uses <code>ZZ</code> if unknown. It writes no IP addresses, alerts or send logs to disk. The proxy in front of the relay keeps no access or error logs. The tunnel from Cloudflare logs no request paths. The relay normally logs nothing and never logs personal data.</p>
+        <p>We keep one encrypted relay database backup per day on a server in the Netherlands for up to 7 days. Deleted registrations can remain there that long.</p>
+      </section>
+
+      <section id="delete">
+        <h2>How can I delete my data?</h2>
+        <p>You can disable alerts in <strong>Settings → Notifications</strong> or sign out in <strong>Settings → Account</strong>. Both clear alerts, delete decryption keys immediately and request removal from your server and the relay.</p>
+        <p>Only sign-out clears your saved cookie. If the relay is offline, the app keeps the push address and management secret in Keychain to retry even after sign-out. Unused registrations expire as above.</p>
+        <p><strong>You should sign out before uninstalling.</strong> Uninstalling clears settings, upload approvals and temporary files but can leave your sign-in cookie and push keys in Keychain.</p>
+        <p><strong>Settings → Storage</strong> lets you limit history and clear past events. Limits never remove bookmarks, mentions or your own messages. You can delete entire conversations in blabbrr’s web or desktop app. Your server operator can delete your account.</p>
+      </section>
+
+      <section id="contact">
+        <h2>Who can I contact?</h2>
+        <p>You can reach us at <a href="mailto:support@blabbrr.app">support@blabbrr.app</a>. We cannot find registrations by name or email. You can complain to the data protection authority where you live.</p>
+        <p class="source-note">You can read the <a href="https://github.com/autobrr/blabbrr/blob/main/relay/README.md">relay code and protocol</a>.</p>
+      </section>
+    </main>
+
+    <footer id="footer">
+      <div class="byline">
+        <a class="brand" href="../"><img src="../assets/blabbrr.svg" alt="" width="28" height="28">blabbrr</a>
+        <span>by the <a href="https://autobrr.com/">autobrr team</a></span>
+      </div>
+      <a href="https://github.com/autobrr/blabbrr/blob/main/LICENSE">GPL-2.0-or-later</a>
+      <a href="https://github.com/autobrr/blabbrr">GitHub <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </footer>
+
+    <script>
+      const root = document.documentElement
+      const toggle = document.querySelector(".theme-toggle")
+      const darkMode = matchMedia("(prefers-color-scheme: dark)")
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce), (-webkit-transform-3d: 0)")
+      const darkThemeColor = document.querySelector('meta[name="theme-color"][media]')
+      let theme = root.dataset.theme || (darkMode.matches ? "dark" : "light")
+      let transition
+      function showTheme() {
+        root.dataset.theme = theme
+        darkThemeColor.media = theme === "dark" ? "all" : "not all"
+        const action = theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+        toggle.setAttribute("aria-label", action)
+        toggle.title = action
+      }
+      function saveTheme() {
+        try {
+          if (theme === (darkMode.matches ? "dark" : "light")) localStorage.removeItem("blabbrr.site.theme")
+          else localStorage.setItem("blabbrr.site.theme", theme)
+        } catch {}
+      }
+      showTheme()
+      darkMode.addEventListener("change", () => {
+        theme = darkMode.matches ? "dark" : "light"
+        transition?.skipTransition()
+        showTheme()
+        saveTheme()
+      })
+      toggle.disabled = false
+      toggle.addEventListener("click", () => {
+        theme = theme === "dark" ? "light" : "dark"
+        saveTheme()
+        if (!document.startViewTransition || reducedMotion.matches || transition) {
+          transition?.skipTransition()
+          showTheme()
+          return
+        }
+        const { x, y, width, height } = toggle.getBoundingClientRect()
+        root.style.setProperty("--origin", `${x + width / 2}px ${y + height / 2}px`)
+        transition = document.startViewTransition(showTheme)
+        transition.ready.catch(() => {})
+        transition.finished.then(() => { transition = undefined })
+      })
+    </script>
+  </body>
+</html>

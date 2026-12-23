@@ -40,7 +40,7 @@ Use a dedicated user, a local disk and a private directory with mode `0700`. The
 
 Start `blabbrr-relay` with no arguments. Terminate it with SIGTERM or SIGINT to drain active sends. Keep its clock synchronized. The [Apple provider token](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns) is signed with ES256 and reused for 50 minutes. The [FCM HTTP v1 client](https://firebase.google.com/docs/cloud-messaging/auth-server) uses short-lived OAuth tokens. Both clients connect directly to fixed provider hosts and refuse redirects.
 
-Terminate TLS on the same host, or at a tunnel provider that the [privacy policy](../docs/push.md#push-relay-privacy-policy) names. Replace any incoming `X-Real-IP` with the client address. Behind a tunnel, take that address from the provider’s client address header, and let only the tunnel reach the proxy. Suppress request logs, URL capture, body capture, disk buffering, HTTP retries and caching at every layer. Allow at most 4,096 bytes per request body and give the upstream more than ten seconds to answer. Keep the database, its WAL and backups private. Take a consistent backup with SQLite’s online backup API and test it on a separate disk before relying on it.
+Terminate TLS on the same host, or at a tunnel provider that the [privacy policy](https://blabbrr.app/privacy) names. Replace any incoming `X-Real-IP` with the client address. Behind a tunnel, take that address from the provider’s client address header, and let only the tunnel reach the proxy. Suppress request logs, URL capture, body capture, disk buffering, HTTP retries and caching at every layer. Allow at most 4,096 bytes per request body and give the upstream more than ten seconds to answer. Keep the database, its WAL and backups private. Take a consistent backup with SQLite’s online backup API and test it on a separate disk before relying on it.
 
 Use the same `RELAY_DATABASE` setting and service user for these local commands. The block commands take the account’s public VAPID key as unpadded base64url.
 
@@ -67,7 +67,7 @@ On the push address, the phone sends `Authorization: Bearer <secret>` for these 
 | `PUT` | Same body as registration, same platform. Replaces the token or authorized public key and returns `204`. |
 | `DELETE` | Removes the registration and returns `204`. On the blabbrr server also call `DELETE /api/push/devices?endpoint=` with the URL-encoded push address. |
 
-A missing registration or mismatched secret returns `404`. Register again after a lost database or expired registration. A registration with neither an accepted alert nor a confirmation expires after 24 hours. The other retention rules are in the [privacy policy](../docs/push.md#push-relay-privacy-policy).
+A missing registration or mismatched secret returns `404`. Register again after a lost database or expired registration. A registration with neither an accepted alert nor a confirmation expires after 24 hours. The other retention rules are in the [privacy policy](https://blabbrr.app/privacy).
 
 ## Confirm a registration
 
