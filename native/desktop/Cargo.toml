@@ -19,6 +19,7 @@ rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d" }
 
 [build-dependencies]
+embed-resource = "3"
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d", default-features = false, features = ["woff2"] }
 
 [dev-dependencies]

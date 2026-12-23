@@ -10,7 +10,7 @@ use reqwest::{
 use serde_json::json;
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Read, Seek},
+    io::{BufRead, BufReader, Read},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -113,7 +113,7 @@ impl Source {
                     return None;
                 }
                 let mut read = vec![0; usize::try_from(size).ok()?];
-                read_from_start(&file, &mut read).ok()?;
+                read_exact_at(&file, &mut read, 0).ok()?;
                 Some(read.into())
             }
         }
@@ -121,21 +121,41 @@ impl Source {
 }
 
 #[cfg(unix)]
-fn read_from_start(file: &std::fs::File, read: &mut [u8]) -> std::io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, read, 0)
+fn read_exact_at(file: &std::fs::File, read: &mut [u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, read, offset)
 }
 
 #[cfg(windows)]
-fn read_from_start(file: &std::fs::File, read: &mut [u8]) -> std::io::Result<()> {
+fn read_exact_at(file: &std::fs::File, read: &mut [u8], offset: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt;
     let mut done = 0;
     while done < read.len() {
-        match file.seek_read(&mut read[done..], done as u64)? {
+        match file.seek_read(&mut read[done..], offset + done as u64)? {
             0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
             n => done += n,
         }
     }
     Ok(())
+}
+
+fn file_body(file: Arc<std::fs::File>, size: u64) -> reqwest::Body {
+    const CHUNK: u64 = 64 * 1024;
+    reqwest::Body::wrap_stream(futures_util::stream::try_unfold(0, move |offset| {
+        let file = file.clone();
+        async move {
+            let length = CHUNK.min(size - offset);
+            if length == 0 {
+                return Ok(None);
+            }
+            let chunk = tokio::task::spawn_blocking(move || {
+                let mut chunk = vec![0; length as usize];
+                read_exact_at(&file, &mut chunk, offset).map(|()| Bytes::from(chunk))
+            })
+            .await
+            .map_err(std::io::Error::other)??;
+            Ok::<_, std::io::Error>(Some((chunk, offset + length)))
+        }
+    }))
 }
 
 pub(crate) struct Connection {
@@ -709,15 +729,14 @@ fn inspect(path: &std::path::Path, opened: mpsc::Sender<Source>) -> std::io::Res
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(not_regular());
     }
     let modified = metadata.modified().ok();
     let mut bytes = Vec::new();
-    (&mut file).take(512).read_to_end(&mut bytes)?;
-    file.rewind()?;
+    (&file).take(512).read_to_end(&mut bytes)?;
     let _ = opened.send(Source::File(Arc::new(file), modified));
     Ok(bytes)
 }
@@ -744,21 +763,13 @@ async fn send_file(
         file => match file.and_then(Held::source) {
             Some(Source::Bytes(bytes)) if bytes.len() as u64 == size => bytes.into(),
             Some(Source::File(file, modified)) => {
-                let Ok(mut file) = Arc::try_unwrap(file).or_else(|file| file.try_clone()) else {
-                    return unreadable;
-                };
-                if file.rewind().is_err() {
-                    return unreadable;
-                }
-                let file = tokio::fs::File::from_std(file);
                 if !file
                     .metadata()
-                    .await
                     .is_ok_and(|m| m.is_file() && m.len() == size && m.modified().ok() == modified)
                 {
                     return unreadable;
                 }
-                reqwest::Body::from(file)
+                file_body(file, size)
             }
             _ => return unreadable,
         },
@@ -1044,6 +1055,84 @@ mod tests {
                 drop(busy);
                 assert_eq!(next().1, -2);
             }
+        }
+    }
+
+    #[test]
+    fn an_original_upload_keeps_its_bytes_while_the_same_file_is_converted() {
+        use std::{io::Write, net::TcpListener};
+
+        let mut original = include_bytes!("../../../web/public/icon-192.png").to_vec();
+        original.extend((0..24_u32 << 20).map(|i| (i / 251 + i) as u8));
+        let size = original.len() as u64;
+        for cancelled in [false, true] {
+            let (mut connection, received) = upload_connection();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+            let next = || received.recv_timeout(Duration::from_secs(20)).unwrap();
+            let path = std::env::temp_dir().join(format!("blabbrr-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&path, &original).unwrap();
+            connection.hold("original".into(), Attachment::Path(path.clone()));
+            connection.perform(Effect::Inspect {
+                id: 1,
+                handle: "original".into(),
+            });
+            assert_eq!(next().1, 200);
+            let (started, sending) = mpsc::channel();
+            let (resume, paused) = mpsc::channel::<()>();
+            let reply = thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .unwrap();
+                let mut reader = BufReader::new(&client);
+                for line in reader.by_ref().lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; usize::try_from(size).unwrap()];
+                let (head, rest) = body.split_at_mut(1 << 20);
+                reader.read_exact(head).unwrap();
+                started.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(20)).unwrap();
+                reader.read_exact(rest).unwrap();
+                client
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                body
+            });
+            connection.upload(
+                3,
+                "original".into(),
+                "/api/uploads",
+                Some(size),
+                (None, None),
+                Duration::from_secs(20),
+            );
+            sending.recv_timeout(Duration::from_secs(20)).unwrap();
+            connection.perform(Effect::Image {
+                id: 2,
+                handle: "original".into(),
+                output: "clean".into(),
+                size,
+                job: serde_json::from_value(json!({"format":"png", "edge":64, "quality":85}))
+                    .unwrap(),
+            });
+            if cancelled {
+                connection.perform(Effect::Released {
+                    paths: vec!["clean".into()],
+                });
+            }
+            let (id, status, _) = next();
+            assert_eq!(id, 2);
+            if !cancelled {
+                assert_eq!(status, 200);
+            }
+            resume.send(()).unwrap();
+            assert_eq!(next(), (3, 200, String::new()), "cancelled = {cancelled}");
+            assert!(reply.join().unwrap() == original, "cancelled = {cancelled}");
+            std::fs::remove_file(path).unwrap();
         }
     }
 

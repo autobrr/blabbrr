@@ -1,7 +1,12 @@
 use super::*;
 use blabbrr_core::{Login, OutdatedSide, Script, SessionStore};
 use rune::credentials::Credentials;
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 struct Keyring;
 impl SessionStore for Keyring {
@@ -65,14 +70,24 @@ pub(super) fn opening_settings() -> Value {
 }
 
 fn config() -> Option<PathBuf> {
+    settings_file(|name| env::var_os(name))
+}
+
+fn settings_file(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let folder = |name| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let folder = if cfg!(windows) {
-        env::var_os("APPDATA").map(PathBuf::from)
+        folder("LOCALAPPDATA")
     } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")))
+        folder("XDG_CONFIG_HOME").or_else(|| folder("HOME").map(|home| home.join(".config")))
     };
     folder.map(|p| p.join("blabbrr/desktop.json"))
+}
+
+fn write_settings(path: &Path, settings: &Value) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(&tmp, settings.to_string())?;
+    fs::rename(tmp, path)
 }
 
 impl Window {
@@ -84,16 +99,14 @@ impl Window {
         if self.demo || cfg!(test) {
             return;
         }
-        let Some(path) = config() else { return };
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        if fs::create_dir_all(path.parent().unwrap())
-            .and_then(|_| fs::write(&tmp, self.settings.to_string()))
-            .and_then(|_| fs::rename(tmp, path))
-            .is_err()
-        {
-            self.chat.problem = "Couldn’t save settings".into()
-        } else {
+        self.persist_to(config());
+    }
+
+    fn persist_to(&mut self, file: Option<PathBuf>) {
+        if file.is_some_and(|path| write_settings(&path, &self.settings).is_ok()) {
             self.frame.wrote(&self.settings);
+        } else {
+            self.chat.problem = "Couldn’t save settings".into()
         }
     }
     pub fn initialize(handle: rune::AppHandle<Self>, settings: Value) -> Self {
@@ -395,4 +408,59 @@ pub fn notifications(handle: rune::AppHandle<Window>) {
             handle.update(move |s, _| s.open_notification(&session, room, id));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_stay_on_this_device() {
+        let file = |set: &[(&str, &str)]| {
+            settings_file(|name| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.into())
+            })
+        };
+        let saved = |folder: &str| Some(Path::new(folder).join("blabbrr/desktop.json"));
+        if cfg!(windows) {
+            let roaming = ("APPDATA", r"C:\Users\a\AppData\Roaming");
+            let local = r"C:\Users\a\AppData\Local";
+            assert_eq!(file(&[roaming, ("LOCALAPPDATA", local)]), saved(local));
+            assert_eq!(file(&[roaming]), None);
+            assert_eq!(file(&[roaming, ("LOCALAPPDATA", "")]), None);
+        } else {
+            let home = ("HOME", "/home/a");
+            assert_eq!(file(&[home, ("XDG_CONFIG_HOME", "/x")]), saved("/x"));
+            assert_eq!(file(&[home]), saved("/home/a/.config"));
+            assert_eq!(
+                file(&[home, ("XDG_CONFIG_HOME", "")]),
+                saved("/home/a/.config")
+            );
+            assert_eq!(file(&[]), None);
+        }
+    }
+
+    #[test]
+    fn a_missing_settings_folder_is_reported() {
+        let mut window = Window {
+            settings: json!({"server": "https://chat.example"}),
+            ..Default::default()
+        };
+        window.persist_to(None);
+        assert_eq!(window.chat.problem, "Couldn’t save settings");
+
+        window.chat.problem.clear();
+        let folder = env::temp_dir().join(format!("blabbrr-{}", uuid::Uuid::new_v4()));
+        let file = folder.join("blabbrr/desktop.json");
+        for server in ["https://chat.example", "https://other.example"] {
+            window.settings["server"] = json!(server);
+            window.persist_to(Some(file.clone()));
+            let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved, window.settings);
+        }
+        assert!(window.chat.problem.is_empty());
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
