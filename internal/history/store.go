@@ -19,6 +19,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/s0up4200/blabbrr/internal/encryption"
+	"github.com/s0up4200/blabbrr/internal/sqlitefile"
 )
 
 //go:embed migrations/*.sql
@@ -174,12 +175,7 @@ func dsn(path string, mode string) string {
 	for _, pragma := range pragmas {
 		query.Add("_pragma", pragma)
 	}
-	absolute, err := filepath.Abs(path)
-	if err == nil {
-		path = absolute
-	}
-	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query.Encode()}
-	return location.String()
+	return sqlitefile.URL(path, query.Encode())
 }
 
 func openOffline(path string) (*sql.DB, error) {
@@ -200,8 +196,7 @@ func openLocked(path string, enableWAL bool) (*sql.DB, error) {
 	}
 	query.Add("_pragma", "synchronous(NORMAL)")
 	query.Set("_txlock", "immediate")
-	location := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: query.Encode()}
-	db, err := sql.Open("sqlite", location.String())
+	db, err := sql.Open("sqlite", sqlitefile.URL(absolute, query.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("open history offline: %w", err)
 	}
