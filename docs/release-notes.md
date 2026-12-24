@@ -8,7 +8,7 @@ Signing in to Rune or a phone client with **Stay signed in on this device** on (
 
 A sign-in in a browser still ends after 30 days. So does a sign-in in Rune or a phone client with that option off, and the app forgets it when it closes. The change takes effect at the next sign-in with an updated server and an updated app. A device already signed in keeps its 30 days and then asks once more.
 
-**A lost phone or computer stays signed in until your password changes.** On another device, open **Settings → Account → Change password**. That signs out every other device and stops your autobrr grants, which you must [issue again](../README.md#send-live-announcements-to-autobrr).
+**A lost phone or computer stays signed in until your password changes.** On another device, open **Settings → Account → Change password**. That signs out every other device and stops your autobrr grants, which you must [issue again](autobrr.md).
 
 If you cannot change it there because you forgot your password or sign in through OpenID Connect, the person who runs the server can run `./blabbrr reset-password --username NAME` to sign out all your devices. Because blabbrr asks an OpenID Connect provider only at sign-in, removing or blocking a person at the provider does not sign out a Rune or phone client that is already signed in.
 
@@ -72,11 +72,11 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 
 ### Run commands on connect
 
-In **Edit network**, turn on [Run commands on connect](../README.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
+In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
 
 ### Delete a conversation
 
-Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](../README.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.
+Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](storage.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.
 
 ### Invite commands
 
@@ -90,7 +90,7 @@ The web client and Rune now send your blabbrr password only over HTTPS, or over 
 
 Devices already signed in stay signed in until their session ends. OpenID Connect, `http://127.0.0.1` locally, an SSH tunnel to `127.0.0.1` and `./blabbrr create-user` keep working.
 
-Before upgrading, set up HTTPS for other devices using [Access from other devices](../README.md#access-from-other-devices). In Rune, change the saved server address with **Change server** on its sign-in screen.
+Before upgrading, set up HTTPS for other devices using [Access from other devices](installation.md#access-from-other-devices). In Rune, change the saved server address with **Change server** on its sign-in screen.
 
 #### File uploads require explicit opt-in
 
@@ -102,17 +102,17 @@ Before upgrading, set up HTTPS for other devices using [Access from other device
 - **Opt back in.** Set `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true` and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT` (default `25` MB). Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` overrides the opt-in in both `serve` and `demo`.
 - **Restore existing links.** Keep the same file hostname, prefix, server address, `--base-url` and `--public-url` (including any subpath such as `https://example.com/blabbrr/`) to restore existing upload links when you enable uploads.
 
-See [Share files](../README.md#share-files) for a single-host proxy example. Rolling back can enable new uploads by default and make old files public again even at a zero limit.
+See [Use the chat hostname](uploads.md#use-the-chat-hostname) for a single-host proxy example. Rolling back can enable new uploads by default and make old files public again even at a zero limit.
 
 #### Optional dedicated file hostname
 
-Set [`--uploads-url`](uploads.md) or `BLABBRR__UPLOADS_URL` to share files without including the chat address in links. This requires a separate explicit `--public-url` for chat and leaves hosting off until you opt in.
+Set [`--uploads-url`](uploads.md#host-files-on-a-separate-hostname) or `BLABBRR__UPLOADS_URL` to share files without including the chat address in links. This requires a separate explicit `--public-url` for chat and leaves hosting off until you opt in.
 
 Switching hosts breaks old file links. Update proxy rules, monitors and saved Rune addresses before restarting. Only the configured chat hostname and port will reach chat, even when file hosting is off.
 
 ### Direct external uploads
 
-Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, `s3` and `gofile`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [Before attaching a file](uploads.md#before-attaching-a-file) for token access, custom domains, privacy and CORS proxy requirements.
+Enable direct uploads to Chibisafe v7 and Zipline 4.8.4 with `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` (default `false`), separate from built-in limits. Optionally restrict providers with `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, `s3` and `gofile`). Add named destinations in **Settings → Uploads** with an upload-only API key for Chibisafe or a token from a dedicated limited account for Zipline, then approve each device before upload. blabbrr never posts links or retries failed uploads automatically. See [External uploads](uploads.md#external-uploads) for token access, custom domains, privacy and CORS proxy requirements.
 
 ### Gofile uploads
 
@@ -122,7 +122,7 @@ If Zipline returns a link outside the Public file URL, both clients warn that th
 
 ### File uploads in chat
 
-Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#before-attaching-a-file) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.
+Each device now asks you to approve the upload destination. With an updated server and client, a change to the built-in file address or configuration revision stops the upload before storage and prompts you again with your draft and file intact. Older clients omit the destination details, so the server cannot check their approval. If local storage is unavailable or an older server cannot report its public address, blabbrr asks each time. The web client and Rune now [clean static JPEG, PNG and WebP images](uploads.md#images-and-metadata) on your device and give each copy a random filename. Both ask you to confirm each original image or video they recognize and can miss renamed or unusual formats.
 
 In the web client and Rune, you can cancel a file upload or choose the file again to retry after a lost reply. The file may already be public in either case, and only Send shares the link in chat.
 
@@ -130,13 +130,13 @@ If the connection drops after the host saves your file, your browser can repeat 
 
 ### HEIC photos
 
-The web client and Rune now [clean HEIC stills](uploads.md#before-attaching-a-file) on your device using your image upload settings. If you use a reverse proxy, make sure it serves the bundled `.wasm` files.
+The web client and Rune now [clean HEIC stills](uploads.md#images-and-metadata) on your device using your image upload settings. If you use a reverse proxy, make sure it serves the bundled `.wasm` files.
 
 ### Image upload settings
 
 In **Settings → Uploads**, choose **Optimized** or **Original resolution** for pasted and dropped images across all your devices. You can change the optimized format, quality and longest edge. The default stays WebP at quality 85 and up to 2048 px.
 
-If JPEG would remove transparency, choose a cleaned PNG or cancel. The paperclip still lets you override the mode once. See [Before attaching a file](uploads.md#before-attaching-a-file) for formats and size limits.
+If JPEG would remove transparency, choose a cleaned PNG or cancel. The paperclip still lets you override the mode once. See [Images and metadata](uploads.md#images-and-metadata) for formats and size limits.
 
 Update the server before changing image settings. If you roll back to an older server and edit any preference, the server resets your image choices to the defaults.
 

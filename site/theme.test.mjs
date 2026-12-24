@@ -210,17 +210,19 @@ test("history and autobrr setup links fit beside the other features", async (t) 
   )
   t.after(() => browser.close())
   const features = page.locator("#features")
-  const links = await features.locator("a").evaluateAll((anchors) => anchors.map((a) => a.hash))
-  for (const hash of [
-    "#move-from-the-lounge",
-    "#copy-saved-history-from-soju",
-    "#copy-saved-history-from-quassel",
-    "#send-live-announcements-to-autobrr",
-    "#manage-message-history",
-    "#compress-older-messages-in-the-background",
+  const docs = "https://github.com/autobrr/blabbrr/blob/main/docs/"
+  const links = await features.locator("a").evaluateAll((anchors) => anchors.map((a) => a.href))
+  for (const target of [
+    "migration.md#move-from-the-lounge",
+    "migration.md#copy-saved-history-from-soju",
+    "migration.md#copy-saved-history-from-quassel",
+    "autobrr.md#send-live-announcements-to-autobrr",
+    "storage.md#manage-message-history",
+    "storage.md#compress-older-messages-in-the-background",
   ]) {
-    assert.ok(links.includes(hash), hash)
+    assert.ok(links.includes(docs + target), target)
   }
+  assert.equal(await page.getByRole("link", { name: "Server setup" }).getAttribute("href"), docs + "installation.md#run-your-own-server")
   for (const width of [1280, 761, 760, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
     const cards = await features.locator("article").evaluateAll((articles) =>
