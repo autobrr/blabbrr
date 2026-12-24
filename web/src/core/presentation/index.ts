@@ -39,7 +39,7 @@ export { canManageChats, directChats, everyChat, type ChatView, type LocalWork }
 export { roomLists, roomMoves, roomNeighbors } from "./moves"
 export { arrangeLabels, canArrange, conversationDrop, dragWords, dropTargets, networkList, type ConversationDrop, type DropList, type DropTarget } from "./drag"
 export { backToChat, drag, nearest, position, paneWheel, slop, type Pane } from "./panes"
-export { panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
+export { panels, layout, marginKeys, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels, type TextSize } from "./layout"
 export { controlsFor } from "./controls"
 export { copyTranscript, createCopyFeedback, type TranscriptLine } from "./transcript"
 export { mentionCount, appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, searchTips, searchKeys, searchPanel, searchPlan, searchRevision, type SearchScope, type SearchStatus } from "./search"

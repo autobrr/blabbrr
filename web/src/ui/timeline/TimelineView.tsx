@@ -10,6 +10,8 @@ import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useS
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
+import { MarginBar } from "./MarginBar"
+import { ScrollBar } from "./ScrollBar"
 import { currentSpeed, edgeMargin, pageToward, quietGapMs, scrollSpeed, stillSpeed, type Direction, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
@@ -425,6 +427,12 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
           {timeline.pending.map((pending) => (
             <PendingRow key={pending.tag} pending={pending} nick={nick} onResend={resend} onEdit={onEdit} onDiscard={discard} />
           ))}
+          {statusMode === "margin" && (
+            <>
+              <ScrollBar scroller={scroller} />
+              <MarginBar blocks={shown} scroller={scroller} />
+            </>
+          )}
         </div>
       </div>
       {unread !== null && !unreadSeen && (
