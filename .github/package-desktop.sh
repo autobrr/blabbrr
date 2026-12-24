@@ -48,7 +48,7 @@ EOF
         team=${BLABBRR__SIGN_TEAM:-}
         notarize() {
             local result status id
-            local profile=(--keychain-profile "${BLABBRR__NOTARY_PROFILE:-blabbrr}")
+            local profile=(--keychain-profile "${BLABBRR__NOTARY_PROFILE:-soup-notary}")
             result=$(xcrun notarytool submit "$1" "${profile[@]}" --wait --timeout 20m --output-format json) || true
             status=$(plutil -extract status raw - <<< "$result" 2>/dev/null) || status=
             if [[ $status != Accepted ]]; then
