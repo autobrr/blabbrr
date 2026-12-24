@@ -400,7 +400,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
         aria-label={`Messages in ${name}`}
         aria-live="off"
       >
-        <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
+        <div ref={content} className="content" data-margin={statusMode === "margin" ? "" : undefined} onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={() => retry("older")} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {shown.map(({ chunk, before, divider, edge }) => (
