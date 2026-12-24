@@ -16,7 +16,10 @@ on:
       - ".github/check-env.sh"
       - ".github/package-desktop.sh"
       - ".github/version.sh"
-      - ".github/macos-signing.sh"
+      - ".github/desktop-packages.sh"
+      - ".github/release-macos.sh"
+      - ".github/macos-handoff.sh"
+      - ".github/check-macos-release.sh"
       - ".goreleaser.yaml"
       - "Dockerfile"
       - "compose.yaml"
@@ -43,16 +46,11 @@ concurrency:
 jobs:
   build:
     uses: ./.github/workflows/client-parity.yml
-    secrets:
-      MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
-      MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
-      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-      MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
 
   package:
     needs: build
     runs-on: ubuntu-latest
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     timeout-minutes: 25
     concurrency:
       group: ${{ github.ref_type == 'tag' && 'publish-release' || format('package-{0}', github.run_id) }}
@@ -77,14 +75,9 @@ jobs:
       - name: Require the desktop packages before publishing
         if: github.ref_type == 'tag' || needs.build.outputs.desktop == 'true'
         env:
-          EVERY_SYSTEM: ${{ github.ref_type == 'tag' || needs.build.outputs.macos == 'true' }}
-        run: |
-          test -s native/target/packages/blabbrr-linux-x86_64.AppImage
-          if [[ $EVERY_SYSTEM == true ]]; then
-            test -s native/target/packages/blabbrr-macos-arm64.dmg
-            test -s native/target/packages/blabbrr-windows-x86_64.msi
-            test -s native/target/packages/blabbrr-windows-x86_64.zip
-          fi
+          GH_TOKEN: ${{ github.token }}
+          BLABBRR__WINDOWS_PACKAGES: ${{ needs.build.outputs.windows }}
+        run: bash .github/desktop-packages.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         if: github.event_name == 'push'
@@ -122,6 +115,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+      - name: Delete the staged macOS image
+        if: github.ref_type == 'tag'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/macos-handoff.sh clean "$GITHUB_REF_NAME"
       - name: Check the server packages
         if: github.event_name == 'pull_request'
         run: |
@@ -138,8 +137,11 @@ jobs:
       - name: Check the installer with the snapshot binaries
         if: github.event_name == 'pull_request'
         run: |
-          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/check-server.sh .github/check-server-packages.sh .github/newest-release.sh .github/point-site-at-release.sh .github/package-desktop.sh .github/version.sh .github/macos-signing.sh native/macos.sh native/dmg/update.sh native/linux.sh
+          shellcheck site/install.sh .github/check-env.sh .github/check-install.sh .github/check-server.sh .github/check-server-packages.sh .github/newest-release.sh .github/point-site-at-release.sh .github/package-desktop.sh .github/version.sh .github/desktop-packages.sh .github/release-macos.sh .github/macos-handoff.sh .github/check-macos-release.sh native/macos.sh native/dmg/update.sh native/linux.sh
           sh .github/check-install.sh
+      - name: Check the macOS release handoff
+        if: github.event_name == 'pull_request'
+        run: bash .github/check-macos-release.sh
       - name: Verify desktop checksums
         if: github.event_name == 'pull_request' && needs.build.outputs.desktop == 'true'
         run: |
@@ -170,8 +172,6 @@ jobs:
             package: blabbrr-linux-arm64
           - os: macos-15-intel
             package: blabbrr-server-macos-x86_64.tar.gz
-          - os: macos-26
-            package: blabbrr-server-macos-arm64.tar.gz
           - os: windows-2025
             package: blabbrr-server-windows-x86_64.zip
     runs-on: ${{ matrix.os }}

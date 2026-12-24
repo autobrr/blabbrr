@@ -46,14 +46,23 @@ EOF
     "Darwin arm64")
         identity=${BLABBRR__SIGN_IDENTITY:-}
         team=${BLABBRR__SIGN_TEAM:-}
-        if [[ ${GITHUB_REF_TYPE:-} == tag && -z $team ]]; then
-            echo "Release builds must be signed with a Developer ID certificate" >&2
-            exit 1
-        fi
+        notarize() {
+            local result status id
+            local profile=(--keychain-profile "${BLABBRR__NOTARY_PROFILE:-blabbrr}")
+            result=$(xcrun notarytool submit "$1" "${profile[@]}" --wait --timeout 20m --output-format json) || true
+            status=$(plutil -extract status raw - <<< "$result" 2>/dev/null) || status=
+            if [[ $status != Accepted ]]; then
+                echo "Apple did not notarize $(basename "$1"): ${status:-$result}" >&2
+                if id=$(plutil -extract id raw - <<< "$result" 2>/dev/null); then
+                    xcrun notarytool log "$id" "${profile[@]}" >&2 || true
+                fi
+                exit 1
+            fi
+        }
         built=$(bash native/macos.sh --package "$binary")
         if [[ -n $team ]]; then
             ditto -c -k --keepParent "$built" "$work/blabbrr.zip"
-            bash .github/macos-signing.sh --notarize "$work/blabbrr.zip"
+            notarize "$work/blabbrr.zip"
             xcrun stapler staple "$built"
         fi
         mkdir "$work/disk" "$work/mount"
@@ -73,7 +82,7 @@ EOF
         disk create -volname blabbrr -srcfolder "$work/disk" -format UDZO -ov "$image"
         if [[ -n $team ]]; then
             codesign --timestamp --sign "$identity" "$image"
-            bash .github/macos-signing.sh --notarize "$image"
+            notarize "$image"
             xcrun stapler staple "$image"
         fi
         disk attach -readonly -nobrowse -mountpoint "$work/mount" "$image"
@@ -91,9 +100,6 @@ EOF
             grep -q '^Timestamp=' <<< "$signature"
             xcrun stapler validate "$app"
             xcrun stapler validate "$image"
-        elif [[ -n $identity ]]; then
-            grep -Fxq "Authority=$identity" <<< "$signature"
-            grep -Eq '^designated => identifier "org\.autobrr\.blabbrr" and certificate leaf = H"[0-9a-f]{40}"$' <<< "$signature"
         fi
         test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${BLABBRR__VERSION%%[-+]*}"
         test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$(git log -1 --format=%ct)"

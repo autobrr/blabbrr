@@ -5,19 +5,8 @@ on:
     outputs:
       desktop:
         value: ${{ jobs.changes.outputs.desktop }}
-      macos:
-        value: ${{ jobs.changes.outputs.macos }}
-    secrets:
-      MACOS_SIGNING_P12:
-        required: false
-      MACOS_SIGNING_PASSWORD:
-        required: false
-      MACOS_NOTARY_KEY:
-        required: false
-      MACOS_NOTARY_KEY_ID:
-        required: false
-      MACOS_NOTARY_ISSUER:
-        required: false
+      windows:
+        value: ${{ jobs.changes.outputs.windows }}
 
 permissions:
   contents: read
@@ -32,7 +21,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       desktop: ${{ steps.files.outputs.desktop }}
-      macos: ${{ steps.files.outputs.macos }}
+      windows: ${{ steps.files.outputs.windows }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -44,36 +33,28 @@ jobs:
           changed() {
             [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- "$@" ':(exclude)*.md'
           }
-          packaging=(Makefile .goreleaser.yaml .github/{version,package-desktop,macos-signing}.sh
+          packaging=(Makefile .goreleaser.yaml .github/{version,package-desktop,desktop-packages}.sh
             .github/workflows/{client-parity,release}.yml)
           desktop=false
-          macos=false
+          windows=false
           if changed "${packaging[@]}" native web internal/compat/compat.json ':(exclude)web/*.go'; then
             desktop=true
           fi
-          if changed "${packaging[@]}" native web/scripts web/public/icon-mac.png web/package.json web/pnpm-lock.yaml \
+          if changed "${packaging[@]}" native web/scripts web/package.json web/pnpm-lock.yaml \
             ':(exclude,glob)native/*.mjs' ':(exclude,glob)native/**/tests.rs' ':(exclude,glob)native/**/tests/**'; then
-            macos=true
+            windows=true
           fi
-          printf '%s\n' "desktop=$desktop" "macos=$macos" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "desktop=$desktop" "windows=$windows" >> "$GITHUB_OUTPUT"
 
   clients:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-24.04", "macos-26"]' || '["ubuntu-24.04"]') }}
-    runs-on: ${{ matrix.os }}
-    environment: ${{ github.ref_type == 'tag' && matrix.os == 'macos-26' && 'release' || '' }}
-    timeout-minutes: ${{ github.ref_type == 'tag' && matrix.os == 'macos-26' && 75 || 40 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 3
     steps:
-      - name: Keep macOS from treating the runner as idle
-        if: runner.os == 'macOS'
-        run: nohup bash -c 'while true; do caffeinate -u -t 1; sleep 60; done' >/dev/null 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -86,48 +67,34 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - if: runner.os == 'Linux'
-        run: |
+      - run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core desktop-file-utils
       - if: github.event_name == 'pull_request'
         run: make web-deps
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
       - name: Check Rust formatting
-        if: runner.os == 'Linux'
         run: cargo fmt --manifest-path native/Cargo.toml --all --check
       - name: Check web types and lint
-        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         run: make lint-web
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: native
           key: ${{ github.ref_type == 'tag' && 'release' || 'test' }}
-      - name: Load the macOS signing certificate
-        if: runner.os == 'macOS' && (github.event_name == 'pull_request' || github.ref_type == 'tag')
-        env:
-          BLABBRR__MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
-          BLABBRR__MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
-          BLABBRR__MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          BLABBRR__MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          BLABBRR__MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
-        run: bash .github/macos-signing.sh
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         run: bash .github/package-desktop.sh
-      - name: Remove the macOS signing keychain
-        if: always() && runner.os == 'macOS'
-        run: bash .github/macos-signing.sh --remove
       - if: github.event_name == 'pull_request' || github.ref_type == 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: desktop-${{ runner.os }}
+          name: desktop-Linux
           path: native/target/packages/*
           if-no-files-found: error
           compression-level: 0
 
   windows:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.windows == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
