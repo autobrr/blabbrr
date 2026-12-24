@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: macos-handoff.sh check TAG | send TAG DMG | receive TAG DIRECTORY | clean TAG"
+usage="usage: macos-handoff.sh check TAG | send TAG DMG | retry TAG | summary TAG | receive TAG DIRECTORY APPROVED_TAG_OBJECT"
 command=${1:?$usage}
 tag=${2:?$usage}
 repository=${GITHUB_REPOSITORY:-autobrr/blabbrr}
@@ -42,6 +42,7 @@ require_unreleased_main() {
 }
 read_tag() {
     local text
+    object=$(git rev-parse --verify --quiet "$ref") || fail "$tag is missing from this checkout"
     [[ $(git cat-file -t "$ref" 2>/dev/null) == tag ]] ||
         fail "$tag is not an annotated tag. Create release tags with .github/release-macos.sh"
     [[ $(git rev-parse "$ref^{commit}") == "$commit" ]] || fail "$tag does not point at $commit"
@@ -54,20 +55,39 @@ read_tag() {
         fail "The message of $tag does not describe a macOS image for this version and commit"
     fi
 }
+require_same_remote_tag() {
+    [[ $(remote_object "$ref") == "$object" ]] || fail "$tag has changed on GitHub since this checkout"
+}
+approval_values() {
+    printf 'version: %s\ncommit: %s\nmacos-sha256: %s\n' "${tag#v}" "$commit" "$sha256"
+}
 require_staged_draft() {
-    local staged
-    staged=$(gh api "repos/$repository/releases/$draft" --jq "
-        select(.draft and .target_commitish == \"$commit\")
+    stage=$(gh api "repos/$repository/releases/$draft" --jq "
+        select(.id == $draft and .draft and .target_commitish == \"$commit\")
         | select(.tag_name | startswith(\"macos-$tag-\") and (ltrimstr(\"macos-$tag-\") | test(\"^[0-9a-f]{12}\$\")))
-        | select([.assets[] | [.id, .name]] == [[$asset, \"$name\"]]) | .id") ||
+        | select([.assets[] | [.id, .name]] == [[$asset, \"$name\"]]) | .tag_name") ||
         fail "The staged draft of $tag, release $draft, could not be read"
-    [[ $staged == "$draft" ]] || fail "Release $draft is not the staged draft of $tag"
+    [[ -n $stage ]] || fail "Release $draft is not the staged draft of $tag"
 }
 fetch() {
     require_staged_draft
     gh api -H 'Accept: application/octet-stream' "repos/$repository/releases/assets/$asset" > "$work/$name" ||
         fail "The macOS image of $tag, asset $asset, could not be downloaded"
     [[ $(digest "$work/$name") == "$sha256" ]] || fail "The macOS image of $tag does not match its SHA-256"
+}
+push_tag() {
+    read_tag
+    fetch
+    require_unreleased_main
+    printf '%s\n' "Compare these values with the Distribution summary before approving:" "$(approval_values)"
+    git push "$remote" "$ref:$ref" ||
+        fail "The tag may not have reached GitHub. The image is staged and the tag is ready. Try again with:" \
+            "bash '$PWD/.github/macos-handoff.sh' retry $tag"
+    echo "Pushed $tag. Approve the release environment in the Distribution workflow to publish it"
+    remind_about_draft
+}
+remind_about_draft() {
+    echo "Keep the draft $stage until $tag is published, then delete it by hand"
 }
 
 case "$command" in
@@ -87,30 +107,31 @@ case "$command" in
             git update-ref -d "$ref" "$commit"
         fi
         message "$draft" "$asset" "$(digest "$image")" | git tag -a --cleanup=verbatim -F - "$tag"
+        push_tag
+        ;;
+    retry) push_tag ;;
+    summary)
         read_tag
-        fetch
-        require_unreleased_main
-        git push "$remote" "$ref:$ref" ||
-            fail "The tag may not have reached GitHub. The image is staged and the tag is ready. Try again with:" \
-                "git -C '$PWD' push '$remote' '$ref:$ref'"
+        require_same_remote_tag
+        {
+            printf "### Compare before approving %s\n\n\`\`\`\n%s\n\`\`\`\n\n" "$tag" "$(approval_values)"
+            echo "Approve only if every value matches the output of release-macos.sh on the Mac." \
+                "They come from the release tag, and GitHub has not checked Apple's signature or notarization."
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "macos_tag=$object" >> "$GITHUB_OUTPUT"
         ;;
     receive)
         output=${3:?$usage}
+        approved=${4:-}
         mkdir -p "$output"
         [[ ! -e $output/$name ]] || fail "$output already has a $name that did not come from $tag"
         read_tag
-        [[ $(remote_object "$ref") == "$(git rev-parse "$ref")" ]] || fail "$tag has changed on GitHub since this checkout"
+        [[ $object == "$approved" ]] || fail "$tag is not the tag in the approval summary"
+        require_same_remote_tag
         fetch
         mv "$work/$name" "$output/$name"
         echo "Verified the macOS image of $tag for $commit"
-        ;;
-    clean)
-        read_tag
-        published=$(gh api "repos/$repository/releases/tags/$tag" \
-            --jq "select(.draft | not) | .assets[] | select(.name == \"$name\") | .digest")
-        [[ $published == "sha256:$sha256" ]] || fail "$tag is not published with its macOS image, so the staged draft stays"
-        require_staged_draft
-        gh api -X DELETE "repos/$repository/releases/$draft"
+        remind_about_draft
         ;;
     *) fail "$usage" ;;
 esac

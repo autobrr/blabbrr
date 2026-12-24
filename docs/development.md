@@ -55,13 +55,19 @@ Run `make parity` on Linux before a release. On the Mac, sign in to GitHub CLI w
 bash .github/release-macos.sh --release v0.1.0-beta.1
 ```
 
-The Mac signs and notarizes the app and disk image, stages the DMG in a draft release and verifies the download before pushing the tag. The annotated tag identifies the commit, version, asset and SHA-256 digest. Keep the draft unpublished.
+The Mac signs and notarizes the app and disk image, checks the signatures and stapled tickets, stages the DMG in a draft release and verifies the download before pushing the tag. Keep the draft unpublished. Save the version, commit and DMG SHA-256 printed by the Mac for the release reviewer.
 
-Open the Distribution run and approve the `release` environment if prompted. GitHub Actions checks the staged file against the tag before GoReleaser Pro publishes the downloads and checksums. The GoReleaser license stays in GitHub Actions.
+### Review the Mac download
 
-If the command stops, check whether the tag reached GitHub before retrying. For an existing tag, inspect the Distribution run and retry a temporary failure there. Keep the staged image available for that run. Never move a published tag to different bytes.
+Before approving the `release` environment, compare the version, full commit and DMG SHA-256 in the Distribution run summary with the output from the trusted Mac. If you didn't run the command yourself, get those values directly from the maintainer who did. Stop if any value differs or if you can't confirm that the Mac completed its signing and notarization checks.
 
-After publication, the workflow removes the staging draft once it verifies the published DMG's checksum. A failed attempt can leave a separate draft behind. Before deleting one, check that no pending release tag refers to its ID in the `macos-draft` field.
+The Linux job checks that the tag and staged download match what you reviewed. It relies on the Mac for Apple's signature and notarization checks. GoReleaser Pro publishes the downloads and checksums from GitHub Actions. The license stays there.
+
+### Recover from an interrupted release
+
+If a tag push fails, check whether the tag reached GitHub. If it's missing, use the retry command printed by the Mac. It rechecks the draft, the DMG and the tip of `main`. If the tag already exists, inspect the Distribution run and retry a temporary failure there. Never move a published tag to different bytes.
+
+The workflow leaves the staging draft in place for retries. After publication, compare the published DMG's SHA-256 with the one from the Mac. Before removing a staging draft, check that it is still a draft and that no pending release tag refers to its ID in the `macos-draft` field.
 
 ## Benchmarks
 

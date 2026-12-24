@@ -3,6 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 unset GITHUB_REPOSITORY GITHUB_REF_TYPE GITHUB_REF_NAME GITHUB_EVENT_NAME BLABBRR__WINDOWS_PACKAGES
+unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT BLABBRR__MACOS_TAG
 unset BLABBRR__SIGN_IDENTITY BLABBRR__SIGN_TEAM BLABBRR__NOTARY_PROFILE
 fixture=$(mktemp -d)
 fixture=$(cd "$fixture" && pwd -P)
@@ -27,14 +28,12 @@ answer() {
     if [[ -n $filter ]]; then jq -r "$filter" "$1"; else cat "$1"; fi
 }
 positional=()
-method=GET
 filter=
 target=
 command=$1
 shift
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -X) method=$2; shift 2 ;;
         --jq) filter=$2; shift 2 ;;
         --target) target=$2; shift 2 ;;
         -H|--repo|--title|--notes|--json) shift 2 ;;
@@ -60,11 +59,7 @@ case "$command ${positional[0]}" in
         ;;
     "api repos/autobrr/blabbrr") echo true ;;
     "api repos/autobrr/blabbrr/releases/assets/"*) cat "$state/asset-${positional[0]##*/}" ;;
-    "api repos/autobrr/blabbrr/releases/tags/"*) answer "$state/published-${positional[0]##*/}.json" ;;
-    "api repos/autobrr/blabbrr/releases/"*)
-        file="$state/release-${positional[0]##*/}.json"
-        if [[ $method == DELETE ]]; then mv "$file" "$FIXTURE/deleted.json"; else answer "$file"; fi
-        ;;
+    "api repos/autobrr/blabbrr/releases/"*) answer "$state/release-${positional[0]##*/}.json" ;;
     *) echo "unexpected gh $command ${positional[*]}" >&2; exit 1 ;;
 esac
 GH
@@ -86,6 +81,12 @@ cat > "$fixture/bin/go" <<'GO'
 while [ "$1" != -o ]; do shift; done
 echo server > "$2"
 GO
+cat > "$fixture/bin/fixture-signer" <<'SIGNER'
+#!/bin/sh
+echo "$*" >> "$FIXTURE/signer.log"
+for file; do :; done
+printf '%s\n' '-----BEGIN SSH SIGNATURE-----' Zml4dHVyZQ== '-----END SSH SIGNATURE-----' > "$file.sig"
+SIGNER
 for tool in cargo caffeinate codesign hdiutil node pnpm; do
     printf '#!/bin/sh\n' > "$fixture/bin/$tool"
 done
@@ -121,6 +122,10 @@ cd "$repository"
 git add -A
 git commit -qm first
 git push -q "$url" HEAD:refs/heads/main
+git config user.signingkey "$fixture/signing key.pub"
+git config gpg.ssh.program "$fixture/bin/fixture-signer"
+printf '[tag]\n\tgpgSign\n[gpg]\n\tformat = ssh\n' > "$fixture/signing.gitconfig"
+git config --global "includeIf.gitdir:$repository/.path" "$fixture/signing.gitconfig"
 
 name=blabbrr-macos-arm64.dmg
 certificate=0123456789ABCDEF0123456789ABCDEF01234567
@@ -130,7 +135,7 @@ printf '%s\n' "$identity" "     1 valid identities found" > "$fixture/identities
 echo 100 > "$fixture/github/next"
 unrelated='{"id": 7, "draft": true, "tag_name": "macos-v1.0.0-beta.1-notes", "target_commitish": "main", "assets": []}'
 echo "$unrelated" > "$fixture/github/release-7.json"
-touch "$fixture"/{gh,apple,steps}.log
+touch "$fixture"/{gh,apple,steps,signer}.log
 
 refuses() {
     local reason=$1
@@ -148,6 +153,13 @@ refuses() {
 release() {
     bash .github/release-macos.sh "$@"
 }
+approval_values() {
+    printf '%s\n' "version: ${tag#v}" "commit: $(git rev-parse main)" \
+        "macos-sha256: $(openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1)"
+}
+shows_approval_values() {
+    test "$(grep -E '^(version|commit|macos-sha256): ' "$2")" = "$(approval_values "$1")"
+}
 drafts() {
     find "$fixture/github" -name 'release-*.json' | wc -l | tr -d ' '
 }
@@ -162,6 +174,8 @@ BLABBRR__SIGN_IDENTITY=$certificate release $tag > "$fixture/output"
 printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package   blabbrr" | diff - "$fixture/steps.log"
 test ! -s "$fixture/gh.log"
 test ! -s "$fixture/apple.log"
+test ! -s "$fixture/signer.log"
+test -z "$(grep macos-sha256 "$fixture/output")"
 no_remote_tags
 test -z "$(git tag)"
 test -z "$(ls "$fixture/runs")"
@@ -197,14 +211,45 @@ chmod +x "$remote/hooks/pre-receive"
 refuses "Try again with:" release --release $tag
 printf '#!/bin/sh\n' > "$remote/hooks/pre-receive"
 no_remote_tags
-sh -c "$(grep '^git -C ' "$fixture/output")" 2>/dev/null
+again=$(grep '^bash ' "$fixture/output")
+retry() {
+    sh -c "$again"
+}
+git -C "$remote" update-ref refs/heads/main "$(git rev-parse pull-request)"
+refuses "Release from the newest main" retry
+no_remote_tags
+git -C "$remote" update-ref refs/heads/main "$(git rev-parse main)"
+git -C "$remote" update-ref refs/tags/$tag "$(git rev-parse main)"
+refuses "already exists on GitHub" retry
+test "$(git -C "$remote" rev-parse refs/tags/$tag)" = "$(git rev-parse main)"
+git -C "$remote" update-ref -d refs/tags/$tag
+staged="$fixture/github/release-$(cat "$fixture/github/next").json"
+image="$fixture/github/asset-$(jq '.assets[0].id' "$staged")"
+cp "$image" "$image.kept"
+echo corrupt >> "$image"
+refuses "does not match its SHA-256" retry
+mv "$image.kept" "$image"
+cp "$staged" "$staged.kept"
+jq '.draft = false' "$staged.kept" > "$staged"
+refuses "is not the staged draft of $tag" retry
+mv "$staged.kept" "$staged"
+no_remote_tags
+retry > "$fixture/output" 2>&1
+shows_approval_values "$image" "$fixture/output"
+grep -Fq "Keep the draft $(jq -r .tag_name "$staged") until $tag is published" "$fixture/output"
 test "$(git ls-remote --tags "$url" | wc -l | tr -d ' ')" = 2
 git -C "$remote" update-ref -d refs/tags/$tag
 
 : > "$fixture/steps.log"
+git config user.signingkey "native/target/signing key.pub"
+touch "native/target/signing key.pub"
 printf '%s\n' "$identity" "$other" > "$fixture/identities"
 BLABBRR__SIGN_IDENTITY=$certificate release --release $tag > "$fixture/output" 2>&1
 printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package $certificate ABCDE12345 blabbrr" | diff - "$fixture/steps.log"
+shows_approval_values "native/target/macos-release/$name" "$fixture/output"
+grep -Fxq -- '-----BEGIN SSH SIGNATURE-----' <<< "$(git -C "$remote" cat-file tag $tag)"
+grep -Fq -- "-f $fixture/signing key.pub " "$fixture/signer.log"
+grep -Fq -- "-f $repository/native/target/signing key.pub " "$fixture/signer.log"
 refuses "already exists on GitHub" release --release $tag
 test -z "$(git tag)"
 test "$(drafts)" = 5
@@ -221,11 +266,18 @@ checkout() {
         [[ $file == "${1:-}" ]] || echo package > "$packages/$file"
     done
 }
+summarize() {
+    : > "$fixture/summary"
+    : > "$fixture/build-output"
+    GITHUB_STEP_SUMMARY="$fixture/summary" GITHUB_OUTPUT="$fixture/build-output" \
+        bash "$linux/.github/macos-handoff.sh" summary "$1"
+}
 publishing() {
-    GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$1 bash "$linux/.github/desktop-packages.sh"
+    GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$1 BLABBRR__MACOS_TAG=${2-$(git -C "$linux" rev-parse "refs/tags/$1")} \
+        bash "$linux/.github/desktop-packages.sh"
 }
 refuses_to_publish() {
-    refuses "$1" publishing "$2"
+    refuses "$1" publishing "${@:2}"
     test ! -e "$packages/$name"
 }
 pull_request() {
@@ -237,7 +289,12 @@ retag() {
 }
 
 checkout
-publishing $tag
+summarize $tag
+shows_approval_values "native/target/macos-release/$name" "$fixture/summary"
+approved=$(sed -n 's/^macos_tag=//p' "$fixture/build-output")
+publishing $tag "$approved" > "$fixture/output"
+staged="$fixture/github/release-$(cat "$fixture/github/next").json"
+grep -Fq "Keep the draft $(jq -r .tag_name "$staged") until $tag is published" "$fixture/output"
 cmp "$packages/$name" "native/target/macos-release/$name"
 refuses "did not come from" publishing $tag
 for missing in blabbrr-linux-x86_64.AppImage blabbrr-windows-x86_64.msi blabbrr-windows-x86_64.zip; do
@@ -295,28 +352,21 @@ retag v1.0.0-beta.2 <<< "${text//beta.1/beta.2}"
 refuses_to_publish "does not describe a macOS image" v1.0.0-beta.2
 
 checkout
+refuses_to_publish "is not the tag in the approval summary" $tag ""
 git -C "$remote" update-ref refs/tags/$tag "$(git rev-parse main)"
 refuses_to_publish "has changed on GitHub" $tag
-git -C "$remote" update-ref refs/tags/$tag "$(git -C "$linux" rev-parse refs/tags/$tag)"
+refuses "has changed on GitHub" summarize $tag
+test ! -s "$fixture/summary"
+test ! -s "$fixture/build-output"
+git -C "$linux" tag -f $tag "$tag^{commit}" > /dev/null
+refuses "not an annotated tag" summarize $tag
 
-clean() {
-    bash "$linux/.github/macos-handoff.sh" clean $tag
-}
-published="$fixture/github/published-$tag.json"
-publish() {
-    jq -n --argjson draft "$1" --arg digest "sha256:$2" --arg name $name \
-        '{draft: $draft, assets: [{name: $name, digest: $digest}]}' > "$published"
-}
-sha256=$(openssl dgst -sha256 -r "$image" | cut -d ' ' -f 1)
-refuses "published-$tag.json" clean
-publish true "$sha256"
-refuses "so the staged draft stays" clean
-publish false other
-refuses "so the staged draft stays" clean
-publish false "$sha256"
-refuses_other_drafts refuses "is not the staged draft of $tag" clean
-clean
-test ! -e "$staged"
-test "$(drafts)" = 4
+retag $tag <<< "$text"
+checkout
+test "$(git -C "$linux" rev-parse "$tag^{commit}")" = "$(git rev-parse main)"
+refuses_to_publish "is not the tag in the approval summary" $tag "$approved"
+publishing $tag > "$fixture/output"
+
+test "$(drafts)" = 5
 test "$(cat "$fixture/github/release-7.json")" = "$unrelated"
 echo "The macOS release handoff passed"

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 packages=native/target/packages
 required=(blabbrr-linux-x86_64.AppImage)
 if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
-    bash .github/macos-handoff.sh receive "$GITHUB_REF_NAME" "$packages"
+    bash .github/macos-handoff.sh receive "$GITHUB_REF_NAME" "$packages" "${BLABBRR__MACOS_TAG:-}"
     required+=(blabbrr-macos-arm64.dmg)
 fi
 if [[ ${GITHUB_REF_TYPE:-} == tag || ${BLABBRR__WINDOWS_PACKAGES:-} == true ]]; then

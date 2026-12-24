@@ -41,7 +41,7 @@ main() {
     if [[ $# != 1 || ! $1 =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
         fail "usage: release-macos.sh [--release] vVERSION" "Without --release it signs, uploads and pushes nothing"
     fi
-    local tag=$1 repository tool key value
+    local tag=$1 repository tool key entry value
     local wanted=${BLABBRR__SIGN_IDENTITY:-}
     local profile=${BLABBRR__NOTARY_PROFILE:-blabbrr}
     identity=
@@ -63,7 +63,6 @@ main() {
         xcrun notarytool history --keychain-profile "$profile" >/dev/null ||
             fail "Save the notary credentials first: xcrun notarytool store-credentials $profile"
         [[ $(gh api repos/autobrr/blabbrr --jq .permissions.push) == true ]] || fail "Sign gh in with push access first"
-        git push --dry-run https://github.com/autobrr/blabbrr.git "HEAD:refs/tags/$tag"
     fi
 
     work=$(mktemp -d "${TMPDIR:-/tmp}/blabbrr-macos.XXXXXXXX")
@@ -73,9 +72,20 @@ main() {
     git -C "$work/source" checkout --quiet --detach "$(git rev-parse HEAD)"
     if [[ $mode == release ]]; then
         for key in user.name user.email; do
-            value=$(git config "$key") || fail "Set $key in Git first"
-            git -C "$work/source" config "$key" "$value"
+            git config "$key" >/dev/null || fail "Set $key in Git first"
         done
+        local signing='^user\.(name|email|signingkey)$|^tag\.(gpgsign|forcesignannotated)$'
+        signing+='|^gpg\.(format|program|ssh\.(program|defaultkeycommand)|openpgp\.program|x509\.program)$'
+        while IFS= read -r -d '' entry; do
+            key=${entry%%$'\n'*}
+            value=true
+            [[ $entry != *$'\n'* ]] || value=${entry#*$'\n'}
+            if [[ $key == user.signingkey && $value != /* && -f $repository/$value && $(git config gpg.format) == ssh ]]; then
+                value="$repository/$value"
+            fi
+            git -C "$work/source" config --add "$key" "$value"
+        done < <(git config --null --get-regexp "$signing")
+        git -C "$work/source" push --dry-run https://github.com/autobrr/blabbrr.git "HEAD:refs/tags/$tag"
     fi
     cd "$work/source"
     git update-ref "refs/tags/$tag" HEAD
@@ -102,7 +112,6 @@ main() {
     echo "The macOS image is in $output"
     if [[ $mode == release ]]; then
         bash .github/macos-handoff.sh send "$tag" "$image"
-        echo "Pushed $tag. Approve the release environment in the Distribution workflow to publish it"
     else
         echo "The rehearsal of $tag passed. Nothing was signed with a certificate, uploaded or pushed"
     fi
