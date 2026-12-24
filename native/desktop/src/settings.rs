@@ -608,6 +608,10 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
         .px(0.75 * rem + 1.);
     for (i, line) in panel.example.iter().enumerate() {
         let key = format!("example-{i}");
+        if !line.marks.is_empty() {
+            sample = sample.child(margin::sample(&line.marks));
+            continue;
+        }
         if line.nick.is_empty() {
             let mut event = row().w_full().py(1.);
             if line.folded {

@@ -217,6 +217,11 @@ pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
         .w_full()
         .pt(12.)
         .pb(10.)
+        .pr(if s.in_margin() {
+            layout::MSGMARGINWIDTH
+        } else {
+            0.
+        })
         .selection_group(true)
         .on_selection_change(|_: &mut Window, change, tx| {
             if change.started() {

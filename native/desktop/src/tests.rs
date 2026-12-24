@@ -2381,6 +2381,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         "statusMessages-grouped",
                         "statusMessages-each",
                         "statusMessages-hidden",
+                        "statusMessages-margin",
                     ],
                     &view[name]["buttons"],
                 );
@@ -2424,7 +2425,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 );
             }
             if title == "Chat" && width == 1280. {
-                let modes = ["grouped", "each", "hidden"];
+                let modes = ["grouped", "each", "hidden", "margin"];
                 assert_eq!(
                     items(&view["examples"]).len(),
                     modes.len(),

@@ -28,6 +28,7 @@ mod emoji;
 mod frame;
 mod gate;
 mod history;
+mod margin;
 mod media;
 mod mentions;
 mod menus;

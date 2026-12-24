@@ -947,7 +947,9 @@ export function answer(request: QueryInput) {
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
           switch (row.kind) {
             case "message": return [{ nick: row.message.nick, ts: row.message.ts, text: row.message.text }]
-            case "activity": return [{ nick: "", ts: row.message.ts, text: row.activity.text, folded: row.activity.kind === "group" }]
+            case "activity": return row.activity.kind === "margin"
+              ? [{ nick: "", ts: row.message.ts, text: "", marks: row.activity.lines.map((line) => line.mark) }]
+              : [{ nick: "", ts: row.message.ts, text: row.activity.text, folded: row.activity.kind === "group" }]
             case "day": case "unread": return []
           }
         })

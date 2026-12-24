@@ -91,6 +91,7 @@ impl Window {
             };
         let mut block = message::hover_row(col().w_full().py(1.)).key(format!("line-{id}"));
         match activity {
+            Activity::Margin { text, lines } => return margin::marks(id, text, lines),
             Activity::Group { text, lines } => {
                 let open = self.expanded.contains(&id);
                 let summary = row()
@@ -135,9 +136,7 @@ impl Window {
                     block = block.child(list);
                 }
             }
-            Activity::Event { text }
-            | Activity::Single { text }
-            | Activity::Margin { text, .. } => {
+            Activity::Event { text } | Activity::Single { text } => {
                 let mut entry = row().w_full().hover_group().pr(gutter + gap);
                 if !compact && matches!(activity, Activity::Event { .. }) {
                     entry = entry.child(

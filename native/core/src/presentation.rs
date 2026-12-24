@@ -913,6 +913,8 @@ pub struct ExampleLine {
     pub text: String,
     #[serde(default)]
     pub folded: bool,
+    #[serde(default)]
+    pub marks: Vec<MarginMark>,
 }
 
 #[derive(Deserialize)]
