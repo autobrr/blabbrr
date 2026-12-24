@@ -47,7 +47,7 @@ The command builds the current commit in a temporary checkout. It runs `make par
 
 ### Publish a version
 
-Run `make parity` on Linux before a release. On the Mac, sign in to GitHub CLI with push access, unlock the login keychain and check that it contains your Developer ID Application certificate and private key. Set up the Apple notary profile once with `xcrun notarytool store-credentials blabbrr`. To select another profile, set `BLABBRR__NOTARY_PROFILE`. If you have several identities, set `BLABBRR__SIGN_IDENTITY` to the certificate fingerprint from `security find-identity -v -p codesigning`.
+Run `make parity` on Linux before a release. On the Mac, sign in to GitHub CLI with push access, unlock the login keychain and check that it contains your Developer ID Application certificate and private key. Set up the Apple notary profile once with `xcrun notarytool store-credentials soup-notary`. To select another profile, set `BLABBRR__NOTARY_PROFILE`. If you have several identities, set `BLABBRR__SIGN_IDENTITY` to the certificate fingerprint from `security find-identity -v -p codesigning`.
 
 **The following command pushes a release tag and starts publication.** Run it only from the reviewed commit at the tip of `main` on GitHub. Pick an unused version.
 

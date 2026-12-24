@@ -43,7 +43,7 @@ main() {
     fi
     local tag=$1 repository tool key entry value
     local wanted=${BLABBRR__SIGN_IDENTITY:-}
-    local profile=${BLABBRR__NOTARY_PROFILE:-blabbrr}
+    local profile=${BLABBRR__NOTARY_PROFILE:-soup-notary}
     identity=
     team=
     unset BLABBRR__SIGN_IDENTITY BLABBRR__SIGN_TEAM BLABBRR__NOTARY_PROFILE BLABBRR__VERSION BLABBRR__COMMIT

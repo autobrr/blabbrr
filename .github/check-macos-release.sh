@@ -171,7 +171,7 @@ tag=v1.0.0-beta.1
 git switch -qc pull-request
 git commit -q --allow-empty -m "pull request"
 BLABBRR__SIGN_IDENTITY=$certificate release $tag > "$fixture/output"
-printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package   blabbrr" | diff - "$fixture/steps.log"
+printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package   soup-notary" | diff - "$fixture/steps.log"
 test ! -s "$fixture/gh.log"
 test ! -s "$fixture/apple.log"
 test ! -s "$fixture/signer.log"
@@ -195,7 +195,9 @@ printf '%s\n' "$identity" "$identity" > "$fixture/identities"
 test "$(drafts)" = 1
 
 touch "$fixture/corrupt-upload"
-refuses "does not match its SHA-256" release --release $tag
+BLABBRR__NOTARY_PROFILE=custom-profile refuses "does not match its SHA-256" release --release $tag
+grep -Fxq "xcrun notarytool history --keychain-profile custom-profile" "$fixture/apple.log"
+grep -Fxq "package $certificate ABCDE12345 custom-profile" "$fixture/steps.log"
 mv "$fixture/corrupt-upload" "$fixture/corrupt-upload.done"
 no_remote_tags
 git push -q "$url" pull-request
@@ -241,11 +243,13 @@ test "$(git ls-remote --tags "$url" | wc -l | tr -d ' ')" = 2
 git -C "$remote" update-ref -d refs/tags/$tag
 
 : > "$fixture/steps.log"
+: > "$fixture/apple.log"
 git config user.signingkey "native/target/signing key.pub"
 touch "native/target/signing key.pub"
 printf '%s\n' "$identity" "$other" > "$fixture/identities"
 BLABBRR__SIGN_IDENTITY=$certificate release --release $tag > "$fixture/output" 2>&1
-printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package $certificate ABCDE12345 blabbrr" | diff - "$fixture/steps.log"
+grep -Fxq "xcrun notarytool history --keychain-profile soup-notary" "$fixture/apple.log"
+printf '%s\n' handoff-tests parity-macos web "server 1.0.0-beta.1" "package $certificate ABCDE12345 soup-notary" | diff - "$fixture/steps.log"
 shows_approval_values "native/target/macos-release/$name" "$fixture/output"
 grep -Fxq -- '-----BEGIN SSH SIGNATURE-----' <<< "$(git -C "$remote" cat-file tag $tag)"
 grep -Fq -- "-f $fixture/signing key.pub " "$fixture/signer.log"
