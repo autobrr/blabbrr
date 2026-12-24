@@ -40,7 +40,12 @@ async function measure(page, form, keys) {
   const views = []
   for (const width of widths) {
     await page.setViewportSize({ width, height: 800 })
-    await page.waitForFunction(() => document.getAnimations().every((motion) => motion.playState !== "running"))
+    await page.waitForFunction(width => {
+      const settings = document.querySelector(".settings")
+      const view = width < 640 ? "section" : "split"
+      return innerWidth === width && (!settings || settings.dataset.view === view) &&
+        document.getAnimations().every((motion) => motion.playState !== "running")
+    }, width)
     const boxes = {}
     for (const [key, selector] of Object.entries(keys)) {
       const { x, y, width, height } = await form.locator(selector).boundingBox()
