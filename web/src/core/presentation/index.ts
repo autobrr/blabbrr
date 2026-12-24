@@ -11,7 +11,7 @@ export { closePrivateChat, closeSwipe, conversationForm, operatorPanel, isComman
 export { sameDay, startOfDay, relativeDay, dateFormats, calendar, type DateFormat } from "./day"
 export { stageBanner, stageContent } from "./stage"
 export { historyPanel, type HistoryEdge } from "./history"
-export { buildRows, landingRow, sameMessageLayout, type MessageLayout, messageActions, relayAction, timelineJumps, type Activity } from "./rows"
+export { buildRows, landingRow, sameMessageLayout, type MessageLayout, messageActions, relayAction, timelineJumps, type Activity, type MarginLine } from "./rows"
 export { messageBody, quoteCut, shownOf, shownText } from "./styled"
 export type { Look, Piece, Shown } from "./styled"
 export { completeNick, type Completion } from "./completion"

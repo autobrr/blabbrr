@@ -180,6 +180,18 @@ fn open() -> Session {
         json!({"head":30,"messages":history(),"hasOlder":true,"hasNewer":false}),
     );
     session.keep("history");
+    session.chat.frame(
+        "preferences",
+        json!({"revision":3,"unreadBadges":"all","statusMessages":"margin"}),
+    );
+    session.keep("margin");
+    session.ask(
+        json!({"kind":"settings","chosen":"chat","split":false,"size":1,"device":"off","now":DAY}),
+    );
+    session
+        .chat
+        .frame("preferences", json!({"revision":4,"unreadBadges":"all"}));
+    session.keep("grouped");
     let members = session.chat.http("/members");
     session.chat.response(
         members,

@@ -14,7 +14,7 @@ const definitions = {
   statusMessages: {
     section: "chat", title: "Joins and leaves",
     hint: "People joining, leaving and quitting, nick changes and mode changes. Kicks and topic changes always show. This applies on all your devices.",
-    choices: { grouped: "Group them", each: "Show each", hidden: "Hide" },
+    choices: { grouped: "Group them", each: "Show each", hidden: "Hide", margin: "Margin" },
   },
   linkPreviews: {
     section: "chat", title: "Link previews",
@@ -92,6 +92,10 @@ const controls = Object.keys(definitions).filter(isSetting).map((key) => {
   return { key, section, title, hint, choices: options }
 })
 
-export function controlsFor(prefs: Preferences) {
-  return controls.filter(control => control.key !== "imageQuality" || prefs.imageFormat !== "png").map((control) => ({ ...control, selected: String(prefs[control.key]) }))
+export function controlsFor(prefs: Preferences, support: { readonly margin: boolean }) {
+  return controls.filter(control => control.key !== "imageQuality" || prefs.imageFormat !== "png").map((control) => ({
+    ...control,
+    choices: control.choices.filter(({ change }) => support.margin || change.statusMessages !== "margin"),
+    selected: String(prefs[control.key]),
+  }))
 }

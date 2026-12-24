@@ -18,6 +18,7 @@ const statusLabels: Record<StatusMode, string> = {
   grouped: "Joins and leaves grouped",
   each: "Joins and leaves one by one",
   hidden: "Joins and leaves hidden",
+  margin: "Joins and leaves in the margin",
 }
 
 const deviceLabels = {

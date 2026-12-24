@@ -295,6 +295,15 @@ function failingHistory() {
   }
 }
 
+function listing(features, stream) {
+  const respond = (path, res) => {
+    if (path !== "/api/version") return stream(path, res)
+    res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
+    return true
+  }
+  return Object.assign(respond, { verify: stream.verify })
+}
+
 function lockedOut(mode) {
   return (path, res) => {
     if (path === "/api/auth/me") res.writeHead(401).end('{"error":"Sign in again."}')
@@ -5767,7 +5776,7 @@ async function previewChoices(url) {
 }
 
 const preferences = { ...defaultPreferences, revision: 1 }
-const preferenceEdits = controlsFor(preferences).flatMap(control => {
+const preferenceEdits = controlsFor(preferences, { margin: true }).flatMap(control => {
   const ordered = control.choices.toSorted((a, b) => Number(a.id === control.selected) - Number(b.id === control.selected))
   assert(ordered.length > 1 && ordered.at(-1).id === control.selected)
   return ordered.map(choice => ({ section: control.section, key: control.key, ...choice }))
@@ -5775,7 +5784,7 @@ const preferenceEdits = controlsFor(preferences).flatMap(control => {
 let preferenceSession
 function preferenceStream() {
   preferenceSession = { saved: [], prefs: preferences }
-  return controlledStream([{ ...snapshot, preferences }])
+  return listing(["margin"], controlledStream([{ ...snapshot, features: ["margin"], preferences }]))
 }
 
 function checkPreferences() {

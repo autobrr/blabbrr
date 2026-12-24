@@ -798,7 +798,7 @@ export function drain() {
     transcript: transcript(timeline, preferences.statusMessages, roster.names, me, room),
     ...roomChanges(state, previous, day !== last?.day),
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
-    controls: preferences !== previous?.preferences ? controlsFor(preferences) : undefined,
+    controls: preferences !== previous?.preferences || state.support !== previous.support ? controlsFor(preferences, state.support) : undefined,
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {

@@ -42,7 +42,7 @@ function Preference({ control }: { readonly control: Control }) {
 }
 
 export function PreferenceControls({ section, children }: { readonly section: Control["section"]; readonly children?: React.ReactNode }) {
-  const controls = controlsFor(useSessionState((state) => state.preferences))
+  const controls = controlsFor(useSessionState((state) => state.preferences), useSessionState((state) => state.support))
   const problem = useSessionState((state) => state.preferencesProblem)
   return (
     <>

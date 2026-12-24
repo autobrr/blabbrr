@@ -135,7 +135,9 @@ impl Window {
                     block = block.child(list);
                 }
             }
-            Activity::Event { text } | Activity::Single { text } => {
+            Activity::Event { text }
+            | Activity::Single { text }
+            | Activity::Margin { text, .. } => {
                 let mut entry = row().w_full().hover_group().pr(gutter + gap);
                 if !compact && matches!(activity, Activity::Event { .. }) {
                     entry = entry.child(

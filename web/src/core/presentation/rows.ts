@@ -1,4 +1,4 @@
-import { isFoldable, rowBlocks, type Timeline, type WindowRows } from "@/core/timeline"
+import { isFoldable, rowBlocks, setAside, type Timeline, type WindowRows } from "@/core/timeline"
 import { isConversational, type Buffer, type Message, type MessageId, type StatusMode } from "@/protocol"
 
 import { dayBounds } from "./day"
@@ -7,7 +7,12 @@ import { messageLabels } from "./layout"
 const groupWindowMs = 5 * 60_000
 const nearbyReplies = 3
 
+export type MarginMark = "came" | "left" | "other"
+
+export type MarginLine = { readonly id: MessageId; readonly ts: number; readonly mark: MarginMark; readonly text: string }
+
 export type Activity =
+  | { readonly kind: "margin"; readonly text: string; readonly lines: readonly MarginLine[] }
   | { readonly kind: "event" | "single"; readonly text: string }
   | { readonly kind: "group"; readonly text: string; readonly lines: readonly { readonly id: MessageId; readonly text: string }[] }
 
@@ -45,9 +50,10 @@ export function landingRow(timeline: WindowRows, mode: StatusMode, id: MessageId
     for (const row of buildRows(chunk.messages, before, divider, mode)) {
       if (row.kind === "unread" && unread && divider === id) marker = row.key
       if (row.kind !== "message" && row.kind !== "activity") continue
+      if (row.kind === "activity" && row.activity.kind === "margin" && (unread || !row.activity.lines.some(line => line.id === id))) continue
       if (marker) return { key: marker, id: row.message.id, flash: previous?.message.id ?? row.message.id }
       if (!unread && (row.message.id >= id ||
-        (row.kind === "activity" && row.activity.kind === "group" && row.activity.lines.some(line => line.id === id)))) {
+        (row.kind === "activity" && "lines" in row.activity && row.activity.lines.some(line => line.id === id)))) {
         return { key: row.key, id: row.message.id, flash: row.message.id }
       }
       previous = row
@@ -63,6 +69,15 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   let before = previous
   let [dayStart, dayEnd] = before !== null ? dayBounds(before.ts) : [Number.NaN, Number.NaN]
   let folding: [Message, ...Message[]] | null = null
+  let aside: [Message, ...Message[]] | null = null
+
+  function flushMargin() {
+    if (aside === null) return
+    const message = aside[0]
+    const lines = aside.map((m) => ({ id: m.id, ts: m.ts, mark: marginMarks[m.kind] ?? "other", text: statusLine(m) }))
+    rows.push({ kind: "activity", key: `s${message.id}`, message, activity: { kind: "margin", text: marginSummary(lines), lines } })
+    aside = null
+  }
 
   function flush() {
     if (folding === null) return
@@ -75,8 +90,16 @@ export function buildRows(messages: readonly Message[], previous: Message | null
   }
 
   for (const message of messages) {
+    if (setAside(message.kind, statusMode)) {
+      if (statusMode === "margin") {
+        if (aside === null) aside = [message]
+        else aside.push(message)
+      }
+      continue
+    }
+    const last = rows.at(-1)?.kind
+    flushMargin()
     const status = isFoldable(message.kind)
-    if (status && statusMode === "hidden") continue
     let day = false
     if (before === null) {
       ;[dayStart, dayEnd] = dayBounds(message.ts)
@@ -110,14 +133,26 @@ export function buildRows(messages: readonly Message[], previous: Message | null
       before.via === message.via &&
       message.ts - before.ts < groupWindowMs &&
       !day &&
-      rows.at(-1)?.kind === "message"
+      !unread &&
+      last === "message"
     const showReply = message.reply !== undefined && (message.reply.body !== undefined || !recent.slice(-nearbyReplies).includes(message.reply.to))
     rows.push({ kind: "message", key: `m${message.id}`, message, lead: !grouped || showReply, showReply })
     recent.push(message.id)
     before = message
   }
   flush()
+  flushMargin()
   return rows
+}
+
+const marginMarks: Partial<Record<Message["kind"], MarginMark>> = { join: "came", part: "left", quit: "left" }
+
+const spokenEvents = 7
+
+function marginSummary(lines: readonly MarginLine[]) {
+  const earlier = lines.length - spokenEvents
+  const spoken = lines.slice(-spokenEvents).map((line) => line.text).join(", ")
+  return earlier > 0 ? `${spoken}, and ${earlier} earlier` : spoken
 }
 
 function names(messages: readonly Message[]): string {

@@ -172,7 +172,7 @@ await sheet.locator(".settings-section[data-section='chat']").waitFor()
 await p.waitForTimeout(400)
 check((await sheet.locator(".settings-nav").count()) === 0, "picking a section shows it on its own")
 check(await p.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Back to Settings"), "the focus moves to the back button")
-const chatChoices = controlsFor(defaultPreferences).filter(control => control.section === "chat").flatMap(control => control.choices)
+const chatChoices = controlsFor(defaultPreferences, { margin: true }).filter(control => control.section === "chat").flatMap(control => control.choices)
 const toggles = await sheet.getByRole("radio").evaluateAll(items => items.map(item => ({
   label: item.textContent,
   height: Math.round(item.getBoundingClientRect().height),
