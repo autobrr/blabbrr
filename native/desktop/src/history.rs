@@ -217,11 +217,7 @@ pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
         .w_full()
         .pt(12.)
         .pb(10.)
-        .pr(if s.in_margin() {
-            layout::MSGMARGINWIDTH
-        } else {
-            0.
-        })
+        .pr(if s.in_margin() { margin::ROOM } else { 0. })
         .selection_group(true)
         .on_selection_change(|_: &mut Window, change, tx| {
             if change.started() {
@@ -253,15 +249,28 @@ pub(super) fn content(s: &Window, compact: bool, device: media::Device) -> El {
                 Item::Pending(p) => format!("pending-{}", p.tag).into(),
             },
             move |s: &Window, i| match item(&s.chat, i) {
-                Item::Edge(side, edge) => edge_view(edge, side, s.rem()).no_scroll_anchor(),
+                Item::Edge(side, edge) => s
+                    .margin
+                    .quiet(edge_view(edge, side, s.rem()))
+                    .no_scroll_anchor(),
                 Item::Message(0) => s.render_row(0, compact, device).no_scroll_anchor(),
                 Item::Message(index) => s.render_row(index, compact, device),
-                Item::Pending(p) => pending::view(s, p, compact),
+                Item::Pending(p) => s.margin.quiet(pending::view(s, p, compact)),
             },
         )
         .virtual_rows_version((s.session, s.chat.active, s.chat.row_version()))
         .virtual_rows_append_only()
         .on_visible_rows_detail(|s: &mut Window, range| {
+            let near = message_rows(
+                &s.chat,
+                range.overlapping.start.saturating_sub(1)..range.overlapping.end + 1,
+            );
+            s.margin.near = s.chat.rows[near]
+                .iter()
+                .filter(|row| matches!(row.activity, Some(blabbrr_core::Activity::Margin { .. })))
+                .map(|row| s.chat.lines[row.first].id)
+                .collect();
+            s.keep_margin();
             s.mentions_shown.overlapping = s.chat.rows[message_rows(&s.chat, range.overlapping)]
                 .iter()
                 .map(|row| &s.chat.lines[row.first])

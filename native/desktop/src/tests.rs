@@ -7336,6 +7336,202 @@ fn change_preferences() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs reads the margin and extends a group with earlier history"]
+fn margin_bar() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    let read = |rt: &mut Runtime<Window>, expected: &Value| {
+        wait_until(rt, |rt| {
+            let lines: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|key| key.starts_with("margin-text-"))
+                })
+                .map(|e| e.text)
+                .collect();
+            json!(lines) == *expected
+        });
+    };
+    wait_for(&mut rt, |s| s.chat.lines.len() == 5);
+    rt.update(|_, tx| tx.focus("margin-bar", true));
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Up.into());
+    read(&mut rt, &web["older"]);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.lines.len() == 8);
+    read(&mut rt, &web["extended"]);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    let words: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("margin-text-"))
+        })
+        .collect();
+    assert_eq!(words.len(), 1, "the old words leave at once");
+    assert_eq!(words[0].opacity, 1.);
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Escape.into());
+    read(&mut rt, &json!([]));
+    let marks = |rt: &Runtime<Window>| {
+        let mark = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key.as_deref().is_some_and(|key| {
+                    key.strip_prefix("margin-")
+                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                })
+            })
+            .max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
+            .unwrap();
+        let [x, y, w, h] = mark.rect;
+        (x + w - 6., y + h / 2.)
+    };
+    let looks = |rt: &Runtime<Window>| {
+        let held = rt.state.chat.rows.iter().find_map(|row| {
+            let id = rt.state.chat.lines[row.first].id;
+            rt.state.margin.holds(id).then(|| format!("margin-{id}"))
+        });
+        let elements = rt.elements();
+        let opacity = |wanted: &dyn Fn(&str) -> bool| {
+            let mut found: Vec<_> = elements
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref().is_some_and(wanted))
+                .map(|e| (e.opacity * 100.).round() / 100.)
+                .collect();
+            found.sort_by(f32::total_cmp);
+            found.dedup();
+            found
+        };
+        let marks = |key: &str| {
+            key.strip_prefix("margin-")
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        };
+        let footer = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("margin-keys"));
+        let keys: Vec<_> = elements
+            .iter()
+            .filter(|e| footer.is_some_and(|footer| e.path.starts_with(&footer.path)))
+            .filter_map(|e| e.text.as_deref())
+            .filter(|text| {
+                layout::MARGIN_KEYS
+                    .iter()
+                    .any(|(keys, _)| keys.contains(text))
+            })
+            .collect();
+        (
+            opacity(&|key| key.starts_with("line-")),
+            opacity(&|key| marks(key) && held.as_deref() != Some(key)),
+            opacity(&|key| held.as_deref() == Some(key)),
+            json!(keys),
+        )
+    };
+    let (x, y) = marks(&rt);
+    let press = |rt: &mut Runtime<Window>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+    };
+    rt.pointer_move(x, y);
+    read(&mut rt, &web["newest"]);
+    rt.frame(0.016);
+    let quiet = layout::MSGMARGINQUIET;
+    let expect = |keys: &Value| (vec![quiet], vec![quiet], vec![1.], keys.clone());
+    assert_eq!(looks(&rt), expect(&web["hovered"]["keys"]));
+    let popup = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("margin-callout"))
+        .unwrap()
+        .rect;
+    let inside = (popup[0] + popup[2] / 2., popup[1] + popup[3] / 2.);
+    let gap = (popup[0] + popup[2] + 6., 200.);
+    for (x, y) in [gap, inside, gap, inside] {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        read(&mut rt, &web["newest"]);
+        assert_eq!(looks(&rt), expect(&web["hovered"]["keys"]));
+    }
+    rt.pointer_move(600., 200.);
+    read(&mut rt, &json!([]));
+    rt.frame(0.016);
+    assert_eq!(looks(&rt).0, [1.]);
+    rt.pointer_move(gap.0, gap.1);
+    rt.frame(0.016);
+    read(&mut rt, &json!([]));
+    press(&mut rt, (x, y));
+    assert_eq!(looks(&rt), expect(&web["clicked"]["keys"]));
+    press(&mut rt, inside);
+    read(&mut rt, &web["newest"]);
+    rt.pointer_move(600., 200.);
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Up.into());
+    read(&mut rt, &web["extended"]);
+    rt.pointer_move(x, y);
+    read(&mut rt, &web["extended"]);
+    press(&mut rt, (x, y));
+    read(&mut rt, &web["newest"]);
+    press(&mut rt, (x, y));
+    read(&mut rt, &json!([]));
+    press(&mut rt, (x, y));
+    read(&mut rt, &web["newest"]);
+    press(&mut rt, (600., 200.));
+    read(&mut rt, &json!([]));
+    rt.pointer_down(600., 200.);
+    rt.pointer_move(x, y);
+    read(&mut rt, &json!([]));
+    rt.pointer_up(x, y);
+    rt.pointer_move(600., 200.);
+    rt.set_viewport((1280., 260.), 1.);
+    let wait = |rt: &mut Runtime<Window>| {
+        for _ in 0..30 {
+            rt.frame(0.05);
+        }
+    };
+    wait(&mut rt);
+    let part = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let list = part(&rt, "timeline").rect;
+    let right = list[0] + list[2];
+    let lane = right - layout::MSGMARGINSLIM - layout::MSGSCROLLTHUMB / 2.;
+    rt.pointer_move(lane, list[1] + list[3] - 20.);
+    wait(&mut rt);
+    assert_eq!(part(&rt, "scroll-bar").opacity, 0.);
+    rt.pointer_move(600., list[1] + 40.);
+    rt.wheel_event(rune::WheelEvent::new(0., 20.).at(600., list[1] + 40.));
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert_eq!(part(&rt, "scroll-bar").opacity, 1.);
+    let thumb = part(&rt, "thumb").rect;
+    assert_eq!(thumb[2], layout::MSGSCROLLTHUMB);
+    assert_eq!(right - thumb[0] - thumb[2], layout::MSGMARGINSLIM);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref().is_some_and(|key| key.starts_with("line-")))
+        .unwrap()
+        .rect;
+    assert_eq!(right - row[0] - row[2], margin::ROOM);
+    wait(&mut rt);
+    assert_eq!(part(&rt, "scroll-bar").opacity, 0.);
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs rejects a preference and accepts the next edit"]
 fn failed_preference() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();

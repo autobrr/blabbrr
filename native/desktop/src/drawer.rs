@@ -816,9 +816,15 @@ pub(super) fn key_hints(
         .border_sides(TOP_DIVIDER, edge());
     for &(keys, meaning) in hints {
         for key in keys {
-            footer = footer.child(keycap(font, key, rem));
+            footer = footer.child(
+                keycap(font, key, rem).transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
+            );
         }
-        footer = footer.child(font.label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
+        footer = footer.child(
+            font.label(meaning, 0.75 * rem, 400., dim())
+                .pr(0.5 * rem)
+                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
+        );
     }
     footer
 }
@@ -839,6 +845,7 @@ pub(super) fn keycap(font: Typeface, name: &str, rem: f32) -> El {
                     font.style(layout::TEXTXS * rem, layout::MEDIUM)
                         .lh(4. * unit),
                 )
-                .color(dim()),
+                .color(dim())
+                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
         )
 }

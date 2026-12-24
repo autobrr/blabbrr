@@ -1,6 +1,24 @@
 use super::*;
 use blabbrr_core::{Activity, Row};
 
+fn event_size(rem: f32, compact: bool) -> (f32, f32) {
+    let size = rem
+        * if compact {
+            layout::MSGEVENTSIZE
+        } else {
+            layout::MESSAGE
+        };
+    (size, (size * layout::LINEHEIGHT).round())
+}
+
+pub(super) fn event_line(value: &str, rem: f32, compact: bool) -> El {
+    let (size, leading) = event_size(rem, compact);
+    text(value.to_owned())
+        .font(TextStyle::new(size, 400.).lh(leading))
+        .color(dim())
+        .wrap_anywhere()
+}
+
 impl Window {
     pub(super) fn dividers(&self, mut block: El, item: &Row, message: &Message) -> El {
         let id = message.id;
@@ -68,19 +86,8 @@ impl Window {
     pub(super) fn activity(&self, message: &Message, activity: &Activity, compact: bool) -> El {
         let rem = self.rem();
         let id = message.id;
-        let size = rem
-            * if compact {
-                layout::MSGEVENTSIZE
-            } else {
-                layout::MESSAGE
-            };
-        let leading = (size * layout::LINEHEIGHT).round();
-        let body = |value: &str| {
-            text(value.to_owned())
-                .font(TextStyle::new(size, 400.).lh(leading))
-                .color(dim())
-                .wrap_anywhere()
-        };
+        let (size, leading) = event_size(rem, compact);
+        let body = |value: &str| event_line(value, rem, compact);
         let gutter = layout::GUTTER * rem;
         let indent = if compact { gutter } else { self.indent() };
         let gap = rem
@@ -91,7 +98,9 @@ impl Window {
             };
         let mut block = message::hover_row(col().w_full().py(1.)).key(format!("line-{id}"));
         match activity {
-            Activity::Margin { text, lines } => return margin::marks(id, text, lines),
+            Activity::Margin { text, lines } => {
+                return margin::marks(id, text, lines);
+            }
             Activity::Group { text, lines } => {
                 let open = self.expanded.contains(&id);
                 let summary = row()
@@ -171,6 +180,7 @@ impl Window {
         let size = layout::MSGPILLSIZE * rem;
         let gap = layout::MSGPILLGAP * rem;
         let offset = layout::MSGPILLEDGE * rem;
+        let right = layout::MSGPILLRIGHT * rem + if self.in_margin() { margin::ROOM } else { 0. };
         let pill = |key: &'static str, title: &str, up: bool, highlight: bool| {
             let ink = if highlight {
                 contrast_text(primary())
@@ -186,7 +196,7 @@ impl Window {
                 .pin(
                     None,
                     up.then_some(offset),
-                    Some(layout::MSGPILLRIGHT * rem),
+                    Some(right),
                     (!up).then_some(offset),
                 )
                 .center_y()
