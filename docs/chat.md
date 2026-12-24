@@ -1,0 +1,54 @@
+# Find your conversations
+
+Open the network menu to join a channel or start a private chat. You can also right-click a nickname (touch and hold on a phone) and choose **Message**, or type `/query nick` to open a chat without sending anything.
+
+To close a private chat, choose **×** in the header or type `/close`. This clears the unread count and hides the chat on all devices. To reopen it with its history, search for the nickname in **Jump to** (**Ctrl+K** or **⌘+K** on Mac). The next incoming message also brings it back.
+
+- Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
+- Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
+- Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
+- Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
+- Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
+
+See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
+
+## Send an IRC command
+
+Type `/motd irc.example` to request a server’s message of the day. Look in **Open server messages** on that network for replies and errors. A cleared message box only means blabbrr sent the command. The IRC server decides whether to accept it.
+
+You can also use a server mask like `/motd *.example.net`. Look for the name of the server that answered, which can differ from the name you typed. If several servers reply under the same name, wait for one greeting before requesting the next. Overlapping replies under that name can appear together or replace the saved network greeting.
+
+Server replies follow your [history settings](storage.md). They can include details such as hostnames in `/who` results. By default, blabbrr keeps them forever.
+
+blabbrr handles built-in commands like `/join` first. It sends other slash commands, including typos and their arguments, to the current network. Keep passwords out of the message box. Forwarded commands stay out of chat and input recall. If the connection drops, blabbrr won’t retry them.
+
+To share an example in chat, type `//motd` to send the literal text `/motd`. Use `/quote VERSION` or `/raw VERSION` to send an explicit IRC line.
+
+## Sign in as an IRC operator
+
+Connect to blabbrr over HTTPS to sign in as an IRC operator. For a local server, you can also use HTTP with a loopback IP address such as `127.0.0.1` or `[::1]`.
+
+If a reverse proxy handles HTTPS, the clients can’t check how the proxy connects to blabbrr. Use loopback on the same host or an authenticated, encrypted tunnel between hosts.
+
+For remote IRC connections, turn on TLS and certificate verification. blabbrr allows plaintext operator sign-in only when its direct peer has a loopback address. If you use a local relay, make sure it uses TLS and verifies the remote IRC server’s certificate.
+
+Type `/oper` on the network you want to manage. Use `/oper alex` to fill in the name. Enter your password only in the masked field. Choose **Sign in** to submit or **Cancel** to close the form without sending anything. blabbrr never saves this password and blocks `OPER` through `/raw` and `/quote`.
+
+When the server confirms, **IRC operator** appears under the conversation name on that network. If the server refuses, the form shows an error. The label disappears when you lose privileges or disconnect. Sign in again after reconnecting unless you [run commands on connect](#run-commands-on-connect). Channel operators (`@nick`) have a separate role.
+
+For example, `/sajoin alex #help` asks the server to move Alex into `#help`. The server decides which commands you can use and what syntax they accept.
+
+## Run commands on connect
+
+Open **Edit network** and turn on **Run commands on connect** to run an ordered list of commands on a network. The setting is off by default for each network. The server runs the list once on each new IRC connection, even when all clients are closed. It waits for SASL or NickServ to confirm your account login. If login times out, blabbrr skips the list for that connection. Without an account login, the list starts after IRC registration. Saving changes to an enabled list reconnects the network.
+
+You can add, reorder and remove rows. blabbrr supports four command forms.
+
+- `/mode +R` sets user modes on your current nick.
+- `/msg Gate login ${secret:service_key}` sends a bot or service message using separate masked secret fields. Plain `/msg` rows without a secret reference stay hidden once saved. Templates stay visible, so keep secrets in the masked fields instead of typing them directly into a command.
+- `/oper alex ${secret:oper_password}` signs in as an IRC operator using the dedicated operator password field. Turn on **Save and reuse IRC operator password** to allow it. OperServ messages do not grant IRC operator status.
+- `/sajoin #channel` or `/sajoin nick #channel` runs only after IRC operator status is confirmed on the same connection. Syntax depends on the IRC server, and blabbrr does not guess or retry it.
+
+Saving new secrets requires HTTPS or a direct loopback connection to blabbrr. Automatic operator sign-in requires verified TLS or a loopback connection to the IRC server. Anyone signed in to your blabbrr account can change this list. Changing the server address, TLS setting, account or server password requires fresh confirmation before blabbrr carries your commands and secrets over. A bouncer login can select a different network. If you connect through a relay, check that it verifies TLS on the onward connection.
+
+Turn off **Run commands on connect** to stop future runs while keeping your settings. To delete a saved operator password, turn off automation, uncheck **Save and reuse IRC operator password** and save. Removing rows deletes unused secret keys when you save. Manual `/oper` sign-in in chat remains temporary and never saves to automation. For invite bots, keep using **Invite commands** with the bot’s nick and message without `/msg`.

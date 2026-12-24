@@ -7,9 +7,9 @@ This guide sets up OpenID Connect (OIDC) for the blabbrr web client and the Rune
 
 ## Before you start
 
-1. **Rename old environment variables first.** Stop blabbrr and rename every `BLABBRR_` and `SNUG_` variable to `BLABBRR__` before running the new binary or backing up. Keep your existing paths and values (`BLABBRR__DATA_DIR`, `BLABBRR__ENCRYPTION_KEY_FILE`, `BLABBRR__LISTEN`, `BLABBRR__PUBLIC_URL` and any `BLABBRR__BASE_URL`) and do not overwrite them with examples from this guide (see [README.md](../README.md#run-your-own-server)). blabbrr has no aliases for old prefixes, so running the new binary with old names can open the default `data` folder.
-2. **Back up an existing server with the new binary.** While blabbrr is stopped and the renamed variables are set, [back up its data](../README.md#back-up-or-compress-history) with the new binary before starting it or changing sign-in settings. Store backups and your encryption key file privately and separately ([protect saved credentials](../README.md#protect-saved-credentials)).
-3. **Keep encryption key paths consistent.** On a new server, omit `BLABBRR__ENCRYPTION_KEY_FILE` so blabbrr creates `blabbrr.key` inside `BLABBRR__DATA_DIR`. On an upgrade, keep your existing encryption key file and path so saved IRC credentials stay readable.
+1. **Rename old environment variables first.** Stop blabbrr and rename every `BLABBRR_` and `SNUG_` variable to `BLABBRR__` before running the new binary or backing up. Keep your existing paths and values (`BLABBRR__DATA_DIR`, `BLABBRR__ENCRYPTION_KEY_FILE`, `BLABBRR__LISTEN`, `BLABBRR__PUBLIC_URL` and any `BLABBRR__BASE_URL`) and do not overwrite them with examples from this guide (see [the upgrade guide](upgrading.md#rename-old-environment-variables)). blabbrr has no aliases for old prefixes, so running the new binary with old names can open the default `data` folder.
+2. **Back up an existing server with the new binary.** While blabbrr is stopped and the renamed variables are set, [back up its data](storage.md#back-up-or-compress-history) with the new binary before starting it or changing sign-in settings. Store backups and your encryption key file privately and separately ([protect saved credentials](encryption.md)).
+3. **Keep encryption key paths consistent.** On a new server, omit `BLABBRR__ENCRYPTION_KEY_FILE` so blabbrr creates `blabbrr.key` beside each user’s database under `BLABBRR__DATA_DIR`. On an upgrade, keep your existing encryption key file and path so saved IRC credentials stay readable.
 4. **Check precedence and secret files.** Command-line flags override `BLABBRR__` variables, and `--oidc-client-secret-file` (`BLABBRR__OIDC_CLIENT_SECRET_FILE`) overrides `--oidc-client-secret` (`BLABBRR__OIDC_CLIENT_SECRET`). blabbrr trims trailing CR and LF bytes from the secret file and stops at startup if a configured file is missing, unreadable or empty.
 
 ## Callback URL and reverse proxy
@@ -173,7 +173,7 @@ Running `change-password` ends all of that user's sessions and revokes their aut
 2. Set `BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN=false` because setting a password leaves `BLABBRR__OIDC_DISABLE_BUILT_IN_LOGIN=true` in place. If removing OIDC, also set `BLABBRR__OIDC_ENABLED=false` and `BLABBRR__OIDC_AUTO_REDIRECT=false`, and unset any removed secret file variable.
 3. Restart blabbrr and confirm `GET /chat/api/auth/check-setup` returns `mode` `"password"` or `"both"`.
 4. Sign in with `blabbrr` (or your original username on an upgraded server).
-5. For each shared network, [issue a new autobrr grant](../README.md#send-live-announcements-to-autobrr) and update the password in autobrr.
+5. For each shared network, [issue a new autobrr grant](autobrr.md) and update the password in autobrr.
 
 ### Roll back to an older release
 

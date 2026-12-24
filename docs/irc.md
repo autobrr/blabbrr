@@ -1,0 +1,46 @@
+# Connect to IRC
+
+Choose **Add a network** in the sidebar. Choose **Another network** to enter any IRC server address, such as `irc.example.net:6697`, or pick a tracker from the list. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
+
+If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
+
+If the IRC network behind soju stops supporting message tags, blabbrr sends replies as plain text until support returns.
+
+To bring over older messages, see [Import your history](migration.md). To share a direct connection with autobrr, [grant access to announcement channels](autobrr.md).
+
+## Switch from soju to direct IRC
+
+You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there.
+
+1. [Back up blabbrr](storage.md#back-up-or-compress-history) and restart the server. In **Add a network**, choose **Import from soju**, sign in and select **Move to direct IRC** under the network. If several connections match, choose which one to replace.
+2. Check the IRC server, port, TLS and nick. The IRC username can differ from the SASL account. Enter the upstream passwords you need. blabbrr doesn’t reuse your soju login.
+3. Review the channels. Check for missing ones if soju couldn’t confirm the whole list. Detached, parted and hidden channels start unchecked. Enter any channel keys and invite commands. An invite is the bot’s nick followed by a space and the message. The bot receives it on every connection.
+4. Pause that upstream in soju to free the nick. You can miss messages while it’s paused. Confirm the backup and pause, then choose **Connect and switch**. blabbrr tries the login and every selected channel before saving the connection.
+5. Check the network and channels. If a check fails, the old connection stays saved. Correct the settings and retry, or resume the network in soju. After a successful switch, leave the old upstream paused to avoid a nick conflict.
+
+blabbrr leaves your soju installation and other networks alone. A failed attempt can still send the invite commands you supplied to the IRC server.
+
+## Trust a specific IRC certificate
+
+Before choosing **Trust this certificate** on a failed connection or during **Move to direct IRC**, verify the SHA-256 fingerprint of the server's leaf certificate separately with the server admin. You can also enter space-separated fingerprints next to the TLS checkbox in **Add a network** or manage them in **Edit network**, using uppercase or lowercase hex with optional colons.
+
+With fingerprints saved for a network, blabbrr accepts only the listed certificates and rejects all others, ignoring issuer, expiration and hostname. Remove the last fingerprint to restore normal TLS verification.
+
+## Use your own IRC client
+
+IRC clients such as irssi, WeeChat, HexChat or Halloy can share your chat with the web and desktop clients. Start blabbrr with a TLS listener for them. It is off by default and separate from the autobrr listener.
+
+```sh
+./blabbrr serve --irc-listen 0.0.0.0:6697 \
+  --irc-cert /path/to/cert.pem --irc-key /path/to/key.pem
+```
+
+In the client, connect to that address with TLS and sign in with SASL PLAIN, or with a server password where SASL is missing. Use your blabbrr username and either your password or an IRC token from `./blabbrr irc-token create --name DEVICE`. An IRC token keeps working after a password change and can be revoked on its own.
+
+Each connection follows one network. With one network, sign in as `USERNAME`. With more than one, sign in as `USERNAME/NETWORK`, such as `silt/Libera`. With SASL put that in the SASL username. With a server password put it in the client's username setting. Clients that support soju's bouncer networks, such as Goguma and senpai, can sign in as `USERNAME` and list your networks and open each one themselves. They see networks you add, rename or remove in blabbrr. Add and edit networks in blabbrr itself.
+
+The client sees your channels, topics and members when it connects. Messages it sends go to the network, into your history and to every other client. Raw commands such as `WHOIS` or `LIST` answer only the client that sent them. `QUIT` disconnects only that client, and blabbrr stays on the network. While no client is attached to a network, auto away can mark you away there.
+
+A client can ask for `away-notify`, `account-notify`, `chghost` and `extended-join`. It then hears when someone in its channels goes away or comes back, signs in or out, or gets a new host, and each join names the person's account and real name. blabbrr passes on what the network sends. A network without these capabilities sends no changes, and its joins show no account and the nick as the real name. `WHO` and `WHOIS` still tell you who was away before the client connected.
+
+Clients that support IRCv3 chat history load older messages from blabbrr when they need them, including compressed history. Other clients get the last 50 messages of each channel and up to 200 unread messages of each private conversation when they connect, with a notice when more are waiting. Clients that support IRCv3 read markers share read positions with the web and desktop clients. Reading a conversation in one of them clears it everywhere and stops its pending notifications.

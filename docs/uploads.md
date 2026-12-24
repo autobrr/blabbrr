@@ -1,10 +1,122 @@
-# Host files on a separate hostname
+# Share files
 
-Use a dedicated file hostname to keep your chat address out of public links. For a single hostname, leave `--uploads-url` unset and follow [Share files](../README.md#share-files).
+Use the paperclip beside the message box, paste a file or drop it into a channel or private chat. The web client and Rune upload the file and insert a link at the cursor. If you switch chats, the link goes at the end of the draft in the original chat.
+
+Choose where to host files. Both options start turned off and work independently.
+
+- [Host files on blabbrr](#built-in-file-hosting) using the [chat hostname](#use-the-chat-hostname) or a [separate hostname](#host-files-on-a-separate-hostname).
+- [Upload directly to another service](#external-uploads) using Chibisafe v7, Zipline, Gofile or an S3-compatible bucket.
+
+## Before attaching a file
+
+After approval, attaching, pasting or dropping an ordinary file uploads it immediately. Treat files as public. Anyone with the link can open it without signing in, even before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
+
+If you cancel an upload, sign out during a transfer or lose the server’s reply, the file may already be public. After a lost reply, **Choose again** opens the file picker so you can retry.
+
+In **Settings → Uploads**, choose **Set as default** for pasted and dropped files on all your devices. This leaves queued files and device approvals unchanged. To choose a destination for one batch, open the paperclip menu and select **Choose files**.
+
+Until you set a default, blabbrr asks where to upload when several destinations are ready. It can use the only ready destination after you approve it. If your saved default is removed, disabled or unavailable, blabbrr asks every time, even with only one alternative. A one-time choice leaves the saved default unchanged.
+
+### Approve a destination
+
+For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. If local storage is unavailable, blabbrr asks each time.
+
+If the public file address or hosting configuration revision differs from what you approved, the server stores nothing and your device keeps the draft and file while it asks again. Update both the server and your clients for this protection, since the server still accepts uploads from older clients without destination details, even on a dedicated file hostname.
+
+The web client stores approvals in the browser’s local storage under keys starting with `blabbrr.upload.`. Rune stores hashes of the destination key and configuration revision in the `upload-approvals` directory beside `desktop.json`.
+
+### Images and metadata
+
+Current web and Rune clients clean static HEIC, JPEG, PNG and WebP images on your device before upload. Choose your defaults in **Settings → Uploads**. They apply to pasted and dropped images on all devices signed in to your account.
+
+- **Optimized** (the default) saves a WebP at quality 85 with a longest edge of 2048 px. You can choose WebP, JPEG or PNG and a longest edge of 1024, 2048 or 4096 px. Smaller images keep their size. WebP and JPEG offer quality 70, 85 or 95. PNG is lossless.
+- **Original resolution** saves a full-size lossless PNG.
+
+If JPEG would remove transparency, choose **Use PNG** or **Cancel**. If your device cannot save the chosen format, you can use another cleaned format when available, review the warning for **Original file** or cancel. These choices leave your defaults unchanged.
+
+Both modes apply orientation, convert colors to sRGB, rebuild the image without source metadata, save HDR photos using the standard-range primary image without a gain map and assign a random filename. Update the web client and Rune on every device after upgrading. Older clients still upload original files without cleaning.
+
+Safari and Rune on macOS use the system HEIC decoder. Rune on Linux includes a decoder. Browsers without HEIC support load one on demand, so your web server must serve the bundled `.wasm` files. For HEIC sequences and HDR photos without a standard-range primary image, choose **Original file** or **Cancel**.
+
+When choosing a cleanable image from the file picker, select **Optimized**, **Original resolution**, **Original file** or **Cancel**. In the paperclip dialog, you can also pick **Optimized**, **Original resolution** or **Original file** for images in the next paste or drop in that chat only. That choice clears after that paste or drop, when you switch chats, sign out or choose **Cancel**. Choosing **Original file** shows a warning for each file. Confirm to upload the original bytes with the selected filename and metadata unchanged.
+
+Cleaning applies only to static HEIC, JPEG, PNG and WebP images up to 50 MiB, up to 16384 px wide or tall and at most 50 million pixels in total. Animated images, other image formats, videos and images that exceed these limits or cannot be cleaned safely prompt per file to upload the **Original file** or **Cancel**. Clients recognize images and videos from the filename, the first 512 bytes and the file type if available, and can miss renamed or unusual files and upload them without cleaning or prompting. Each client checks the server’s per-file upload limit (25 MiB by default) against the prepared output, so large full-size photos saved as lossless PNG may not fit under the default limit.
+
+Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Documents, videos, original files and other uncleaned files keep their filenames and metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching any uncleaned file. Removing image metadata alone can leave document properties, video location tracks and identifying details visible in the image itself.
+
+## Built-in file hosting
+
+`blabbrr serve` and `blabbrr demo` start with built-in file hosting off on both new and upgraded servers. When hosting stays off, blabbrr refuses new uploads and returns `404` for existing upload links. blabbrr has no read-only mode for older links.
+
+Existing files in each user's `uploads` folder stay on disk when uploads are off. blabbrr still counts them in storage totals and budgets, and `storage backup` still includes them. Browsers, proxies and devices that already opened a link can keep cached copies.
+
+Update the web client and Rune on every device before re-enabling uploads. Older clients may send original files without cleaning or confirmation.
+
+Enable uploads explicitly with `--uploads-enabled` or `BLABBRR__UPLOADS_ENABLED=true`, and keep a positive `--upload-limit` or `BLABBRR__UPLOAD_LIMIT`. The per-file limit defaults to `25` MiB. Setting `--upload-limit 0` or `BLABBRR__UPLOAD_LIMIT=0` keeps uploads off and overrides `--uploads-enabled` and `BLABBRR__UPLOADS_ENABLED=true` in both `serve` and `demo`. Starting the server with uploads on at the same file address and path restores existing links.
+
+File links include a random, unguessable part. Images, video, audio and text open in the browser. blabbrr serves HTML and SVG as plain text. Other files download.
+
+- blabbrr stores files in `data/users/<id>/uploads` and never deletes them. Delete a file's folder to take it offline. Browsers that already opened the link may keep their copy.
+- Links use the address you opened blabbrr at. If others cannot reach it (LAN, VPN or desktop `localhost`), set `--public-url` or `BLABBRR__PUBLIC_URL` to the whole address they use, with any path, such as `https://chat.example.com/` or `https://example.com/blabbrr/`.
+
+## Use the chat hostname
+
+Leave `--uploads-url` unset to serve files from the same hostname as chat. This single-host example serves blabbrr under `/blabbrr/` with a `25` MiB file limit.
+
+```sh
+./blabbrr serve \
+  --base-url /blabbrr/ \
+  --public-url https://example.com/blabbrr/ \
+  --secure-cookies \
+  --uploads-enabled \
+  --upload-limit 25
+```
+
+Match that subpath and file limit in nginx, with separate rate limits for `POST /api/uploads` and `GET /uploads/`. Drop `/blabbrr` from the `location` paths, `--base-url` and `--public-url` if you serve blabbrr at the domain root.
+
+```nginx
+# Place limit_req_zone in the http block
+limit_req_zone $binary_remote_addr zone=blabbrr_upload:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=blabbrr_download:10m rate=30r/m;
+
+# Add these locations to the existing HTTPS server block
+
+location = /blabbrr/api/uploads {
+    client_max_body_size 25m;
+    limit_req zone=blabbrr_upload burst=5 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+location /blabbrr/uploads/ {
+    limit_req zone=blabbrr_download burst=20 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+location /blabbrr/ {
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_pass http://127.0.0.1:7478;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+## Host files on a separate hostname
+
+Use a dedicated file hostname to keep your chat address out of public links.
 
 **Switching hosts breaks previously posted links.** blabbrr cannot redirect old links or rewrite messages on IRC. Keep the old address if you need those links to work. Files stay on disk and still count towards storage totals and backups.
 
-## Configure blabbrr
+### Configure blabbrr
 
 Point the DNS records for `files.example.org` at the public reverse proxy. Keep `chat.example.org` reachable by your chat users only. Give each name its own TLS certificate so that the public certificate does not list the chat hostname. A shared IP or public DNS records can still associate the two sites.
 
@@ -20,13 +132,13 @@ The equivalent URL settings are `BLABBRR__BASE_URL`, `BLABBRR__PUBLIC_URL` and `
 
 The file URL requires HTTPS and a different hostname from the explicit chat URL, even on another port. The URL alone never enables hosting. With hosting off or a zero limit, the file host stays reserved and returns 404, including for previously uploaded files.
 
-## Configure your reverse proxy
+### Configure your reverse proxy
 
 Keep the web listener private. Forward the original `Host` including any nondefault port. blabbrr ignores forwarded-host headers. Only the chat host serves the app, API and OpenID Connect. The file host accepts only GET and HEAD under the download path. Reject unknown names and keep file links out of access logs.
 
 Both examples allow 25 MiB uploads and limit download requests by client IP. Adjust both paths and limits to match your server. If another proxy sits in front, configure trusted proxies so the limits count individual clients.
 
-### nginx
+#### nginx
 
 Place these blocks inside `http`. Use `$http_host` to retain the port.
 
@@ -75,7 +187,7 @@ server {
 }
 ```
 
-### Caddy
+#### Caddy
 
 This example uses Caddy with the `github.com/mholt/caddy-ratelimit` module. Build with `xcaddy build v2.11.9 --with github.com/mholt/caddy-ratelimit@v0.1.0`. Caddy forwards the incoming Host to the HTTP upstream by default.
 
@@ -121,7 +233,7 @@ https:// {
 }
 ```
 
-## Monitor chat
+### Monitor chat
 
 Before shutdown and after restart, check both the web page and setup endpoint at the active chat address. Use the full base path. Expect HTTP 200, the app HTML and setup JSON with the expected sign-in mode. On an initialized server check `setupRequired: false` and, when using OpenID Connect, `oidcAvailable: true`.
 
@@ -142,9 +254,9 @@ done
 
 The last request checks the wrong Host. Expect 404 for both paths in dedicated mode.
 
-## Before attaching a file
+## External uploads
 
-External uploads are off by default (`--external-uploads-enabled` and `BLABBRR__EXTERNAL_UPLOADS_ENABLED`, default `false`) and separate from built-in limits. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, [`s3`](#host-files-in-an-s3-compatible-bucket) and [`gofile`](#gofile)). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
+Set `--external-uploads-enabled` or `BLABBRR__EXTERNAL_UPLOADS_ENABLED=true` to enable direct uploads. Restrict providers with a comma-separated allowlist in `--external-upload-providers` or `BLABBRR__EXTERNAL_UPLOAD_PROVIDERS` (`chibisafe`, `zipline`, [`s3`](#host-files-in-an-s3-compatible-bucket) and [`gofile`](#gofile)). Omitting it includes future services. A blank list, empty entry or unknown service prevents startup even with external uploads off. Disabled destinations stay in Settings so you can remove them. A zero local limit still permits external uploads.
 
 Add named destinations in **Settings → Uploads**.
 
@@ -157,38 +269,9 @@ Add named destinations in **Settings → Uploads**.
 
 Destinations work across your account. To save a key or token or upload externally, connect to blabbrr over HTTPS or use a loopback address (`127.0.0.1` or `[::1]`). blabbrr encrypts keys and tokens. The server operator can access them. Signed-in devices can receive Chibisafe keys, Zipline tokens and Gofile guest tokens. Changing either URL clears the saved credential and requires new approval.
 
-In **Settings → Uploads**, choose **Set as default** for pasted and dropped files on all your devices. This leaves queued files and device approvals unchanged. To choose a destination for one batch, open the paperclip menu and select **Choose files**.
-
-Until you set a default, blabbrr asks where to upload when several destinations are ready. It can use the only ready destination after you approve it. If your saved default is removed, disabled or unavailable, blabbrr asks every time, even with only one alternative. A one-time choice leaves the saved default unchanged.
-
-Approve each destination on each device before the first upload. File links are public before Send, and blabbrr never posts links or retries failed uploads automatically. If a connection drops, the file may already be public. Check the destination before trying again because your browser can upload the file twice even if you see one link and no warning. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
+Approve each destination on each device before the first upload. blabbrr never posts links or retries failed uploads automatically. If a connection drops, the file may already be public. Check the destination before trying again because your browser can upload the file twice even if you see one link and no warning. The service operator sets file limits, allowed types and expiry. The provider sees your IP address, and web `Origin` headers may reveal your chat host.
 
 Chibisafe and Zipline web uploads require readable successful CORS responses from the service or its proxy, with `POST` and `OPTIONS` allowing your chat origin plus `X-API-Key` for Chibisafe or `Authorization` for Zipline (sent as the raw token on multipart `POST /api/upload`). Clients reject redirects.
-
-For built-in hosting, the web client and Rune show the chat server and public file address before the first upload. If an older server cannot report its public address, you’ll see a warning before every upload. Each device saves its own approval for that server, chat path, account and destination. If local storage is unavailable, blabbrr asks each time.
-
-If the public file address or hosting configuration revision differs from what you approved, the server stores nothing and your device keeps the draft and file while it asks again. Update both the server and your clients for this protection, since the server still accepts uploads from older clients without destination details, even on a dedicated file hostname.
-
-The web client stores approvals in the browser’s local storage under keys starting with `blabbrr.upload.`. Rune stores hashes of the destination key and configuration revision in the `upload-approvals` directory beside `desktop.json`.
-
-After approval, attaching, pasting or dropping an ordinary file uploads it immediately. Anyone with the link can open it before you press Send. Send posts the link to IRC. Clearing the draft leaves the file public. Removing a file cannot recall cached or saved copies.
-
-Current web and Rune clients clean static HEIC, JPEG, PNG and WebP images on your device before upload. Choose your defaults in **Settings → Uploads**. They apply to pasted and dropped images on all devices signed in to your account.
-
-- **Optimized** (the default) saves a WebP at quality 85 with a longest edge of 2048 px. You can choose WebP, JPEG or PNG and a longest edge of 1024, 2048 or 4096 px. Smaller images keep their size. WebP and JPEG offer quality 70, 85 or 95. PNG is lossless.
-- **Original resolution** saves a full-size lossless PNG.
-
-If JPEG would remove transparency, choose **Use PNG** or **Cancel**. If your device cannot save the chosen format, you can use another cleaned format when available, review the warning for **Original file** or cancel. These choices leave your defaults unchanged.
-
-Both modes apply orientation, convert colors to sRGB, rebuild the image without source metadata, save HDR photos using the standard-range primary image without a gain map and assign a random filename. Update the web client and Rune on every device after upgrading. Older clients still upload original files without cleaning.
-
-Safari and Rune on macOS use the system HEIC decoder. Rune on Linux includes a decoder. Browsers without HEIC support load one on demand, so your web server must serve the bundled `.wasm` files. For HEIC sequences and HDR photos without a standard-range primary image, choose **Original file** or **Cancel**.
-
-When choosing a cleanable image from the file picker, select **Optimized**, **Original resolution**, **Original file** or **Cancel**. In the paperclip dialog, you can also pick **Optimized**, **Original resolution** or **Original file** for images in the next paste or drop in that chat only. That choice clears after that paste or drop, when you switch chats, sign out or choose **Cancel**. Choosing **Original file** shows a warning for each file. Confirm to upload the original bytes with the selected filename and metadata unchanged.
-
-Cleaning applies only to static HEIC, JPEG, PNG and WebP images up to 50 MiB, up to 16384 px wide or tall and at most 50 million pixels in total. Animated images, other image formats, videos and images that exceed these limits or cannot be cleaned safely prompt per file to upload the **Original file** or **Cancel**. Clients recognize images and videos from the filename, the first 512 bytes and the file type if available, and can miss renamed or unusual files and upload them without cleaning or prompting. Each client checks the server’s per-file upload limit (25 MiB by default) against the prepared output, so large full-size photos saved as lossless PNG may not fit under the default limit.
-
-Wait until Rune finishes uploading before you edit the file. Rune reads from the open file as it uploads, so later edits can become part of the upload. Documents, videos, original files and other uncleaned files keep their filenames and metadata, and the server may replace spaces and special characters in the filename. Check the filename and remove sensitive metadata before attaching any uncleaned file. Removing image metadata alone can leave document properties, video location tracks and identifying details visible in the image itself.
 
 ## Gofile
 
