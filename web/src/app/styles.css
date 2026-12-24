@@ -4255,16 +4255,17 @@
   }
 
   .via-mark {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    block-size: 1lh;
+    vertical-align: top;
     padding-inline-end: 0.25rem;
     color: var(--quiet-ink);
   }
 
   .via-mark > svg {
-    display: inline;
     inline-size: 0.75rem;
     block-size: 0.75rem;
-    vertical-align: -0.08em;
   }
 
   .row:not([data-lead]) > time,
