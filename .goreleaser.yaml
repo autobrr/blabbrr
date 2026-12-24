@@ -7,18 +7,35 @@ builds:
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Env.BLABBRR__VERSION }}"]
-    goos: [linux]
-    goarch: [amd64, arm64]
+    targets:
+      - linux_amd64
+      - linux_arm64
+      - linux_arm_6
+      - darwin_amd64
+      - darwin_arm64
+      - windows_amd64
+      - freebsd_amd64
     hooks:
       post:
-        - sh -c 'test "$1" != amd64 || test "$("$2" --version)" = "blabbrr version $3"' check {{ .Arch }} {{ .Path }} {{ .Version }}
+        - sh -c 'test "$1" != "$2" || test "$("$3" --version)" = "blabbrr version $4"' check {{ .Os }}/{{ .Arch }} {{ .Runtime.Goos }}/{{ .Runtime.Goarch }} {{ .Path }} {{ .Version }}
 
 snapshot:
   version_template: "{{ .Env.BLABBRR__VERSION }}"
 
 archives:
   - formats: [binary]
-    name_template: "blabbrr-{{ .Os }}-{{ .Arch }}"
+    name_template: >-
+      {{ if eq .Arch "arm" }}blabbrr-server-linux-armv{{ .Arm }}
+      {{- else if eq .Os "linux" }}blabbrr-linux-{{ .Arch }}
+      {{- else }}blabbrr-server-{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}-{{ if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}{{ end }}
+    format_overrides:
+      - goos: darwin
+        formats: [tar.gz]
+      - goos: freebsd
+        formats: [tar.gz]
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE]
 
 checksum:
   name_template: checksums.txt
@@ -26,6 +43,8 @@ checksum:
   extra_files:
     - glob: native/target/packages/*.AppImage
     - glob: native/target/packages/*.dmg
+    - glob: native/target/packages/*.msi
+    - glob: native/target/packages/*.zip
 
 dockers_v2:
   - images: [ghcr.io/autobrr/blabbrr]
@@ -44,6 +63,8 @@ release:
     - glob: compose.yaml
     - glob: native/target/packages/blabbrr-linux-x86_64.AppImage
     - glob: native/target/packages/blabbrr-macos-arm64.dmg
+    - glob: native/target/packages/blabbrr-windows-x86_64.msi
+    - glob: native/target/packages/blabbrr-windows-x86_64.zip
 
 changelog:
   use: github-native

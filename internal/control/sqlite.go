@@ -16,6 +16,8 @@ import (
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/s0up4200/blabbrr/internal/sqlitefile"
 )
 
 //go:embed migrations/sqlite/*.sql
@@ -59,10 +61,7 @@ func dsn(path string, write bool) string {
 	if write {
 		query.Set("_txlock", "immediate")
 	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		path = absolute
-	}
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query.Encode()}).String()
+	return sqlitefile.URL(path, query.Encode())
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

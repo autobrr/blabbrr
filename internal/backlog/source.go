@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/sqlitefile"
 )
 
 type Snapshot struct {
@@ -92,8 +92,7 @@ func sqliteSnapshot(ctx context.Context, path string, format string, tables []st
 			return nil, err
 		}
 	}
-	location := url.URL{Scheme: "file", Path: filepath.ToSlash(file), RawQuery: "mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=cache_size(-8192)"}
-	db, err := sql.Open("sqlite", location.String())
+	db, err := sql.Open("sqlite", sqlitefile.URL(file, "mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=cache_size(-8192)"))
 	if err != nil {
 		return nil, err
 	}

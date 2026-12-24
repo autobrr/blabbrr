@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="blabbrr"
+    Language="1033"
+    Version="$(var.InstallerVersion)"
+    Manufacturer="autobrr"
+    UpgradeCode="d6fa3627-b458-4f0e-91df-feffc25cf2a4">
+    <Package
+      Description="blabbrr $(var.Version)"
+      Manufacturer="autobrr"
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perUser" />
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="blabbrr.ico" SourceFile="native/windows/blabbrr.ico" />
+    <Property Id="ARPPRODUCTICON" Value="blabbrr.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://blabbrr.app" />
+    <Property Id="ARPCOMMENTS" Value="Version $(var.Version)" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="blabbrr" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="Blabbrr" Guid="cb36ac13-ba1f-4db9-96ae-39c48eb67f5e">
+        <RegistryValue Root="HKCU" Key="Software\autobrr\blabbrr" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="BlabbrrExe" Name="blabbrr.exe" Source="$(var.Files)/blabbrr.exe" />
+        <File Id="Licenses" Name="LICENSES.txt" Source="$(var.Files)/LICENSES.txt" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="blabbrr" Target="[#BlabbrrExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="InstallFolder" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Complete" Level="1">
+      <ComponentRef Id="Blabbrr" />
+    </Feature>
+
+    <CustomAction Id="StartBlabbrr" FileKey="BlabbrrExe" ExeCommand="" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="StartBlabbrr" After="InstallFinalize">NOT Installed AND UILevel &gt; 2</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

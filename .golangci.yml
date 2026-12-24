@@ -74,6 +74,7 @@ linters:
             - github.com/s0up4200/blabbrr/internal/domain
             - github.com/s0up4200/blabbrr/internal/encryption
             - github.com/klauspost/compress/zstd
+            - github.com/s0up4200/blabbrr/internal/sqlitefile
             - modernc.org/sqlite
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/hub, desc: "history stores and reads, and never publishes; the bouncer publishes the event after the write returns" }
@@ -172,6 +173,7 @@ linters:
           allow:
             - $gostd
             - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/sqlitefile
             - modernc.org/sqlite
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/history, desc: "the control plane holds users and sign-ins and never reads chat; each user's history opens in their tenant" }
@@ -256,6 +258,7 @@ linters:
             - github.com/s0up4200/blabbrr/internal/ircconn
             - github.com/s0up4200/blabbrr/internal/mentions
             - github.com/s0up4200/blabbrr/internal/lounge/logs$
+            - github.com/s0up4200/blabbrr/internal/sqlitefile
             - modernc.org/sqlite
             - github.com/lib/pq
         lounge-imports-only-domain-history-and-the-formatter:
@@ -267,6 +270,7 @@ linters:
             - github.com/s0up4200/blabbrr/internal/history
             - github.com/s0up4200/blabbrr/internal/ircconn
             - github.com/s0up4200/blabbrr/internal/lounge/logs$
+            - github.com/s0up4200/blabbrr/internal/sqlitefile
             - modernc.org/sqlite
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "lounge copies the files of The Lounge while the server is stopped, so no bouncer runs; write through the history.Batch that history.Offline hands out" }

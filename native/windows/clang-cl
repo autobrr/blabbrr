@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+features=()
+for argument in "$@"; do
+    case "$argument" in
+        *_avx2.c) features=(-mavx2) ;;
+        *_sse41.c) features=(-msse4.1) ;;
+    esac
+done
+exec clang-cl "${features[@]}" "$@"

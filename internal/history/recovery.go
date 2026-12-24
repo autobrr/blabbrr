@@ -5,11 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/sqlitefile"
 )
 
 type DiskUsage struct {
@@ -201,8 +200,7 @@ func copyDatabase(ctx context.Context, db *sql.DB, target string) error {
 	if err := dest.Close(); err != nil {
 		return err
 	}
-	loc := url.URL{Scheme: "file", Path: filepath.ToSlash(target)}
-	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", loc.String()); err != nil {
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", sqlitefile.URL(target, "")); err != nil {
 		return fmt.Errorf("copy the database: %w", err)
 	}
 	return nil

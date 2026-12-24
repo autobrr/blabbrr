@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { readFile, writeFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 
 const asset = (file) => new URL("../public/" + file, import.meta.url)
 const mark = await readFile(asset("icon.svg"), "utf8")
@@ -23,3 +24,6 @@ await writeFile(asset("icon-maskable.svg"), maskable)
 await png("icon-maskable-512.png", 512, maskable)
 await png("apple-touch-icon.png", 180, tile(412, 0))
 await png("icon-mac.png", 1024, tile(340, 93, 50))
+execFileSync("magick", [fileURLToPath(asset("icon-512.png")), "-strip",
+  "-define", "icon:auto-resize=256,128,64,48,40,32,24,20,16", "-define", "icon:png-compression-size=256",
+  fileURLToPath(new URL("../../native/windows/blabbrr.ico", import.meta.url))])

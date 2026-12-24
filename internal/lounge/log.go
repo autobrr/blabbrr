@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"sync"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/lounge/logs"
+	"github.com/s0up4200/blabbrr/internal/sqlitefile"
 )
 
 type logSummary struct {
@@ -52,8 +52,7 @@ func scanLog(ctx context.Context, path string, lines chan<- loggedLine) (summary
 	if err != nil {
 		return summary, fmt.Errorf("resolve %s: %w", path, err)
 	}
-	location := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", location.String())
+	db, err := sql.Open("sqlite", sqlitefile.URL(absolute, "mode=ro"))
 	if err != nil {
 		return summary, fmt.Errorf("open The Lounge history: %w", err)
 	}

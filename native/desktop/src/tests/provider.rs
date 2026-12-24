@@ -43,6 +43,36 @@ impl SessionStore for Keyring {
     }
 }
 
+#[test]
+fn remembered_sessions_follow_the_settings_profile() {
+    let api = "https://chat.test/api";
+    let keyring = Arc::new(Keyring::default());
+    let mut window = Window {
+        keyring: Some(keyring.clone()),
+        settings: json!({}),
+        ..Default::default()
+    };
+    let saved = window.session_store(true).unwrap();
+    assert!(saved.save(api, Some("current")));
+    if cfg!(windows) {
+        assert!(keyring.save(api, Some("trial")));
+        let reopened = window.session_store(true).unwrap();
+        assert_eq!(reopened.load(api).as_deref(), Some("current"));
+        assert!(reopened.save(api, Some("refreshed")));
+        assert_eq!(keyring.load(api).as_deref(), Some("trial"));
+        assert!(reopened.save(api, None));
+        assert_eq!(reopened.load(api), None);
+        assert_eq!(keyring.load(api).as_deref(), Some("trial"));
+    } else {
+        assert_eq!(keyring.load(api).as_deref(), Some("current"));
+    }
+
+    window.settings["sessionSlot"] = json!("rotated");
+    let rotated = window.session_store(true).unwrap();
+    assert!(keyring.save(&format!("{api}#rotated"), Some("next")));
+    assert_eq!(rotated.load(api).as_deref(), Some("next"));
+}
+
 fn choose(rt: &mut Runtime<Window>) -> String {
     assert!(rt.take_url_requests().is_empty());
     click(rt, "sign-in-oidc");
