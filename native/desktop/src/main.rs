@@ -186,7 +186,7 @@ impl Window {
                 } else if self.notification_response(id, result.is_ok(), tx) {
                     return;
                 } else if let Some(key) = self.media_response(id) {
-                    self.save_card(key, result.unwrap_or_default())
+                    self.finish_card(key, result)
                 } else {
                     self.respond(id, result, tx);
                 }
@@ -221,6 +221,7 @@ impl Window {
         let had_autobrr = self.chat.autobrr.is_some();
         let signing_in_operator = self.chat.operator.as_ref().is_some_and(|form| form.busy);
         let synced = self.chat.synced;
+        let was_live = self.chat.link == blabbrr_core::Link::Live;
         let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
         let Some(change) = self.chat.apply(input) else {
             return;
@@ -287,6 +288,10 @@ impl Window {
         if change.preferences {
             self.invalidate_cards()
         }
+        if !was_live && self.chat.link == blabbrr_core::Link::Live {
+            self.retry_media();
+            self.load_media();
+        }
         if !synced && self.chat.synced {
             self.persist();
             self.mentions.recent = items(&self.settings["recentEmoji"])
@@ -349,6 +354,7 @@ impl Window {
     }
     fn switch(&mut self, previous: Option<u64>, tx: &mut Tx) {
         self.paging = history::Paging::default();
+        self.retry_media();
         self.overlay = None;
         if self.screen == Screen::Emoji {
             self.show(Screen::None, tx);

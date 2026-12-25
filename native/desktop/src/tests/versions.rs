@@ -15,6 +15,8 @@ struct Account {
     signed_in: bool,
     accepts_messages: bool,
     restarting: bool,
+    linked: bool,
+    failing: Option<&'static str>,
     seen: Vec<String>,
     streams: Vec<TcpStream>,
 }
@@ -35,6 +37,8 @@ impl Server {
             signed_in: false,
             accepts_messages: true,
             restarting: false,
+            linked: false,
+            failing: None,
             seen: Vec::new(),
             streams: Vec::new(),
         }));
@@ -141,15 +145,35 @@ impl Server {
                     }]}),
                 )
             }
-            _ if route.contains("/messages?") => (
+            _ if route.contains("/messages?") => {
+                let messages = account.linked.then(|| {
+                    json!({"id":6,"buffer":3,"ts":1_000,"kind":"message","nick":"bitowl",
+                        "text":"look https://cats.example/cat.png","self":false,"highlight":false})
+                });
+                (
+                    200,
+                    json!({"messages":messages.as_slice(),"hasOlder":false,"hasNewer":false,"head":6}),
+                )
+            }
+            _ if account.failing.is_some_and(|path| route.contains(path)) => {
+                (503, json!({"error":"restarting"}))
+            }
+            _ if route.contains("/preview?") => (
                 200,
-                json!({"messages":[],"hasOlder":false,"hasNewer":false,"head":0}),
+                json!({"link":"https://cats.example/cat.png","site":"cats.example","kind":"image",
+                    "picture":{"token":"cat","width":512,"height":512,"type":"image/png","bytes":9_000,"animated":false}}),
             ),
+            "GET /api/previews/cat" => {
+                let picture = include_bytes!("../../../../web/public/bunny.png");
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", picture.len()).unwrap();
+                stream.write_all(picture).unwrap();
+                return;
+            }
             _ if route.starts_with("GET /api/events") => {
-                let snapshot = json!({"head":0,"networks":[
+                let snapshot = json!({"head":if account.linked { 6 } else { 0 },"networks":[
                     {"id":2,"name":"Simnet","nick":"fox","phase":"ready","muted":false,"revision":1}],
-                    "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,
-                        "closed":false,"readUpTo":0,"newest":0,"unread":0,"mentions":0}]});
+                    "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,"previews":"on",
+                        "closed":false,"readUpTo":0,"newest":if account.linked { 6 } else { 0 },"unread":0,"mentions":0}]});
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: snapshot\ndata: {snapshot}\n\n"
@@ -404,4 +428,29 @@ fn a_draft_and_a_waiting_message_survive_a_server_that_became_too_old() {
             .len(),
         1
     );
+}
+
+#[test]
+fn a_link_card_that_failed_loads_after_the_server_returns() {
+    for path in ["/preview?", "/previews/"] {
+        let server = Server::start(Some("1.4.0"), "1.0.0");
+        server.change(|account| {
+            account.linked = true;
+            account.failing = Some(path);
+        });
+        let mut rt = open_window(&server);
+        sign_in(&mut rt);
+        wait_for(&mut rt, |s| {
+            !server.requests(path).is_empty() && s.media.settled()
+        });
+        for _ in 0..20 {
+            rt.frame(0.016);
+        }
+        assert_eq!(server.requests(path).len(), 1);
+        assert!(rt.find("card-image-6-0").is_none());
+
+        server.change(|account| account.failing = None);
+        server.restart(Some("1.4.0"));
+        wait_until(&mut rt, |rt| rt.find("card-image-6-0").is_some());
+    }
 }

@@ -41,11 +41,16 @@ pub struct Media {
     hovered: Option<CardId>,
     inflight: HashSet<Picture>,
     cards: HashMap<(u64, String), Value>,
+    failed: HashSet<(u64, String)>,
     requests: HashMap<u64, (u64, String)>,
 }
 impl Media {
     pub(super) fn card_data(&self, room: u64, url: &str) -> Option<&Value> {
         self.cards.get(&(room, url.to_owned()))
+    }
+    #[cfg(test)]
+    pub(super) fn settled(&self) -> bool {
+        self.requests.is_empty() && self.inflight.is_empty()
     }
     pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
         Some(&self.photos.get(key)?.as_ref()?.poster)
@@ -232,6 +237,7 @@ impl Window {
                             needed.push((Picture::Preview(token.into()), animated))
                         }
                     } else if self.media.requests.len() < 3
+                        && !self.media.failed.contains(&key)
                         && !self.media.requests.values().any(|k| *k == key)
                     {
                         self.ticket += 1;
@@ -261,7 +267,15 @@ impl Window {
     pub fn media_response(&mut self, id: u64) -> Option<(u64, String)> {
         self.media.requests.remove(&id)
     }
-    pub fn save_card(&mut self, key: (u64, String), data: Value) {
+    pub fn finish_card(&mut self, key: (u64, String), result: Result<Value, String>) {
+        if let Ok(data) = result {
+            self.save_card(key, data);
+        } else {
+            self.media.failed.insert(key);
+            self.load_media();
+        }
+    }
+    pub(super) fn save_card(&mut self, key: (u64, String), data: Value) {
         if self
             .chat
             .channels
@@ -273,9 +287,15 @@ impl Window {
         }
         self.load_media()
     }
+    /// Lets cards and pictures that did not load be asked for again.
+    pub fn retry_media(&mut self) {
+        self.media.failed.clear();
+        self.media.photos.retain(|_, photo| photo.is_some());
+    }
     pub fn invalidate_cards(&mut self) {
         self.media.cards.retain(|_, data| data.is_object());
         self.media.requests.clear();
+        self.retry_media();
         self.version += 1;
     }
     pub(super) fn cards(
