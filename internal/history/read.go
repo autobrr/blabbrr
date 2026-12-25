@@ -68,13 +68,18 @@ var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message
 
 var readMentionsInBuffer = fmt.Sprintf(`(SELECT json_group_array(id ORDER BY id) FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d != 0)`, flagHighlight, flagMentionRead)
 
+var unreadInBuffer = fmt.Sprintf(`CASE WHEN EXISTS (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[3]d != 0 AND (id <= b.mentions_upto OR flags & %[4]d != 0))
+	THEN (SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[1]d = %[2]d AND (id > b.mentions_upto OR flags & %[3]d = 0) AND flags & %[4]d = 0 LIMIT %[5]d))
+	ELSE (SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[1]d = %[2]d LIMIT %[5]d)) END`,
+	flagConversational|flagSelf, flagConversational, flagHighlight, flagMentionRead, unreadCountCap)
+
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.mentions_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d AND (id > b.mentions_upto OR flags & %d = 0) AND flags & %d = 0 LIMIT %d)),
+	%s,
 	%s,
 	%s,
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
-	flagConversational|flagSelf, flagConversational, flagHighlight, flagMentionRead, unreadCountCap, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
+	unreadInBuffer, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
 
 func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
 	var total int
