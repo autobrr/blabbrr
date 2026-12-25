@@ -196,6 +196,13 @@ func TestSessionLogsInRunsTheInviteAndJoinsAnInviteOnlyChannel(t *testing.T) {
 	})
 }
 
+func TestARefusedChannelStillLeavesTheNetworkReady(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#private", InviteOnly: true}}})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#private"}}})
+	sink.waitFor(t, "the refusal", hasLine(func(line ircconn.Line) bool { return line.InviteOnly && line.Target == "#private" }))
+	sink.waitFor(t, "ready without a channel", lastNick("silt"))
+}
+
 func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	server := startNetwork(t, simnet.Options{})
 	server.Join("zeph", "#chat")

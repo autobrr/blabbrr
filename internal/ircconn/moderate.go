@@ -152,6 +152,9 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	if !s.operatorReply(message) && !s.settlePending(message) && !relayed {
 		s.serverReply(message)
 	}
+	if _, refused := refusedJoin(message); refused {
+		s.finishJoining()
+	}
 }
 
 func (s *Session) settlePending(message ircmsg.Message) bool {
