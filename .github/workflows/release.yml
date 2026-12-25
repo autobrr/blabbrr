@@ -9,6 +9,7 @@ on:
       - ".github/actions/prepare-server/action.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/client-parity.yml"
+      - ".github/workflows/windows-install.yml"
       - ".github/check-install.sh"
       - ".github/check-server.sh"
       - ".github/check-server-packages.sh"
@@ -47,6 +48,11 @@ concurrency:
 jobs:
   build:
     uses: ./.github/workflows/client-parity.yml
+
+  windows-install:
+    needs: build
+    if: github.event_name == 'pull_request' && needs.build.outputs.windows == 'true'
+    uses: ./.github/workflows/windows-install.yml
 
   package:
     needs: build
