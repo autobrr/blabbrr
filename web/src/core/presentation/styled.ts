@@ -23,16 +23,15 @@ export function quoteCut(text: string): number {
   return quoteMark.exec(text)?.[0].length ?? 0
 }
 
-const linkToken = /(?<=^|\s)https?:\/\/\S*|(?<=^|[\s([{"'“‘<,])#[^\s,:<>\p{Cc}]+/giu
-const trailing = /[.,;:!?)\]}'"]+$/
+const linkToken = /(?<![\p{L}\p{N}])https?:\/\/[^\s<>"]*|(?<=^|[\s([{"'“‘<,])#[^\s,:<>\p{Cc}]+/giu
 const sentenceEnd = /[\p{Sentence_Terminal}\p{Pe}\p{Pf}.,;'"…、，؛،；：]/u
 const pairs: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" }
 
-function channelName(token: string): string {
+function trimmed(token: string, start: number): string {
   const closers: string[] = []
-  let end = 1
-  let offset = 1
-  for (const char of token.slice(1)) {
+  let end = start
+  let offset = start
+  for (const char of token.slice(start)) {
     offset += char.length
     const close = pairs[char]
     if (close) closers.push(close)
@@ -53,10 +52,10 @@ function linksIn(text: string, buffer?: BufferId) {
     const from = match.index
     if (match[0].startsWith("#")) {
       if (buffer === undefined) continue
-      const channel = channelName(match[0])
+      const channel = trimmed(match[0], 1)
       if (channel.length > 1) found.push({ from, to: from + channel.length, target: { buffer, channel } })
     } else {
-      const url = match[0].replace(trailing, "")
+      const url = trimmed(match[0], match[0].indexOf("//") + 2)
       if (URL.canParse(url)) found.push({ from, to: from + url.length, target: url })
     }
   }

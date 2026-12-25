@@ -20,6 +20,23 @@ describe("a message shows the colours its sender gave it, with its links still w
     ])
   })
 
+  it.each([
+    ["https://en.wikipedia.org/wiki/Rust_(programming_language)", "https://en.wikipedia.org/wiki/Rust_(programming_language)"],
+    ["(see https://en.wikipedia.org/wiki/Rust_(video_game)).", "https://en.wikipedia.org/wiki/Rust_(video_game)"],
+    ["the docs (https://example.org/a) help", "https://example.org/a"],
+    ["[docs](https://example.org/a)", "https://example.org/a"],
+    ["<https://example.org/a>, or", "https://example.org/a"],
+    ["“https://example.org/a”", "https://example.org/a"],
+    ["Link:https://example.org/a?b=[1]!", "https://example.org/a?b=[1]"],
+    ["https://web.archive.org/web/2020/https://example.org/", "https://web.archive.org/web/2020/https://example.org/"],
+  ])("finds the whole link in %s", (text, link) => {
+    expect(shownText(text, undefined).links).toEqual([link])
+  })
+
+  it("does not start a link inside a word", () => {
+    expect(shownText("xhttps://example.org https://", undefined).links).toEqual([])
+  })
+
   it("keeps the look of each coloured part, and a link inside a coloured part keeps both", () => {
     const shown = shownText(announceText, announce)
     expect(shown.pieces).toEqual([
