@@ -60,12 +60,21 @@ func queuedWithOptions(t testing.TB, capacity int, options Options) (*Bouncer, n
 	return b, networkSink{ctx: ctx, bouncer: b, id: network.ID}, stop
 }
 
+func savedHead(t testing.TB, b *Bouncer) domain.MessageID {
+	t.Helper()
+	head, err := b.reader.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
 func BenchmarkIncoming(b *testing.B) {
 	for _, size := range []int{1, 256} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
 			chat, sink, _ := queuedChat(b, operationQueue)
 			line := ircconn.Line{Target: "#lounge", Nick: "ivy", Kind: domain.KindMessage, Text: "Anyone else seeing slow announces today?", Time: time.Now()}
-			var expected domain.MessageID
+			expected := savedHead(b, chat)
 			for b.Loop() {
 				for range size {
 					sink.Line(line)
@@ -82,6 +91,7 @@ func BenchmarkIncoming(b *testing.B) {
 
 func TestQueuedLinesKeepHistoryAndEventsInOrder(t *testing.T) {
 	b, sink, _ := queuedChat(t, operationQueue)
+	before := savedHead(t, b)
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	events := b.hub.Subscribe(256)
@@ -128,7 +138,7 @@ func TestQueuedLinesKeepHistoryAndEventsInOrder(t *testing.T) {
 		return got.Message
 	}
 	for i := range burstLimit + 1 {
-		if got := expect(strconv.Itoa(i)); got.ID != domain.MessageID(i+1) {
+		if got := expect(strconv.Itoa(i)); got.ID != before+domain.MessageID(i+1) {
 			t.Fatalf("line %d has ID %d", i, got.ID)
 		}
 	}
@@ -158,6 +168,7 @@ func TestQueuedLinesKeepHistoryAndEventsInOrder(t *testing.T) {
 
 func TestFailedLineDoesNotLoseOrRepublishItsNeighbours(t *testing.T) {
 	b, sink, _ := queuedChat(t, operationQueue)
+	before := savedHead(t, b)
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	events := b.hub.Subscribe(10)
@@ -183,13 +194,14 @@ func TestFailedLineDoesNotLoseOrRepublishItsNeighbours(t *testing.T) {
 	for len(events.Events()) > 0 {
 		got = append(got, (<-events.Events()).(domain.MessageAppended).Message.Text)
 	}
-	if head != 2 || !slices.Equal(got, []string{"one", "two"}) {
+	if head != before+2 || !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("after rollback at %d, published %v", head, got)
 	}
 }
 
 func TestShutdownFinishesTheLineTakenFromTheQueue(t *testing.T) {
 	b, sink, stop := queuedChat(t, 0)
+	before := savedHead(t, b)
 	b.mu.Lock()
 	sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "ivy", Text: "last", Time: time.Now()})
 	stop()
@@ -200,13 +212,14 @@ func TestShutdownFinishesTheLineTakenFromTheQueue(t *testing.T) {
 		t.Fatal("bouncer did not stop")
 	}
 	head, err := b.reader.Head(t.Context())
-	if err != nil || head != 1 {
+	if err != nil || head != before+1 {
 		t.Fatalf("after shutdown, got head %d, err %v", head, err)
 	}
 }
 
 func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	b, old, _ := queuedChat(t, operationQueue)
+	before := savedHead(t, b)
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	post := func(s networkSink, text string) {
@@ -247,7 +260,7 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, complete, err := b.reader.Since(ctx, 0, 10)
-	if err != nil || !complete || head != 2 || len(got) != 2 || got[0].Text != "before" || got[1].Text != "after" {
+	if err != nil || !complete || head != before+2 || len(got) != 2 || got[0].Text != "before" || got[1].Text != "after" {
 		t.Fatalf("reconnected history at %d: %+v (complete %v, %v)", head, got, complete, err)
 	}
 	networks, err := b.store.Networks(ctx)
@@ -265,6 +278,7 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 
 func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
 	b, sink, stop := queuedChat(t, operationQueue)
+	before := savedHead(t, b)
 	entered, release := make(chan struct{}), make(chan struct{})
 	if err := b.enqueue(t.Context(), func(context.Context) { close(entered); <-release }); err != nil {
 		t.Fatal(err)
@@ -281,11 +295,11 @@ func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
 		t.Fatal("bouncer did not stop")
 	}
 	head, err := b.reader.Head(t.Context())
-	if err != nil || head != burstLimit+9 {
+	if err != nil || head != before+burstLimit+9 {
 		t.Fatalf("after shutdown, got head %d, err %v", head, err)
 	}
 	for i := range burstLimit + 9 {
-		got, err := b.reader.Message(t.Context(), domain.MessageID(i+1))
+		got, err := b.reader.Message(t.Context(), before+domain.MessageID(i+1))
 		if err != nil || got.Text != strconv.Itoa(i) {
 			t.Fatalf("line %d after shutdown: %+v %v", i, got, err)
 		}
@@ -330,6 +344,7 @@ func TestShutdownAppliesQueuedNickChangesBeforeCheckingMentions(t *testing.T) {
 
 func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) {
 	b, sink, stop := queuedChat(t, 1)
+	before := savedHead(t, b)
 	busy, release := make(chan struct{}), make(chan struct{})
 	if err := b.enqueue(t.Context(), func(context.Context) { close(busy); <-release }); err != nil {
 		t.Fatal(err)
@@ -358,7 +373,7 @@ func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) 
 	if err := b.enqueue(t.Context(), func(context.Context) { t.Error("ran after shutdown") }); !errors.Is(err, ErrStopped) {
 		t.Fatal(err)
 	}
-	got, err := b.reader.Message(t.Context(), 1)
+	got, err := b.reader.Message(t.Context(), before+1)
 	if err != nil || got.Text != "before shutdown" {
 		t.Fatalf("queued message: %+v %v", got, err)
 	}
@@ -367,6 +382,7 @@ func TestFullQueueStopsAcceptingMessagesAndReleasesBlockedSenders(t *testing.T) 
 func TestShortBurstsCommitTogetherWithoutDelayingAnIsolatedLine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chat, sink, _ := queuedChat(t, operationQueue)
+		before := savedHead(t, chat)
 		ctx := t.Context()
 		send := func(s string) {
 			t.Helper()
@@ -376,8 +392,8 @@ func TestShortBurstsCommitTogetherWithoutDelayingAnIsolatedLine(t *testing.T) {
 		check := func(want domain.MessageID) {
 			t.Helper()
 			id, err := chat.reader.Head(ctx)
-			if err != nil || id != want {
-				t.Fatalf("expected %d committed messages, got %d: %v", want, id, err)
+			if err != nil || id != before+want {
+				t.Fatalf("expected %d committed messages, got %d: %v", want, id-before, err)
 			}
 		}
 		send("first")

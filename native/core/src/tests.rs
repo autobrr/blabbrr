@@ -537,6 +537,39 @@ fn repeated_jump_restarts_the_flash_deadline() {
 }
 
 #[test]
+fn message_ids_after_many_reserved_ranges_stay_exact() {
+    const FIRST: u64 = (1 << 52) - 9;
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    let page_of = |ids: &[u64]| page(ids.iter().copied().map(line).collect(), FIRST + 3, false);
+    chat.response(history, page_of(&[FIRST, FIRST + 1, FIRST + 3]));
+    chat.frame("message", line(FIRST + 4));
+    chat.frame("message", line(FIRST + 4));
+    chat.page_history(true);
+    let older = chat.http(&format!("before={FIRST}"));
+    chat.response(older, page_of(&[FIRST - 2, FIRST - 1]));
+    assert_eq!(
+        chat.ids(),
+        [-2, -1, 0, 1, 3, 4].map(|step| FIRST.strict_add_signed(step))
+    );
+    chat.frame(
+        "read",
+        json!({"buffer":3,"readUpTo":FIRST + 4,"unread":0,"mentions":0}),
+    );
+    chat.frame("message", line(FIRST + 5));
+    assert_eq!(chat.channel().unwrap().mentions, 1);
+    chat.frame("error", Value::Null);
+    chat.advance_clock(1000);
+    chat.input(json!({"op":"tick"}));
+    let resumed = format!("/api/events?after={}&notifications=1", FIRST + 5);
+    assert!(
+        chat.effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Stream { path, .. } if *path == resumed))
+    );
+}
+
+#[test]
 fn a_second_drop_during_replay_keeps_the_last_delivered_position() {
     let mut chat = connected();
     for (head, cursor) in [(72, 6), (83, 53), (99, 90)] {

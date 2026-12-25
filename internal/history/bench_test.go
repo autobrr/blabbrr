@@ -55,6 +55,7 @@ func openBenchStore(tb testing.TB) (*Store, benchRooms) {
 	if err != nil {
 		tb.Fatal(err)
 	}
+	forgetReservedIDs(tb, store.writer)
 	var rooms benchRooms
 	for name, room := range map[string]*domain.BufferID{"#announce": &rooms.announce, "#lounge": &rooms.lounge, "#help": &rooms.help} {
 		buffer, _, err := store.EnsureBuffer(ctx, network.ID, name, domain.BufferChannel, false)

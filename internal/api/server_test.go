@@ -992,7 +992,7 @@ func TestAStreamThatAsksForTheFutureIsToldToStartOver(t *testing.T) {
 	started.joinLounge(t)
 	server := httptest.NewServer(started.handler)
 	t.Cleanup(server.Close)
-	opened := openStream(t, server, "?after=999999")
+	opened := openStream(t, server, "?after="+strconv.FormatInt(1<<52, 10))
 	opened.next(t, "snapshot")
 	opened.next(t, "reset")
 }

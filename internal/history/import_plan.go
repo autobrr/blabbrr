@@ -147,6 +147,9 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 				return nil, err
 			}
 		}
+		if err := checkBackfillFinished(ctx, db, p.Network); err != nil {
+			return nil, err
+		}
 	} else if options.Into != 0 || options.IntoName != "" {
 		return nil, errors.New("the data directory has no networks to import into")
 	}
