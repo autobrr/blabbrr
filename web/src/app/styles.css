@@ -1422,6 +1422,10 @@
     box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
   }
 
+  .row .text {
+    white-space: pre-wrap;
+  }
+
   .row[data-kind="action"] .text {
     font-style: italic;
   }
