@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -380,6 +381,29 @@ func (b *Bouncer) checkChannelName(ctx context.Context, id domain.NetworkID, nam
 		return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
 	}
 	return nil
+}
+
+// joinChannels joins each channel in a comma-separated list with the key at the
+// same place in keys, and returns the room of the first one.
+func (b *Bouncer) joinChannels(ctx context.Context, id domain.NetworkID, list, keys string, follow bool) (domain.BufferID, error) {
+	names := strings.Split(list, ",")
+	if len(names) == 1 {
+		return b.joinChannel(ctx, id, names[0], keys, follow)
+	}
+	if follow {
+		return 0, fmt.Errorf("%w: choose one channel", ErrInvalid)
+	}
+	var first domain.BufferID
+	for _, name := range names {
+		var key string
+		key, keys, _ = strings.Cut(keys, ",")
+		room, err := b.joinChannel(ctx, id, name, key, false)
+		if err != nil {
+			return first, err
+		}
+		first = cmp.Or(first, room)
+	}
+	return first, nil
 }
 
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {

@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,10 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/query zeph hi", channel, command{kind: commandMessage, target: "zeph", text: "hi", opens: true}},
 		{"/join #redacted", server, command{kind: commandJoin, target: "#redacted"}},
 		{"/join beyondhd s3cret", server, command{kind: commandJoin, target: "#beyondhd", key: "s3cret"}},
+		{"/join #ops,#help s3cret,hunter2", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret,hunter2"}},
+		{"/join #ops, #help s3cret", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret"}},
+		{"/part #ops, #help see you", server, command{kind: commandPart, target: "#ops,#help", text: "see you"}},
+		{"/part #ops, bye", server, command{kind: commandPart, target: "#ops", text: "bye"}},
 		{"/part", channel, command{kind: commandPart, target: "#lounge"}},
 		{"/part see you later", channel, command{kind: commandPart, target: "#lounge", text: "see you later"}},
 		{"/part #help bye", server, command{kind: commandPart, target: "#help", text: "bye"}},
@@ -77,6 +82,7 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/msg NickServ,ChanServ identify hunter2", server, ErrInvalid},
 		{"/query zeph,mira hi", channel, ErrInvalid},
 		{"/join", server, ErrInvalid},
+		{"/join ,", server, ErrInvalid},
 		{"/part", server, ErrInvalid},
 		{"/quote", server, ErrInvalid},
 		{"/", channel, ErrInvalid},
@@ -128,6 +134,36 @@ func TestAPasswordSentToABotIsNotKeptInTheHistory(t *testing.T) {
 	} {
 		if got := withoutSecrets(check.text); got != check.want {
 			t.Errorf("withoutSecrets(%q) = %q, want %q", check.text, got, check.want)
+		}
+	}
+}
+
+func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
+	c := startChat(t)
+	before := c.savedChannels(t)
+	joined := c.command(t, c.status, "/join #ops,help s3cret,hunter2")
+	ops, help := c.bufferNamed(t, "#ops"), c.bufferNamed(t, "#help")
+	if joined.Opened != ops.ID {
+		t.Errorf("opened room %d, want #ops (%d)", joined.Opened, ops.ID)
+	}
+	if got, want := c.savedChannels(t), append(slices.Clone(before), "#ops", "#help"); !slices.Equal(got, want) {
+		t.Errorf("saved %q, want %q", got, want)
+	}
+	networks, err := c.bouncer.store.Networks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := networks[0].Config.Secrets.ChannelKeys; keys["#ops"] != "s3cret" || keys["#help"] != "hunter2" {
+		t.Errorf("the keys went to the wrong channels: %v", keys)
+	}
+
+	c.command(t, c.status, "/part #ops, #help see you")
+	if got := c.savedChannels(t); !slices.Equal(got, before) {
+		t.Errorf("saved %q after leaving both, want %q", got, before)
+	}
+	for _, room := range []domain.Buffer{ops, help} {
+		if left := c.bufferNamed(t, room.Name); !left.Closed {
+			t.Errorf("%s is still open", room.Name)
 		}
 	}
 }

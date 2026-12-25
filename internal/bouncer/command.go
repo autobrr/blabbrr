@@ -70,6 +70,29 @@ const (
 
 var secretVerbs = []string{"identify", "register", "ghost", "recover", "release", "regain", "login", "auth"}
 
+// cutChannels splits a comma-separated list of channels from the text after
+// it and gives each channel its prefix. The list goes on after a comma and a
+// space when another channel follows.
+func cutChannels(text string) (names, rest string) {
+	names, rest, _ = strings.Cut(text, " ")
+	rest = strings.TrimSpace(rest)
+	for strings.HasSuffix(names, ",") && domain.IsChannelName(rest) {
+		next, after, _ := strings.Cut(rest, " ")
+		names, rest = names+next, strings.TrimSpace(after)
+	}
+	var channels []string
+	for name := range strings.SplitSeq(names, ",") {
+		if name == "" {
+			continue
+		}
+		if !domain.IsChannelName(name) {
+			name = "#" + name
+		}
+		channels = append(channels, name)
+	}
+	return strings.Join(channels, ","), rest
+}
+
 func operatorInput(text string) bool {
 	text = strings.TrimSpace(text)
 	for verb := range strings.FieldsSeq(text) {
@@ -188,18 +211,15 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		}
 		return command{kind: commandList, text: rest}, nil
 	case "join", "j":
-		name, key, _ := strings.Cut(rest, " ")
-		if name == "" {
+		names, key := cutChannels(rest)
+		if names == "" {
 			return command{}, fmt.Errorf("%w: write /join and a channel", ErrInvalid)
 		}
-		if !domain.IsChannelName(name) {
-			name = "#" + name
-		}
-		return command{kind: commandJoin, target: name, key: strings.TrimSpace(key)}, nil
+		return command{kind: commandJoin, target: names, key: key}, nil
 	case "part", "leave":
 		name, reason := buffer.Name, rest
-		if first, after, _ := strings.Cut(rest, " "); domain.IsChannelName(first) {
-			name, reason = first, strings.TrimSpace(after)
+		if domain.IsChannelName(rest) {
+			name, reason = cutChannels(rest)
 		}
 		if !domain.IsChannelName(name) {
 			return command{}, fmt.Errorf("%w: write /part and the channel to leave", ErrInvalid)
