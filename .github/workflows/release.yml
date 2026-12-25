@@ -5,6 +5,7 @@ on:
     tags: ["v*"]
   pull_request:
     paths:
+      - ".github/actions/prepare-client/action.yml"
       - ".github/actions/prepare-server/action.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/client-parity.yml"

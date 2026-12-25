@@ -1,0 +1,58 @@
+name: Client caches
+
+# A pull request can read only its own caches and those of main, so main has to build them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/prepare-client/action.yml"
+      - ".github/workflows/client-caches.yml"
+      - "native/Cargo.lock"
+      - "native/**/Cargo.toml"
+      - "native/windows/package.sh"
+  pull_request:
+    paths:
+      - ".github/actions/prepare-client/action.yml"
+      - ".github/workflows/client-caches.yml"
+  # Picks up a new stable Rust and replaces a cache that GitHub evicted.
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-caches-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            os: ubuntu-24.04
+            script: .github/package-desktop.sh
+          - target: windows
+            os: ubuntu-26.04
+            script: native/windows/package.sh
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: prepare
+        uses: ./.github/actions/prepare-client
+        with:
+          target: ${{ matrix.target }}
+      - name: Build what a pull request builds
+        if: steps.prepare.outputs.warm != 'true'
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          make web-deps
+          GITHUB_EVENT_NAME=pull_request bash "$SCRIPT"
