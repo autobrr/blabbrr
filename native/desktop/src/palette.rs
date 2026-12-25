@@ -110,6 +110,7 @@ impl Window {
                     && let Some(choice) = choices.nth(index)
                 {
                     self.select_choice(&choice.key, choice.room);
+                    tx.instant();
                     if index == 0 {
                         tx.scroll_to_instant("drawer", 0., 0.);
                     } else {
@@ -245,6 +246,7 @@ impl Window {
                     tx.live_only();
                 } else {
                     s.select_choice(&key, room);
+                    tx.instant();
                 }
             })
             .child(

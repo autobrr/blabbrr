@@ -16,6 +16,7 @@ impl Picker {
             return;
         }
         self.highlighted = id;
+        tx.instant();
         let due = tx.clock() + f64::from(layout::THEMEPREVIEWMS) / 1000.;
         self.due = Some(due);
         tx.wake_at(due);

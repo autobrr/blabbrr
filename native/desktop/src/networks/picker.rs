@@ -40,6 +40,7 @@ impl Window {
             PickerKey::Move(step) => {
                 if let Some(next) = step.target(current, choices.len()) {
                     self.form.tracker = Some(next);
+                    tx.instant();
                     tx.scroll_into_view_in("presets", format!("preset-{}", next + 1));
                 }
             }
@@ -253,6 +254,7 @@ impl Window {
                             tx.live_only();
                         } else {
                             s.form.tracker = Some(i);
+                            tx.instant();
                         }
                     })
                     .on_press(move |s: &mut Window, tx: &mut Tx| s.select_tracker(index, tx))
