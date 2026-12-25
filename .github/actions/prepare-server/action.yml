@@ -20,6 +20,12 @@ runs:
           ${{ steps.go.outputs.GOCACHE }}
           ${{ steps.go.outputs.GOMODCACHE }}
         key: go-servers-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum', '.goreleaser.yaml') }}
+    # Go deletes builds that went unused for five days, and a restored cache keeps its old dates.
+    - name: Keep the restored builds
+      shell: bash
+      run: |
+        mkdir -p "$(go env GOCACHE)"
+        date +%s > "$(go env GOCACHE)/trim.txt"
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       with:
         version: 11.1.2
