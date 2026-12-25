@@ -1,11 +1,25 @@
 name: Prepare server build
 description: Set up Go and build the web client for embedding in the server
+outputs:
+  warm:
+    description: Whether the cache already holds the dependencies of every server target
+    value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
         go-version-file: go.mod
+        cache: false
+    # The key that setup-go shares with the Go workflow holds only the target of its first run.
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ${{ steps.go.outputs.GOCACHE }}
+          ${{ steps.go.outputs.GOMODCACHE }}
+        key: go-servers-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum', '.goreleaser.yaml') }}
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       with:
         version: 11.1.2

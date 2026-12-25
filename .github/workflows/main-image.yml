@@ -25,7 +25,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/prepare-server
+      - id: prepare
+        uses: ./.github/actions/prepare-server
       - name: Build Linux servers
         env:
           CGO_ENABLED: "0"
@@ -63,3 +64,13 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --file Dockerfile "$RUNNER_TEMP/image"
+      # Pull requests read this cache when they rehearse a release, so it needs every target of .goreleaser.yaml.
+      - name: Compile the other release targets for the cache
+        if: steps.prepare.outputs.warm != 'true'
+        env:
+          CGO_ENABLED: "0"
+          GOARM: "6"
+        run: |
+          for target in linux/arm darwin/amd64 darwin/arm64 windows/amd64 freebsd/amd64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/blabbrr
+          done
