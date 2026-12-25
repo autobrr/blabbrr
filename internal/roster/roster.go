@@ -181,9 +181,28 @@ func (r *Roster) Members(name string) []domain.Member {
 	})
 	members := make([]domain.Member, len(ordered))
 	for index, each := range ordered {
-		members[index] = domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account, User: each.user, Prefix: r.prefixOf(each.ranks), Realname: each.realname}
+		members[index] = r.memberOf(each)
 	}
 	return members
+}
+
+// Member describes one person in a joined channel.
+func (r *Roster) Member(channel, nick string) (domain.Member, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	found := r.channels[domain.Fold(channel)]
+	if found == nil {
+		return domain.Member{}, false
+	}
+	each, present := found.members[domain.Fold(nick)]
+	if !present {
+		return domain.Member{}, false
+	}
+	return r.memberOf(each), true
+}
+
+func (r *Roster) memberOf(each *member) domain.Member {
+	return domain.Member{Nick: each.nick, Role: r.roleOf(each.ranks), Host: each.host, Account: each.account, User: each.user, Prefix: r.prefixOf(each.ranks), Realname: each.realname}
 }
 
 // Listed reports whether the server has sent the full member list of a

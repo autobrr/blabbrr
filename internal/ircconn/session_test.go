@@ -29,6 +29,7 @@ type recorder struct {
 	lines    []ircconn.Line
 	statuses []ircconn.Status
 	rosters  []string
+	changes  []domain.NickChange
 	topics   []heardTopic
 	people   []domain.PersonChange
 	changed  chan struct{}
@@ -57,9 +58,10 @@ func (r *recorder) Status(status ircconn.Status) {
 	r.signal()
 }
 
-func (r *recorder) Members(channel string, _ domain.NickChange) {
+func (r *recorder) Members(channel string, change domain.NickChange) {
 	r.mu.Lock()
 	r.rosters = append(r.rosters, channel)
+	r.changes = append(r.changes, change)
 	r.mu.Unlock()
 	r.signal()
 }
@@ -233,6 +235,23 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	}))
 	server.Part("bitowl", "#chat", "bye")
 	sink.waitFor(t, "bitowl gone", members(domain.Member{Nick: "zeph", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "silt"}))
+}
+
+func TestSomeoneWhoJoinsIsDescribedToTheClients(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	server.Join("ash", "#chat")
+	var described *domain.Member
+	sink.waitFor(t, "the join", func([]ircconn.Line, []ircconn.Status) bool {
+		return slices.ContainsFunc(sink.changes, func(change domain.NickChange) bool {
+			described = change.Member
+			return change.Added == "ash"
+		})
+	})
+	if described == nil || described.Nick != "ash" || described.Host != "ash.sim" {
+		t.Fatalf("the join of ash came with %+v", described)
+	}
 }
 
 func TestSessionFallsBackToNickServWhenTheAccountDiffersFromTheNick(t *testing.T) {

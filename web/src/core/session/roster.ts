@@ -1,6 +1,6 @@
 import type { Buffer, BufferId, MemberList, MembersChanged } from "@/protocol"
 
-import { ChannelNames, type NickIndex } from "../roster"
+import { ChannelNames, folded, type NickIndex } from "../roster"
 import type { Fetch } from "../timeline"
 import type { Api } from "../transport"
 import type { Cancel } from "./session"
@@ -117,6 +117,14 @@ export function createRoster(
     }
   }
 
+  function known(id: BufferId, change: MembersChanged, own: boolean) {
+    const data = cache.get(id)?.data
+    if (!data || own || (room === id && flight) || !(change.added || change.removed) || (change.added && !change.member)) return
+    const moved = new Set([change.added, change.removed].map((nick) => nick && folded(nick)))
+    const members = data.members.filter(({ nick }) => !moved.has(folded(nick)))
+    return { ...data, members: change.member ? [...members, change.member] : members }
+  }
+
   return {
     select,
     invalidate,
@@ -140,9 +148,16 @@ export function createRoster(
       entry.names = names
       return room === id && current.state !== "ready" ? { ...current, names } : current
     },
-    changed(change: MembersChanged, current: Roster) {
+    changed(change: MembersChanged, current: Roster, own: boolean) {
       const { buffer } = change
       const entry = cache.get(buffer)
+      const data = known(buffer, change, own)
+      if (entry && data) {
+        const names = entry.names.changed(change)
+        remember(buffer, { ...entry, data, names })
+        if (buffer === room) publish({ state: "ready", data, names })
+        return
+      }
       if (change.added || change.removed) {
         const names = (entry?.names ?? new ChannelNames()).changed(change)
         if (entry?.pages && change.removed) {

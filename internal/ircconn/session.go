@@ -370,6 +370,9 @@ func (s *Session) track(message ircmsg.Message) []string {
 
 func (s *Session) membersChanged(channels []string, change domain.NickChange) {
 	for _, channel := range channels {
+		if member, present := s.roster.Member(channel, change.Added); present {
+			change.Member = &member
+		}
 		s.sink.Members(channel, change)
 	}
 }

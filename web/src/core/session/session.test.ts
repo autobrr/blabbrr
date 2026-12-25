@@ -549,6 +549,39 @@ describe("channel members", () => {
     return { ...built, reads, current: () => built.session.getState().roster }
   }
 
+  it("follows people who come and go without reading the list again", async () => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const listed: MemberList = { ...roster("ash"), members: [{ nick: "ash", role: "op", host: "tree" }, { nick: "fern" }], may: ["kick"] }
+    reads[0]?.resolve(listed)
+    await flush()
+    emit({ type: "members", buffer: 1, added: "Birch", member: { nick: "Birch", host: "bark", account: "birch" } })
+    emit({ type: "members", buffer: 1, removed: "Fern" })
+    emit({ type: "members", buffer: 1, removed: "ash", added: "Ash_", member: { nick: "Ash_", role: "op", host: "tree" } })
+    const present = [{ nick: "Birch", host: "bark", account: "birch" }, { nick: "Ash_", role: "op", host: "tree" }]
+    expect(current()).toMatchObject({ state: "ready", data: { members: present, may: ["kick"] } })
+    expect(current().names?.get("birch")).toBe("Birch")
+    expect(current().names?.get("fern")).toBeUndefined()
+    session.open(2)
+    emit({ type: "members", buffer: 1, removed: "Birch" })
+    session.open(1)
+    expect(current().data?.members).toEqual([{ nick: "Ash_", role: "op", host: "tree" }])
+    runTimers()
+    await flush()
+    expect(reads.map((read) => read.id)).toEqual([1, 2])
+  })
+
+  it.each([
+    ["an older server leaves out who joined", { added: "Birch" }],
+    ["you are removed", { removed: "silt" }],
+    ["someone’s role changes", {}],
+  ])("reads the list again when %s", async (_, change) => {
+    const { emit, reads, flush } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    emit({ type: "members", buffer: 1, ...change })
+    expect(reads).toHaveLength(2)
+  })
+
   it.each(["reading", "scheduled"])("refreshes a confirmed role immediately while another update is %s", async (phase) => {
     const { session, emit, reads, flush, current, runTimers } = await watching()
     const before: MemberList = { ...roster("ash"), members: [{ nick: "ash", role: "op" }] }
