@@ -362,7 +362,9 @@ impl Connection {
         };
         let target = Arc::downgrade(&connection.notify);
         thread::spawn(move || {
-            if let Some(cookie) = login.store.as_ref().and_then(|s| s.load(&api)) {
+            let saved = login.store.as_ref().and_then(|s| s.load(&api));
+            let signed_in = saved.is_some();
+            if let Some(cookie) = saved {
                 let url = Url::parse(&format!("{api}/events")).expect("validated URL");
                 for pair in cookie.split("; ") {
                     jar.add_cookie_str(&format!("{pair}; Path=/"), &url)
@@ -371,7 +373,7 @@ impl Connection {
             if let Some(notify) = target.upgrade() {
                 notify(Event::Input(
                     json!({
-                        "op":"start", "preferred":login.preferred, "site":site,
+                        "op":"start", "preferred":login.preferred, "signedIn":signed_in, "site":site,
                         "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
                     })
                     .into(),

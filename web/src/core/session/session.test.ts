@@ -41,7 +41,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"], preferred?: SessionOptions["preferred"]): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"], last: Pick<SessionOptions, "preferred" | "signedIn"> = {}): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -116,7 +116,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
   let tags = 0
   const session = createSession({
-    api, prepareUpload: prepare, uploadDevice: device, image, build, preferred,
+    api, prepareUpload: prepare, uploadDevice: device, image, build, ...last,
     openStream: (given) => {
       handlers = given
       return {
@@ -4328,7 +4328,7 @@ describe("uploads", () => {
 describe("the last open room", () => {
   async function restarted(rooms: Buffer[], head: number, ask: (room: number, read: number) => Promise<Page>, preferred = 2) {
     const asked: number[] = []
-    const built = rig([], { page: (room) => ask(room, asked.push(room)) }, undefined, undefined, undefined, undefined, undefined, preferred)
+    const built = rig([], { page: (room) => ask(room, asked.push(room)) }, undefined, undefined, undefined, undefined, undefined, { preferred })
     built.session.start()
     await built.flush()
     const early = [...asked]
@@ -4369,7 +4369,7 @@ describe("the last open room", () => {
   it("is not read for another account", async () => {
     let username = "silt"
     const asked: number[] = []
-    const built = rig([], { me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)), signIn: () => Promise.resolve({ username, uploadLimit }), page: (room) => { asked.push(room); return Promise.resolve(page(5)) } }, undefined, undefined, undefined, undefined, undefined, 2)
+    const built = rig([], { me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)), signIn: () => Promise.resolve({ username, uploadLimit }), page: (room) => { asked.push(room); return Promise.resolve(page(5)) } }, undefined, undefined, undefined, undefined, undefined, { preferred: 2 })
     built.session.start()
     await built.flush()
     await built.session.signIn({ username, password: "hunter22", rememberMe: true })
@@ -4509,10 +4509,9 @@ describe("the version check of a native client", () => {
   const olderServer: Compared = { ...inStep, version: "1.0.0" }
   const unauthorized = () => new ApiError("unauthorized", "Sign in again.", 401)
 
-  function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build) {
+  function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build, last?: Pick<SessionOptions, "signedIn">) {
     const versions: Deferred<Compared>[] = []
     const lists: (readonly string[] | null | "waiting")[] = []
-    const account = accounts.me ?? (() => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }))
     const built = rig(log, {
       serverVersion: () => new Promise((resolve, reject) => versions.push({ resolve, reject })),
       support: (listed) => {
@@ -4521,11 +4520,7 @@ describe("the version check of a native client", () => {
       },
       awaitSupport: () => { lists.push("waiting") },
       ...accounts,
-      me: () => account().catch((error: unknown) => {
-        versions.length = 0
-        throw error
-      }),
-    }, undefined, undefined, undefined, undefined, made ?? undefined)
+    }, undefined, undefined, undefined, undefined, made ?? undefined, last)
     const answer = async (server: Compared | Error) => {
       const request = versions.shift()
       if (server instanceof Error) request!.reject(server)
@@ -4559,9 +4554,9 @@ describe("the version check of a native client", () => {
     expect(built.lists).toEqual([null])
   })
 
-  it("asks for the version without waiting for the account", async () => {
+  it("asks for the version without waiting for the account after a saved sign-in", async () => {
     const account = Promise.withResolvers<Awaited<ReturnType<SessionOptions["api"]["me"]>>>()
-    const built = checked({ me: () => account.promise })
+    const built = checked({ me: () => account.promise }, [], build, { signedIn: true })
     built.session.start()
     expect(built.versions).toHaveLength(1)
     await built.answer(inStep)
@@ -4570,6 +4565,17 @@ describe("the version check of a native client", () => {
     await built.flush()
     expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true } })
     expect(built.versions).toHaveLength(0)
+  })
+
+  it("asks again after signing in when the saved sign-in is refused", async () => {
+    const built = checked({ me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)) }, [], build, { signedIn: true })
+    built.session.start()
+    await built.answer(new ApiError("unauthorized", "Sign in.", 401))
+    expect(built.session.getState().auth).toBe("locked")
+    const signingIn = built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true })
+    await built.answer(inStep)
+    await signingIn
+    expect(built.session.getState()).toMatchObject({ auth: "open", notice: null })
   })
 
   it("opens chat only after a restored session is in step", async () => {
@@ -4740,7 +4746,7 @@ describe("the version check of a native client", () => {
     hang = stuck === "account"
     built.session.recheck()
     await built.flush()
-    expect(built.versions.splice(0)).toHaveLength(1)
+    if (stuck === "version") expect(built.versions.splice(0)).toHaveLength(1)
     hang = false
     built.session.recheck()
     await built.flush()

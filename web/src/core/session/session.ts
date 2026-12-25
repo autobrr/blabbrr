@@ -183,6 +183,7 @@ export type SessionOptions = {
   readonly prepareUpload?: (file: Attachment, onCancel: (abort: Cancel) => void) => Promise<Attachment>
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
+  readonly signedIn?: boolean
   readonly newTag?: () => string
   readonly now?: () => number
   readonly later?: (run: () => void, delayMs: number) => Cancel
@@ -1377,7 +1378,7 @@ export function createSession(options: SessionOptions): Session {
   const arrive = () => {
     const turn = ++comparisonTurn
     accessProbe = undefined
-    const version = options.build && api.serverVersion()
+    const version = options.build && options.signedIn ? api.serverVersion() : undefined
     version?.catch(() => undefined)
     void track(api.me().then(
       (account) => turn === comparisonTurn ? compare(() => connect(account), account, version) : undefined,
