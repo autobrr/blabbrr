@@ -72,14 +72,40 @@ func openReserved(t *testing.T) backfilled {
 
 func (b backfilled) stage(t *testing.T, buffer domain.BufferID, from, through string, lines ...Draft) {
 	t.Helper()
-	page := BackfillPage{Buffer: buffer, From: from, Through: through, Lines: lines}
+	state, err := b.reader.Backfill(t.Context(), b.network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if place := state.Fetched[buffer]; place.Through != from {
+		t.Fatalf("the fetch stands at %q, want %q", place.Through, from)
+	}
+	page := BackfillPage{Buffer: buffer, After: state.Fetched[buffer], Through: through, Lines: lines}
 	if err := b.store.StageBackfill(t.Context(), b.network, page); err != nil {
 		t.Fatal(err)
 	}
 }
 
+func endFetches(tb testing.TB, store *Store, network domain.NetworkID) (ended int) {
+	tb.Helper()
+	state, err := store.Reader().Backfill(tb.Context(), network)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	for room, place := range state.Fetched {
+		if place.Complete || state.settled() {
+			continue
+		}
+		if err := store.StageBackfill(tb.Context(), network, BackfillPage{Buffer: room, After: place, Through: place.Through}); err != nil {
+			tb.Fatal(err)
+		}
+		ended++
+	}
+	return ended
+}
+
 func (b backfilled) settle(t *testing.T) {
 	t.Helper()
+	endFetches(t, b.store, b.network)
 	if err := b.store.SettleBackfill(t.Context(), b.network); err != nil {
 		t.Fatal(err)
 	}

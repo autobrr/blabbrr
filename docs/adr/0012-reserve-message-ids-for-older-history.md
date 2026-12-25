@@ -17,7 +17,19 @@ IDs have to stay below 2^53, because the web client and the shared session read 
 
 Older messages wait in the database until all conversations of the network have been fetched. Only then is the newest one known, and only then can they go in by time. Each step moves up to 128 messages with their search entries and the progress in one transaction, so a crash continues where it stopped.
 
-A message that arrived both ways is kept once. blabbrr lines up the end of the older messages with the start of the live ones by speaker, text and time, or by message ID where both have one. soju's text logs keep whole seconds and no message IDs, so identical messages in one second are told apart by their order. For this to work, every live message up to the end of the fetch has to be saved before the two are compared. The fetch of a conversation also has to end at least a second after its first live message. Otherwise identical messages in that second cannot be told apart. The fetch reports the time, by soju's clock, up to which it is complete, because the last message of a quiet conversation does not show that. It also reports the newest message that was saved once the fetch was complete. Messages saved after that are not compared, so a clock that steps back later cannot hide older ones. When nothing lines up, blabbrr keeps every older message, because a message that shows twice does less harm than one that is lost.
+A message that arrived both ways is kept once, but only when blabbrr is sure. An older message is left out if live chat holds its copy, and in every doubtful case both stay, because a message that shows twice does less harm than one that is lost.
+
+What counts as a copy depends on how exact soju's times are. If its times have milliseconds, a copy has the same message ID, or the same speaker, text and time. soju's text logs have whole seconds and no message IDs, so there blabbrr walks backwards from the newest older message. It leaves messages out as long as each has a copy in live chat with the same speaker, text and second, in the same order. It stops at the first message without a copy, and where soju's clock went back. Either way, a live message only counts if it was saved before that page of older messages was. soju stores a message before it sends it, so such a copy must turn up in that page or a later one.
+
+This asks three things of the fetch:
+
+- blabbrr is connected before the first page is asked for. Before a page is stored, every live message that soju sent before its answer is saved.
+- A conversation is fetched until a page brings nothing. The store refuses to compare before that, and refuses a page that does not follow the last stored one. In a busy conversation the fetch picks an end time shortly after now and ignores anything later, so an empty page always comes.
+- soju is asked without an end time. Its text log reader stops at the first message past the end and would hide those after it when the clock has gone back.
+
+Some messages show twice: those from around a step of soju's clock, those after a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. One case can lose a message. If soju fails to write a live message to its text log, and the same person wrote the same text in the same second, one of the two can go missing.
+
+An earlier version gave each possible way to line up the two sides a score and took the best. Simulated chats showed that it lost messages in about 3% of the chats from text logs, and in 5 to 10% of all chats when the clock stepped. Better weights fixed some cases and broke others, because a score has to guess where the evidence runs out.
 
 A resumed connection skips the reserved IDs, so it never replays older messages as new ones. They count as read, keep their mentions and send no alerts.
 

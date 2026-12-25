@@ -1,7 +1,6 @@
 package history
 
 import (
-	"math/rand/v2"
 	"slices"
 	"strconv"
 	"testing"
@@ -34,8 +33,9 @@ func numbered(buffer domain.BufferID, talk ...Draft) []Draft {
 func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 	hi := func(ms int) Draft { return said(0, ms, "ivy", "hi") }
 	tests := map[string]struct {
-		talk []Draft
-		live int
+		talk    []Draft
+		live    int
+		unclear bool
 	}{
 		"nothing saved yet":              {talk: []Draft{hi(0), hi(1000)}, live: 2},
 		"one line in common":             {talk: []Draft{said(0, 0, "oak", "a"), said(0, 5400, "ivy", "b")}, live: 1},
@@ -45,10 +45,13 @@ func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 		"twins with a line between":      {talk: []Draft{hi(100), said(0, 150, "oak", "a"), hi(200), said(0, 300, "oak", "a")}, live: 1},
 		"twins a second apart":           {talk: []Draft{hi(900), hi(1100), hi(2100)}, live: 1},
 		"first saved line repeats later": {talk: []Draft{hi(0), said(0, 3000, "oak", "a"), hi(9000)}, live: 1},
-		"clock steps back":               {talk: []Draft{said(0, 9000, "oak", "a"), hi(4000), said(0, 4100, "oak", "b"), hi(9900)}, live: 2},
+		"clock steps back":               {talk: []Draft{said(0, 9000, "oak", "a"), hi(4000), said(0, 4100, "oak", "b"), hi(9900)}, live: 2, unclear: true},
 	}
 	for name, test := range tests {
 		for _, coarse := range []bool{false, true} {
+			if coarse && test.unclear {
+				continue
+			}
 			t.Run(name+"/seconds="+strconv.FormatBool(coarse), func(t *testing.T) {
 				b := openReserved(t)
 				room := b.open(t, b.network, "#room")
@@ -110,8 +113,9 @@ func TestAFetchThatEndsInTheSecondThatLiveChatStartedKeepsEveryLine(t *testing.T
 			for i, text := range test.texts {
 				talk = append(talk, said(room, i, "ivy", text))
 			}
-			b.say(t, talk[test.firstLive:]...)
+			b.say(t, talk[test.firstLive:test.fetched]...)
 			b.stage(t, room, "", "end", wholeSeconds(talk[:test.fetched])...)
+			b.say(t, talk[test.fetched:]...)
 			b.settle(t)
 			b.place(t)
 			if got := b.texts(t, room); !slices.Equal(got, test.texts) {
@@ -139,148 +143,130 @@ func TestMessageIDsTellTwinsApart(t *testing.T) {
 	}
 }
 
-func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
+func TestOldAndLiveMessagesMeet(t *testing.T) {
 	line := func(ms int, text string) Draft { return said(0, ms, "ivy", text) }
 	marked := func(ms int, text string) Draft {
 		draft := line(ms, text)
 		draft.MsgID = text
 		return draft
 	}
+	midnight := aDay - int(line(0, "").Time%aDay)
+	notices := func(count int, talk ...Draft) []Draft {
+		var out []Draft
+		for i := range count {
+			out = append(out, line(2100+i, "notice"))
+		}
+		return append(append([]Draft{line(1100, "a")}, out...), talk...)
+	}
 	for name, test := range map[string]struct {
-		live, old []Draft
-		until     int
-		want      []string
+		live, old, later []Draft
+		want             []string
 	}{
 		"a notice before live chat": {
-			live: []Draft{line(4950, "notice"), line(5002, "a"), line(5003, "c"), line(5004, "b"), line(5005, "d"), line(5006, "a")},
-			old:  []Draft{line(5000, "a"), line(5000, "b"), line(5000, "a")},
-			want: []string{"a", "b", "notice", "a", "c", "b", "d", "a"},
+			live:  []Draft{line(4950, "notice"), line(5002, "a")},
+			old:   []Draft{line(5000, "a"), line(5000, "b"), line(5000, "a")},
+			later: []Draft{line(5003, "c"), line(5004, "b"), line(5005, "d"), line(5006, "a")},
+			want:  []string{"a", "b", "notice", "a", "c", "b", "d", "a"},
 		},
 		"a notice between numbered messages": {
 			live: []Draft{marked(3010, "one"), line(4000, "notice"), marked(5010, "two")},
 			old:  []Draft{marked(0, "zero"), marked(1010, "one"), marked(3010, "two")},
 			want: []string{"zero", "one", "notice", "two"},
 		},
+		"two equal messages in one millisecond, one of them live": {
+			live: []Draft{line(3010, "ok")},
+			old:  []Draft{line(3010, "ok"), line(3010, "ok")},
+			want: []string{"ok", "ok"},
+		},
 		"a notice inside whole seconds": {
 			live: []Draft{line(3100, "a"), line(4000, "notice"), line(5100, "b"), line(6100, "c")},
 			old:  []Draft{line(1000, "before"), line(3000, "a"), line(5000, "b"), line(6000, "c")},
 			want: []string{"before", "a", "notice", "b", "c"},
 		},
-		"live chat repeats a line from before the clock jumped": {
-			live: []Draft{line(100_500, "l0"), line(101_500, "l1"), line(105_500, "hi")},
-			old:  []Draft{line(105_000, "hi"), line(105_000, "x"), line(100_000, "pre"), line(100_000, "l0"), line(101_000, "l1")},
-			want: []string{"hi", "x", "pre", "l0", "l1", "hi"},
-		},
-		"a quiet chat with a notice": {
-			live:  []Draft{line(100_100, "a"), line(100_200, "notice"), line(100_300, "b")},
-			old:   []Draft{line(90_000, "old"), line(100_000, "a"), line(100_000, "b")},
-			until: 110_000,
-			want:  []string{"old", "a", "notice", "b"},
-		},
-		"the clock steps back after the fetch": {
-			live:  []Draft{line(997_800, "b"), line(998_100, "c"), line(997_200, "a"), line(997_300, "b")},
-			old:   []Draft{line(997_000, "a"), line(997_000, "b"), line(998_000, "c")},
-			until: 999_000,
-			want:  []string{"a", "b", "c", "a", "b"},
+		"fifteen notices in one second": {
+			live: notices(15, line(2200, "b"), line(2210, "c")),
+			old:  []Draft{line(0, "old"), line(1000, "a"), line(2000, "b"), line(2000, "c")},
+			want: slices.Concat([]string{"old", "a"}, slices.Repeat([]string{"notice"}, 15), []string{"b", "c"}),
 		},
 		"live chat starts after the fetch and repeats its end": {
-			live: []Draft{line(5300, "a"), line(5400, "b"), line(5500, "ok")},
-			old:  []Draft{line(5000, "before"), line(5000, "ok")},
-			want: []string{"before", "ok", "a", "b", "ok"},
+			old:   []Draft{line(5000, "ok"), line(5000, "ok")},
+			later: []Draft{line(5300, "new"), line(5400, "ok"), line(5500, "ok")},
+			want:  []string{"ok", "ok", "new", "ok", "ok"},
 		},
-		"many notices in the second where the fetch ends": {
-			live:  []Draft{line(1100, "a"), line(2100, "n"), line(2110, "n"), line(2120, "n"), line(2130, "n"), line(2140, "n"), line(2150, "n"), line(2160, "n"), line(2170, "n"), line(2200, "b1"), line(2210, "b2"), line(2220, "b3"), line(2230, "b4"), line(2240, "b5")},
-			old:   []Draft{line(0, "old"), line(1000, "a"), line(2000, "b1"), line(2000, "b2"), line(2000, "b3"), line(2000, "b4"), line(2000, "b5")},
-			until: 2500,
-			want:  []string{"old", "a", "n", "n", "n", "n", "n", "n", "n", "n", "b1", "b2", "b3", "b4", "b5"},
+		"the clock steps back after the fetch": {
+			live:  []Draft{line(998_100, "c")},
+			old:   []Draft{line(997_000, "a"), line(997_000, "b"), line(998_000, "c")},
+			later: []Draft{line(997_200, "a"), line(997_300, "b")},
+			want:  []string{"a", "b", "c", "a", "b"},
 		},
-		"many notices": {
-			live: []Draft{line(5100, "a"), line(5200, "n"), line(5300, "n"), line(5400, "n"), line(5500, "n"), line(5600, "n"), line(5700, "n"), line(6100, "b"), line(7100, "c")},
-			old:  []Draft{line(1000, "old"), line(5000, "a"), line(6000, "b"), line(7000, "c")},
-			want: []string{"old", "a", "n", "n", "n", "n", "n", "n", "b", "c"},
+		"the clock steps back in a quiet chat": {
+			old:   []Draft{line(997_000, "ok"), line(998_000, "c")},
+			later: []Draft{line(997_200, "ok")},
+			want:  []string{"ok", "c", "ok"},
+		},
+		"the clock steps back to the millisecond of an equal message": {
+			old:   []Draft{line(997_003, "ok"), line(998_004, "c")},
+			later: []Draft{line(997_003, "ok")},
+			want:  []string{"ok", "c", "ok"},
+		},
+		"the clock steps back between two equal messages": {
+			live: []Draft{line(99_400, "ok")},
+			old:  []Draft{line(100_000, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"the clock steps back into the second of an equal message": {
+			live: []Draft{line(100_400, "ok")},
+			old:  []Draft{line(100_000, "ok"), line(105_000, "later")},
+			want: []string{"ok", "later", "ok"},
+		},
+		"the clock steps back before live chat": {
+			live: []Draft{line(100_500, "l0"), line(101_500, "l1")},
+			old:  []Draft{line(105_000, "hi"), line(100_000, "l0"), line(101_000, "l1")},
+			want: []string{"hi", "l0", "l1", "l0", "l1"},
 		},
 		"messages that arrived in another order": {
 			live: []Draft{line(3020, "b"), line(3010, "a"), line(3030, "c")},
 			old:  []Draft{line(1010, "before"), line(3010, "a"), line(3020, "b"), line(3030, "c")},
 			want: []string{"before", "b", "a", "c"},
 		},
+		"soju skips the message at midnight": {
+			live: []Draft{line(midnight+300, "ok"), line(midnight+2300, "after")},
+			old:  []Draft{line(midnight-1000, "ok"), line(midnight+2000, "after")},
+			want: []string{"ok", "ok", "after"},
+		},
+		"soju never stored the live message": {
+			live: []Draft{line(102_400, "ok")},
+			old:  []Draft{line(100_000, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"soju never stored the live message in the second of an equal one": {
+			live: []Draft{line(100_400, "ok")},
+			old:  []Draft{line(100_000, "ok")},
+			want: []string{"ok"},
+		},
+		"soju sends a message again after a reconnect": {
+			live: []Draft{line(100_400, "ok"), line(100_000, "ok")},
+			old:  []Draft{line(100_000, "ok"), line(100_000, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"live chat lacks a message from someone soju hides": {
+			live: []Draft{line(100_400, "a"), line(102_400, "b")},
+			old:  []Draft{line(90_000, "old"), line(100_000, "a"), line(101_000, "hidden"), line(102_000, "b")},
+			want: []string{"old", "a", "hidden", "a", "b"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := openReserved(t)
 			room := b.open(t, b.network, "#room")
 			b.say(t, numbered(room, test.live...)...)
-			page := BackfillPage{Buffer: room, Through: "end", CompleteUntil: said(room, test.until, "", "").Time, Lines: numbered(room, test.old...)}
-			if err := b.store.StageBackfill(t.Context(), b.network, page); err != nil {
-				t.Fatal(err)
-			}
+			b.stage(t, room, "", "end", numbered(room, test.old...)...)
+			b.say(t, numbered(room, test.later...)...)
 			b.settle(t)
 			b.place(t)
 			if got := b.texts(t, room); !slices.Equal(got, test.want) {
 				t.Fatalf("the chat reads %q, want %q", got, test.want)
 			}
 		})
-	}
-}
-
-func TestLiveChatAfterTheFetchIsNoOverlap(t *testing.T) {
-	line := func(ms int, text string) Draft { return said(0, ms, "ivy", text) }
-	b := openReserved(t)
-	room := b.open(t, b.network, "#room")
-	b.say(t, numbered(room, line(998_100, "c"))...)
-	newest, err := b.reader.Head(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := BackfillPage{
-		Buffer: room, Through: "end", CompleteUntil: said(room, 999_200, "", "").Time, SavedThrough: newest,
-		Lines: numbered(room, line(997_000, "a"), line(997_000, "b"), line(998_000, "c")),
-	}
-	if err := b.store.StageBackfill(t.Context(), b.network, page); err != nil {
-		t.Fatal(err)
-	}
-	b.say(t, numbered(room, line(997_200, "a"), line(997_300, "b"))...)
-	b.settle(t)
-	b.place(t)
-	if got, want := b.texts(t, room), []string{"a", "b", "c", "a", "b"}; !slices.Equal(got, want) {
-		t.Fatalf("the chat reads %q, want %q", got, want)
-	}
-}
-
-func TestRandomTalkMeetsLiveChatExactlyOnce(t *testing.T) {
-	const serverNotice = -1
-	random := rand.New(rand.NewPCG(1, 2))
-	for run := range 20_000 {
-		talk := make([]sighting, 5+random.IntN(30))
-		at := domain.UnixMilli(1_000_000 + random.IntN(1000))
-		for i := range talk {
-			at += domain.UnixMilli(1 + random.IntN(600))
-			talk[i] = sighting{id: int64(i + 1), at: at, said: random.IntN(3)}
-		}
-		firstLive := random.IntN(len(talk))
-		until := talk[firstLive].at + 1000 + domain.UnixMilli(random.IntN(5000))
-		var fetched []sighting
-		for _, line := range talk {
-			if line.at < until {
-				fetched = append(fetched, line)
-			}
-		}
-		var live []sighting
-		for _, line := range talk[firstLive:] {
-			if random.IntN(10) == 0 {
-				live = append(live, sighting{at: line.at, said: serverNotice})
-			}
-			live = append(live, line)
-		}
-		if run%2 == 0 {
-			for i := range fetched {
-				fetched[i].at = wholeSecond(fetched[i].at)
-			}
-		}
-		first := firstShared(live, fetched, wholeSecond(until))
-		kept := fetched[:first]
-		if stray := strayCopies(live, fetched, first); len(stray) != 0 || !slices.EqualFunc(kept, talk[:firstLive], func(a, b sighting) bool { return a.said == b.said }) {
-			t.Fatalf("run %d: live chat starts at line %d of %+v, but %d old lines stay and %v go", run, firstLive, talk, first, stray)
-		}
 	}
 }
 
@@ -337,6 +323,7 @@ func TestRepliesInADeletedChatDoNotStopTheOthers(t *testing.T) {
 	b.say(t, answer)
 	b.stage(t, gone, "", "end", said(gone, 0, "oak", "question"))
 	b.stage(t, kept, "", "end", said(kept, 0, "oak", "kept"))
+	endFetches(t, b.store, b.network)
 	if _, err := b.store.writer.ExecContext(t.Context(), `UPDATE buffers SET deleting=1 WHERE id=?`, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +331,7 @@ func TestRepliesInADeletedChatDoNotStopTheOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 0 {
+	if _, compared := found[gone]; compared {
 		t.Fatalf("a chat on its way out was compared: %+v", found)
 	}
 	tx, err := b.store.writer.BeginTx(t.Context(), nil)

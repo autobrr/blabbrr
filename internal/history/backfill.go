@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	placedPerStep = 128
-	overlapWindow = 1000
+	placedPerStep  = 128
+	comparedAtOnce = 1000
 )
 
 var (
@@ -33,17 +33,22 @@ const (
 )
 
 type BackfillPage struct {
-	Buffer        domain.BufferID
-	From, Through string
-	CompleteUntil domain.UnixMilli
-	SavedThrough  domain.MessageID
-	Lines         []Draft
+	Buffer  domain.BufferID
+	After   BackfillPlace
+	Through string
+	Lines   []Draft
+}
+
+type BackfillPlace struct {
+	Through  string
+	Complete bool
+	page     int64
 }
 
 type Backfill struct {
 	Stage                   BackfillStage
 	Staged, Placed, Skipped int64
-	Fetched                 map[domain.BufferID]string
+	Fetched                 map[domain.BufferID]BackfillPlace
 	reserved                idRange
 	lowest                  domain.MessageID
 }
@@ -64,16 +69,16 @@ func (r *Reader) Backfill(ctx context.Context, network domain.NetworkID) (Backfi
 	if err != nil {
 		return Backfill{}, err
 	}
-	state.Fetched = make(map[domain.BufferID]string)
-	rows, err := tx.QueryContext(ctx, `SELECT buffer_id,place FROM backfill_rooms WHERE network_id=?`, network)
+	state.Fetched = make(map[domain.BufferID]BackfillPlace)
+	rows, err := tx.QueryContext(ctx, `SELECT buffer_id,place,pages,complete FROM backfill_rooms WHERE network_id=?`, network)
 	if err != nil {
 		return Backfill{}, fmt.Errorf("read the fetched conversations: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var room domain.BufferID
-		var place string
-		if err := rows.Scan(&room, &place); err != nil {
+		var place BackfillPlace
+		if err := rows.Scan(&room, &place.Through, &place.page, &place.Complete); err != nil {
 			return Backfill{}, fmt.Errorf("read a fetched conversation: %w", err)
 		}
 		state.Fetched[room] = place
@@ -133,22 +138,26 @@ func (s *Store) StageBackfill(ctx context.Context, network domain.NetworkID, pag
 	if state.Staged+int64(len(page.Lines)) > int64(state.reserved.last-state.reserved.first+1) {
 		return ErrTooManyMessages
 	}
-	var place string
+	var place BackfillPlace
 	var newest domain.UnixMilli
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(r.place,''),coalesce(r.newest,0) FROM buffers b
- LEFT JOIN backfill_rooms r ON r.buffer_id=b.id WHERE b.id=? AND b.network_id=? AND NOT b.deleting`, page.Buffer, network).Scan(&place, &newest)
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(r.place,''),coalesce(r.pages,0),coalesce(r.newest,0) FROM buffers b
+ LEFT JOIN backfill_rooms r ON r.buffer_id=b.id WHERE b.id=? AND b.network_id=? AND NOT b.deleting`, page.Buffer, network).Scan(&place.Through, &place.page, &newest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("find the conversation of old messages: %w", err)
 	}
-	if place != page.From {
+	if place.Through != page.After.Through || place.page != page.After.page {
 		return ErrBackfillMoved
 	}
+	head, err := appendHead(ctx, tx)
+	if err != nil {
+		return err
+	}
 	insert, err := tx.PrepareContext(ctx, `INSERT INTO backfill_lines
- (network_id,buffer_id,sort_ts,ts,kind,nick,nick_folded,text,flags,msgid,style,role,speaker,cut,userhost,account,command,reply_msgid)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+ (network_id,buffer_id,sort_ts,ts,kind,nick,nick_folded,text,flags,msgid,style,role,speaker,cut,userhost,account,command,reply_msgid,live_head)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return fmt.Errorf("prepare staging old messages: %w", err)
 	}
@@ -166,12 +175,13 @@ func (s *Store) StageBackfill(ctx context.Context, network domain.NetworkID, pag
 		}
 		if _, err := insert.ExecContext(ctx, network, page.Buffer, newest, draft.Time, string(draft.Kind), draft.Nick,
 			domain.Fold(draft.author()), draft.Text, draftFlags(draft), nullable(draft.MsgID), style, nullable(string(draft.Role)),
-			nullable(speaker), cut, nullable(origin.User), nullable(origin.Account), nullable(origin.Command), nullable(origin.ReplyTo)); err != nil {
+			nullable(speaker), cut, nullable(origin.User), nullable(origin.Account), nullable(origin.Command), nullable(origin.ReplyTo), head); err != nil {
 			return fmt.Errorf("stage an old message: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_rooms(buffer_id,network_id,place,newest,until,saved) VALUES(?,?,?,?,?,?)
- ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,until=max(until,excluded.until),saved=excluded.saved`, page.Buffer, network, page.Through, newest, page.CompleteUntil, page.SavedThrough); err != nil {
+	complete := len(page.Lines) == 0 && page.Through == place.Through
+	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_rooms(buffer_id,network_id,place,newest,pages,complete) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,pages=excluded.pages,complete=excluded.complete`, page.Buffer, network, page.Through, newest, place.page+1, complete); err != nil {
 		return fmt.Errorf("record the fetched conversation: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE reserved_ids SET stage=?,staged=staged+? WHERE network_id=?`, BackfillFetching, len(page.Lines), network); err != nil {

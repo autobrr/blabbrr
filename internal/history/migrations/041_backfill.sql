@@ -14,8 +14,8 @@ CREATE TABLE backfill_rooms (
     network_id INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
     place      TEXT    NOT NULL,
     newest     INTEGER NOT NULL DEFAULT 0,
-    until      INTEGER NOT NULL DEFAULT 0,
-    saved      INTEGER NOT NULL DEFAULT 0,
+    pages      INTEGER NOT NULL DEFAULT 0,
+    complete   INTEGER NOT NULL DEFAULT 0,
     cut        INTEGER,
     placed     INTEGER NOT NULL DEFAULT 0
 );
@@ -41,11 +41,12 @@ CREATE TABLE backfill_lines (
     userhost    TEXT,
     account     TEXT,
     command     TEXT,
-    reply_msgid TEXT
+    reply_msgid TEXT,
+    live_head   INTEGER NOT NULL
 );
 
 CREATE INDEX backfill_lines_order ON backfill_lines (network_id, sort_ts, buffer_id, id);
-CREATE INDEX backfill_lines_room ON backfill_lines (buffer_id, ts);
+CREATE INDEX backfill_lines_room ON backfill_lines (buffer_id);
 
 CREATE TABLE backfill_replies (
     buffer_id  INTEGER NOT NULL REFERENCES buffers (id) ON DELETE CASCADE,

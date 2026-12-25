@@ -118,6 +118,13 @@ func TestArchivesMergeIntoANetworkWithOldMessages(t *testing.T) {
 				}
 			}
 			offline(refused)
+			state, err := store.Reader().Backfill(ctx, network.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.StageBackfill(ctx, network.ID, history.BackfillPage{Buffer: room.ID, After: state.Fetched[room.ID], Through: "end"}); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.SettleBackfill(ctx, network.ID); err != nil {
 				t.Fatal(err)
 			}

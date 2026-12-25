@@ -40,6 +40,7 @@ func benchmarkBackfill(b *testing.B, lines, rest int) {
 		})
 		staging := stageBenchHistory(b, store, network.ID, lines, chats)
 		start := time.Now()
+		endFetches(b, store, network.ID)
 		if err := store.SettleBackfill(ctx, network.ID); err != nil {
 			b.Fatal(err)
 		}
@@ -94,7 +95,7 @@ func stageBenchHistory(b *testing.B, store *Store, network domain.NetworkID, lin
 		if err != nil {
 			b.Fatal(err)
 		}
-		from := ""
+		var from BackfillPlace
 		for at := 0; at < lines/chats; at += page {
 			drafts := make([]Draft, page)
 			for i := range drafts {
@@ -106,11 +107,11 @@ func stageBenchHistory(b *testing.B, store *Store, network domain.NetworkID, lin
 			}
 			through := strconv.Itoa(at + page)
 			start := time.Now()
-			if err := store.StageBackfill(b.Context(), network, BackfillPage{Buffer: room.ID, From: from, Through: through, Lines: drafts}); err != nil {
+			if err := store.StageBackfill(b.Context(), network, BackfillPage{Buffer: room.ID, After: from, Through: through, Lines: drafts}); err != nil {
 				b.Fatal(err)
 			}
 			staging += time.Since(start)
-			from = through
+			from = BackfillPlace{Through: through, page: from.page + 1}
 		}
 	}
 	return staging

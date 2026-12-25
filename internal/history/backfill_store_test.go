@@ -177,12 +177,29 @@ func TestABackfillKeepsToItsOrder(t *testing.T) {
 		t.Fatalf("the same page twice answered %v", err)
 	}
 	state, err := b.reader.Backfill(ctx, b.network)
-	if err != nil || state.Stage != BackfillFetching || state.Staged != 1 || state.Fetched[room] != "one" {
+	if err != nil || state.Stage != BackfillFetching || state.Staged != 1 || state.Fetched[room].Through != "one" {
 		t.Fatalf("the backfill stands at %+v: %v", state, err)
+	}
+	page.After = BackfillPlace{Through: "one"}
+	if err := b.store.StageBackfill(ctx, b.network, page); !errors.Is(err, ErrBackfillMoved) {
+		t.Fatalf("a page after a place that nobody read answered %v", err)
+	}
+	if err := b.store.SettleBackfill(ctx, b.network); !errors.Is(err, ErrBackfillUnsettled) {
+		t.Fatalf("settling before the last page answered %v", err)
+	}
+	page.After, page.Through, page.Lines = state.Fetched[room], "two", nil
+	if err := b.store.StageBackfill(ctx, b.network, page); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.SettleBackfill(ctx, b.network); !errors.Is(err, ErrBackfillUnsettled) {
+		t.Fatalf("settling after a page that only moved on answered %v", err)
 	}
 	b.settle(t)
 	b.settle(t)
-	page.From = "one"
+	if state, err = b.reader.Backfill(ctx, b.network); err != nil {
+		t.Fatal(err)
+	}
+	page.After = state.Fetched[room]
 	if err := b.store.StageBackfill(ctx, b.network, page); !errors.Is(err, ErrBackfillMoved) {
 		t.Fatalf("a page after settling answered %v", err)
 	}
@@ -224,11 +241,11 @@ func TestManyCallersStageAndPlaceEachMessageOnce(t *testing.T) {
 				return err
 			}
 			from := state.Fetched[room]
-			at, _ := strconv.Atoi(from)
+			at, _ := strconv.Atoi(from.Through)
 			if at == pages {
 				return nil
 			}
-			page := BackfillPage{Buffer: room, From: from, Through: strconv.Itoa(at + 1)}
+			page := BackfillPage{Buffer: room, After: from, Through: strconv.Itoa(at + 1)}
 			for i := range perPage {
 				page.Lines = append(page.Lines, line(room, at*perPage+i, "ivy", "old "+strconv.Itoa(at*perPage+i)))
 			}
@@ -237,6 +254,7 @@ func TestManyCallersStageAndPlaceEachMessageOnce(t *testing.T) {
 			}
 		}
 	})
+	endFetches(t, b.store, b.network)
 	var spoken int
 	var speaking guard.Mutex
 	run(func() error {
@@ -318,7 +336,7 @@ func TestAKilledBackfillEndsLikeAnUninterruptedOne(t *testing.T) {
 	}
 	want := finish("whole", func(path string) { runBackfill(t, path, 0) })
 	stepped := finish("stepped", func(path string) {
-		for range 100 {
+		for range 200 {
 			if err := child(path, 1).Run(); err == nil {
 				return
 			}
@@ -422,17 +440,25 @@ func runBackfill(t *testing.T, path string, limit int) {
 	if state.Stage == BackfillUnused || state.Stage == BackfillFetching {
 		for _, room := range buffers {
 			talk := backfillTalk(room.ID)
-			for at, _ := strconv.Atoi(state.Fetched[room.ID]); at < len(talk); at += 100 {
-				from := ""
-				if at > 0 {
-					from = strconv.Itoa(at)
+			for {
+				state, err := reader.Backfill(ctx, room.Network)
+				if err != nil {
+					t.Fatal(err)
 				}
-				page := BackfillPage{Buffer: room.ID, From: from, Through: strconv.Itoa(at + 100), Lines: talk[at : at+100]}
+				from := state.Fetched[room.ID]
+				at, _ := strconv.Atoi(from.Through)
+				if at == len(talk) {
+					break
+				}
+				page := BackfillPage{Buffer: room.ID, After: from, Through: strconv.Itoa(at + 100), Lines: talk[at : at+100]}
 				if err := store.StageBackfill(ctx, room.Network, page); err != nil {
 					t.Fatal(err)
 				}
 				step()
 			}
+		}
+		if endFetches(t, store, buffers[0].Network) > 0 {
+			step()
 		}
 		if err := store.SettleBackfill(ctx, buffers[0].Network); err != nil {
 			t.Fatal(err)

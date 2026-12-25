@@ -107,7 +107,13 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 	talk.say("silt", "elm", "after blabbrr")
 	waitForLine(t, chat, network.ID, "zephyr", "after blabbrr")
 	waitForLine(t, chat, network.ID, "elm", "after blabbrr")
-	<-time.After(1100 * time.Millisecond)
+	markers := 0
+	catchUp := func() {
+		markers++
+		text := "marker " + strconv.Itoa(markers)
+		server.Say("marker", "silt", text)
+		waitForLine(t, chat, network.ID, "marker", text)
+	}
 
 	rooms := make(map[string]domain.BufferID)
 	for _, name := range []string{"zephyr", "#gone", "#lounge", "elm"} {
@@ -115,7 +121,7 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		if strings.HasPrefix(name, "#") {
 			kind = domain.BufferChannel
 		}
-		rooms[name] = fetchRoom(t, chat, archive, network.ID, name, kind)
+		rooms[name] = fetchRoom(t, chat, archive, network.ID, name, kind, catchUp)
 	}
 	talk.sayEverywhere("everything is fetched")
 	waitForLine(t, chat, network.ID, "zephyr", "everything is fetched")
@@ -273,7 +279,7 @@ func waitForLine(t *testing.T, chat *Bouncer, network domain.NetworkID, name, te
 	}
 }
 
-func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain.NetworkID, name string, kind domain.BufferKind) domain.BufferID {
+func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain.NetworkID, name string, kind domain.BufferKind, catchUp func()) domain.BufferID {
 	t.Helper()
 	ctx := t.Context()
 	room, err := perform(ctx, chat, func(ctx context.Context) (domain.Buffer, error) {
@@ -289,10 +295,9 @@ func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain
 			t.Fatal(err)
 		}
 		place := state.Fetched[room.ID]
-		since, taken := readSojuPlace(t, place)
-		asked := time.Now()
+		since, taken := readSojuPlace(t, place.Through)
 		fetched := archive.between(t, name, since)
-		page := history.BackfillPage{Buffer: room.ID, From: place, CompleteUntil: domain.UnixMilli(asked.UnixMilli())}
+		page := history.BackfillPage{Buffer: room.ID, After: place, Through: place.Through}
 		newest, atNewest, skip := since, 0, taken
 		for _, raw := range fetched {
 			at := raw.at
@@ -314,13 +319,14 @@ func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain
 				Style: line.Style, Self: line.Self, MsgID: line.MsgID, Highlight: !line.Self && (kind == domain.BufferQuery || pinged),
 			})
 		}
-		if page.Through = place; len(page.Lines) > 0 {
+		if len(page.Lines) > 0 {
 			page.Through = newest.Format(sojuStamp) + " " + strconv.Itoa(atNewest)
 		}
+		catchUp()
 		if err := chat.store.StageBackfill(ctx, network, page); err != nil {
 			t.Fatal(err)
 		}
-		if len(fetched) < sojuPage || len(page.Lines) == 0 {
+		if len(page.Lines) == 0 {
 			return room.ID
 		}
 	}
