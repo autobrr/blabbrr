@@ -37,8 +37,9 @@ type sighting struct {
 
 type liveLine struct {
 	sighting
-	id    domain.MessageID
-	taken bool
+	id     domain.MessageID
+	newest domain.UnixMilli
+	taken  bool
 }
 
 type fetchedLine struct {
@@ -49,9 +50,12 @@ type fetchedLine struct {
 }
 
 type liveChat struct {
-	lines  []liveLine
-	byTime []int
-	msgids []uint64
+	lines        []liveLine
+	byTime       []int
+	msgids       map[uint64][]int
+	milliseconds bool
+	next         int
+	parted       bool
 }
 
 type fingerprint struct{ seed maphash.Seed }
@@ -66,9 +70,26 @@ func (s *Store) findOverlaps(ctx context.Context, network domain.NetworkID) (Bac
 	if err != nil {
 		return Backfill{}, nil, err
 	}
+	if state.settled() {
+		return state, nil, nil
+	}
+	rooms, err := fetchedRooms(ctx, tx, network)
+	if err != nil {
+		return Backfill{}, nil, err
+	}
+	found := make(map[domain.BufferID]overlap, len(rooms))
+	for _, room := range rooms {
+		if found[room], err = findOverlap(ctx, tx, room, state.reserved.last); err != nil {
+			return Backfill{}, nil, err
+		}
+	}
+	return state, found, nil
+}
+
+func fetchedRooms(ctx context.Context, tx *sql.Tx, network domain.NetworkID) ([]domain.BufferID, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.buffer_id,r.complete FROM backfill_rooms r JOIN buffers b ON b.id=r.buffer_id WHERE r.network_id=? AND NOT b.deleting`, network)
 	if err != nil {
-		return Backfill{}, nil, fmt.Errorf("list the fetched conversations: %w", err)
+		return nil, fmt.Errorf("list the fetched conversations: %w", err)
 	}
 	unfinished := false
 	rooms, err := collect(rows, func(row *sql.Rows) (domain.BufferID, error) {
@@ -79,18 +100,12 @@ func (s *Store) findOverlaps(ctx context.Context, network domain.NetworkID) (Bac
 		return room, err
 	})
 	if err != nil {
-		return Backfill{}, nil, fmt.Errorf("list the fetched conversations: %w", err)
+		return nil, fmt.Errorf("list the fetched conversations: %w", err)
 	}
-	if unfinished && !state.settled() {
-		return Backfill{}, nil, ErrBackfillUnsettled
+	if unfinished {
+		return nil, ErrBackfillUnsettled
 	}
-	found := make(map[domain.BufferID]overlap, len(rooms))
-	for _, room := range rooms {
-		if found[room], err = findOverlap(ctx, tx, room, state.reserved.last); err != nil {
-			return Backfill{}, nil, err
-		}
-	}
-	return state, found, nil
+	return rooms, nil
 }
 
 func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved domain.MessageID) (overlap, error) {
@@ -120,8 +135,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM backfill_lines WHERE buffer_id=? AND ts%1000!=0)`, room).Scan(&milliseconds); err != nil {
 		return overlap{}, fmt.Errorf("read how exact the fetched times are: %w", err)
 	}
-	chat := newLiveChat(live)
-	out, err := chat.leaveOut(stagedBackwards(ctx, db, room, words), milliseconds)
+	out, err := newLiveChat(live, milliseconds).leaveOut(stagedBackwards(ctx, db, room, words))
 	out.replies = replies
 	return out, err
 }
@@ -145,7 +159,7 @@ func (f fingerprint) ofID(msgid string) uint64 {
 func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, words fingerprint) iter.Seq2[fetchedLine, error] {
 	return func(yield func(fetchedLine, error) bool) {
 		rows, err := db.QueryContext(ctx, `SELECT id,ts,sort_ts,live_head,kind,nick,text,coalesce(msgid,'') FROM backfill_lines
- WHERE buffer_id=? AND flags & ? != 0 ORDER BY id DESC`, room, flagConversational)
+ WHERE buffer_id=? ORDER BY id DESC`, room)
 		if err != nil {
 			yield(fetchedLine{}, fmt.Errorf("read the fetched messages: %w", err))
 			return
@@ -168,27 +182,25 @@ func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, word
 	}
 }
 
-func newLiveChat(lines []liveLine) *liveChat {
-	chat := &liveChat{lines: lines, byTime: make([]int, len(lines))}
-	for i, line := range lines {
+func newLiveChat(lines []liveLine, milliseconds bool) *liveChat {
+	chat := &liveChat{lines: lines, byTime: make([]int, len(lines)), msgids: make(map[uint64][]int), milliseconds: milliseconds, next: len(lines)}
+	var newest domain.UnixMilli
+	for i := range lines {
+		newest = max(newest, lines[i].at)
+		lines[i].newest = newest
 		chat.byTime[i] = i
-		if line.msgid != 0 {
-			chat.msgids = append(chat.msgids, line.msgid)
+		if id := lines[i].msgid; id != 0 {
+			chat.msgids[id] = append(chat.msgids[id], i)
 		}
 	}
-	slices.Sort(chat.msgids)
 	slices.SortFunc(chat.byTime, func(a, b int) int {
 		return cmp.Or(cmp.Compare(lines[a].at, lines[b].at), cmp.Compare(a, b))
 	})
 	return chat
 }
 
-func (c *liveChat) leaveOut(fetched iter.Seq2[fetchedLine, error], milliseconds bool) (overlap, error) {
+func (c *liveChat) leaveOut(fetched iter.Seq2[fetchedLine, error]) (overlap, error) {
 	var out overlap
-	hasCopy := c.hasExactCopy
-	if !milliseconds {
-		hasCopy = c.copiesInOrder()
-	}
 	earliest := c.lines[c.byTime[0]].at
 	kept := false
 	for line, err := range fetched {
@@ -199,7 +211,7 @@ func (c *liveChat) leaveOut(fetched iter.Seq2[fetchedLine, error], milliseconds 
 			break
 		}
 		switch {
-		case !hasCopy(line):
+		case !c.takeCopy(line):
 			kept = true
 		case kept:
 			out.saved = append(out.saved, line.id)
@@ -210,40 +222,62 @@ func (c *liveChat) leaveOut(fetched iter.Seq2[fetchedLine, error], milliseconds 
 	return out, nil
 }
 
-func (c *liveChat) hasExactCopy(line fetchedLine) bool {
+func (c *liveChat) takeCopy(line fetchedLine) bool {
 	if line.msgid != 0 {
-		if _, found := slices.BinarySearch(c.msgids, line.msgid); found {
-			return true
+		for _, i := range c.msgids[line.msgid] {
+			if live := &c.lines[i]; !live.taken && live.said == line.said {
+				live.taken = true
+				c.next = min(c.next, i)
+				return true
+			}
 		}
 	}
-	first, _ := slices.BinarySearchFunc(c.byTime, line.at, func(i int, at domain.UnixMilli) int { return cmp.Compare(c.lines[i].at, at) })
-	for _, i := range c.byTime[first:] {
-		live := &c.lines[i]
-		if live.at != line.at {
+	if c.parted || c.wentBack(line.at, line.newest) {
+		c.parted = true
+		return false
+	}
+	if c.milliseconds {
+		c.parted = !c.takeInMillisecond(line)
+	} else {
+		c.parted = !c.takeInOrder(line)
+	}
+	return !c.parted
+}
+
+func (c *liveChat) takeInMillisecond(line fetchedLine) bool {
+	end, _ := slices.BinarySearchFunc(c.byTime, line.at+1, func(i int, at domain.UnixMilli) int { return cmp.Compare(c.lines[i].at, at) })
+	for _, i := range slices.Backward(c.byTime[:end]) {
+		if c.lines[i].at != line.at {
 			break
 		}
-		if !live.taken && live.id <= line.liveHead && live.said == line.said && (live.msgid == 0 || line.msgid == 0) {
-			live.taken = true
+		if c.provesCopy(i, line) {
+			c.lines[i].taken = true
 			return true
 		}
 	}
 	return false
 }
 
-func (c *liveChat) copiesInOrder() func(fetchedLine) bool {
-	next := len(c.lines)
-	return func(line fetchedLine) bool {
-		if line.at < wholeSecond(line.newest) {
-			next = 0
+func (c *liveChat) takeInOrder(line fetchedLine) bool {
+	for c.next--; c.next >= 0; c.next-- {
+		if wholeSecond(c.lines[c.next].at) == line.at && c.provesCopy(c.next, line) {
+			c.lines[c.next].taken = true
+			return true
 		}
-		for next--; next >= 0; next-- {
-			live := c.lines[next]
-			if live.id <= line.liveHead && live.said == line.said && wholeSecond(live.at) == line.at {
-				return true
-			}
-		}
-		return false
 	}
+	return false
+}
+
+func (c *liveChat) provesCopy(i int, line fetchedLine) bool {
+	live := c.lines[i]
+	return !live.taken && live.id <= line.liveHead && live.said == line.said && (live.msgid == 0 || line.msgid == 0) && !c.wentBack(live.at, live.newest)
+}
+
+func (c *liveChat) wentBack(at, newest domain.UnixMilli) bool {
+	if c.milliseconds {
+		return at < newest
+	}
+	return wholeSecond(at) < wholeSecond(newest)
 }
 
 func wholeSecond(at domain.UnixMilli) domain.UnixMilli { return at - at%1000 }

@@ -1,7 +1,6 @@
 package history
 
 import (
-	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -27,11 +26,6 @@ type shownLine struct {
 	at    domain.UnixMilli
 }
 
-type missedLine struct {
-	words  int
-	second domain.UnixMilli
-}
-
 type simEvent struct {
 	saved []simLine
 	page  []simLine
@@ -47,13 +41,13 @@ type simSoju struct {
 	random           *rand.Rand
 	trouble          simTrouble
 	textLogs, msgids bool
+	tick             int
 	gap, vocabulary  int
 	now, clock       int
 	log              []simLine
 	said             int
-	unique           map[string]bool
 	live             map[int]bool
-	missed           map[missedLine]bool
+	missed           map[shownLine]bool
 	online, up       bool
 	delivered        int
 	events           []simEvent
@@ -62,13 +56,18 @@ type simSoju struct {
 
 func newSimSoju(random *rand.Rand, trouble simTrouble) *simSoju {
 	return &simSoju{
-		random: random, trouble: trouble, textLogs: random.IntN(2) == 0, msgids: random.IntN(2) == 0,
+		tick: []int{1, 250}[random.IntN(2)], random: random, trouble: trouble, textLogs: random.IntN(2) == 0, msgids: random.IntN(2) == 0,
 		gap: []int{5, 60, 400, 1500}[random.IntN(4)], vocabulary: 1 + random.IntN(4),
-		now: 20_000*aDay - random.IntN(8000), unique: make(map[string]bool), live: make(map[int]bool), missed: make(map[missedLine]bool),
+		now: 20_000*aDay - random.IntN(8000), live: make(map[int]bool), missed: make(map[shownLine]bool),
 	}
 }
 
 func (s *simSoju) chance(oneIn int) bool { return s.random.IntN(oneIn) == 0 }
+
+func (s *simSoju) time() domain.UnixMilli {
+	now := s.now + s.clock
+	return domain.UnixMilli(now - now%s.tick + s.tick/2)
+}
 
 func (s *simSoju) speak() {
 	s.now += 1 + s.random.IntN(s.gap)
@@ -77,7 +76,7 @@ func (s *simSoju) speak() {
 	}
 	if s.up && s.chance(5) {
 		for range 1 + s.random.IntN([]int{2, 20}[s.random.IntN(2)]) {
-			s.save(simLine{nth: serverNotice, at: domain.UnixMilli(s.now + s.clock), words: serverNotice})
+			s.save(simLine{nth: serverNotice, at: s.time(), words: serverNotice})
 		}
 	}
 	if s.trouble.dropped && s.online && s.chance(10) {
@@ -86,22 +85,18 @@ func (s *simSoju) speak() {
 			s.sendAgain()
 		}
 	}
-	line := simLine{nth: s.said, at: domain.UnixMilli(s.now + s.clock), words: s.random.IntN(s.vocabulary)}
+	line := simLine{nth: s.said, at: s.time(), words: s.random.IntN(s.vocabulary)}
 	blocked := s.trouble.blocked && s.chance(8)
 	if blocked {
 		line.words += 100
 	}
-	for s.unique[fmt.Sprint(line.at, line.words)] {
-		line.at++
-	}
-	s.unique[fmt.Sprint(line.at, line.words)] = true
-	if s.msgids {
+	if s.msgids && s.chance(2) {
 		line.msgid = strconv.Itoa(line.nth)
 	}
 	s.said++
 	unstored := s.trouble.unstored && s.online && s.chance(8)
 	if unstored {
-		s.missed[missedLine{line.words, wholeSecond(line.at)}] = true
+		s.missed[shownLine{line.words, s.stored(line).at}] = true
 	}
 	if !unstored {
 		s.log = append(s.log, s.stored(line))
@@ -131,9 +126,7 @@ func (s *simSoju) save(line simLine) {
 
 func (s *simSoju) sendAgain() {
 	missed := slices.Clone(s.log[max(0, s.delivered-s.random.IntN(3)):])
-	if !s.textLogs {
-		sortByTime(missed)
-	}
+	s.sort(missed)
 	for _, line := range missed {
 		if line.words < 100 {
 			s.save(line)
@@ -142,8 +135,12 @@ func (s *simSoju) sendAgain() {
 	s.delivered = len(s.log)
 }
 
-func sortByTime(lines []simLine) {
-	slices.SortStableFunc(lines, func(a, b simLine) int { return int(a.at - b.at) })
+func (s *simSoju) sort(lines []simLine) {
+	exact := domain.UnixMilli(1)
+	if s.textLogs {
+		exact = aDay
+	}
+	slices.SortStableFunc(lines, func(a, b simLine) int { return int(a.at/exact - b.at/exact) })
 }
 
 func (s *simSoju) talk(most int) {
@@ -155,11 +152,7 @@ func (s *simSoju) talk(most int) {
 func (s *simSoju) after(since domain.UnixMilli) []simLine {
 	log := slices.Clone(s.log)
 	firstDay := (since - 1) / aDay
-	if s.textLogs {
-		slices.SortStableFunc(log, func(a, b simLine) int { return int(a.at/aDay - b.at/aDay) })
-	} else {
-		sortByTime(log)
-	}
+	s.sort(log)
 	return slices.DeleteFunc(log, func(line simLine) bool {
 		day := line.at / aDay
 		return line.at < since || s.textLogs && day > firstDay && line.at == day*aDay
@@ -269,13 +262,13 @@ func leftOut(t *testing.T, events []simEvent) (fetched []simLine, dropped []bool
 	if len(live) == 0 {
 		return fetched, dropped
 	}
-	found, err := newLiveChat(live).leaveOut(func(yield func(fetchedLine, error) bool) {
+	found, err := newLiveChat(live, slices.ContainsFunc(staged, func(line fetchedLine) bool { return line.at%1000 != 0 })).leaveOut(func(yield func(fetchedLine, error) bool) {
 		for _, line := range slices.Backward(staged) {
 			if !yield(line, nil) {
 				return
 			}
 		}
-	}, slices.ContainsFunc(staged, func(line fetchedLine) bool { return line.at%1000 != 0 }))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +332,7 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 				for looks, messages := range said {
 					if missing := len(messages) - shown[looks]; looks.words != serverNotice && missing > 0 {
 						lost += missing
-						if !trouble.unstored || !soju.missed[missedLine{looks.words, wholeSecond(looks.at)}] {
+						if !trouble.unstored || !soju.missed[looks] {
 							t.Fatalf("chat %d lost %d of %+v in %+v\nleft out %v\n%+v", chat, missing, looks, fetched, dropped, events)
 						}
 					}

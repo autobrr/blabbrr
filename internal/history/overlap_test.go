@@ -33,9 +33,8 @@ func numbered(buffer domain.BufferID, talk ...Draft) []Draft {
 func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 	hi := func(ms int) Draft { return said(0, ms, "ivy", "hi") }
 	tests := map[string]struct {
-		talk    []Draft
-		live    int
-		unclear bool
+		talk []Draft
+		live int
 	}{
 		"nothing saved yet":              {talk: []Draft{hi(0), hi(1000)}, live: 2},
 		"one line in common":             {talk: []Draft{said(0, 0, "oak", "a"), said(0, 5400, "ivy", "b")}, live: 1},
@@ -45,13 +44,9 @@ func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 		"twins with a line between":      {talk: []Draft{hi(100), said(0, 150, "oak", "a"), hi(200), said(0, 300, "oak", "a")}, live: 1},
 		"twins a second apart":           {talk: []Draft{hi(900), hi(1100), hi(2100)}, live: 1},
 		"first saved line repeats later": {talk: []Draft{hi(0), said(0, 3000, "oak", "a"), hi(9000)}, live: 1},
-		"clock steps back":               {talk: []Draft{said(0, 9000, "oak", "a"), hi(4000), said(0, 4100, "oak", "b"), hi(9900)}, live: 2, unclear: true},
 	}
 	for name, test := range tests {
 		for _, coarse := range []bool{false, true} {
-			if coarse && test.unclear {
-				continue
-			}
 			t.Run(name+"/seconds="+strconv.FormatBool(coarse), func(t *testing.T) {
 				b := openReserved(t)
 				room := b.open(t, b.network, "#room")
@@ -145,11 +140,11 @@ func TestMessageIDsTellTwinsApart(t *testing.T) {
 
 func TestOldAndLiveMessagesMeet(t *testing.T) {
 	line := func(ms int, text string) Draft { return said(0, ms, "ivy", text) }
-	marked := func(ms int, text string) Draft {
-		draft := line(ms, text)
-		draft.MsgID = text
+	numberedAs := func(msgid string, draft Draft) Draft {
+		draft.MsgID = msgid
 		return draft
 	}
+	marked := func(ms int, text string) Draft { return numberedAs(text, line(ms, text)) }
 	midnight := aDay - int(line(0, "").Time%aDay)
 	notices := func(count int, talk ...Draft) []Draft {
 		var out []Draft
@@ -224,10 +219,60 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 			old:  []Draft{line(105_000, "hi"), line(100_000, "l0"), line(101_000, "l1")},
 			want: []string{"hi", "l0", "l1", "l0", "l1"},
 		},
+		"only one of two equal messages has a message ID": {
+			live: []Draft{marked(5001, "ok")},
+			old:  []Draft{line(5001, "ok"), marked(5001, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"the older of two equal messages has the message ID": {
+			live: []Draft{marked(5001, "ok")},
+			old:  []Draft{marked(5001, "ok"), line(5001, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"soju never stored a message after one with a message ID": {
+			live: []Draft{marked(5000, "c"), line(5000, "ok")},
+			old:  []Draft{line(5000, "ok"), marked(5000, "c")},
+			want: []string{"ok", "c", "ok"},
+		},
+		"another message reuses a message ID": {
+			old:   []Draft{numberedAs("one", line(1001, "old"))},
+			later: []Draft{numberedAs("one", line(9001, "new"))},
+			want:  []string{"old", "new"},
+		},
+		"the clock steps back to the same millisecond during a request": {
+			live: []Draft{line(997_003, "ok")},
+			old:  []Draft{line(997_003, "ok"), line(998_004, "c")},
+			want: []string{"ok", "c", "ok"},
+		},
+		"live chat sees the clock step back to the same millisecond": {
+			live: []Draft{line(998_004, "c"), line(997_003, "ok")},
+			old:  []Draft{line(997_003, "ok"), line(998_004, "c")},
+			want: []string{"ok", "c", "ok"},
+		},
+		"soju sends a message again and an older one is equal": {
+			live: []Draft{line(100_001, "ok"), line(100_001, "ok")},
+			old:  []Draft{line(100_001, "ok"), line(100_002, "wait"), line(100_001, "ok")},
+			want: []string{"ok", "wait", "ok", "ok", "ok"},
+		},
+		"equal messages with different message IDs in whole seconds": {
+			live: []Draft{numberedAs("two", line(5000, "ok"))},
+			old:  []Draft{numberedAs("one", line(5000, "ok"))},
+			want: []string{"ok", "ok"},
+		},
+		"a message ID in whole seconds when the clocks disagree": {
+			live: []Draft{marked(5000, "hi")},
+			old:  []Draft{line(1000, "before"), marked(3000, "hi")},
+			want: []string{"before", "hi"},
+		},
+		"the clock steps back over midnight and soju sends messages again": {
+			live: []Draft{line(midnight+5000, "x"), line(midnight-2000, "ok"), line(midnight+5000, "x")},
+			old:  []Draft{line(midnight-2000, "ok"), line(midnight+5000, "x")},
+			want: []string{"ok", "x", "ok", "x"},
+		},
 		"messages that arrived in another order": {
 			live: []Draft{line(3020, "b"), line(3010, "a"), line(3030, "c")},
 			old:  []Draft{line(1010, "before"), line(3010, "a"), line(3020, "b"), line(3030, "c")},
-			want: []string{"before", "b", "a", "c"},
+			want: []string{"before", "a", "b", "a", "c"},
 		},
 		"soju skips the message at midnight": {
 			live: []Draft{line(midnight+300, "ok"), line(midnight+2300, "after")},

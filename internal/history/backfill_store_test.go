@@ -180,6 +180,11 @@ func TestABackfillKeepsToItsOrder(t *testing.T) {
 	if err != nil || state.Stage != BackfillFetching || state.Staged != 1 || state.Fetched[room].Through != "one" {
 		t.Fatalf("the backfill stands at %+v: %v", state, err)
 	}
+	joined := line(room, 5, "ivy", "")
+	joined.Kind = domain.KindJoin
+	if err := b.store.StageBackfill(ctx, b.network, BackfillPage{Buffer: room, After: state.Fetched[room], Through: "two", Lines: []Draft{joined}}); !errors.Is(err, ErrNotConversational) {
+		t.Fatalf("a join among the old messages answered %v", err)
+	}
 	page.After = BackfillPlace{Through: "one"}
 	if err := b.store.StageBackfill(ctx, b.network, page); !errors.Is(err, ErrBackfillMoved) {
 		t.Fatalf("a page after a place that nobody read answered %v", err)

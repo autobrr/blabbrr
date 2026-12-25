@@ -20,6 +20,7 @@ var (
 	ErrBackfillMoved     = errors.New("history: the old messages of this network have moved on")
 	ErrBackfillRunning   = errors.New("history: old messages are still arriving in this network. Start blabbrr and let them finish, then import again")
 	ErrBackfillUnsettled = errors.New("history: old messages are still being fetched")
+	ErrNotConversational = errors.New("history: only messages can be added to older history")
 	ErrTooManyMessages   = errors.New("history: more old messages than this network has message IDs for")
 )
 
@@ -163,6 +164,9 @@ func (s *Store) StageBackfill(ctx context.Context, network domain.NetworkID, pag
 	}
 	defer insert.Close()
 	for _, draft := range page.Lines {
+		if !draft.Kind.Conversational() {
+			return ErrNotConversational
+		}
 		newest = max(newest, draft.Time)
 		style, err := messageStyle(draft.Text, draft.Style)
 		if err != nil {
@@ -213,6 +217,9 @@ func (s *Store) SettleBackfill(ctx context.Context, network domain.NetworkID) er
 	}
 	if state.Stage != seen.Stage || state.Staged != seen.Staged {
 		return ErrBackfillMoved
+	}
+	if _, err := fetchedRooms(ctx, tx, network); err != nil {
+		return err
 	}
 	skipped := 0
 	for room, found := range overlaps {
