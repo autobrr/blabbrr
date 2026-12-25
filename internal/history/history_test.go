@@ -737,6 +737,8 @@ func TestSearchFilters(t *testing.T) {
 		{"hardlinks after:2026-02-15", []domain.MessageID{stored[4].ID}},
 		{"hardlinks before:2026-02-15", []domain.MessageID{stored[3].ID, stored[1].ID, stored[0].ID}},
 		{"hardlinks -pool -filesystem", []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`hardlinks -"same pool" -"inside one"`, []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`hardlinks -"" -"same`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[0].ID}},
 		{`"one filesystem"`, []domain.MessageID{stored[0].ID}},
 		{`"one file"`, nil},
 	}

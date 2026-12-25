@@ -31,6 +31,10 @@ func (q Query) Selective() bool {
 func ParseQuery(input string, now time.Time) Query {
 	query := Query{Terms: []string{}}
 	for _, token := range tokenize(input) {
+		if token.excluded {
+			query.Excluded = append(query.Excluded, token.text)
+			continue
+		}
 		if token.quoted {
 			query.Words = append(query.Words, token.text)
 			continue
@@ -119,27 +123,34 @@ func parseMoment(value string, now time.Time, endOfDay bool) (domain.UnixMilli, 
 }
 
 type queryToken struct {
-	text   string
-	quoted bool
+	text     string
+	quoted   bool
+	excluded bool
 }
 
 func tokenize(input string) []queryToken {
 	var (
-		tokens  []queryToken
-		current strings.Builder
-		quoted  bool
+		tokens   []queryToken
+		current  strings.Builder
+		quoted   bool
+		excluded bool
 	)
 	flush := func(wasQuoted bool) {
 		if current.Len() > 0 {
-			tokens = append(tokens, queryToken{text: current.String(), quoted: wasQuoted})
+			tokens = append(tokens, queryToken{text: current.String(), quoted: wasQuoted, excluded: excluded})
 			current.Reset()
 		}
+		excluded = false
 	}
 	for _, char := range input {
 		switch {
 		case char == '"':
+			minus := !quoted && current.String() == "-"
+			if minus {
+				current.Reset()
+			}
 			flush(quoted)
-			quoted = !quoted
+			quoted, excluded = !quoted, minus
 		case unicode.IsSpace(char) && !quoted:
 			flush(false)
 		case char == utf8.RuneError || unicode.IsControl(char):
