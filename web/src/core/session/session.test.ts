@@ -4573,6 +4573,7 @@ describe("the version check of a native client", () => {
     await built.answer(new ApiError("unauthorized", "Sign in.", 401))
     expect(built.session.getState().auth).toBe("locked")
     const signingIn = built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true })
+    await built.flush()
     await built.answer(inStep)
     await signingIn
     expect(built.session.getState()).toMatchObject({ auth: "open", notice: null })
