@@ -34,13 +34,41 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: make check-env
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
+      # The key that setup-go shares between workflows can hold a cache without soju or the test builds.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ steps.go.outputs.GOCACHE }}
+            ${{ steps.go.outputs.GOMODCACHE }}
+          key: go-tests-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum', 'native/with-soju.sh') }}
+      # Go deletes builds that went unused for five days, and a restored cache keeps its old dates.
+      - name: Keep the restored builds
+        run: |
+          mkdir -p "$(go env GOCACHE)"
+          date +%s > "$(go env GOCACHE)/trim.txt"
       - run: make backend
       - name: Check the server version
         run: test "$(./blabbrr --version)" = "blabbrr version $(sh .github/version.sh)"
       - run: bash native/with-soju.sh make test-go
+        env:
+          # The cache speeds up compiling. Every test still runs.
+          GOFLAGS: -count=1
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
         with:
           version: v2.15.0
