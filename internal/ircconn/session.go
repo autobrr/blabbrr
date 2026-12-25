@@ -128,17 +128,19 @@ type Line struct {
 	InviteOnly bool
 	// JoinRefused marks an error that can only answer a JOIN.
 	JoinRefused bool
-	Target      string
-	Kind        domain.MessageKind
-	Nick        string
-	Text        string
-	Style       []domain.Span
-	Role        domain.Role
-	Time        time.Time
-	Self        bool
-	Quiet       bool
-	MsgID       string
-	ReplyTo     string
+	// NotIn is the channel of an error that says we are not in it.
+	NotIn   string
+	Target  string
+	Kind    domain.MessageKind
+	Nick    string
+	Text    string
+	Style   []domain.Span
+	Role    domain.Role
+	Time    time.Time
+	Self    bool
+	Quiet   bool
+	MsgID   string
+	ReplyTo string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or

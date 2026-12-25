@@ -89,8 +89,9 @@ func readByAutobrr(channel string) error {
 	return fmt.Errorf("%w: autobrr reads %s. Run blabbrr autobrr revoke first, or grant the network again without this channel", ErrRefused, channel)
 }
 
-// departure is a PART that the network has not answered yet.
+// departure counts the PARTs to a channel that the network has not answered yet.
 type departure struct {
+	parts    int
 	deleted  bool
 	rejoined bool
 }
@@ -101,7 +102,11 @@ type departure struct {
 // The answer to a JOIN sent before the PART is late as well, unless you asked
 // to join again.
 func (n *network) forgets(line *ircconn.Line) bool {
-	if len(n.leaving) == 0 || !domain.IsChannelName(line.Target) {
+	if len(n.leaving) == 0 {
+		return false
+	}
+	if line.NotIn != "" {
+		n.parted(domain.Fold(line.NotIn))
 		return false
 	}
 	folded := domain.Fold(line.Target)
@@ -114,9 +119,22 @@ func (n *network) forgets(line *ircconn.Line) bool {
 		delete(n.leaving, folded)
 		return false
 	case line.Self && line.Kind == domain.KindPart, line.Kind == domain.KindError && !line.JoinRefused:
-		delete(n.leaving, folded)
+		n.parted(folded)
 	}
 	return left.deleted
+}
+
+// parted notes that the network answered one PART to a channel.
+func (n *network) parted(folded string) {
+	left, waiting := n.leaving[folded]
+	if !waiting {
+		return
+	}
+	if left.parts--; left.parts > 0 {
+		n.leaving[folded] = left
+	} else {
+		delete(n.leaving, folded)
+	}
 }
 
 // removeDeleted removes the history of deleted conversations in small

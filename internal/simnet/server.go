@@ -603,7 +603,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 					key = keys[index]
 				}
 				if s.holdingJoins {
-					s.heldJoins = append(s.heldJoins, func() { s.joinLocked(c, name, key) })
+					s.heldJoins = append(s.heldJoins, func() {
+						if _, connected := s.clients[c]; connected {
+							s.joinLocked(c, name, key)
+						}
+					})
 				} else {
 					s.joinLocked(c, name, key)
 				}

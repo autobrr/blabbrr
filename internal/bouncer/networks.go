@@ -508,7 +508,9 @@ func (b *Bouncer) part(ctx context.Context, running *network, name, reason strin
 			if running.leaving == nil {
 				running.leaving = make(map[string]departure)
 			}
-			running.leaving[domain.Fold(name)] = departure{}
+			left := running.leaving[domain.Fold(name)]
+			left.parts++
+			running.leaving[domain.Fold(name)] = left
 		}
 	}
 	if buffer.ID != 0 {
