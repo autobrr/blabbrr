@@ -1,0 +1,53 @@
+name: Prepare client build
+description: Set up Node, Rust and the caches that the desktop builds share with main
+inputs:
+  target:
+    description: The desktop to build for, linux or windows
+    required: true
+outputs:
+  warm:
+    description: Whether every cache matched exactly, so a build would add nothing to them
+    value: ${{ steps.rust.outputs.cache-hit == 'true' && (inputs.target == 'linux' || steps.sdk.outputs.cache-hit == 'true') }}
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        version: 11.1.2
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 26
+        cache: pnpm
+        cache-dependency-path: web/pnpm-lock.yaml
+    # The Rust cache key covers the CARGO variables, so they are set here for every job that shares it.
+    - if: inputs.target == 'linux'
+      shell: bash
+      run: |
+        printf '%s\n' CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=3 >> "$GITHUB_ENV"
+        sudo apt-get update
+        sudo apt-get install -y libxkbcommon-dev libwayland-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core desktop-file-utils
+        rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+        rustup default stable
+    - if: inputs.target == 'windows'
+      id: windows
+      shell: bash
+      run: |
+        echo CARGO_PROFILE_DEV_DEBUG=0 >> "$GITHUB_ENV"
+        sudo apt-get update
+        sudo apt-get install -y clang lld llvm wixl
+        rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+        rustup default stable
+        sdk=$(grep -E 'cargo-xwin/releases|XWIN_' native/windows/package.sh)
+        echo "sdk=$(sha256sum <<< "$sdk" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    # Microsoft serves the SDK slowly, so it outlives the Rust cache and changes only with its version.
+    - if: inputs.target == 'windows'
+      id: sdk
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/cargo-xwin
+        key: windows-sdk-${{ steps.windows.outputs.sdk }}
+    - id: rust
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        workspaces: native
+        shared-key: ${{ inputs.target }}-${{ github.ref_type == 'tag' && 'release' || 'test' }}${{ inputs.target == 'windows' && format('-{0}', hashFiles('native/windows/package.sh')) || '' }}
