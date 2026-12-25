@@ -46,6 +46,11 @@ jobs:
             ${{ steps.go.outputs.GOCACHE }}
             ${{ steps.go.outputs.GOMODCACHE }}
           key: go-tests-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum', 'native/with-soju.sh') }}
+      # Go deletes builds that went unused for five days, and a restored cache keeps its old dates.
+      - name: Keep the restored builds
+        run: |
+          mkdir -p "$(go env GOCACHE)"
+          date +%s > "$(go env GOCACHE)/trim.txt"
       - run: make backend
       - name: Check the server version
         run: test "$(./blabbrr --version)" = "blabbrr version $(sh .github/version.sh)"
