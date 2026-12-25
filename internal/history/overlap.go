@@ -101,7 +101,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, saved []
 		return out, err
 	}
 	var end domain.UnixMilli
-	if err := db.QueryRowContext(ctx, `SELECT ts FROM backfill_lines WHERE buffer_id=? ORDER BY id DESC LIMIT 1`, room).Scan(&end); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT max(r.until,(SELECT ts FROM backfill_lines WHERE buffer_id=r.buffer_id ORDER BY id DESC LIMIT 1)) FROM backfill_rooms r WHERE r.buffer_id=?`, room).Scan(&end); err != nil {
 		return overlap{}, fmt.Errorf("find where the fetch ended: %w", err)
 	}
 	first := firstShared(live, fetched, wholeSecond(end))
@@ -162,14 +162,15 @@ func firstShared(live, fetched []sighting, lastSecond domain.UnixMilli) int {
 	for _, line := range fetched {
 		fetchedWords[line.said] = true
 	}
-	begin := make([]int, len(live))
-	for j := 1; j < len(live); j++ {
-		begin[j] = begin[j-1]
-		if fetchedWords[live[j-1].said] {
-			begin[j] -= oddLine
+	skipping := make([]int, len(live))
+	begin := make([]int, len(live)+1)
+	for j, heard := range live {
+		if fetchedWords[heard.said] || wholeSecond(heard.at) >= lastSecond {
+			skipping[j] = oddLine
 		}
+		begin[j+1] = begin[j] - skipping[j]
 	}
-	const impossible = -1 << 40
+	const impossible = -1 << 30
 	above := make([]alignment, len(live)+1)
 	for j := range above {
 		above[j].score = impossible
@@ -177,7 +178,7 @@ func firstShared(live, fetched []sighting, lastSecond domain.UnixMilli) int {
 	row := slices.Clone(above)
 	for i, line := range fetched {
 		for j, heard := range live {
-			best := better(alignment{above[j+1].score - oddLine, above[j+1].first}, alignment{row[j].score - oddLine, row[j].first})
+			best := better(alignment{above[j+1].score - oddLine, above[j+1].first}, alignment{row[j].score - skipping[j], row[j].first})
 			if weight := line.weight(heard, lastSecond); weight > 0 {
 				before := better(above[j], alignment{begin[j], i})
 				best = better(best, alignment{before.score + weight, before.first})

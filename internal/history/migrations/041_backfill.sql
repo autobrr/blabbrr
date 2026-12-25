@@ -14,6 +14,7 @@ CREATE TABLE backfill_rooms (
     network_id INTEGER NOT NULL REFERENCES networks (id) ON DELETE CASCADE,
     place      TEXT    NOT NULL,
     newest     INTEGER NOT NULL DEFAULT 0,
+    until      INTEGER NOT NULL DEFAULT 0,
     cut        INTEGER,
     placed     INTEGER NOT NULL DEFAULT 0
 );

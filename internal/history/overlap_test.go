@@ -148,6 +148,7 @@ func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
 	}
 	for name, test := range map[string]struct {
 		live, old []Draft
+		until     int
 		want      []string
 	}{
 		"a notice before live chat": {
@@ -170,6 +171,28 @@ func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
 			old:  []Draft{line(105_000, "hi"), line(105_000, "x"), line(100_000, "pre"), line(100_000, "l0"), line(101_000, "l1")},
 			want: []string{"hi", "x", "pre", "l0", "l1", "hi"},
 		},
+		"a quiet chat with a notice": {
+			live:  []Draft{line(100_100, "a"), line(100_200, "notice"), line(100_300, "b")},
+			old:   []Draft{line(90_000, "old"), line(100_000, "a"), line(100_000, "b")},
+			until: 110_000,
+			want:  []string{"old", "a", "notice", "b"},
+		},
+		"the clock steps back after the fetch": {
+			live:  []Draft{line(997_800, "b"), line(998_100, "c"), line(997_200, "a"), line(997_300, "b")},
+			old:   []Draft{line(997_000, "a"), line(997_000, "b"), line(998_000, "c")},
+			until: 999_000,
+			want:  []string{"a", "b", "c", "a", "b"},
+		},
+		"live chat starts after the fetch and repeats its end": {
+			live: []Draft{line(5300, "a"), line(5400, "b"), line(5500, "ok")},
+			old:  []Draft{line(5000, "before"), line(5000, "ok")},
+			want: []string{"before", "ok", "a", "b", "ok"},
+		},
+		"many notices": {
+			live: []Draft{line(5100, "a"), line(5200, "n"), line(5300, "n"), line(5400, "n"), line(5500, "n"), line(5600, "n"), line(5700, "n"), line(6100, "b"), line(7100, "c")},
+			old:  []Draft{line(1000, "old"), line(5000, "a"), line(6000, "b"), line(7000, "c")},
+			want: []string{"old", "a", "n", "n", "n", "n", "n", "n", "b", "c"},
+		},
 		"messages that arrived in another order": {
 			live: []Draft{line(3020, "b"), line(3010, "a"), line(3030, "c")},
 			old:  []Draft{line(1010, "before"), line(3010, "a"), line(3020, "b"), line(3030, "c")},
@@ -180,7 +203,10 @@ func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
 			b := openReserved(t)
 			room := b.open(t, b.network, "#room")
 			b.say(t, numbered(room, test.live...)...)
-			b.stage(t, room, "", "end", numbered(room, test.old...)...)
+			page := BackfillPage{Buffer: room, Through: "end", CompleteUntil: said(room, test.until, "", "").Time, Lines: numbered(room, test.old...)}
+			if err := b.store.StageBackfill(t.Context(), b.network, page); err != nil {
+				t.Fatal(err)
+			}
 			b.settle(t)
 			b.place(t)
 			if got := b.texts(t, room); !slices.Equal(got, test.want) {
@@ -201,7 +227,13 @@ func TestRandomTalkMeetsLiveChatExactlyOnce(t *testing.T) {
 			talk[i] = sighting{id: int64(i + 1), at: at, said: random.IntN(3)}
 		}
 		firstLive := random.IntN(len(talk))
-		fetched := slices.Clone(talk[:firstLive+1+random.IntN(len(talk)-firstLive)])
+		until := talk[firstLive].at + 1000 + domain.UnixMilli(random.IntN(5000))
+		var fetched []sighting
+		for _, line := range talk {
+			if line.at < until {
+				fetched = append(fetched, line)
+			}
+		}
 		var live []sighting
 		for _, line := range talk[firstLive:] {
 			if random.IntN(10) == 0 {
@@ -214,11 +246,7 @@ func TestRandomTalkMeetsLiveChatExactlyOnce(t *testing.T) {
 				fetched[i].at = wholeSecond(fetched[i].at)
 			}
 		}
-		end := wholeSecond(fetched[len(fetched)-1].at)
-		if end == wholeSecond(talk[firstLive].at) && run%2 == 0 {
-			continue
-		}
-		first := firstShared(live, fetched, end)
+		first := firstShared(live, fetched, wholeSecond(until))
 		kept := fetched[:first]
 		if stray := strayCopies(live, fetched, first); len(stray) != 0 || !slices.EqualFunc(kept, talk[:firstLive], func(a, b sighting) bool { return a.said == b.said }) {
 			t.Fatalf("run %d: live chat starts at line %d of %+v, but %d old lines stay and %v go", run, firstLive, talk, first, stray)

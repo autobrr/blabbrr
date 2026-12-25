@@ -68,6 +68,9 @@ func StartSoju(t *testing.T, version, store, upstream string, talk map[string][]
 		if err := os.WriteFile(filepath.Join(dir, "config"), []byte(strings.Join(config, "\n")), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.RemoveAll(admin); err != nil {
+			t.Fatal(err)
+		}
 		var log bytes.Buffer
 		running := exec.CommandContext(context.WithoutCancel(t.Context()), program("soju"), "-config", "config") //nolint:gosec // G204: the pinned soju that native/with-soju.sh installs
 		running.Dir, running.Stderr = dir, &log
@@ -100,15 +103,17 @@ func StartSoju(t *testing.T, version, store, upstream string, talk map[string][]
 		})
 		return stop, up
 	}
-	control := func(args ...string) string {
-		t.Helper()
+	ask := func(args ...string) (string, error) {
 		command := exec.CommandContext(t.Context(), program("sojuctl"), append([]string{"-config", "config"}, args...)...) //nolint:gosec // G204: the pinned sojuctl that native/with-soju.sh installs
 		command.Dir = dir
 		answer, err := command.CombinedOutput()
-		if err != nil {
+		return string(answer), err
+	}
+	control := func(args ...string) {
+		t.Helper()
+		if answer, err := ask(args...); err != nil {
 			t.Fatalf("sojuctl: %v: %s", err, answer)
 		}
-		return string(answer)
 	}
 	stop, up := run()
 	if !up {
@@ -132,7 +137,8 @@ func StartSoju(t *testing.T, version, store, upstream string, talk map[string][]
 		_, up = run("listen irc+insecure://" + address)
 	}
 	wait("the upstream connection", func() bool {
-		return strings.Contains(control("user", "run", "silt", "network", "status"), "[connected")
+		status, err := ask("user", "run", "silt", "network", "status")
+		return err == nil && strings.Contains(status, "[connected")
 	})
 	return address
 }

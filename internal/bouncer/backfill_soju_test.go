@@ -105,6 +105,9 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 	waitForLine(t, chat, network.ID, "#lounge", "")
 	talk.sayEverywhere("after blabbrr")
 	talk.say("silt", "elm", "after blabbrr")
+	waitForLine(t, chat, network.ID, "zephyr", "after blabbrr")
+	waitForLine(t, chat, network.ID, "elm", "after blabbrr")
+	<-time.After(1100 * time.Millisecond)
 
 	rooms := make(map[string]domain.BufferID)
 	for _, name := range []string{"zephyr", "#gone", "#lounge", "elm"} {
@@ -115,7 +118,6 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		rooms[name] = fetchRoom(t, chat, archive, network.ID, name, kind)
 	}
 	talk.sayEverywhere("everything is fetched")
-	waitForLine(t, chat, network.ID, "elm", "after blabbrr")
 	waitForLine(t, chat, network.ID, "zephyr", "everything is fetched")
 	waitForLine(t, chat, network.ID, "#lounge", "everything is fetched")
 	if err := saved.SettleBackfill(ctx, network.ID); err != nil {
@@ -163,6 +165,9 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 func oldTalk(target, nick string, lines int, at time.Time, every, unit time.Duration) []spoken {
 	talk := make([]spoken, 0, lines)
 	for i := range lines {
+		if sojuSkips := at.Truncate(24 * time.Hour); at.Sub(sojuSkips) < time.Second {
+			at = sojuSkips.Add(time.Second)
+		}
 		line := spoken{At: at, Nick: nick, Text: fmt.Sprintf("%s old %d", target, i), Kind: domain.KindMessage}
 		switch i % 50 {
 		case 7:
@@ -285,8 +290,9 @@ func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain
 		}
 		place := state.Fetched[room.ID]
 		since, taken := readSojuPlace(t, place)
+		asked := time.Now()
 		fetched := archive.between(t, name, since)
-		page := history.BackfillPage{Buffer: room.ID, From: place}
+		page := history.BackfillPage{Buffer: room.ID, From: place, CompleteUntil: domain.UnixMilli(asked.UnixMilli())}
 		newest, atNewest, skip := since, 0, taken
 		for _, raw := range fetched {
 			at := raw.at
@@ -308,14 +314,13 @@ func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain
 				Style: line.Style, Self: line.Self, MsgID: line.MsgID, Highlight: !line.Self && (kind == domain.BufferQuery || pinged),
 			})
 		}
-		if len(page.Lines) == 0 {
-			return room.ID
+		if page.Through = place; len(page.Lines) > 0 {
+			page.Through = newest.Format(sojuStamp) + " " + strconv.Itoa(atNewest)
 		}
-		page.Through = newest.Format(sojuStamp) + " " + strconv.Itoa(atNewest)
 		if err := chat.store.StageBackfill(ctx, network, page); err != nil {
 			t.Fatal(err)
 		}
-		if len(fetched) < sojuPage {
+		if len(fetched) < sojuPage || len(page.Lines) == 0 {
 			return room.ID
 		}
 	}
@@ -349,7 +354,7 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var talking sync.WaitGroup
 	talking.Go(func() {
-		tick := time.Tick(2 * time.Millisecond)
+		tick := time.Tick(20 * time.Millisecond)
 		for i := 0; ; i++ {
 			select {
 			case <-tick:
