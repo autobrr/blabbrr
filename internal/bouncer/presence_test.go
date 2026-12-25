@@ -329,3 +329,37 @@ func TestAStoredLineKeepsItsIRCOrigin(t *testing.T) {
 		t.Fatalf("stored %+v %q, want %+v and a msgid", message.Origin, message.MsgID, want)
 	}
 }
+
+func TestYourOwnAwayMessageWaitsForAutoAwayToClear(t *testing.T) {
+	started := startChat(t)
+	id := started.network(t)
+	away := func() string { return started.server.AwayOf("reader") }
+	if err := started.bouncer.SetAutoAway(t.Context(), domain.AutoAway{Enabled: true, Message: "detached", Delay: 1}); err != nil {
+		t.Fatal(err)
+	}
+	started.unwatch()
+	eventually(t, "auto away with nobody attached", func() bool { return away() == "detached" })
+
+	started.server.HoldAnswers()
+	defer started.server.ReleaseAnswers()
+	defer started.bouncer.Attach(id)()
+	eventually(t, "auto away cleared", func() bool { return away() == "" })
+	got := &rawReplies{}
+	answered := make(chan error, 1)
+	go func() {
+		_, err := started.bouncer.Raw(t.Context(), id, "AWAY :lunch", got.take)
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		t.Fatalf("AWAY finished with %v before auto away had cleared", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	started.server.ReleaseAnswers()
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.commands(), []string{"306"}) || away() != "lunch" {
+		t.Fatalf("AWAY answered %v and left the away message %q", got.commands(), away())
+	}
+}
