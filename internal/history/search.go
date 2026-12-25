@@ -33,8 +33,6 @@ type SearchResult struct {
 	Empty bool             `json:"empty"`
 }
 
-var likeWildcards = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 type searchPlan int
 
 const (
@@ -288,19 +286,18 @@ func (s search) statement(plan searchPlan, before domain.MessageID) (string, []a
 
 func plainConditions(terms []string, text string) (where []string, args []any) {
 	for _, term := range terms {
-		if strings.ContainsAny(term, "%_") {
-			where = append(where, literalFunction+`(`+text+`, ?)`)
-			args = append(args, strings.ToLower(term))
-			continue
-		}
-		where = append(where, text+` LIKE ? ESCAPE '\'`)
-		args = append(args, containsLiterally(term))
+		condition, arg := containsCondition(term, text)
+		where, args = append(where, condition), append(args, arg)
 	}
 	return where, args
 }
 
-func containsLiterally(term string) string {
-	return "%" + likeWildcards.Replace(term) + "%"
+// SQLite's LIKE only ignores the case of ASCII letters.
+func containsCondition(term, text string) (condition string, arg any) {
+	if strings.ContainsAny(term, "%_") || strings.ContainsFunc(term, func(char rune) bool { return char >= utf8.RuneSelf }) {
+		return literalFunction + `(` + text + `, ?)`, strings.ToLower(term)
+	}
+	return text + ` LIKE ?`, "%" + term + "%"
 }
 
 func (s search) filterConditions(text string) (where []string, args []any) {
@@ -310,8 +307,8 @@ func (s search) filterConditions(text string) (where []string, args []any) {
 		args = append(args, words)
 	}
 	for _, term := range query.Excluded {
-		where = append(where, text+` NOT LIKE ? ESCAPE '\'`)
-		args = append(args, containsLiterally(term))
+		condition, arg := containsCondition(term, text)
+		where, args = append(where, `NOT `+condition), append(args, arg)
 	}
 	filters, filterArgs := s.indexConditions()
 	dates, dateArgs := query.timeConditions()

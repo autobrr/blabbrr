@@ -427,3 +427,33 @@ func TestSearchingCompressedTextPreservesOriginalSpellingAndStyle(t *testing.T) 
 		t.Fatalf("read after search returned %d of %d messages: %v", len(got), len(messages), err)
 	}
 }
+
+func TestSearchIgnoresTheCaseOfEveryLetter(t *testing.T) {
+	r := openRooms(t)
+	drafts := make([]Draft, 768)
+	for i := range drafts {
+		drafts[i] = line(r.lounge, i, "ivy", fmt.Sprintf("filler %d", i))
+	}
+	drafts[100].Text = "Øyeblikk, jeg er PÅ vei"
+	drafts[200].Text = "et øyeblikk på vei"
+	drafts[300].Text = "Привет всем"
+	messages := r.say(t, drafts...)
+	check := func(when string) {
+		t.Helper()
+		for text, want := range map[string][]domain.MessageID{
+			"øyeblikk":       {messages[200].ID, messages[100].ID},
+			"ØYEBLIKK":       {messages[200].ID, messages[100].ID},
+			"på":             {messages[200].ID, messages[100].ID},
+			"привет":         {messages[300].ID},
+			"vei -øyeblikk":  nil,
+			"всем -ПРИВЕТИК": {messages[300].ID},
+		} {
+			if got := archiveHits(t, r, SearchRequest{Text: text, Limit: 20}); !slices.EqualFunc(got, want, func(m domain.Message, id domain.MessageID) bool { return m.ID == id }) {
+				t.Errorf("%s, search %q found %v, want %v", when, text, ids(got), want)
+			}
+		}
+	}
+	check("before compression")
+	sealForTest(t, r, r.lounge, messages[len(messages)-1].ID)
+	check("after compression")
+}
