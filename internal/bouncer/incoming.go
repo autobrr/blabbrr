@@ -24,6 +24,30 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
+	members    *membership
+}
+
+type membership struct {
+	channel string
+	change  domain.NickChange
+}
+
+type incomingBurst struct {
+	drafts   []history.Draft
+	outbound []delivery
+	members  []memberNotice
+}
+
+type memberNotice struct {
+	after int
+	event domain.MembersChanged
+}
+
+func (b *incomingBurst) reset() {
+	clear(b.drafts)
+	clear(b.outbound)
+	clear(b.members)
+	b.drafts, b.outbound, b.members = b.drafts[:0], b.outbound[:0], b.members[:0]
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -39,23 +63,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 		}
 	})
 	defer stop()
-	var pending []history.Draft
-	var outbound []delivery
+	var pending incomingBurst
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
 	var due <-chan time.Time
 	var last time.Time
 	flush := func() {
-		if len(pending) == 0 {
+		if len(pending.drafts) == 0 {
 			return
 		}
 		due = nil
-		b.storeIncoming(incoming, pending, outbound)
-		clear(outbound)
-		outbound = outbound[:0]
-		clear(pending)
-		pending = pending[:0]
+		b.storeIncoming(incoming, pending)
+		pending.reset()
 	}
 	receive := func(op operation) {
 		if op.run != nil {
@@ -69,6 +89,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 			if op.update != nil {
 				flush()
 				op.update(incoming, running)
+				return
+			}
+			if op.members != nil {
+				buffer, cached := running.buffers[domain.Fold(op.members.channel)]
+				if !cached {
+					return
+				}
+				changed := domain.MembersChanged{Buffer: buffer, NickChange: op.members.change}
+				if len(pending.drafts) == 0 {
+					b.hub.Publish(changed)
+				} else {
+					pending.members = append(pending.members, memberNotice{after: len(pending.drafts), event: changed})
+				}
 				return
 			}
 			if !op.line.Received.IsZero() {
@@ -96,18 +129,18 @@ func (b *Bouncer) process(ctx context.Context) error {
 				flush()
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
 			default:
-				pending = append(pending, draft)
+				pending.drafts = append(pending.drafts, draft)
 				if b.options.Autobrr {
-					outbound = append(outbound, running.live.prepare(op.line))
+					pending.outbound = append(pending.outbound, running.live.prepare(op.line))
 				}
 			}
 		}
 		now := time.Now()
 		quiet := len(b.ops) == 0 && now.Sub(last) >= 2*burstDelay
 		last = now
-		if len(pending) >= burstLimit || quiet {
+		if len(pending.drafts) >= burstLimit || quiet {
 			flush()
-		} else if len(pending) > 0 && due == nil {
+		} else if len(pending.drafts) > 0 && due == nil {
 			timer.Reset(burstDelay)
 			due = timer.C
 		}
@@ -138,28 +171,47 @@ func (b *Bouncer) process(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {
+func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 	started := time.Now()
-	_, err := b.appendLines(ctx, drafts)
+	stored, err := b.store.Append(ctx, burst.drafts...)
 	longest(time.Since(started), &b.ingestStats.longestWrite)
-	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
-		for i := range drafts {
-			var line []delivery
-			if len(outbound) > 0 {
-				line = outbound[i : i+1]
-			}
-			b.storeIncoming(ctx, drafts[i:i+1], line)
+	if len(burst.drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
+		for i := range burst.drafts {
+			b.storeIncoming(ctx, burst.only(i))
 		}
 		return
 	}
-	for _, event := range outbound {
+	members := burst.members
+	for i := range burst.drafts {
+		if err == nil {
+			b.hub.Publish(domain.MessageAppended{Message: stored[i]})
+		}
+		for len(members) > 0 && members[0].after == i+1 {
+			b.hub.Publish(members[0].event)
+			members = members[1:]
+		}
+	}
+	for _, event := range burst.outbound {
 		event.finish(err)
 	}
 	if err == nil {
 		return
 	}
-	b.ingestStats.failures.Add(int64(len(drafts)))
-	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
+	b.ingestStats.failures.Add(int64(len(burst.drafts)))
+	b.log.Error().Err(err).Int("lines", len(burst.drafts)).Msg("could not store incoming lines")
+}
+
+func (b *incomingBurst) only(index int) incomingBurst {
+	single := incomingBurst{drafts: b.drafts[index : index+1]}
+	if len(b.outbound) > 0 {
+		single.outbound = b.outbound[index : index+1]
+	}
+	for _, notice := range b.members {
+		if notice.after == index+1 {
+			single.members = append(single.members, memberNotice{after: 1, event: notice.event})
+		}
+	}
+	return single
 }
 
 // unlogged is the message a draft would have become, for an activity line
