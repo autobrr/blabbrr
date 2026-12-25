@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -155,7 +156,7 @@ func New(parts Parts, config Config) http.Handler {
 			move.Post("/soju/move", server.scoped((*Server).moveSoju))
 			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
 			private.Group(func(bounded chi.Router) {
-				bounded.Use(middleware.Timeout(requestTimeout))
+				bounded.Use(middleware.Timeout(requestTimeout), middleware.Compress(gzip.BestSpeed, "application/json"))
 				bounded.Get("/auth/me", server.scoped((*Server).me))
 				bounded.Get("/version", server.scoped((*Server).versions))
 				if server.externalUploads {
@@ -217,7 +218,7 @@ func New(parts Parts, config Config) http.Handler {
 			})
 		})
 	})
-	router.NotFound(server.serveWeb)
+	router.NotFound(compressWeb(server.serveWeb))
 	return server.routes(router)
 }
 
@@ -873,6 +874,18 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func compressWeb(next http.HandlerFunc) http.HandlerFunc {
+	compressed := middleware.Compress(gzip.DefaultCompression,
+		"text/html", "text/css", "text/javascript", "text/plain", "application/json", "application/manifest+json", "application/wasm", "image/svg+xml")(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			next(w, r)
+			return
+		}
+		compressed.ServeHTTP(w, r)
+	}
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
