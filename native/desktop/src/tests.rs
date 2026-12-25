@@ -7530,15 +7530,70 @@ fn picker_event(chord: &str) -> KeyEvent {
     KeyEvent { key, mods }
 }
 
+#[track_caller]
+fn check_selection_lands(rt: &mut Runtime<Window>, select: impl FnOnce(&mut Runtime<Window>)) {
+    let options = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "option")
+            .map(|e| (e.key, e.item_selected, e.effective_fill))
+            .collect::<Vec<_>>()
+    };
+    rt.settle_all();
+    rt.frame(0.016);
+    select(rt);
+    rt.frame(0.008);
+    let shown = options(rt);
+    assert_eq!(shown.iter().filter(|(_, selected, _)| *selected).count(), 1);
+    rt.settle_all();
+    rt.frame(0.016);
+    assert_eq!(
+        shown,
+        options(rt),
+        "the highlight must reach its row in one frame"
+    );
+}
+
+#[track_caller]
+fn sweep_options(rt: &mut Runtime<Window>) {
+    rt.settle_all();
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let [_, top, _, height] = elements
+        .iter()
+        .find(|e| !e.exiting && e.role == "listbox")
+        .unwrap()
+        .rect;
+    let rows = elements
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "option")
+        .filter(|e| e.rect[1] >= top && e.rect[1] + e.rect[3] <= top + height)
+        .take(3)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3, "{:?} needs rows to sweep", rt.state.screen);
+    for row in rows.iter().chain(rows.iter().rev().skip(1)) {
+        let [x, y, w, h] = row.rect;
+        check_selection_lands(rt, |rt| {
+            rt.pointer_move(x + w / 2., y + h / 2.);
+        });
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key == row.key && e.item_selected),
+            "hovering {:?} must select it",
+            row.key
+        );
+    }
+}
+
 fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
     let expected: Vec<Value> =
         serde_json::from_str(include_str!("../../../web/e2e/picker-keys.json")).unwrap();
     for step in measured_cases(steps, &expected, |v| v["key"].clone()) {
         let chord = string(&step["key"]);
-        rt.key(picker_event(chord));
-        rt.frame(0.016);
-        rt.settle_all();
-        rt.frame(0.016);
+        check_selection_lands(rt, |rt| {
+            rt.key(picker_event(chord));
+        });
         assert_focused(rt, "filter");
         let elements = rt.elements();
         let list = elements
@@ -7646,6 +7701,15 @@ fn dialog_keys() {
         rt.key(Key::Enter.into());
         rt.frame(0.016);
     };
+    replace_input(&mut rt, "composer", "/");
+    sweep_options(&mut rt);
+    for key in [Key::Down, Key::Up] {
+        check_selection_lands(&mut rt, |rt| {
+            rt.key(key.into());
+        });
+    }
+    rt.key(Key::Escape.into());
+    replace_input(&mut rt, "composer", "");
     click(&mut rt, "find");
     let scope = rt.state.form.get("place").to_owned();
     rt.update(|_, tx| tx.focus("close", true));
@@ -7664,6 +7728,8 @@ fn dialog_keys() {
     click(&mut rt, "appearance");
     let saved = rt.state.settings["theme"].clone();
     compare_picker_keys(&mut rt, &web["themes"]);
+    rt.key(Key::Home.into());
+    sweep_options(&mut rt);
     assert_eq!(items(&web["modes"]).len(), 2);
     for (key, label) in ["light", "dark"].into_iter().zip(items(&web["modes"])) {
         activate(&mut rt, key);
@@ -7686,6 +7752,8 @@ fn dialog_keys() {
     rt.key(Key::Command('k').into());
     rt.frame(0.016);
     compare_picker_keys(&mut rt, &web["jump"]);
+    rt.key(Key::Home.into());
+    sweep_options(&mut rt);
     let notifications = |rt: &mut Runtime<Window>| {
         replace_input(rt, "filter", "notifications");
         rt.key(Key::Enter.into());
@@ -7725,6 +7793,8 @@ fn dialog_keys() {
     rt.key(picker_event("Meta+ArrowDown"));
     rt.frame(0.016);
     compare_picker_keys(&mut rt, &web["trackers"]);
+    rt.key(Key::Home.into());
+    sweep_options(&mut rt);
 }
 
 #[test]
@@ -8150,9 +8220,11 @@ fn search_cleanup() {
     wait_until(&mut rt, |rt| rt.find("hit-84").is_some());
     click(&mut rt, "more");
     wait_until(&mut rt, |rt| rt.find("hit-82").is_some());
+    sweep_options(&mut rt);
     click(&mut rt, "filter");
-    rt.key(Key::Down.into());
-    rt.frame(0.016);
+    check_selection_lands(&mut rt, |rt| {
+        rt.key(Key::Down.into());
+    });
     #[track_caller]
     fn selected(rt: &Runtime<Window>) {
         assert!(

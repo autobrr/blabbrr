@@ -207,6 +207,7 @@ impl Window {
                 } else {
                     (self.form.selected + 1).min(results.len() - 1)
                 };
+                tx.instant();
                 tx.scroll_into_view(format!("hit-{}", results[self.form.selected].1));
             }
             Key::Enter => {
@@ -565,6 +566,7 @@ impl Window {
                                 tx.live_only();
                             } else {
                                 s.form.selected = i;
+                                tx.instant();
                             }
                         }),
                 );

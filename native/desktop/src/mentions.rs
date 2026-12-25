@@ -38,6 +38,7 @@ impl Window {
             MentionAction::Point(point) => {
                 tx.scroll_into_view(format!("complete-{}", point.index));
                 self.mentions.point = Some(point);
+                tx.instant();
             }
             MentionAction::Emoji { base } => self.pick_suggestion(&base, tx),
             MentionAction::Pick { nick } => return self.complete(Some(&nick), tx),
@@ -114,7 +115,8 @@ fn option(hit: MentionOption, key: String, i: usize, active: bool, command: bool
                 key: key.clone(),
                 keyboard: false,
                 index: i,
-            })
+            });
+            tx.instant();
         })
         .on_press(move |s: &mut Window, tx: &mut Tx| {
             if let Some(base) = &hit.base {
