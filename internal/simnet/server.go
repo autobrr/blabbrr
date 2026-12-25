@@ -116,6 +116,9 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
+	// holdingJoins keeps each JOIN in heldJoins until ReleaseJoins.
+	holdingJoins bool
+	heldJoins    []func()
 }
 
 type channel struct {
@@ -405,6 +408,25 @@ func (s *Server) ReleaseNames() {
 	s.heldNames = nil
 }
 
+// HoldJoins keeps back the answer to each JOIN until ReleaseJoins, as a
+// network that slows down many joins does.
+func (s *Server) HoldJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = true
+}
+
+// ReleaseJoins answers the JOINs held back since HoldJoins.
+func (s *Server) ReleaseJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = false
+	for _, join := range s.heldJoins {
+		join()
+	}
+	s.heldJoins = nil
+}
+
 // HoldParts keeps back the answer to each PART until ReleaseParts, as a
 // slow network does.
 func (s *Server) HoldParts() {
@@ -580,7 +602,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				if index < len(keys) {
 					key = keys[index]
 				}
-				s.joinLocked(c, name, key)
+				if s.holdingJoins {
+					s.heldJoins = append(s.heldJoins, func() { s.joinLocked(c, name, key) })
+				} else {
+					s.joinLocked(c, name, key)
+				}
 			}
 		}
 	case "PART":

@@ -126,17 +126,19 @@ type Line struct {
 	Joined     *Support
 	Left       bool
 	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	// JoinRefused marks an error that can only answer a JOIN.
+	JoinRefused bool
+	Target      string
+	Kind        domain.MessageKind
+	Nick        string
+	Text        string
+	Style       []domain.Span
+	Role        domain.Role
+	Time        time.Time
+	Self        bool
+	Quiet       bool
+	MsgID       string
+	ReplyTo     string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -749,7 +751,8 @@ func (s *Session) Join(channel Channel) {
 	}
 }
 
-func (s *Session) Part(name, reason string) {
+// Part leaves a channel and reports whether the server was asked to.
+func (s *Session) Part(name, reason string) bool {
 	s.mu.Lock()
 	before := len(s.channels)
 	s.channels = slices.DeleteFunc(s.channels, named(name))
@@ -762,13 +765,12 @@ func (s *Session) Part(name, reason string) {
 	registered := s.registered
 	s.mu.Unlock()
 	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
-		return
+		return false
 	}
 	if reason == "" {
-		_ = s.conn.Part(name)
-		return
+		return s.conn.Part(name) == nil
 	}
-	_ = s.conn.Send("PART", name, reason)
+	return s.conn.Send("PART", name, reason) == nil
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
@@ -1112,6 +1114,7 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	line.JoinRefused = slices.Contains(joinRefusals, message.Command)
 	if !retried {
 		s.sink.Line(line)
 	}

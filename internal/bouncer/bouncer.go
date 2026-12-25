@@ -128,10 +128,9 @@ type network struct {
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
-	// deleted holds the folded names of channels deleted since blabbrr last
-	// joined them. Their late lines, such as the echo of our own PART, are
-	// dropped so they cannot start a new conversation.
-	deleted   map[string]struct{}
+	// leaving holds the channels we sent a PART for that the network has not
+	// answered yet, by folded name.
+	leaving   map[string]departure
 	site      string
 	awaySlot  chan struct{}
 	awayState awayState
@@ -748,7 +747,7 @@ func (b *Bouncer) forgetOnce(ctx context.Context, running *network, ids []string
 func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	if status.Phase != domain.PhaseReady && status.Phase != domain.PhaseJoining {
 		running.live.reset()
-		clear(running.deleted)
+		clear(running.leaving)
 	}
 	b.mu.Lock()
 	running.status.Connection, running.status.Operator = status.Connection, status.Operator
