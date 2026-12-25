@@ -345,18 +345,20 @@ func TestYourOwnAwayMessageWaitsForAutoAwayToClear(t *testing.T) {
 	defer started.bouncer.Attach(id)()
 	eventually(t, "auto away cleared", func() bool { return away() == "" })
 	got := &rawReplies{}
-	answered := make(chan error, 1)
+	var err error
+	answered := make(chan struct{})
 	go func() {
-		_, err := started.bouncer.Raw(t.Context(), id, "AWAY :lunch", got.take)
-		answered <- err
+		defer close(answered)
+		_, err = started.bouncer.Raw(t.Context(), id, "AWAY :lunch", got.take)
 	}()
 	select {
-	case err := <-answered:
+	case <-answered:
 		t.Fatalf("AWAY finished with %v before auto away had cleared", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	started.server.ReleaseAnswers()
-	if err := <-answered; err != nil {
+	<-answered
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got.commands(), []string{"306"}) || away() != "lunch" {
