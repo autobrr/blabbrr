@@ -12,6 +12,7 @@ export type Roster =
 type PendingPage = { fetch: Fetch; departed: Set<string> }
 type Cached = { names: ChannelNames; data?: MemberList; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
 
+export const keptRooms = 20
 const freshMs = 30_000
 const intervalMs = 1_000
 const maxDepartures = 128
@@ -33,7 +34,7 @@ export function createRoster(
 
   function remember(id: BufferId, entry: Cached) {
     cache.set(id, entry)
-    if (cache.size > 6) {
+    if (cache.size > keptRooms) {
       for (const oldest of cache.keys()) {
         if (oldest !== room) {
           cache.delete(oldest)
