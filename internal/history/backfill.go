@@ -36,6 +36,7 @@ type BackfillPage struct {
 	Buffer        domain.BufferID
 	From, Through string
 	CompleteUntil domain.UnixMilli
+	SavedThrough  domain.MessageID
 	Lines         []Draft
 }
 
@@ -169,8 +170,8 @@ func (s *Store) StageBackfill(ctx context.Context, network domain.NetworkID, pag
 			return fmt.Errorf("stage an old message: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_rooms(buffer_id,network_id,place,newest,until) VALUES(?,?,?,?,?)
- ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,until=max(until,excluded.until)`, page.Buffer, network, page.Through, newest, page.CompleteUntil); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_rooms(buffer_id,network_id,place,newest,until,saved) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,until=max(until,excluded.until),saved=excluded.saved`, page.Buffer, network, page.Through, newest, page.CompleteUntil, page.SavedThrough); err != nil {
 		return fmt.Errorf("record the fetched conversation: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE reserved_ids SET stage=?,staged=staged+? WHERE network_id=?`, BackfillFetching, len(page.Lines), network); err != nil {

@@ -15,6 +15,7 @@ CREATE TABLE backfill_rooms (
     place      TEXT    NOT NULL,
     newest     INTEGER NOT NULL DEFAULT 0,
     until      INTEGER NOT NULL DEFAULT 0,
+    saved      INTEGER NOT NULL DEFAULT 0,
     cut        INTEGER,
     placed     INTEGER NOT NULL DEFAULT 0
 );

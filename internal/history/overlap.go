@@ -58,28 +58,33 @@ func (s *Store) findOverlaps(ctx context.Context, network domain.NetworkID) (Bac
 	if err != nil {
 		return Backfill{}, nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.buffer_id FROM backfill_rooms r JOIN buffers b ON b.id=r.buffer_id WHERE r.network_id=? AND NOT b.deleting`, network)
+	rows, err := tx.QueryContext(ctx, `SELECT r.buffer_id,CASE r.saved WHEN 0 THEN 9223372036854775807 ELSE r.saved END FROM backfill_rooms r JOIN buffers b ON b.id=r.buffer_id WHERE r.network_id=? AND NOT b.deleting`, network)
 	if err != nil {
 		return Backfill{}, nil, fmt.Errorf("list the fetched conversations: %w", err)
 	}
-	rooms, err := collect(rows, func(row *sql.Rows) (domain.BufferID, error) {
-		var room domain.BufferID
-		return room, row.Scan(&room)
+	type fetchedRoom struct {
+		id           domain.BufferID
+		savedThrough domain.MessageID
+	}
+	rooms, err := collect(rows, func(row *sql.Rows) (fetchedRoom, error) {
+		var room fetchedRoom
+		err := row.Scan(&room.id, &room.savedThrough)
+		return room, err
 	})
 	if err != nil {
 		return Backfill{}, nil, fmt.Errorf("list the fetched conversations: %w", err)
 	}
 	found := make(map[domain.BufferID]overlap, len(rooms))
 	for _, room := range rooms {
-		saved, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? != 0 ORDER BY m.id LIMIT ?`,
-			room, state.reserved.last, flagConversational, overlapWindow)
+		saved, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.id<=? AND m.flags & ? != 0 ORDER BY m.id LIMIT ?`,
+			room.id, state.reserved.last, room.savedThrough, flagConversational, overlapWindow)
 		if err != nil {
 			return Backfill{}, nil, err
 		}
 		if len(saved) == 0 {
 			continue
 		}
-		if found[room], err = findOverlap(ctx, tx, room, saved); err != nil {
+		if found[room.id], err = findOverlap(ctx, tx, room.id, saved); err != nil {
 			return Backfill{}, nil, err
 		}
 	}
@@ -165,8 +170,11 @@ func firstShared(live, fetched []sighting, lastSecond domain.UnixMilli) int {
 	skipping := make([]int, len(live))
 	begin := make([]int, len(live)+1)
 	for j, heard := range live {
-		if fetchedWords[heard.said] || wholeSecond(heard.at) >= lastSecond {
+		switch {
+		case fetchedWords[heard.said]:
 			skipping[j] = oddLine
+		case wholeSecond(heard.at) >= lastSecond:
+			skipping[j] = likelyMatch
 		}
 		begin[j+1] = begin[j] - skipping[j]
 	}

@@ -188,6 +188,12 @@ func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
 			old:  []Draft{line(5000, "before"), line(5000, "ok")},
 			want: []string{"before", "ok", "a", "b", "ok"},
 		},
+		"many notices in the second where the fetch ends": {
+			live:  []Draft{line(1100, "a"), line(2100, "n"), line(2110, "n"), line(2120, "n"), line(2130, "n"), line(2140, "n"), line(2150, "n"), line(2160, "n"), line(2170, "n"), line(2200, "b1"), line(2210, "b2"), line(2220, "b3"), line(2230, "b4"), line(2240, "b5")},
+			old:   []Draft{line(0, "old"), line(1000, "a"), line(2000, "b1"), line(2000, "b2"), line(2000, "b3"), line(2000, "b4"), line(2000, "b5")},
+			until: 2500,
+			want:  []string{"old", "a", "n", "n", "n", "n", "n", "n", "n", "n", "b1", "b2", "b3", "b4", "b5"},
+		},
 		"many notices": {
 			live: []Draft{line(5100, "a"), line(5200, "n"), line(5300, "n"), line(5400, "n"), line(5500, "n"), line(5600, "n"), line(5700, "n"), line(6100, "b"), line(7100, "c")},
 			old:  []Draft{line(1000, "old"), line(5000, "a"), line(6000, "b"), line(7000, "c")},
@@ -213,6 +219,30 @@ func TestTheOverlapIsFoundBesideOddLines(t *testing.T) {
 				t.Fatalf("the chat reads %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestLiveChatAfterTheFetchIsNoOverlap(t *testing.T) {
+	line := func(ms int, text string) Draft { return said(0, ms, "ivy", text) }
+	b := openReserved(t)
+	room := b.open(t, b.network, "#room")
+	b.say(t, numbered(room, line(998_100, "c"))...)
+	newest, err := b.reader.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := BackfillPage{
+		Buffer: room, Through: "end", CompleteUntil: said(room, 999_200, "", "").Time, SavedThrough: newest,
+		Lines: numbered(room, line(997_000, "a"), line(997_000, "b"), line(998_000, "c")),
+	}
+	if err := b.store.StageBackfill(t.Context(), b.network, page); err != nil {
+		t.Fatal(err)
+	}
+	b.say(t, numbered(room, line(997_200, "a"), line(997_300, "b"))...)
+	b.settle(t)
+	b.place(t)
+	if got, want := b.texts(t, room), []string{"a", "b", "c", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
 	}
 }
 
