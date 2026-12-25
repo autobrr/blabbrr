@@ -27,6 +27,8 @@ describe("a message shows the colours its sender gave it, with its links still w
     ["[docs](https://example.org/a)", "https://example.org/a"],
     ["<https://example.org/a>, or", "https://example.org/a"],
     ["“https://example.org/a”", "https://example.org/a"],
+    ["From https://example.org/a:", "https://example.org/a"],
+    ["Read https://example.org:8080/a:b first", "https://example.org:8080/a:b"],
     ["Link:https://example.org/a?b=[1]!", "https://example.org/a?b=[1]"],
     ["https://web.archive.org/web/2020/https://example.org/", "https://web.archive.org/web/2020/https://example.org/"],
   ])("finds the whole link in %s", (text, link) => {

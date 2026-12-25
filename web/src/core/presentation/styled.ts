@@ -25,9 +25,10 @@ export function quoteCut(text: string): number {
 
 const linkToken = /(?<![\p{L}\p{N}])https?:\/\/[^\s<>"]*|(?<=^|[\s([{"'“‘<,])#[^\s,:<>\p{Cc}]+/giu
 const sentenceEnd = /[\p{Sentence_Terminal}\p{Pe}\p{Pf}.,;'"…、，؛،；：]/u
+const urlEnd = new RegExp(sentenceEnd.source + "|:", "u")
 const pairs: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" }
 
-function trimmed(token: string, start: number): string {
+function trimmed(token: string, start: number, ends = sentenceEnd): string {
   const closers: string[] = []
   let end = start
   let offset = start
@@ -36,7 +37,7 @@ function trimmed(token: string, start: number): string {
     const close = pairs[char]
     if (close) closers.push(close)
     if (char === closers.at(-1)) closers.pop()
-    else if (sentenceEnd.test(char)) continue
+    else if (ends.test(char)) continue
     end = offset
   }
   return token.slice(0, end)
@@ -55,7 +56,7 @@ function linksIn(text: string, buffer?: BufferId) {
       const channel = trimmed(match[0], 1)
       if (channel.length > 1) found.push({ from, to: from + channel.length, target: { buffer, channel } })
     } else {
-      const url = trimmed(match[0], match[0].indexOf("//") + 2)
+      const url = trimmed(match[0], match[0].indexOf("//") + 2, urlEnd)
       if (URL.canParse(url)) found.push({ from, to: from + url.length, target: url })
     }
   }
