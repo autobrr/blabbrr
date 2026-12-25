@@ -11,11 +11,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+	"github.com/s0up4200/blabbrr/internal/sojutest"
 )
 
 const sojuSchema = `
@@ -306,4 +309,52 @@ func TestSojuPreviewAndRefill(t *testing.T) {
 	if again := preview(dest, id); again.Report.Total.Processed != 12 || again.Report.Total.Added != 0 {
 		t.Fatal(again.Report)
 	}
+}
+
+func TestReadsTheDatabaseOfEachSojuRelease(t *testing.T) {
+	for _, version := range []string{sojutest.Older, sojutest.Newest} {
+		t.Run(version, func(t *testing.T) {
+			network, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(network.Close)
+			server := sojutest.Start(t, version, "db", network.Addr())
+			network.Say("zephyr", sojutest.Username, "morning")
+			said := savedBySoju(t, backlogtest.Backup(t, server.Database), "zephyr")
+			for timeout, tick := time.After(10*time.Second), time.Tick(20*time.Millisecond); len(said) == 0; {
+				select {
+				case <-timeout:
+					t.Fatal("soju did not save the message")
+				case <-tick:
+					said = savedBySoju(t, backlogtest.Backup(t, server.Database), "zephyr")
+				}
+			}
+			if !slices.Equal(said, []string{"zephyr: morning"}) {
+				t.Fatalf("read %q", said)
+			}
+		})
+	}
+}
+
+func savedBySoju(t *testing.T, backup, name string) []string {
+	t.Helper()
+	snapshot, err := backlog.OpenSoju(t.Context(), backup, backlog.Selection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Close()
+	var said []string
+	for _, room := range snapshot.Archive.Rooms {
+		if room.Name != name || room.Muted {
+			continue
+		}
+		if err := snapshot.ReadRoom(t.Context(), room, func(line history.ArchiveLine) error {
+			said = append(said, line.Nick+": "+line.Text)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return said
 }
