@@ -142,8 +142,10 @@ fn a_push_registration_waits_for_a_sign_in_that_is_under_way() {
     chat.input(json!({
         "op":"start","preferred":null,"site":"http://127.0.0.1/","build":Build::stamped("1.5.0", "1.2.0"),
     }));
-    let me = chat.http("/auth/me");
-    chat.http_result(me, 401, json!({"error":"unauthorized"}));
+    for path in ["/version", "/auth/me"] {
+        let request = chat.http(path);
+        chat.http_result(request, 401, json!({"error":"sign in first"}));
+    }
     let setup = chat.http("/check-setup");
     chat.response(setup, json!({"setupRequired":false}));
     chat.input(json!({"op":"authenticate","login":{"username":"fox","password":"hunter22","rememberMe":true}}));

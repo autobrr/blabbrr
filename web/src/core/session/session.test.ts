@@ -41,7 +41,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"]): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"], preferred?: SessionOptions["preferred"]): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -116,7 +116,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
   let tags = 0
   const session = createSession({
-    api, prepareUpload: prepare, uploadDevice: device, image, build,
+    api, prepareUpload: prepare, uploadDevice: device, image, build, preferred,
     openStream: (given) => {
       handlers = given
       return {
@@ -4325,6 +4325,62 @@ describe("uploads", () => {
   })
 })
 
+describe("the last open room", () => {
+  async function restarted(rooms: Buffer[], head: number, ask: (room: number, read: number) => Promise<Page>, preferred = 2) {
+    const asked: number[] = []
+    const built = rig([], { page: (room) => ask(room, asked.push(room)) }, undefined, undefined, undefined, undefined, undefined, preferred)
+    built.session.start()
+    await built.flush()
+    const early = [...asked]
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: rooms, head, preferences: defaultPreferences } })
+    await built.flush()
+    return { ...built, asked, early }
+  }
+  const page = (...ids: number[]): Page => ({ messages: ids.map((id) => message(id, { buffer: 2 })), hasOlder: false, hasNewer: false, head: ids.at(-1) ?? 0 })
+
+  it("is read while the stream opens, and only once", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 5, () => Promise.resolve(page(4, 5)))
+    expect(built.early).toEqual([2])
+    expect(built.asked).toEqual([2])
+    expect(shown(built, 2)).toEqual([4, 5])
+    built.emit({ type: "message", message: message(6, { buffer: 2 }) })
+    expect(shown(built, 2)).toEqual([4, 5, 6])
+  })
+
+  it("gets the lines that arrived between the page and the stream", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 6, (_, read) => Promise.resolve(read === 1 ? page(4, 5) : page(6)))
+    expect(built.asked).toEqual([2, 2])
+    expect(shown(built, 2)).toEqual([4, 5, 6])
+  })
+
+  it("is asked for again when the early read fails", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 5, (_, read) => read === 1 ? Promise.reject(new ApiError("offline", "Gone.")) : Promise.resolve(page(4, 5)))
+    expect(built.asked).toEqual([2, 2])
+    expect(shown(built, 2)).toEqual([4, 5])
+  })
+
+  it("gives way to another room when it is gone", async () => {
+    const built = await restarted([buffer(1)], 5, (room) => room === 2 ? Promise.reject(new ApiError("rejected", "Not found.", 404)) : Promise.resolve({ ...page(), head: 5 }))
+    expect(built.session.getState()).toMatchObject({ active: 1, notice: null })
+    expect(built.asked).toEqual([2, 1])
+  })
+
+  it("is not read for another account", async () => {
+    let username = "silt"
+    const asked: number[] = []
+    const built = rig([], { me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)), signIn: () => Promise.resolve({ username, uploadLimit }), page: (room) => { asked.push(room); return Promise.resolve(page(5)) } }, undefined, undefined, undefined, undefined, undefined, 2)
+    built.session.start()
+    await built.flush()
+    await built.session.signIn({ username, password: "hunter22", rememberMe: true })
+    expect(asked).toEqual([2])
+    await built.session.signOut()
+    username = "reed"
+    await built.session.signIn({ username, password: "hunter22", rememberMe: true })
+    expect(asked).toEqual([2])
+  })
+})
+
 describe("retained history", () => {
   it("keeps a tapped protected mention when newer messages expire before its page arrives", async () => {
     const { session, emit, flush, log } = await started([message(5, { buffer: 2, highlight: true }), message(6, { buffer: 2 }), message(7, { buffer: 2 })])
@@ -4456,6 +4512,7 @@ describe("the version check of a native client", () => {
   function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build) {
     const versions: Deferred<Compared>[] = []
     const lists: (readonly string[] | null | "waiting")[] = []
+    const account = accounts.me ?? (() => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }))
     const built = rig(log, {
       serverVersion: () => new Promise((resolve, reject) => versions.push({ resolve, reject })),
       support: (listed) => {
@@ -4464,6 +4521,10 @@ describe("the version check of a native client", () => {
       },
       awaitSupport: () => { lists.push("waiting") },
       ...accounts,
+      me: () => account().catch((error: unknown) => {
+        versions.length = 0
+        throw error
+      }),
     }, undefined, undefined, undefined, undefined, made ?? undefined)
     const answer = async (server: Compared | Error) => {
       const request = versions.shift()
@@ -4496,6 +4557,19 @@ describe("the version check of a native client", () => {
     built.link("reconnecting")
     expect(built.hold()).toBeUndefined()
     expect(built.lists).toEqual([null])
+  })
+
+  it("asks for the version without waiting for the account", async () => {
+    const account = Promise.withResolvers<Awaited<ReturnType<SessionOptions["api"]["me"]>>>()
+    const built = checked({ me: () => account.promise })
+    built.session.start()
+    expect(built.versions).toHaveLength(1)
+    await built.answer(inStep)
+    expect(built.session.getState().auth).toBe("checking")
+    account.resolve({ username: "silt", uploadLimit, localHosting: hosting })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true } })
+    expect(built.versions).toHaveLength(0)
   })
 
   it("opens chat only after a restored session is in step", async () => {
@@ -4666,7 +4740,7 @@ describe("the version check of a native client", () => {
     hang = stuck === "account"
     built.session.recheck()
     await built.flush()
-    if (stuck === "version") expect(built.versions.splice(0)).toHaveLength(1)
+    expect(built.versions.splice(0)).toHaveLength(1)
     hang = false
     built.session.recheck()
     await built.flush()
