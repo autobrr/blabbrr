@@ -36,7 +36,7 @@ jobs:
             [[ $GITHUB_EVENT_NAME != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- "$@" ':(exclude)*.md'
           }
           packaging=(Makefile .goreleaser.yaml .github/{version,package-desktop,desktop-packages}.sh
-            .github/workflows/{client-parity,release}.yml)
+            .github/workflows/{client-parity,release,windows-install}.yml)
           desktop=false
           windows=false
           if changed "${packaging[@]}" native web internal/compat/compat.json ':(exclude)web/*.go'; then
@@ -147,23 +147,8 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # A release waits for this check. A pull request runs it beside the rehearsal, from release.yml.
   windows-install:
     needs: windows
-    runs-on: windows-2025
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: desktop-Windows
-          path: packages
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: windows-checks
-          path: checks
-      - run: bash native/windows/check.sh packages checks
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/windows-install.yml
