@@ -29,7 +29,7 @@ mod transport;
 mod version;
 pub use version::{Build, VERSION};
 
-use rquickjs::{CatchResultExt, Context, Function, Module, Object, Runtime};
+use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use transport::Connection;
@@ -710,8 +710,8 @@ impl Model {
                 .set("newTag", tag)
                 .map_err(|e| e.to_string())?;
             // SAFETY: build.rs compiled the script with this version of QuickJS.
-            unsafe { Module::load(ctx.clone(), script.0) }
-                .and_then(Module::eval)
+            unsafe { rquickjs::Module::load(ctx.clone(), script.0) }
+                .and_then(rquickjs::Module::eval)
                 .and_then(|(_, evaluated)| evaluated.finish::<()>())
                 .catch(&ctx)
                 .map_err(|e| e.to_string())
