@@ -43,6 +43,8 @@ var lastListReplies = map[rune]string{
 
 func replyEnds(message ircmsg.Message) []string {
 	switch {
+	case message.Command == "MODE" && len(message.Params) == 1 && domain.IsChannelName(message.Params[0]):
+		return []string{ircevent.RPL_CHANNELMODEIS}
 	case message.Command == "MODE" && len(message.Params) == 2:
 		// MODE #channel +be asks for two lists, each with its own end.
 		var ends []string

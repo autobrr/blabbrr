@@ -388,6 +388,12 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"nicks and accounts with a mask", []string{"WHO mira* %na"}, []string{"354 tester mira :0", "315 tester mira* :End of /WHO list."}, []string{"mira 0", "mira* End of /WHO list."}},
 		{"two commands answered in the other order", []string{"WHO #other", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{"= #other tester mira", "#other End of /NAMES list.", people, listed}},
 		{"whowas", []string{"WHOWAS mira"}, []string{"314 tester mira m host * :Mira", "312 tester mira server :yesterday", "369 tester mira :End of WHOWAS"}, []string{"mira m host * Mira", "mira server yesterday", "mira End of WHOWAS"}},
+		{"channel modes", []string{"MODE #other"}, []string{
+			"324 tester #elsewhere +nt", "324 tester #other +Cnt", "324 tester #other +m",
+		}, []string{"#other +Cnt"}},
+		{"channel modes with a key", []string{"MODE #other"}, []string{
+			"324 tester #other +knt private", "324 tester #other +m",
+		}, nil},
 		{"a ban list", []string{"MODE #other +b"}, []string{"367 tester #other bad!*@* mira 1700000000", "368 tester #other :End of channel ban list"}, []string{"#other bad!*@* mira 1700000000", "#other End of channel ban list"}},
 		{"bans and exceptions", []string{"MODE #other +be"}, []string{
 			"367 tester #other *!*@host mira 1700000000", "368 tester #other :End of channel ban list",
