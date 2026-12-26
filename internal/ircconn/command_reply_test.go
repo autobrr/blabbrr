@@ -371,6 +371,14 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		want    []string
 	}{
 		{"names", []string{"NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list."}, []string{"= #other tester mira", "#other End of /NAMES list."}},
+		{"two channel lists", []string{"NAMES #other,#Third"}, []string{
+			"353 tester = #third :mira", "366 tester #third :End of /NAMES list.",
+			"353 tester = #elsewhere :jo", "366 tester #elsewhere :End of /NAMES list.",
+			"353 tester = #other :zeph", "366 tester #other :End of /NAMES list.",
+		}, []string{"= #third mira", "#third End of /NAMES list.", "= #other zeph", "#other End of /NAMES list."}},
+		{"only the first list", []string{"NAMES #other,#third"}, []string{
+			"353 tester = #other :zeph", "366 tester #other :End of /NAMES list.",
+		}, []string{"= #other zeph", "#other End of /NAMES list."}},
 		{"who", []string{"WHO #other"}, []string{"352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{people, listed}},
 		{"who while joining the same channel", []string{"WHO #announce"}, []string{
 			"352 tester #announce m host server mira H :0 m", "315 tester #announce :End of /WHO list.",

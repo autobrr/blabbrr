@@ -56,7 +56,7 @@ func replyEnds(message ircmsg.Message) []string {
 		return ends
 	case message.Command == "INVITE" && len(message.Params) == 0:
 		return []string{"337"}
-	case len(message.Params) > 0 && strings.Contains(message.Params[0], ","):
+	case message.Command != "NAMES" && len(message.Params) > 0 && strings.Contains(message.Params[0], ","):
 		return nil
 	}
 	if end := lastReplies[message.Command]; end != "" {
@@ -123,6 +123,10 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	}
 	replies := newRelay(message, nil)
 	replies.labeled, replies.fence = false, "blabbrr-"+rand.Text()
+	if message.Command == "NAMES" && len(message.Params) > 0 && strings.Contains(message.Params[0], ",") {
+		// soju answers for joined channels immediately and forwards the rest.
+		replies.subjects = strings.Split(domain.Fold(message.Params[0]), ",")
+	}
 	if shape, ok := typedShapes[message.Command]; ok {
 		replies.shape, replies.known = shape, true
 	}
@@ -154,6 +158,10 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	owner.fenced = owner.fenced || message.Command == "PONG"
 	if mine && owner.replies.command == "KNOCK" || message.Command == "263" || refuses(message) {
 		owner.waitingFor = nil
+	} else if owner.replies.command == "NAMES" && message.Command == ircevent.RPL_ENDOFNAMES && len(owner.replies.subjects) > 1 {
+		if i := slices.Index(owner.replies.subjects, domain.Fold(message.Params[1])); i >= 0 {
+			owner.replies.subjects = slices.Delete(owner.replies.subjects, i, i+1)
+		}
 	} else if i := slices.Index(owner.waitingFor, message.Command); i >= 0 {
 		owner.waitingFor = slices.Delete(owner.waitingFor, i, i+1)
 	}
