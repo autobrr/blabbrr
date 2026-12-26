@@ -98,6 +98,7 @@ type Server struct {
 	msgids   atomic.Uint64
 
 	mu       guard.Mutex
+	closed   bool
 	clients  map[*client]struct{}
 	channels map[string]*channel
 	ghosts   map[string]string
@@ -194,6 +195,9 @@ func (s *Server) Addr() string { return s.listener.Addr().String() }
 
 func (s *Server) Close() {
 	_ = s.listener.Close()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	s.DropConnections()
 }
 
@@ -469,6 +473,11 @@ func (s *Server) accept() {
 		}
 		c := &client{conn: conn, out: make(chan string, clientQueue), caps: make(map[string]bool)}
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		s.clients[c] = struct{}{}
 		s.mu.Unlock()
 		go s.write(c)

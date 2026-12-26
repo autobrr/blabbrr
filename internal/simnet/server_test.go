@@ -2,6 +2,8 @@ package simnet
 
 import (
 	"bufio"
+	"errors"
+	"io"
 	"net"
 	"slices"
 	"strings"
@@ -38,6 +40,41 @@ func TestADroppedConnectionGivesUpItsNickAtOnce(t *testing.T) {
 	server.DropConnections()
 	if members := server.Members("#lounge"); slices.Contains(members, "silt") {
 		t.Fatalf("right after the connections dropped #lounge still holds %v, so a quick reconnect would find the nick taken", members)
+	}
+}
+
+type afterAccept struct {
+	net.Listener
+	run func()
+}
+
+func (l afterAccept) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.run()
+	}
+	return conn, err
+}
+
+func TestClosingEndsAConnectionThatWasJustAccepted(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{clients: make(map[*client]struct{})}
+	server.listener = afterAccept{Listener: listener, run: server.Close}
+	t.Cleanup(server.Close)
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	server.accept()
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("the connection outlived the server: got %v, want %v", err, io.EOF)
 	}
 }
 
