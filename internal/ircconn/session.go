@@ -171,6 +171,9 @@ type Sink interface {
 	Person(domain.PersonChange)
 }
 
+// maxClosingLength keeps the reason short enough for the sidebar.
+const maxClosingLength = 200
+
 type Session struct {
 	ctx            context.Context
 	stopConnect    context.CancelFunc
@@ -215,6 +218,8 @@ type Session struct {
 	listed        time.Time
 	renaming      bool
 	awaying       bool
+	// lost is why this connection ends, once the server or blabbrr knows.
+	lost string
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -406,6 +411,9 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
 			}
 			if err != nil {
+				if _, pin := errors.AsType[domain.UntrustedCertificateError](err); !pin && ctx.Err() == nil && s.reconnecting() {
+					s.report(domain.PhaseWaiting, err.Error())
+				}
 				return nil, err
 			}
 			s.mu.Lock()
@@ -414,6 +422,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 				_ = transport.Close()
 				return nil, err
 			}
+			s.lost = ""
 			s.caps = make(map[string]bool)
 			s.transport = transport
 			return gateCapabilities(transport, s.conn.RequestCaps), nil
@@ -429,6 +438,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
+	conn.AddCallback(ircevent.ERR_YOUREBANNEDCREEP, s.onServerCloses)
+	conn.AddCallback("ERROR", s.onServerCloses)
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback("PRIVMSG", s.onPrivmsg)
@@ -489,7 +500,7 @@ func (s *Session) run(ctx context.Context) {
 			break
 		}
 		if _, refused = errors.AsType[domain.UntrustedCertificateError](err); !refused {
-			s.report(domain.PhaseWaiting, err.Error())
+			s.report(domain.PhaseWaiting, s.whyLost(err.Error()))
 		}
 		timer := time.NewTimer(backoff + rand.N(backoff/2+1)) //nolint:gosec // G404: reconnect jitter is not a secret
 		select {
@@ -566,8 +577,8 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
 	if needsIdentify && s.config.RequireSASL {
+		s.lost = "the server did not confirm SASL sign-in"
 		s.mu.Unlock()
-		s.report(domain.PhaseWaiting, "the server did not confirm SASL sign-in")
 		s.conn.Reconnect()
 		return
 	}
@@ -625,7 +636,47 @@ func (s *Session) onDisconnected() {
 		s.answer(entry, receipt{})
 	}
 	s.membersChanged(s.roster.Reset(), domain.NickChange{})
-	s.report(domain.PhaseWaiting, "connection lost, reconnecting")
+	s.report(domain.PhaseWaiting, s.whyLost("connection lost, reconnecting"))
+}
+
+// onServerCloses keeps the reason a server gives before it closes the
+// connection. A ban comes with a 465 and then an ERROR that can say less, so
+// the first one counts.
+func (s *Session) onServerCloses(message ircmsg.Message) {
+	if len(message.Params) == 0 || s.ctx.Err() != nil {
+		return
+	}
+	reason, style := Styled(strings.TrimSpace(message.Params[len(message.Params)-1]))
+	reason, _ = shortened(reason, style, maxClosingLength)
+	s.mu.Lock()
+	if reason == "" || s.lost != "" {
+		s.mu.Unlock()
+		return
+	}
+	s.lost = "The server said: " + reason
+	registered := s.registered
+	s.mu.Unlock()
+	if registered {
+		s.sink.Line(Line{Kind: domain.KindError, Text: "The server closed the connection: " + reason, Time: time.Now()})
+		return
+	}
+	if s.reconnecting() {
+		s.report(domain.PhaseWaiting, s.whyLost(""))
+	}
+}
+
+func (s *Session) whyLost(otherwise string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cmp.Or(s.lost, otherwise)
+}
+
+// reconnecting reports whether the session has been connected before. The
+// first connection reports its own failures.
+func (s *Session) reconnecting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation > 0
 }
 
 func (s *Session) markAuthenticated() {
