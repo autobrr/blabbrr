@@ -27,6 +27,7 @@ type awaySoju struct {
 	network domain.NetworkConfig
 	id      domain.NetworkID
 	signIns atomic.Int64
+	options Options
 
 	b    *Bouncer
 	stop func()
@@ -34,8 +35,8 @@ type awaySoju struct {
 
 func sojuThatKeeps(t *testing.T, archive *simnet.Archive, change func(*domain.NetworkConfig)) *awaySoju {
 	t.Helper()
-	s := &awaySoju{archive: archive, path: filepath.Join(t.TempDir(), "chat.db")}
-	options := simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, Upstreams: []simnet.Upstream{{Name: "sim", Nick: "silt", State: "connected", Archive: archive}}}
+	s := &awaySoju{archive: archive, path: filepath.Join(t.TempDir(), "chat.db"), options: Options{Timing: fastTiming}}
+	options := simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, Upstreams: []simnet.Upstream{{Name: "sim", Nick: "silt", State: "connected", Archive: archive, Channels: []string{"#lounge [joined]", "#quiet [joined]"}}}}
 	options.Registration = func(command string, params []string) {
 		if command == "AUTHENTICATE" && len(params) > 0 && params[0] == "PLAIN" {
 			s.signIns.Add(1)
@@ -63,7 +64,7 @@ func (s *awaySoju) start(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.b = New(store, hub.New(), zerolog.Nop(), Options{Timing: fastTiming})
+	s.b = New(store, hub.New(), zerolog.Nop(), s.options)
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() {

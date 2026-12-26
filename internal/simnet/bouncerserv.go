@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 // Paused reports whether BouncerServ was told to disconnect a network.
@@ -19,6 +21,14 @@ func (s *Server) Resume(upstream string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paused[strings.ToLower(upstream)] = false
+}
+
+// nobodyHearsLocked reports whether the network that keeps live chat is
+// paused. What others say then never reaches soju.
+func (s *Server) nobodyHearsLocked() bool {
+	return slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool {
+		return u.Archive != nil && u.Archive.Live && s.paused[strings.ToLower(u.Name)]
+	})
 }
 
 func (s *Server) boundLocked(c *client) (Upstream, bool) {
@@ -37,10 +47,21 @@ func (s *Server) serviceLocked(c *client, command string) {
 	}
 }
 
+func channelStatus(upstream Upstream) []string {
+	lines := slices.Clone(upstream.Channels)
+	for i, line := range lines {
+		name, _, _ := strings.Cut(line, " ")
+		if upstream.Archive != nil && slices.Contains(upstream.Archive.Detached, domain.Fold(name)) && !strings.Contains(line, "detached") {
+			lines[i] = strings.TrimSuffix(line, "]") + ", detached]"
+		}
+	}
+	return lines
+}
+
 func (s *Server) serviceAnswerLocked(c *client, command string) []string {
 	for _, upstream := range s.options.Upstreams {
 		if command == "channel status -network "+strconv.Quote(upstream.Name) {
-			return upstream.Channels
+			return channelStatus(upstream)
 		}
 	}
 	bound, ok := s.boundLocked(c)

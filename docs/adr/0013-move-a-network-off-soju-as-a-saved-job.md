@@ -7,9 +7,9 @@ So a move is one saved job for each network. Before each action outside blabbrr,
 | State | What happens | After a failure |
 |---|---|---|
 | waiting | Its old messages arrive first, if the person asked for them | failed |
-| checking | Reads the channel modes in soju, tests the server, certificate and login, fetches what soju never sent | failed |
-| pausing | Messages wait from here. blabbrr hears everything soju still had to send, then pauses the network | returning |
-| fetching | Fetches once more from the chats that soju saved to since the check, because soju can save a message after the last one it sent | returning |
+| checking | Reads the channel modes in soju, tests the server, certificate and login, waits until everything that soju stored is saved here | failed |
+| pausing | Messages wait from here. blabbrr saves everything that soju stored so far, then pauses the network | returning |
+| fetching | Saves what soju stored up to the pause. After it, soju stores nothing more for the network | returning |
 | connecting | Connects directly and joins the channels | returning |
 | returning | Turns the network on again in soju, if blabbrr was the one to pause it | failed |
 
@@ -33,9 +33,29 @@ A message waits up to eight seconds in its request. After that the server answer
 
 A failed job for old messages fails the move before anything changes. The person can try again or move without the old messages. In that case the fetched ones that were not added yet are dropped, so `import-soju` still works.
 
-The last fetch compares by message ID, then by time and text, within ten minutes. It counts equal messages, so one that was written twice and saved once is added once. An answer to your own message that arrives late confirms the saved one instead of showing it again. The check goes through every chat while soju is still connected. The last fetch reads only chats whose newest message in soju is from ten minutes before the check or later, by soju's own clock, so a long list of old chats does not prolong the pause. Without the old messages, it never goes back further than the first message that blabbrr has. With the text logs of soju before 0.6.0, some messages can show twice, as in [ADR 0012](0012-reserve-message-ids-for-older-history.md).
+### No message stays behind
 
-soju before 0.10.0 forgets what it still owes each client when a network is updated over BouncerServ. A message that arrives between the resume and blabbrr's reconnect is then never repeated. The way back therefore fetches once more before it ends, and says so if it could not.
+The check, the pause and the time after the pause each wait until every message that soju stored before that moment is saved here. No step guesses from which time on something could be missing. blabbrr knows it in one of three ways:
+
+- **The connection did not break.** soju stores a message and sends it in one step, in the same order for every client. So everything that it stored before it answers a ping has arrived before that answer. blabbrr then waits until those lines are saved, too.
+- **The connection broke.** The catch-up of [ADR 0012](0012-reserve-message-ids-for-older-history.md) fetches what was missed. The move waits for it and runs no fetch of its own beside it.
+- **The channel is detached.** soju never sends its messages here, so the move fetches them. It starts a minute before the last message from someone else that is saved here. Without one, it starts at the beginning if the old messages were added, or else where blabbrr began. A detached channel that was not open here stays hidden. Its messages count as read and alert nobody.
+
+After the reply that a network is off, soju ignores what still arrives from its server. That is why one more look after the pause is the last one, and why a long list of old chats does not prolong the pause.
+
+The wait shows how many messages it has read, and it ends:
+
+- A soju that stores no history has nothing to fetch, so the move goes on.
+- When soju cannot be reached or cannot read its messages, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once.
+- When the connection breaks more than five times before everything is here, the step ends and says that the connection keeps breaking.
+
+Before the pause this changes nothing in soju. After it, the network goes back. If the wait fails on the way back, the reason says that messages can be missing here and are still in soju.
+
+This cannot find a message that soju stamped more than a minute earlier than one that is already here, if soju's clock went back while blabbrr was cut off. The same holds in a detached channel, whether blabbrr was connected or not. Such messages stay in soju. Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012.
+
+A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message and counts those of the clock limit apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
+
+soju before 0.10.0 forgets what it still owes each client when a network is updated over BouncerServ. The catch-up reads what soju stored and does not depend on that.
 
 A network on soju never has an autobrr grant, so a move takes none away. The person can grant access afterwards.
 

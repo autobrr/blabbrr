@@ -13,19 +13,23 @@ import (
 )
 
 const (
-	historyCap    = "draft/chathistory"
-	metadataCap   = "draft/metadata-2"
-	historyClient = "@blabbrr-history"
-	archiveStamp  = "2006-01-02T15:04:05.000Z"
-	archivePage   = 1000
-	daysWithout   = 100
+	historyCap   = "draft/chathistory"
+	metadataCap  = "draft/metadata-2"
+	archiveStamp = "2006-01-02T15:04:05.000Z"
+	archivePage  = 1000
+	daysWithout  = 100
 )
+
+// extraClients name the short connections that blabbrr opens beside live chat.
+var extraClients = []string{"@blabbrr-history", "@blabbrr-move"}
 
 // Archive is what soju saved for one network. TextLogs answers the way its
 // text log store does. Live adds what is said from now on, and keeps the
-// second connection of the same person out of the chats.
+// extra connections of the same person out of the chats. Kept hears about each
+// message as it is stored.
 type Archive struct {
 	Live     bool
+	Kept     func(chat string, said Archived)
 	Blocked  []string
 	Chats    map[string][]Archived
 	Detached []string
@@ -108,6 +112,31 @@ func (a *Archive) keep(chat string, said Archived) {
 		a.Chats = make(map[string][]Archived)
 	}
 	a.Chats[chat] = append(a.Chats[chat], said)
+	if a.Kept != nil {
+		a.Kept(chat, said)
+	}
+}
+
+// Detach keeps what is said in a channel out of live chat from now on.
+func (s *Server) Detach(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if archive := s.liveArchiveLocked(); archive != nil {
+		archive.Detached = append(archive.Detached, domain.Fold(channel))
+	}
+}
+
+// ShiftClock moves the clock that messages are stamped with.
+func (s *Server) ShiftClock(by time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shift += by
+}
+
+// livesLocked tells live chat from a connection that only asks something.
+func (s *Server) livesLocked(c *client) bool {
+	_, bound := s.boundLocked(c)
+	return bound && !slices.ContainsFunc(extraClients, func(name string) bool { return strings.HasSuffix(c.account, name) })
 }
 
 func (s *Server) liveArchiveLocked() *Archive {
@@ -120,8 +149,8 @@ func (s *Server) liveArchiveLocked() *Archive {
 }
 
 // archiveLocked keeps a message that live chat also gets, and reports whether
-// it stops there because its author is blocked.
-func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (blocked bool) {
+// it stops there because its author is blocked or its channel detached.
+func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (stays bool) {
 	archive := s.liveArchiveLocked()
 	if archive == nil || strings.EqualFold(target, "NickServ") {
 		return false
@@ -136,7 +165,7 @@ func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (
 		chat = domain.Fold(nick)
 	}
 	archive.keep(chat, Archived{At: at, Nick: nick, Command: command, Text: text, MsgID: said.msgid})
-	return slices.Contains(archive.Blocked, nick)
+	return slices.Contains(archive.Blocked, nick) || slices.Contains(archive.Detached, chat)
 }
 
 func (s *Server) metadataLocked(c *client) {

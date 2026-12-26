@@ -393,7 +393,7 @@ func TestOnTheWayBackToSojuOnlyItsLoginCanChange(t *testing.T) {
 
 func TestARestartOnTheWayBackKnowsThatSojuHasTheNetworkOn(t *testing.T) {
 	var broken atomic.Bool
-	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Refuses: func([]string) string {
+	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Live: true, Refuses: func([]string) string {
 		if broken.Load() {
 			return "database is locked"
 		}
@@ -403,6 +403,7 @@ func TestARestartOnTheWayBackKnowsThatSojuHasTheNetworkOn(t *testing.T) {
 	l.start(t)
 	l.reaches(t, domain.MoveConnecting)
 	broken.Store(true)
+	l.soju.DropConnections()
 	var saved history.MoveRecord
 	holds(t, "soju to have the network on again", func() (on bool) {
 		record, err := l.reader.SojuMove(t.Context(), l.network)
@@ -519,28 +520,6 @@ func TestAMoveStopsBeforeThePauseForAChannelThatWouldKeepYouOut(t *testing.T) {
 	}
 }
 
-func TestTheLastFetchAddsOnlyWhatSojuNeverSent(t *testing.T) {
-	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{}}
-	archive.Asked = func([]string) {
-		if now := time.Now(); len(archive.Chats) == 0 {
-			archive.Chats["#lounge"] = []simnet.Archived{{At: now, Nick: "zeph", Text: "never sent", MsgID: "late-1"}}
-			archive.Chats["oak"] = []simnet.Archived{{At: now, Nick: "oak", Text: "silt: are you there?", MsgID: "late-2"}}
-		}
-	}
-	l := startLeaving(t, simnet.Upstream{Archive: archive}, simnet.Options{}, quickMoves(waitLimit))
-	l.start(t)
-	l.waitFor(t, "the message that soju kept", func(event domain.Event) bool {
-		appended, ok := event.(domain.MessageAppended)
-		return ok && appended.Message.MsgID == "late-1"
-	})
-	l.reaches(t, domain.MoveMoved)
-	l.savedOnce(t, "never sent")
-	oak := l.room(t, l.network, "oak")
-	if said := textsOf(wholeRoom(t, l.bouncer, oak.ID)); oak.Closed || oak.Unread != 1 || oak.Mentions != 1 || !slices.Equal(said, []string{"silt: are you there?"}) {
-		t.Errorf("the private chat is %+v with %q", oak, said)
-	}
-}
-
 func TestAMoveWithoutOldMessagesBringsNoneOfThem(t *testing.T) {
 	now := time.Now()
 	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Chats: map[string][]simnet.Archived{
@@ -557,58 +536,6 @@ func TestAMoveWithoutOldMessagesBringsNoneOfThem(t *testing.T) {
 	}
 	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "#lounge").ID)); slices.Contains(said, "weeks ago") {
 		t.Errorf("the channel has %q", said)
-	}
-}
-
-func TestTheLastFetchReadsTextLogsWholeAndOnlyTheChatsThatChanged(t *testing.T) {
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	archive := &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{}}
-	for i := range 30 {
-		archive.Chats["old"+strconv.Itoa(i)] = []simnet.Archived{{At: today.AddDate(0, 0, -400).Add(time.Hour), Nick: "old" + strconv.Itoa(i), Text: "long ago"}}
-	}
-	lists, reads := 0, 0
-	archive.Asked = func(request []string) {
-		if request[0] != "TARGETS" {
-			reads++
-			return
-		}
-		reads = 0
-		if lists++; lists == 2 {
-			archive.Chats["old7"] = append(archive.Chats["old7"], simnet.Archived{At: today, Nick: "old7", Text: "at midnight"})
-		}
-	}
-	l := startLeaving(t, simnet.Upstream{Archive: archive}, simnet.Options{}, quickMoves(waitLimit))
-	l.request.OldMessages = true
-	l.start(t)
-	l.reaches(t, domain.MoveMoved)
-	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "old7").ID)); !slices.Equal(said, []string{"long ago", "at midnight"}) {
-		t.Errorf("the chat has %q", said)
-	}
-	if lists != 3 || reads > 8 {
-		t.Errorf("soju was asked for messages %d times after its list number %d, while the network was paused", reads, lists)
-	}
-}
-
-func TestTheLastFetchGoesOnPastALongSilenceInTextLogs(t *testing.T) {
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	long := today.AddDate(0, 0, -400).Add(time.Hour)
-	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{
-		"oak": {{At: long, Nick: "oak", Text: "hello"}, {At: today, Nick: "oak", Text: "at midnight"}},
-	}}}, simnet.Options{}, quickMoves(waitLimit))
-	if _, err := perform(t.Context(), l.bouncer, func(ctx context.Context) (domain.Message, error) {
-		hello := ircconn.Line{Target: "oak", Kind: domain.KindMessage, Nick: "oak", Text: "hello", Time: long}
-		if _, err := l.bouncer.ingest(ctx, l.network, hello, "", 0); err != nil {
-			return domain.Message{}, err
-		}
-		neverArrived := ircconn.Line{Target: "oak", Kind: domain.KindMessage, Nick: "silt", Text: "hi", Self: true, Unconfirmed: true, Time: long.Add(30*time.Minute + 123*time.Millisecond)}
-		return l.bouncer.ingest(ctx, l.network, neverArrived, "one", 0)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	l.start(t)
-	l.reaches(t, domain.MoveMoved)
-	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "oak").ID)); !slices.Equal(said, []string{"hello", "hi", "at midnight"}) {
-		t.Errorf("the chat has %q", said)
 	}
 }
 

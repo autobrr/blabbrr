@@ -459,7 +459,8 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		got.refused = true
 		got.reason = strings.TrimSpace(refusals[0].Params[len(refusals[0].Params)-1])
 	}
-	if got.echo != nil {
+	switch {
+	case got.echo != nil:
 		_, id := got.echo.GetTag("msgid")
 		s.mu.Lock()
 		plainID := entry.echoID
@@ -474,9 +475,9 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		if another {
 			rest, got.echo = append(rest, *got.echo), nil
 		}
-	} else if got.refused || got.answered && !s.negotiated(echoCap) {
+	case got.refused || got.answered && !s.negotiated(echoCap):
 		s.unexpect(entry)
-	} else if got.answered {
+	case got.answered:
 		s.mu.Lock()
 		entry.acked = true
 		s.mu.Unlock()

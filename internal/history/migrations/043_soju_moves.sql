@@ -5,7 +5,7 @@ CREATE TABLE soju_moves (
     reason     TEXT    NOT NULL DEFAULT '',
     untrusted  TEXT    NOT NULL DEFAULT '',
     source     TEXT    NOT NULL,
-    begun      INTEGER NOT NULL DEFAULT 0,
+    fetched    INTEGER NOT NULL DEFAULT 0,
     paused     INTEGER NOT NULL DEFAULT 0,
     owed       INTEGER NOT NULL DEFAULT 0,
     channels   TEXT    NOT NULL DEFAULT '[]',

@@ -137,24 +137,31 @@ func TestEachSavedMessageStandsForOneFromSoju(t *testing.T) {
 	}
 }
 
-func TestARefusedNoticeStandsForNoneFromSoju(t *testing.T) {
-	r := openRooms(t)
-	mine := said(r.lounge, 1000, "silt", "oak: psst")
-	mine.Kind, mine.Self, mine.Unconfirmed = domain.KindNotice, true, true
-	refused := r.say(t, mine)[0]
-	from := said(0, 1000, "silt", "psst")
-	from.Kind = domain.KindNotice
-	for _, stands := range []bool{true, false} {
-		copies, err := r.reader.SojuCopies(t.Context(), CopySearch{Server: r.lounge, Person: "oak", From: from.Time, To: from.Time})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, found := copies.Take(from); found != stands {
-			t.Errorf("the notice stands for the one from soju: %v", found)
-		}
-		if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
-			t.Fatal(err)
-		}
+func TestWhatWasRefusedStandsForNothingFromSoju(t *testing.T) {
+	for _, kind := range []domain.MessageKind{domain.KindMessage, domain.KindNotice} {
+		t.Run(string(kind), func(t *testing.T) {
+			r := openRooms(t)
+			mine, search := said(r.lounge, 1000, "silt", "psst"), CopySearch{Rooms: []domain.BufferID{r.lounge}}
+			from := mine
+			if kind == domain.KindNotice {
+				mine.Text, search = "oak: psst", CopySearch{Server: r.lounge, Person: "oak"}
+			}
+			mine.Kind, mine.Self, mine.Unconfirmed, from.Kind = kind, true, true, kind
+			search.From, search.To = from.Time, from.Time
+			refused := r.say(t, mine)[0]
+			for _, stands := range []bool{true, false} {
+				copies, err := r.reader.SojuCopies(t.Context(), search)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, found := copies.Take(from); found != stands {
+					t.Errorf("the message stands for the one from soju: %v", found)
+				}
+				if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

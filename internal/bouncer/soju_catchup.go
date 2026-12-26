@@ -39,6 +39,10 @@ type catchUp struct {
 	cancel   context.CancelFunc
 	wake     chan struct{}
 	earliest atomic.Int64
+	// read counts the messages that were fetched, and problem is why the last
+	// attempt failed.
+	read    atomic.Int64
+	problem atomic.Pointer[error]
 
 	mark    history.SojuMark
 	marked  bool
@@ -93,6 +97,8 @@ type missedPage struct {
 	head    domain.MessageID
 	number  int
 	blocked map[string]bool
+	// quiet is set for a channel that nobody follows here. It learns whether each message was saved.
+	quiet func(kept bool)
 }
 
 func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
@@ -425,6 +431,7 @@ func (c *catchUp) run() {
 			if !needed && err == nil {
 				break
 			}
+			c.problem.Store(&err)
 			ended, wait = time.Now(), min(max(2*wait, catchUpFirst), catchUpLast)
 			c.earliest.Store(ended.Add(wait).UnixMilli())
 			if err == nil {
@@ -721,8 +728,9 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		if !sure {
 			return false, nil
 		}
-		c.place(running, name, steps, page.blocked)
+		c.place(running, name, steps, page)
 	}
+	c.read.Add(int64(len(page.Lines)))
 	last := page.Last || page.Through == chat.through
 	chat.through, chat.skipped = page.Through, chat.skipped || page.Skipped
 	chat.last, chat.seen = sameTimeAsLast(lines), chat.seen-seen
@@ -798,17 +806,19 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 	return known, found
 }
 
-func (c *catchUp) place(running *network, name string, steps []placing, blocked map[string]bool) {
+func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) {
 	b, added := c.bouncer, 0
 	for _, next := range steps {
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
-		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
+		if page.quiet == nil {
+			c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
+		}
 		if next.answers != 0 {
 			c.confirm(next.answers, line)
 			continue
 		}
 		if next.held == nil || next.held.line.Repeated {
-			if c.leavesOut(name, line, blocked) {
+			if c.leavesOut(name, line, page.blocked) {
 				if next.held != nil {
 					c.drop(*next.held)
 				}
@@ -827,8 +837,9 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 		if line.Self && line.Kind == domain.KindNotice && !domain.IsChannelName(name) {
 			line = aside(line)
 		}
-		line.Settled, c.mixed = nil, true
-		c.follow(&line)
+		if line.Settled, line.Quiet, c.mixed = page.quiet, page.quiet != nil, true; page.quiet == nil {
+			c.follow(&line)
+		}
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
 		added++
 	}

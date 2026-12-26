@@ -86,12 +86,8 @@ func TestAMoveOffSojuKeepsItsLoginEncryptedAndOnlyWhileItNeedsIt(t *testing.T) {
 	closeStore(t, store)
 }
 
-func TestLateMessagesAreOnlyTheOnesThatNeverArrived(t *testing.T) {
+func TestOnlyItsAnswerConfirmsAMessage(t *testing.T) {
 	r := openRooms(t)
-	room, err := r.reader.Buffer(t.Context(), r.lounge)
-	if err != nil {
-		t.Fatal(err)
-	}
 	at := domain.UnixMilli(firstMoment.UnixMilli())
 	said := func(after int64, nick, text, id string) Draft {
 		return Draft{Buffer: r.lounge, Time: at + domain.UnixMilli(after), Kind: domain.KindMessage, Nick: nick, Text: text, MsgID: id}
@@ -101,22 +97,8 @@ func TestLateMessagesAreOnlyTheOnesThatNeverArrived(t *testing.T) {
 	saved := r.say(t, said(1_250, "zeph", "ok", "a"), said(1_250, "zeph", "no id", ""), said(5_700, "zeph", "whole second", ""), mine)
 	echo := said(31_500, "silt", "typed", "own")
 	echo.Self = true
-	missing, confirmed, err := r.reader.Late(t.Context(), room, []Draft{
-		said(1_250, "zeph", "ok", "a"), said(1_250, "zeph", "ok", "b"), said(1_250, "zeph", "no id", "c"), said(1_250, "zeph", "no id", "d"),
-		said(5_000, "zeph", "whole second", ""), said(5_000, "zeph", "whole second", ""), echo, said(40_000, "zeph", "new", ""),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, draft := range missing {
-		ids = append(ids, draft.Text+" "+draft.MsgID)
-	}
-	if want := []string{"ok b", "no id d", "whole second ", "new "}; !slices.Equal(ids, want) {
-		t.Errorf("missing are %q, want %q", ids, want)
-	}
-	if len(confirmed) != 1 || confirmed[0].Message != saved[3].ID || confirmed[0].Draft.MsgID != "own" {
-		t.Fatalf("confirmed are %+v", confirmed)
+	if heard, err := r.reader.LastHeard(t.Context(), r.lounge); err != nil || heard != saved[2].Time {
+		t.Errorf("someone else spoke last at %d: %v", heard, err)
 	}
 	if found, err := r.reader.Unconfirmed(t.Context(), echo); err != nil || found != saved[3].ID {
 		t.Fatalf("the unconfirmed message is %d: %v", found, err)
@@ -124,11 +106,6 @@ func TestLateMessagesAreOnlyTheOnesThatNeverArrived(t *testing.T) {
 	message, err := r.store.Confirm(t.Context(), saved[3].ID, echo.Time, "own")
 	if err != nil || message.Unconfirmed || message.MsgID != "own" || message.Time != saved[3].Time || message.Echoed.At != echo.Time {
 		t.Fatalf("the confirmed message is %+v: %v", message, err)
-	}
-	unnumbered := echo
-	unnumbered.MsgID = ""
-	if again, _, err := r.reader.Late(t.Context(), room, []Draft{unnumbered}); err != nil || len(again) != 0 {
-		t.Errorf("a confirmed message is missing the next time: %+v, %v", again, err)
 	}
 	if _, err := r.store.Confirm(t.Context(), saved[3].ID, echo.Time+5, "other"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a confirmed message was confirmed again: %v", err)
@@ -138,12 +115,8 @@ func TestLateMessagesAreOnlyTheOnesThatNeverArrived(t *testing.T) {
 	}
 }
 
-func TestARefusedMessageIsNoCopyOfTheSameWords(t *testing.T) {
+func TestARefusedMessageWaitsForNoAnswer(t *testing.T) {
 	r := openRooms(t)
-	room, err := r.reader.Buffer(t.Context(), r.lounge)
-	if err != nil {
-		t.Fatal(err)
-	}
 	mine := Draft{Buffer: r.lounge, Time: domain.UnixMilli(firstMoment.UnixMilli()), Kind: domain.KindMessage, Nick: "silt", Text: "typed", Self: true, Unconfirmed: true}
 	refused := r.say(t, mine)[0]
 	if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
@@ -151,11 +124,5 @@ func TestARefusedMessageIsNoCopyOfTheSameWords(t *testing.T) {
 	}
 	if _, err := r.reader.Unconfirmed(t.Context(), mine); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a refused message still waits: %v", err)
-	}
-	fromThePhone := mine
-	fromThePhone.Unconfirmed = false
-	missing, confirmed, err := r.reader.Late(t.Context(), room, []Draft{fromThePhone})
-	if err != nil || len(missing) != 1 || len(confirmed) != 0 {
-		t.Errorf("missing are %+v and confirmed %+v: %v", missing, confirmed, err)
 	}
 }

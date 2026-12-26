@@ -31,7 +31,6 @@ type MovePlan struct {
 type MoveRecord struct {
 	domain.SojuMove
 	Source string
-	Begun  domain.UnixMilli
 	// Owed is set while soju has the network paused because blabbrr asked for it.
 	Owed bool
 	plan string
@@ -89,12 +88,12 @@ func decodeMove(network domain.NetworkID, blob string) (storedMove, error) {
 	return stored, nil
 }
 
-const sojuMoves = `SELECT network_id,state,reason,untrusted,source,begun,paused,owed,channels,plan FROM soju_moves`
+const sojuMoves = `SELECT network_id,state,reason,untrusted,source,fetched,paused,owed,channels,plan FROM soju_moves`
 
 func scanSojuMove(row interface{ Scan(dest ...any) error }) (MoveRecord, error) {
 	var move MoveRecord
 	var channels string
-	if err := row.Scan(&move.Network, &move.State, &move.Reason, &move.Untrusted, &move.Source, &move.Begun, &move.Paused, &move.Owed, &channels, &move.plan); err != nil {
+	if err := row.Scan(&move.Network, &move.State, &move.Reason, &move.Untrusted, &move.Source, &move.Fetched, &move.Paused, &move.Owed, &channels, &move.plan); err != nil {
 		return move, err
 	}
 	return move, json.Unmarshal([]byte(channels), &move.Channels)
@@ -170,7 +169,7 @@ func (s *Store) QueueSojuMove(ctx context.Context, network domain.NetworkID, sou
 		return domain.SojuMove{}, err
 	}
 	queued, err := tx.ExecContext(ctx, `INSERT INTO soju_moves(network_id,position,state,source,plan) VALUES(?1,(SELECT coalesce(max(position),0)+1 FROM soju_moves),?2,?3,?4)
- ON CONFLICT(network_id) DO UPDATE SET position=excluded.position,state=excluded.state,source=excluded.source,plan=excluded.plan,reason='',untrusted='',begun=0,channels='[]',
+ ON CONFLICT(network_id) DO UPDATE SET position=excluded.position,state=excluded.state,source=excluded.source,plan=excluded.plan,reason='',untrusted='',fetched=0,channels='[]',
  paused=paused AND source=excluded.source,owed=owed AND source=excluded.source WHERE state IN (?5,?6)`,
 		network, domain.MoveWaiting, source, sealed, domain.MoveFailed, domain.MoveMoved)
 	if err != nil {
@@ -217,6 +216,9 @@ func (s *Store) changeSojuMove(ctx context.Context, tx *sql.Tx, network domain.N
 	if move.State != from && !slices.Contains(moveSteps[from], move.State) {
 		return MoveRecord{}, fmt.Errorf("%w: from %s to %s", ErrMoveChanged, from, move.State)
 	}
+	if move.State != from {
+		move.Fetched = 0
+	}
 	switch {
 	case !move.State.Active(), move.State == domain.MoveReturning:
 		move.plan = ""
@@ -232,8 +234,8 @@ func (s *Store) changeSojuMove(ctx context.Context, tx *sql.Tx, network domain.N
 	if err != nil {
 		return MoveRecord{}, fmt.Errorf("encode the channels of a move: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE soju_moves SET state=?,reason=?,untrusted=?,begun=?,paused=?,owed=?,channels=?,plan=? WHERE network_id=?`,
-		move.State, move.Reason, move.Untrusted, move.Begun, move.Paused, move.Owed, string(channels), move.plan, network); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE soju_moves SET state=?,reason=?,untrusted=?,fetched=?,paused=?,owed=?,channels=?,plan=? WHERE network_id=?`,
+		move.State, move.Reason, move.Untrusted, move.Fetched, move.Paused, move.Owed, string(channels), move.plan, network); err != nil {
 		return MoveRecord{}, fmt.Errorf("update the move of network %d: %w", network, err)
 	}
 	return move, nil

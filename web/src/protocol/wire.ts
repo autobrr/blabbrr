@@ -186,7 +186,7 @@ const sojuRoom = z.object({
 
 export const sojuMove = z.object({
   network: id, state: known(["waiting", "checking", "pausing", "fetching", "connecting", "returning", "moved", "failed"], "unknown"),
-  reason: z.string().optional(), untrusted: z.string().optional(), paused: z.boolean().optional(),
+  reason: z.string().optional(), untrusted: z.string().optional(), paused: z.boolean().optional(), fetched: z.number().optional(),
   channels: z.array(z.object({ name: z.string(), reason: z.string().optional(), needs: known(["invite", "key"], undefined).optional() })),
 })
 

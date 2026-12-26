@@ -186,6 +186,10 @@ type sojuMove struct {
 	move    history.MoveRecord
 	plan    history.MovePlan
 	timing  MoveTiming
+	// fetched counts the messages that this step has read, and moved is set by each of them.
+	fetched int
+	moved   bool
+	told    time.Time
 }
 
 func (b *Bouncer) newSojuMove(move history.MoveRecord) *sojuMove {
@@ -302,6 +306,9 @@ func (w *sojuMove) save(ctx context.Context, plan *history.MovePlan, change func
 	if err != nil {
 		return err
 	}
+	if move.State != w.move.State {
+		w.fetched = 0
+	}
 	w.move = move
 	w.bouncer.hub.Publish(domain.SojuMoveChanged{Move: move.SojuMove})
 	return nil
@@ -359,13 +366,21 @@ func (w *sojuMove) explain(err error) string {
 	return "blabbrr could not reach soju. Check that soju is running and try again."
 }
 
+// cannotGoOn tells whether a new attempt would only fail in the same way.
+func cannotGoOn(err error) bool {
+	_, final := errors.AsType[*moveError](err)
+	return final || errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused)
+}
+
 // insist tries again until it works, a new attempt cannot help or the patience is over.
 func (w *sojuMove) insist(ctx context.Context, patience, wait, longest time.Duration, try func() error) error {
 	for since := time.Now(); ; wait = min(2*wait, longest) {
+		w.moved = false
 		err := try()
-		_, final := errors.AsType[*moveError](err)
-		if err == nil || final || ctx.Err() != nil || time.Since(since) > patience ||
-			errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused) {
+		if w.moved {
+			since = time.Now()
+		}
+		if err == nil || cannotGoOn(err) || ctx.Err() != nil || time.Since(since) > patience {
 			return err
 		}
 		if _, gone := w.bouncer.running(w.network); gone != nil {
@@ -437,11 +452,7 @@ func (w *sojuMove) check(ctx context.Context) error {
 		}
 		return &moveError{reason: fmt.Sprintf("blabbrr could not connect to %s: %s.", w.plan.Config.Address, plainCause(err))}
 	}
-	var checked domain.UnixMilli
-	if err := w.insist(ctx, w.bouncer.sojuPatience(), sojuRetryFirst, sojuRetryLast, func() (err error) {
-		checked, err = w.fetchLate(ctx)
-		return err
-	}); err != nil {
+	if err := w.fetchAll(ctx, w.bouncer.sojuPatience()); err != nil {
 		return err
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
@@ -450,7 +461,7 @@ func (w *sojuMove) check(ctx context.Context) error {
 			return struct{}{}, err
 		}
 		err = w.save(ctx, &w.plan, func(move *history.MoveRecord) {
-			move.State, move.Reason, move.Begun = domain.MovePausing, "", checked
+			move.State, move.Reason = domain.MovePausing, ""
 			move.Paused, move.Owed = link.Paused, move.Owed || !link.Paused
 		})
 		if err == nil {
@@ -605,11 +616,7 @@ func (w *sojuMove) tryPause(ctx context.Context) error {
 	if err := w.bouncer.awaitSpeakers(ctx, running); err != nil {
 		return err
 	}
-	session, generation, err := w.live()
-	if err != nil {
-		return err
-	}
-	if err := session.CaughtUp(ctx, generation); err != nil {
+	if err := w.collect(ctx, w.timing.Patience); err != nil {
 		return err
 	}
 	control, err := w.control(ctx)
@@ -655,15 +662,18 @@ func (w *sojuMove) sojuName() string {
 }
 
 func (w *sojuMove) fetch(ctx context.Context) error {
-	if err := w.insist(ctx, w.timing.Patience, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchArrived(ctx) }); err != nil {
+	if err := w.fetchAll(ctx, w.timing.Patience); err != nil {
 		return err
 	}
 	return w.advance(ctx, domain.MoveConnecting)
 }
 
-func (w *sojuMove) fetchArrived(ctx context.Context) error {
-	_, err := w.fetchLate(ctx)
-	return err
+// fetchAll leaves nothing in soju that it stored before this call.
+func (w *sojuMove) fetchAll(ctx context.Context, patience time.Duration) error {
+	if err := w.collect(ctx, patience); err != nil {
+		return err
+	}
+	return w.insist(ctx, patience, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchDetached(ctx) })
 }
 
 func (w *sojuMove) connect(ctx context.Context) error {
@@ -868,10 +878,9 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	return false, strings.TrimSpace(note + " " + missed), err
 }
 
-// fetchMissed brings what arrived in soju before blabbrr was back. soju before
-// 0.10.0 forgets what it still owes a client when a network is turned on again.
+// fetchMissed brings what arrived in soju before the live connection was back.
 func (w *sojuMove) fetchMissed(ctx context.Context) (note string, err error) {
-	err = w.insist(ctx, reviveWait, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchArrived(ctx) })
+	err = w.collect(ctx, reviveWait)
 	switch {
 	case err == nil:
 		return "", nil

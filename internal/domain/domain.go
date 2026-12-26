@@ -440,7 +440,9 @@ type SojuMove struct {
 	Reason    string        `json:"reason,omitzero"`
 	Untrusted string        `json:"untrusted,omitzero"`
 	Paused    bool          `json:"paused,omitzero"`
-	Channels  []MoveRoom    `json:"channels"`
+	// Fetched counts the messages that the present step has read from soju.
+	Fetched  int        `json:"fetched,omitzero"`
+	Channels []MoveRoom `json:"channels"`
 }
 
 type SojuMoveChanged struct{ Move SojuMove }

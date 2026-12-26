@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
+	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -12,271 +13,247 @@ import (
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
-const lateMargin = domain.UnixMilli(10 * 60_000)
+const (
+	brokenSignIns = 5
+	collectCheck  = 50 * time.Millisecond
+)
 
-// fetchLate brings the messages that soju saved and never sent here. It can
-// run as often as needed, because it only adds what is missing. It goes through
-// every chat until the pause. After that only the chats that soju saved to
-// since then are left, so that a long list of old chats does not prolong the
-// pause. newest is the time of soju's newest message, by soju's own clock.
-func (w *sojuMove) fetchLate(ctx context.Context) (newest domain.UnixMilli, err error) {
-	work := &sojuImport{bouncer: w.bouncer, network: w.network}
-	if _, _, err := work.live(); err != nil {
-		return 0, err
-	}
-	err = work.open(ctx)
-	if errors.Is(err, ircconn.ErrNoHistory) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	defer work.old.Close()
-	chats, complete, err := work.old.List(ctx)
-	if errors.Is(err, ircconn.ErrNoHistory) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if !complete {
-		w.log.Warn().Int("chats", len(chats)).Msg("soju did not list all of its chats")
-	}
-	for _, chat := range chats {
-		newest = max(newest, chat.Latest)
-	}
-	checked := cmp.Or(w.move.Begun, newest, domain.UnixMilli(time.Now().UnixMilli()))
-	var earliest domain.UnixMilli
-	if !w.plan.OldMessages {
-		if earliest, err = w.bouncer.reader.Oldest(ctx, w.network); err != nil {
-			return 0, err
-		}
-		earliest = cmp.Or(earliest, checked+1)
-	}
-	for _, chat := range chats {
-		if w.move.Begun != 0 && chat.Latest != 0 && chat.Latest < checked-lateMargin {
-			continue
-		}
-		if err := w.fetchLateChat(ctx, work, chat, checked, earliest); err != nil {
-			return 0, err
-		}
-	}
-	return newest, nil
+// standing is how far the live connection of a network is caught up with soju.
+type standing struct {
+	generation uint64
+	caughtUp   bool
+	read       int64
+	problem    error
+	done       <-chan struct{}
 }
 
-func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat ircconn.OldChat, checked, earliest domain.UnixMilli) error {
-	since, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.arrivedUntil(ctx, chat, checked) })
+// collect waits until every message that soju stored before this call is saved
+// here, except for those in detached channels. soju stores a message and sends
+// it in one step, so on a connection that did not break, the answer to a ping
+// comes after all of them. After a break, catchUp fetches what was missed.
+func (w *sojuMove) collect(ctx context.Context, patience time.Duration) error {
+	since, signIns := time.Now(), 0
+	var before standing
+	for {
+		now, err := w.standing(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return context.Cause(ctx)
+		case err == nil && (now.caughtUp || errors.Is(now.problem, ircconn.ErrNoHistory)):
+			return nil
+		case cannotGoOn(cmp.Or(err, now.problem)):
+			return cmp.Or(err, now.problem)
+		}
+		if err == nil {
+			if signIns == 0 || now.generation != before.generation {
+				signIns++
+			}
+			if before.done != nil && now.read != before.read {
+				since = time.Now()
+				if err := w.tell(ctx, int(now.read-before.read)); err != nil {
+					return err
+				}
+			}
+			before = now
+		}
+		switch {
+		case signIns > brokenSignIns:
+			return &moveError{reason: "The connection to soju keeps breaking, so blabbrr could not get all of its messages. Try again once it is stable."}
+		case time.Since(since) > patience:
+			return cmp.Or(err, now.problem, ircconn.ErrOffline)
+		}
+		select {
+		case <-now.done:
+		case <-time.After(collectCheck):
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (w *sojuMove) standing(ctx context.Context) (standing, error) {
+	session, generation, err := w.live()
+	if err != nil {
+		return standing{}, err
+	}
+	if err := session.CaughtUp(ctx, generation); err != nil {
+		return standing{}, err
+	}
+	return perform(ctx, w.bouncer, func(context.Context) (standing, error) {
+		running, err := w.unchanged()
+		if err != nil {
+			return standing{}, err
+		}
+		c := running.catchUp
+		switch {
+		case c == nil:
+			return standing{}, &moveError{reason: "blabbrr could not read which messages from soju it already has. Restart blabbrr and try again."}
+		case c.registration != generation:
+			return standing{}, ircconn.ErrOffline
+		}
+		c.sift()
+		w.bouncer.intake.flush()
+		now := standing{generation: generation, caughtUp: c.current || !c.history, read: c.read.Load(), done: c.done}
+		if problem := c.problem.Load(); problem != nil {
+			now.problem = *problem
+		}
+		return now, nil
+	})
+}
+
+// tell shows that a long wait goes on.
+func (w *sojuMove) tell(ctx context.Context, read int) error {
+	w.fetched, w.moved = w.fetched+read, w.moved || read > 0
+	if read == 0 || time.Since(w.told) < sojuNews {
+		return nil
+	}
+	w.told = time.Now()
+	return w.save(ctx, nil, func(move *history.MoveRecord) { move.Fetched = w.fetched })
+}
+
+// fetchDetached brings what soju keeps in detached channels, which it never
+// sends here. Each one goes on after the last message that is saved.
+func (w *sojuMove) fetchDetached(ctx context.Context) error {
+	running, err := w.unchanged()
 	if err != nil {
 		return err
 	}
-	since = max(since-lateMargin, earliest)
+	old, err := ircconn.OpenOldChats(ctx, historyLogin(w.bouncer.configOf(running), w.bouncer.statusOf(running).Nick))
+	if errors.Is(err, ircconn.ErrNoHistory) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	detached, complete := old.Detached(ctx)
+	if !complete {
+		w.log.Warn().Msg("soju did not list all of its channels")
+	}
+	for _, name := range detached {
+		if err := w.fetchChannel(ctx, old, name); errors.Is(err, ircconn.ErrNoHistory) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name string) error {
+	complete, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.completeUntil(ctx, name) })
+	if err != nil {
+		return err
+	}
+	since := max(0, complete-catchUpOverlap)
 	through, err := ircconn.Since(since - since%1000)
 	if err != nil {
 		return err
 	}
-	for waiting := []ircconn.Line(nil); ; {
-		session, generation, err := work.live()
+	chat := &missedChat{name: name, through: through}
+	for {
+		page, err := old.Page(ctx, chat.name, chat.through)
 		if err != nil {
 			return err
 		}
-		page, err := work.old.Page(ctx, chat.Name, through)
-		if err != nil {
+		finished, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (bool, error) { return w.placeDetached(ctx, chat, page) })
+		if finished || err != nil {
 			return err
 		}
-		if page.Skipped {
-			w.log.Warn().Str("chat", chat.Name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+		if err := w.tell(ctx, len(page.Lines)); err != nil {
+			return err
 		}
-		last := page.Through == through
-		ready := slices.Concat(waiting, slices.DeleteFunc(page.Lines, session.Ignores))
-		waiting = nil
-		if !last {
-			ready, waiting = beforeLastSecond(ready)
-		}
-		if len(ready) > 0 {
-			page.Lines = ready
-			if err := w.addPage(ctx, page, func() error { return session.CaughtUp(ctx, generation) }); err != nil {
-				return err
-			}
-		}
-		if last {
-			return nil
-		}
-		through = page.Through
 	}
 }
 
-// addPage adds what is missing, but only once the messages that soju sent
-// before the page are saved. Most pages miss nothing and need no wait.
-func (w *sojuMove) addPage(ctx context.Context, page ircconn.OldPage, caughtUp func() error) error {
-	add := func(certain bool) (bool, error) {
-		return w.bouncer.moveStep(ctx, func(ctx context.Context) (bool, error) { return w.addLate(ctx, page, certain) })
-	}
-	if done, err := add(false); done || err != nil {
-		return err
-	}
-	if err := caughtUp(); err != nil {
-		return err
-	}
-	_, err := add(true)
-	return err
-}
-
-// Text logs only have whole seconds, so a second is compared as a whole.
-func beforeLastSecond(lines []ircconn.Line) (before, last []ircconn.Line) {
-	if len(lines) == 0 {
-		return nil, nil
-	}
-	second := lines[len(lines)-1].Time.Unix()
-	cut := slices.IndexFunc(lines, func(line ircconn.Line) bool { return line.Time.Unix() == second })
-	return lines[:cut:cut], slices.Clone(lines[cut:])
-}
-
-func (w *sojuMove) arrivedUntil(ctx context.Context, chat ircconn.OldChat, checked domain.UnixMilli) (domain.UnixMilli, error) {
-	room, err := w.roomOf(ctx, ircconn.OldPage{Name: chat.Name})
+// completeUntil finds when a detached channel was last complete here. While it
+// is attached, everything that others say arrives, so that is the last such
+// message. Without one, the channel begins with the old messages, or where
+// blabbrr began if they were not added.
+func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixMilli, error) {
+	b := w.bouncer
+	running, err := w.unchanged()
 	if err != nil {
 		return 0, err
 	}
-	var saved domain.UnixMilli
-	if room.ID != 0 {
-		if saved, err = w.bouncer.reader.Newest(ctx, room.ID); err != nil {
-			return 0, err
+	room, err := b.reader.BufferNamed(ctx, w.network, running.nameOf(ircconn.OldPage{Name: name}))
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		return 0, err
+	}
+	if err == nil {
+		if heard, err := b.reader.LastHeard(ctx, room.ID); heard != 0 || err != nil {
+			return ircconn.Trusted(heard, time.Now()), err
 		}
 	}
-	return min(checked, cmp.Or(saved, checked), cmp.Or(chat.Latest, checked)), nil
+	job, err := b.reader.SojuJob(ctx, w.network)
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		return 0, err
+	}
+	if job.State == domain.SojuDone || running.catchUp == nil {
+		return 0, nil
+	}
+	return running.catchUp.mark.Floor, nil
 }
 
-func (w *sojuMove) roomOf(ctx context.Context, page ircconn.OldPage) (domain.Buffer, error) {
-	running, err := w.unchanged()
-	if err != nil {
-		return domain.Buffer{}, err
-	}
-	name, kind := running.nameOf(page), domain.BufferQuery
-	if domain.IsChannelName(name) {
-		kind = domain.BufferChannel
-	}
-	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, name)
-	if errors.Is(err, history.ErrNotFound) {
-		return domain.Buffer{Network: w.network, Name: name, Kind: kind}, nil
-	}
-	return room, err
-}
-
-func (w *sojuMove) addLate(ctx context.Context, page ircconn.OldPage, certain bool) (done bool, err error) {
+// placeDetached adds a page without showing the channel, because the person
+// left it out of their chats in soju.
+func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page ircconn.OldPage) (finished bool, err error) {
 	b := w.bouncer
 	running, err := w.unchanged()
 	if err != nil {
 		return false, err
 	}
-	room, err := w.roomOf(ctx, page)
-	if err != nil {
-		return false, err
-	}
-	if _, deleted := running.deleted[domain.Fold(room.Name)]; deleted || room.Kind == domain.BufferServer {
+	name := running.nameOf(page)
+	folded := domain.Fold(name)
+	if _, deleted := running.deleted[folded]; deleted || running.catchUp == nil {
 		return true, nil
 	}
-	ownNick := b.statusOf(running).Nick
-	drafts := make([]history.Draft, 0, len(page.Lines))
-	for _, line := range page.Lines {
-		draft := b.oldDraft(room.ID, room.Kind, line, ownNick)
-		said := line
-		said.Text = line.Text[draft.Cut:]
-		if draft.Reply = replyTarget(said, room.Kind, 0); draft.Reply.Lead > 0 {
-			draft.Reply.Lead += draft.Cut
-		}
-		drafts = append(drafts, draft)
-	}
-	missing, confirmed, err := b.reader.Late(ctx, room, drafts)
-	if err != nil {
-		return false, err
-	}
-	if !certain && len(missing)+len(confirmed) > 0 {
-		return false, nil
-	}
-	for _, answer := range confirmed {
-		if err := b.confirm(ctx, answer.Message, answer.Draft.Time, answer.Draft.MsgID); err != nil {
+	var room domain.Buffer
+	if len(page.Lines) > 0 {
+		if room, err = b.hiddenRoom(ctx, w.network, name); err != nil {
 			return false, err
 		}
-	}
-	if len(missing) == 0 {
-		return true, nil
-	}
-	w.log.Info().Str("chat", room.Name).Int("messages", len(missing)).Msg("added messages that soju had not sent")
-	return true, w.append(ctx, running, room, missing)
-}
-
-func (w *sojuMove) append(ctx context.Context, running *network, room domain.Buffer, missing []history.Draft) error {
-	b := w.bouncer
-	spoken := missing
-	if room.Kind == domain.BufferQuery {
-		spoken = nil
-		for _, draft := range missing {
-			if draft.Kind != domain.KindNotice {
-				spoken = append(spoken, draft)
-				continue
-			}
-			if err := w.appendNotice(ctx, running, room.Name, draft); err != nil {
-				return err
-			}
+		if _, known := running.buffers[folded]; !known {
+			running.buffers[folded] = room.ID
+			defer delete(running.buffers, folded)
 		}
 	}
-	if len(spoken) == 0 {
-		return nil
-	}
-	room, err := w.roomFor(ctx, running, room)
+	head, err := b.reader.Head(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	for i := range spoken {
-		spoken[i].Buffer = room.ID
-		spoken[i].Highlight = spoken[i].Highlight && !room.Closed
-	}
-	stored, err := b.appendLines(ctx, spoken)
-	if err != nil || !room.Closed {
-		return err
-	}
-	state, err := b.store.SetRead(ctx, room.ID, domain.ReadChange{UpTo: stored[len(stored)-1].ID})
-	if err != nil {
-		return err
-	}
-	b.hub.Publish(domain.ReadChanged{State: state})
-	return nil
-}
-
-// Notices between people go to the server buffer, the way live ones do.
-func (w *sojuMove) appendNotice(ctx context.Context, running *network, with string, draft history.Draft) error {
-	line := ircconn.Line{Target: with, Kind: draft.Kind, Nick: draft.Nick, Text: draft.Text, Style: draft.Style, Time: time.UnixMilli(int64(draft.Time)), Self: draft.Self,
-		MsgID: draft.MsgID, User: draft.Origin.User, Account: draft.Origin.Account, Command: draft.Origin.Command, ReplyTo: draft.Origin.ReplyTo}
-	if line.Self {
-		line = aside(line)
-	}
-	line.Target = ""
-	placed, err := w.bouncer.draft(ctx, running, line, 0, nil)
-	if err != nil {
-		return err
-	}
-	_, err = w.bouncer.appendLines(ctx, []history.Draft{placed})
-	return err
-}
-
-// roomFor opens a private chat that has news. A channel that nobody opened here stays hidden.
-func (w *sojuMove) roomFor(ctx context.Context, running *network, room domain.Buffer) (domain.Buffer, error) {
-	b, channel := w.bouncer, room.Kind == domain.BufferChannel
-	if room.ID != 0 && (channel || !room.Closed) {
-		return room, nil
-	}
-	if room.ID == 0 {
-		var err error
-		if room, _, err = b.store.EnsureBuffer(ctx, w.network, room.Name, room.Kind, false); err != nil {
-			return room, err
+	var failed atomic.Bool
+	finished, err = running.catchUp.deliver(chat, missedPage{OldPage: page, whole: true, head: head, quiet: func(kept bool) {
+		if !kept {
+			failed.Store(true)
 		}
+	}})
+	b.intake.flush()
+	switch {
+	case err != nil:
+		return false, err
+	case failed.Load():
+		return false, errUnsaved
+	case !room.Closed:
+		return finished, nil
 	}
-	room, err := b.store.SetBufferClosed(ctx, room.ID, channel)
-	if err != nil {
+	if head, err = b.reader.Head(ctx); err != nil {
+		return false, err
+	}
+	state, err := b.store.SetRead(ctx, room.ID, domain.ReadChange{UpTo: head})
+	if err == nil {
+		b.hub.Publish(domain.ReadChanged{State: state})
+	}
+	return finished, err
+}
+
+// hiddenRoom is the conversation of a channel. A new one is not shown.
+func (b *Bouncer) hiddenRoom(ctx context.Context, network domain.NetworkID, name string) (domain.Buffer, error) {
+	room, created, err := b.store.EnsureBuffer(ctx, network, name, domain.BufferChannel, false)
+	if err != nil || !created {
 		return room, err
 	}
-	if !channel {
-		running.buffers[domain.Fold(room.Name)] = room.ID
+	if room, err = b.store.SetBufferClosed(ctx, room.ID, true); err == nil {
+		b.hub.Publish(domain.BufferChanged{Buffer: room})
 	}
-	b.hub.Publish(domain.BufferChanged{Buffer: room})
-	return room, nil
+	return room, err
 }

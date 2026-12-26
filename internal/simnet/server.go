@@ -131,6 +131,7 @@ type Server struct {
 	holdingArchive bool
 	heldArchive    []func()
 	receipts       receipts
+	shift          time.Duration
 }
 
 type channel struct {
@@ -461,6 +462,9 @@ func (s *Server) ReleaseAnswers() {
 func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.nobodyHearsLocked() {
+		return
+	}
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
 	if s.archiveLocked(stamp, nick, command, target, text) {
@@ -810,7 +814,7 @@ func (s *Server) authenticateLocked(c *client, params []string) {
 		return
 	}
 	c.account = fields[1]
-	c.shadow = s.liveArchiveLocked() != nil && strings.HasSuffix(c.account, historyClient)
+	c.shadow = s.liveArchiveLocked() != nil && !s.livesLocked(c)
 	s.numericLocked(c, "900", cmpNick(c.nick)+"!sim@sim", c.account, "You are now logged in as "+c.account)
 	s.numericLocked(c, "903", "SASL authentication successful")
 }
@@ -1194,7 +1198,7 @@ type stamp struct {
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
-	now := time.Now()
+	now := time.Now().Add(s.shift)
 	if live := s.liveArchiveLocked(); live != nil {
 		now = live.kept(now)
 	}

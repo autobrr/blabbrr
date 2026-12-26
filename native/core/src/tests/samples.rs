@@ -80,7 +80,7 @@ fn rooms() -> Value {
             {"network":3,"state":"failed","reason":"The connection to soju was lost.","chats":4,"chatsFetched":1,"fetched":12,"added":0,"present":0}],
         "sojuMoves":[
             {"network":1,"state":"moved","paused":true,"channels":[{"name":"#help","reason":"You need an invite.","needs":"invite"}]},
-            {"network":3,"state":"failed","reason":"The nickname is in use.","channels":[]}],
+            {"network":3,"state":"failed","reason":"The nickname is in use.","fetched":12,"channels":[]}],
         "buffers":[
             {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":2,"network":1,"kind":"channel","name":"#lounge","readUpTo":14,"newest":20,"unread":3,"mentions":1,"historyVersion":1,"readVersion":1,

@@ -1,0 +1,299 @@
+package bouncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+// moreMoves sets how many moves of each kind TestRandomMovesLoseNothing makes
+// when somebody runs it by hand.
+const moreMoves = "BLABBRR__RANDOM_MOVES"
+
+const randomRoom, randomDetached = "#lounge", "#quiet"
+
+type moveTrouble struct{ steps, jumps, breaks, restarts bool }
+
+type randomLine struct{ chat, nick, text string }
+
+type randomCounts struct{ moves, moved, lines, lost, apart, doubled atomic.Int64 }
+
+// randomMove is one move while people talk, clocks step and connections break.
+type randomMove struct {
+	*awaySoju
+	random *rand.Rand
+	irc    *simnet.Server
+	old    bool
+	breaks int
+	broken uint64
+
+	mu   guard.Mutex
+	kept map[randomLine]int
+	// apart counts the messages whose time is more than a minute behind one
+	// that soju stored earlier, and that did not arrive on a live connection.
+	apart  map[randomLine]int
+	newest map[string]domain.UnixMilli
+	early  bool
+	away   bool
+	alone  bool
+}
+
+func (m *randomMove) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
+
+func (m *randomMove) keeps(chat string, said simnet.Archived) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.early && !m.old {
+		return
+	}
+	line, alone := randomLine{chat, said.Nick, said.Text}, m.alone && chat == randomDetached
+	m.kept[line]++
+	at := ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now())
+	if m.away && at < m.newest[""]-60_000 || alone && at < m.newest[chat]-60_000 {
+		m.apart[line]++
+	}
+	m.newest[chat] = max(m.newest[chat], at)
+	if !alone {
+		m.newest[""] = max(m.newest[""], at)
+	}
+}
+
+func (m *randomMove) setAway(away bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.away = away
+}
+
+func (m *randomMove) detach() {
+	m.mu.Lock()
+	m.alone = true
+	m.mu.Unlock()
+	m.server.Detach(randomDetached)
+}
+
+func (m *randomMove) speak() {
+	people := []string{"zeph", "wren", "oak", "fern", "ivy", "moss"}
+	nick, target, text := people[m.random.IntN(len(people))], randomRoom, strconv.Itoa(m.random.IntN(4))
+	switch m.random.IntN(8) {
+	case 0, 1, 2:
+		target = "silt"
+	case 3:
+		target = randomDetached
+	case 4:
+		nick = "silt"
+	case 5:
+		nick, target = "guest"+strconv.Itoa(m.random.IntN(5)), "silt"
+	}
+	for range 1 + m.random.IntN(3) {
+		m.server.Say(nick, target, text)
+	}
+}
+
+func (m *randomMove) speakLongAgo(now time.Time) {
+	for i := range m.random.IntN(40) {
+		chat, nick := "oak", "oak"
+		if m.chance(2) {
+			chat, nick = []string{randomRoom, randomDetached}[m.random.IntN(2)], "wren"
+		}
+		text := "long ago " + strconv.Itoa(i)
+		if m.old && m.chance(2) {
+			text = strconv.Itoa(m.random.IntN(4))
+		}
+		m.server.Keep(chat, simnet.Archived{At: now.Add(-time.Duration(m.random.IntN(40*24*3600)) * time.Second), Nick: nick, Text: text})
+	}
+}
+
+// signedIn returns the sign-in that is caught up, or 0.
+func (m *randomMove) signedIn(t *testing.T) uint64 {
+	t.Helper()
+	generation, err := perform(t.Context(), m.b, func(context.Context) (uint64, error) {
+		running, err := m.b.running(m.id)
+		if err != nil || running.catchUp == nil || !running.catchUp.current || running.session == nil || running.session.Generation() != running.catchUp.registration {
+			return 0, err
+		}
+		return running.catchUp.registration, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return generation
+}
+
+func (m *randomMove) stir(t *testing.T, trouble moveTrouble) {
+	t.Helper()
+	m.speak()
+	if trouble.steps && m.chance(6) {
+		m.server.ShiftClock(time.Duration(m.random.IntN(40_000)-20_000) * time.Millisecond)
+	}
+	if trouble.jumps && m.chance(12) {
+		m.server.ShiftClock(time.Duration(m.random.IntN(4*3600)-2*3600) * time.Second)
+	}
+	if m.chance(25) {
+		m.detach()
+	}
+	if m.breaks > 0 && (trouble.breaks || trouble.restarts) && m.chance(10) {
+		m.breaks--
+		m.broken = m.signedIn(t)
+		m.setAway(true)
+		if trouble.restarts && (!trouble.breaks || m.chance(2)) {
+			m.broken = 0
+			m.stop()
+			for range m.random.IntN(6) {
+				m.speak()
+			}
+			m.start(t)
+		} else {
+			m.server.DropConnections()
+		}
+	} else if now := m.signedIn(t); now != 0 && now != m.broken {
+		m.setAway(false)
+	}
+	rest(t.Context(), time.Duration(m.random.IntN(3000))*time.Microsecond)
+}
+
+func (m *randomMove) state(t *testing.T) domain.SojuMove {
+	t.Helper()
+	move, err := m.b.reader.SojuMove(t.Context(), m.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return move.SojuMove
+}
+
+func (m *randomMove) compare(t *testing.T, moved bool, total *randomCounts) {
+	t.Helper()
+	saved := make(map[randomLine]int)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	chats := make(map[string]bool)
+	for line := range m.kept {
+		chats[line.chat] = true
+	}
+	for chat := range chats {
+		for _, message := range m.room(t, chat) {
+			saved[randomLine{chat, message.Nick, message.Text}]++
+		}
+	}
+	for line, times := range m.kept {
+		if line.chat == randomDetached && !moved {
+			continue
+		}
+		total.lines.Add(int64(times))
+		lost := max(0, times-saved[line])
+		apart := min(lost, m.apart[line])
+		total.apart.Add(int64(apart))
+		if lost -= apart; lost > 0 {
+			total.lost.Add(int64(lost))
+			t.Errorf("%s lost %q of %s %d times out of %d, %d of them by their time", line.chat, line.text, line.nick, lost, times, apart)
+		}
+	}
+	for line, times := range saved {
+		if more := times - m.kept[line]; more > 0 {
+			total.doubled.Add(int64(more))
+			if m.kept[line] == 0 && line.chat != randomDetached {
+				t.Errorf("%s has %q of %s, which is older than wanted", line.chat, line.text, line.nick)
+			}
+		}
+	}
+}
+
+func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *randomCounts) {
+	m := &randomMove{random: random, kept: make(map[randomLine]int), apart: make(map[randomLine]int), newest: make(map[string]domain.UnixMilli), early: true, breaks: 2}
+	m.old = m.chance(2)
+	followed := m.chance(2)
+	archive := &simnet.Archive{Live: true, TextLogs: m.chance(2), Kept: m.keeps}
+	m.awaySoju = sojuThatKeeps(t, archive, func(config *domain.NetworkConfig) {
+		if followed {
+			config.Channels = append(config.Channels, domain.ChannelConfig{Name: randomDetached})
+		}
+	})
+	m.options.Move, m.options.SojuPatience = MoveTiming{Retry: 20 * time.Millisecond, Patience: waitLimit}, waitLimit
+	if !followed {
+		m.detach()
+	}
+	var err error
+	if m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if m.chance(4) {
+		m.irc.Hold("silt")
+		m.options.Move.Patience = 300 * time.Millisecond
+	}
+	if !m.chance(4) {
+		m.speakLongAgo(time.Now())
+	}
+	m.start(t)
+	m.catchesUp(t)
+	m.mu.Lock()
+	m.early = false
+	m.mu.Unlock()
+	for range m.random.IntN(30) {
+		m.stir(t, trouble)
+	}
+	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: "silt", Channels: []MoveChannel{{Name: randomRoom}}, OldMessages: m.old}
+	if _, err := m.b.StartMove(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	expired := time.After(3 * waitLimit)
+	for m.state(t).State.Active() {
+		m.stir(t, trouble)
+		select {
+		case <-expired:
+			t.Fatalf("the move is %+v", m.state(t))
+		default:
+		}
+	}
+	ended := m.state(t)
+	if moved := ended.State == domain.MoveMoved; moved {
+		total.moved.Add(1)
+	} else if m.server.Paused("sim") {
+		t.Errorf("the move ended as %+v, and soju is paused", ended)
+	} else {
+		m.catchesUp(t)
+	}
+	total.moves.Add(1)
+	m.compare(t, ended.State == domain.MoveMoved, total)
+	m.stop()
+}
+
+func TestRandomMovesLoseNothing(t *testing.T) {
+	moves := 6
+	if more, err := strconv.Atoi(os.Getenv(moreMoves)); err == nil {
+		moves = more
+	} else if !errors.Is(err, strconv.ErrSyntax) {
+		t.Fatal(err)
+	}
+	for name, trouble := range map[string]moveTrouble{
+		"nothing unusual":       {},
+		"the clock steps":       {steps: true, breaks: true},
+		"the clock jumps":       {jumps: true},
+		"the connection breaks": {breaks: true},
+		"blabbrr restarts":      {restarts: true},
+		"all of it":             {steps: true, jumps: true, breaks: true, restarts: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			total := &randomCounts{}
+			for move := range moves {
+				t.Run(strconv.Itoa(move), func(t *testing.T) {
+					moveAtRandom(t, rand.New(rand.NewPCG(uint64(move), 413)), trouble, total)
+				})
+			}
+			t.Log(fmt.Sprint(total.moves.Load(), " moves, ", total.moved.Load(), " off soju, ", total.lines.Load(), " messages, ", total.lost.Load(), " lost, ", total.apart.Load(), " lost by their time, ", total.doubled.Load(), " twice"))
+			if total.moved.Load() == 0 {
+				t.Error("no network moved")
+			}
+		})
+	}
+}

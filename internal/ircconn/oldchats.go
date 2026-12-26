@@ -253,6 +253,23 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 	return append(chats, o.unnamed(rooms.Rooms, chats)...), complete, context.Cause(ctx)
 }
 
+// Detached names the channels that soju saves messages of and never sends. It
+// reports whether soju named all of its channels.
+func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool) {
+	rooms := &BouncerChannels{}
+	for range discoveryAttempts {
+		if rooms = discoverChannels(ctx, o.conn, o.network); rooms.Complete || ctx.Err() != nil {
+			break
+		}
+	}
+	for _, room := range rooms.Rooms {
+		if room.Detached {
+			names = append(names, room.Name)
+		}
+	}
+	return names, rooms.Complete
+}
+
 func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {
 	batches, err := o.ask(ctx, []string{"TARGETS", stamped(max(since, historyStart) - 1), stamped(historyEnd), strconv.Itoa(o.page)})
 	if err != nil {

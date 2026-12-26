@@ -1,0 +1,199 @@
+package bouncer
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+type awayMove struct {
+	*awaySoju
+	irc *simnet.Server
+}
+
+func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
+	t.Helper()
+	archive.Live = true
+	s := sojuThatKeeps(t, archive, func(config *domain.NetworkConfig) {
+		for _, name := range channels {
+			config.Channels = append(config.Channels, domain.ChannelConfig{Name: name})
+		}
+	})
+	s.options.Move, s.options.SojuPatience = MoveTiming{Retry: 20 * time.Millisecond, Patience: patience}, patience
+	irc, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.start(t)
+	s.catchesUp(t)
+	return &awayMove{awaySoju: s, irc: irc}
+}
+
+func (m *awayMove) move(t *testing.T) {
+	t.Helper()
+	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: "silt", Channels: []MoveChannel{{Name: "#lounge"}}}
+	if _, err := m.b.StartMove(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (m *awayMove) ends(t *testing.T) domain.SojuMove {
+	t.Helper()
+	var ended domain.SojuMove
+	holds(t, "the move to end", func() bool {
+		record, err := m.b.reader.SojuMove(t.Context(), m.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended = record.SojuMove
+		return !ended.State.Active()
+	})
+	return ended
+}
+
+func (m *awayMove) moves(t *testing.T) {
+	t.Helper()
+	m.move(t)
+	if ended := m.ends(t); ended.State != domain.MoveMoved {
+		t.Fatalf("the move ended as %+v", ended)
+	}
+}
+
+func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
+	for name, textLogs := range map[string]bool{"database": false, "text logs": true} {
+		t.Run(name, func(t *testing.T) {
+			m := startAway(t, &simnet.Archive{TextLogs: textLogs}, waitLimit)
+			m.server.Detach("#quiet")
+			for i := range 1500 {
+				m.server.ShiftClock(10 * time.Millisecond)
+				m.server.Say("fern", "#quiet", "silt: "+strconv.Itoa(i))
+			}
+			events := m.b.hub.SubscribeTo(1<<12, func(event domain.Event) bool {
+				_, said := event.(domain.MessageAppended)
+				_, moves := event.(domain.SojuMoveChanged)
+				return said || moves
+			})
+			defer events.Close()
+			m.moves(t)
+			said := m.room(t, "#quiet")
+			for i, message := range said {
+				if message.Text != "silt: "+strconv.Itoa(i) || message.Highlight {
+					t.Fatalf("message %d is %+v", i, message)
+				}
+			}
+			room, err := m.b.reader.BufferNamed(t.Context(), m.id, "#quiet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(said) != 1500 || !room.Closed || room.Unread != 0 || room.Mentions != 0 {
+				t.Errorf("the channel has %d messages and is %+v", len(said), room)
+			}
+			read := 0
+			for done := false; !done; {
+				select {
+				case event := <-events.Events():
+					if changed, ok := event.(domain.SojuMoveChanged); ok {
+						read, done = max(read, changed.Move.Fetched), !changed.Move.State.Active()
+					}
+				case <-time.After(waitLimit):
+					t.Fatal("the end of the move was never told")
+				}
+			}
+			if read < 900 {
+				t.Errorf("clients heard of %d messages while the move fetched them", read)
+			}
+		})
+	}
+}
+
+func TestAChannelThatDetachesGoesOnWhereItStopped(t *testing.T) {
+	m := startAway(t, &simnet.Archive{}, waitLimit, "#quiet")
+	m.server.Say("fern", "#quiet", "before")
+	m.reads(t, "#quiet", "before")
+	m.server.Detach("#quiet")
+	m.server.Say("fern", "#quiet", "after")
+	m.moves(t)
+	m.reads(t, "#quiet", "before", "after")
+}
+
+func TestAMoveWaitsForWhatABrokenConnectionMissed(t *testing.T) {
+	var broken atomic.Bool
+	m := startAway(t, &simnet.Archive{Refuses: func([]string) string {
+		if broken.Load() {
+			return "database is locked"
+		}
+		return ""
+	}}, waitLimit)
+	m.server.Say("zeph", "#lounge", "before")
+	m.reads(t, "#lounge", "before")
+	broken.Store(true)
+	m.server.DropConnections()
+	for i := range 3 {
+		m.server.Say("zeph", "#lounge", "missed "+strconv.Itoa(i))
+	}
+	m.move(t)
+	holds(t, "the network to come back to soju", func() bool { return slices.Contains(m.server.Members("#lounge"), "silt") })
+	if m.server.Paused("sim") {
+		t.Error("the network was paused before its messages arrived")
+	}
+	broken.Store(false)
+	if ended := m.ends(t); ended.State != domain.MoveMoved {
+		t.Errorf("the move ended as %+v", ended)
+	}
+	m.reads(t, "#lounge", "before", "missed 0", "missed 1", "missed 2")
+}
+
+func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
+	var broken, breaks atomic.Bool
+	for name, tc := range map[string]struct {
+		trouble func(*awayMove)
+		reason  string
+	}{
+		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "could not read its newest messages"},
+		"the connection breaks": {func(*awayMove) { breaks.Store(true) }, "keeps breaking"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broken.Store(false)
+			breaks.Store(false)
+			patience := 300 * time.Millisecond
+			archive := &simnet.Archive{Refuses: func([]string) string {
+				if broken.Load() || breaks.Load() {
+					return "database is locked"
+				}
+				return ""
+			}}
+			if name == "the connection breaks" {
+				patience = waitLimit
+			}
+			m := startAway(t, archive, patience)
+			tc.trouble(m)
+			m.server.DropConnections()
+			m.move(t)
+			var ended domain.SojuMove
+			for signIns := m.signIns.Load(); ; {
+				record, err := m.b.reader.SojuMove(t.Context(), m.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ended = record.SojuMove; !ended.State.Active() {
+					break
+				}
+				if now := m.signIns.Load(); breaks.Load() && now != signIns && slices.Contains(m.server.Members("#lounge"), "silt") {
+					rest(t.Context(), 100*time.Millisecond)
+					m.server.DropConnections()
+					signIns = m.signIns.Load()
+				}
+				rest(t.Context(), time.Millisecond)
+			}
+			if ended.State != domain.MoveFailed || !strings.Contains(ended.Reason, tc.reason) || m.server.Paused("sim") {
+				t.Errorf("the move ended as %+v, paused %t", ended, m.server.Paused("sim"))
+			}
+		})
+	}
+}
