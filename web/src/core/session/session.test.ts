@@ -1059,6 +1059,12 @@ describe("session", () => {
     expect(built.session.getState().buffers.find((entry) => entry.id === 1)?.unread).toBe(0)
   })
 
+  it("keeps the indentation of every line in a longer draft", async () => {
+    const built = await started([message(1)])
+    built.session.send(1, { text: " \n    if ready:\n        go()\n", quote: "auto" })
+    expect(built.sends[0]?.body.text).toBe("    if ready:\n        go()")
+  })
+
   it("sends nothing for a blank draft", async () => {
     const built = await started([])
     built.session.send(1, { text: "   ", quote: "auto" })

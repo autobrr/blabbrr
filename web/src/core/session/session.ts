@@ -1763,7 +1763,8 @@ export function createSession(options: SessionOptions): Session {
         patch({ notice: operatorHint })
         return false
       }
-      const text = draft.text.trim()
+      const lines = draft.text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()
+      const text = lines.includes("\n") ? lines : lines.trimStart()
       if (text === "" || !bufferOf(buffer)) return false
       ensure(buffer)
       latest(buffer)
