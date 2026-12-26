@@ -123,7 +123,13 @@ impl Window {
             .gap(0.)
             .child(words)
             .child(device)
-            .child(quiet.mt(1.5 * rem))
+            .child(
+                stack()
+                    .padding(rem)
+                    .pt(rem + 1.)
+                    .border_sides(TOP_DIVIDER, edge())
+                    .child(quiet),
+            )
     }
 
     fn ping_input(&self, alerts: &AlertsPanel) -> El {
@@ -133,13 +139,14 @@ impl Window {
             .form
             .input("ping-input", &alerts.labels.input, false)
             .placeholder(&alerts.labels.placeholder, dim())
+            .font(TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem))
             .disabled(!alerts.ready)
             .description(&alerts.labels.hint)
             .min_w(0.)
             .grow(1.)
             .h(2.25 * rem)
             .px(0.75 * rem + 1.)
-            .py(0.25 * rem)
+            .py(0.5 * rem)
             .on_input_paste(|s: &mut Window, content, tx| {
                 if !s.chat.is_word_list(content.text()) {
                     return false;
