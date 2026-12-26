@@ -10,6 +10,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func (c chat) maintain(t *testing.T) {
@@ -216,9 +217,14 @@ func TestLinesOfADeletedChannelStopAtTheNetworksAnswerToThePart(t *testing.T) {
 		return &ircconn.Line{Target: "#Lounge", Kind: kind, Nick: "zeph", Self: self}
 	}
 	for _, answer := range []*ircconn.Line{line(domain.KindPart, true), line(domain.KindError, false)} {
-		running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+		running := &network{leaving: map[string]departure{domain.Fold("#lounge"): {deleted: true}}}
 		if !running.forgets(line(domain.KindMessage, false)) {
 			t.Fatalf("a late message before the %s was kept", answer.Kind)
+		}
+		refused := line(domain.KindError, false)
+		refused.JoinRefused = true
+		if !running.forgets(refused) || !running.forgets(line(domain.KindJoin, true)) {
+			t.Fatalf("the late answer to a JOIN before the %s was kept", answer.Kind)
 		}
 		if !running.forgets(answer) {
 			t.Fatalf("the %s that answers the PART was kept", answer.Kind)
@@ -227,7 +233,14 @@ func TestLinesOfADeletedChannelStopAtTheNetworksAnswerToThePart(t *testing.T) {
 			t.Fatalf("after the %s, the error of a later join was dropped", answer.Kind)
 		}
 	}
-	running := &network{deleted: map[string]struct{}{domain.Fold("#lounge"): {}}}
+	twice := &network{leaving: map[string]departure{domain.Fold("#lounge"): {deleted: true, parts: 2}}}
+	if !twice.forgets(line(domain.KindPart, true)) || !twice.forgets(line(domain.KindJoin, true)) || !twice.forgets(line(domain.KindPart, true)) {
+		t.Fatal("the answer to the first of two PARTs ended the wait for the second")
+	}
+	if twice.forgets(line(domain.KindMessage, false)) {
+		t.Fatal("the answer to the second PART did not end the wait")
+	}
+	running := &network{leaving: map[string]departure{domain.Fold("#lounge"): {deleted: true, rejoined: true}}}
 	if running.forgets(line(domain.KindJoin, true)) || running.forgets(line(domain.KindMessage, false)) {
 		t.Fatal("a rejoin before the PART echo did not start the channel again")
 	}
@@ -259,5 +272,74 @@ func TestDeletingAChannelLeftAMomentAgoIgnoresTheLatePart(t *testing.T) {
 	buffers, err := chat.reader.Buffers(ctx)
 	if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#lounge" }) {
 		t.Fatal("the late PART brought the deleted channel back:", err)
+	}
+}
+
+func TestJoiningADeletedChannelAgainShowsWhyItIsRefused(t *testing.T) {
+	chat := startChatOn(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#vip", InviteOnly: true}}})
+	ctx := t.Context()
+	network := chat.network(t)
+	refused := func() domain.BufferID {
+		t.Helper()
+		room, err := chat.bouncer.joinChannel(ctx, network, "#vip", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat.waitFor(t, "the refusal", func(event domain.Event) bool {
+			line, ok := event.(domain.MessageAppended)
+			return ok && line.Message.Buffer == room && line.Message.Kind == domain.KindError
+		})
+		return room
+	}
+	if err := chat.bouncer.DeleteConversation(ctx, refused()); err != nil {
+		t.Fatal(err)
+	}
+	refused()
+}
+
+func TestDeletingAChannelBeforeTheJoinIsAnsweredKeepsItGone(t *testing.T) {
+	for name, leaveFirst := range map[string]bool{"deleted": false, "left, then deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			chat := startChat(t)
+			ctx := t.Context()
+			network := chat.network(t)
+			chat.server.HoldJoins()
+			chat.server.HoldParts()
+			room, err := chat.bouncer.joinChannel(ctx, network, "#typo", "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if leaveFirst {
+				if err := chat.bouncer.partChannel(ctx, network, "#typo", "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := chat.bouncer.DeleteConversation(ctx, room); err != nil {
+				t.Fatal(err)
+			}
+			chat.server.ReleaseJoins()
+			eventually(t, "the late join", func() bool { return slices.Contains(chat.server.Members("#typo"), "reader") })
+			chat.server.ReleaseParts()
+			waitForMemberToLeave(t, chat.server, "#typo", "reader")
+			chat.server.Say("Zeph", "reader", "after the part")
+			chat.waitFor(t, "a line after the PART", func(event domain.Event) bool {
+				line, ok := event.(domain.MessageAppended)
+				return ok && line.Message.Text == "after the part"
+			})
+			buffers, err := chat.reader.Buffers(ctx)
+			if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return b.Name == "#typo" }) {
+				t.Fatal("the late JOIN brought the deleted channel back:", err)
+			}
+
+			if room, err = chat.bouncer.joinChannel(ctx, network, "#typo", "", false); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "joining again", func() bool { return slices.Contains(chat.server.Members("#typo"), "reader") })
+			chat.server.Say("Zeph", "#typo", "welcome back")
+			chat.waitFor(t, "a line in the channel you joined again", func(event domain.Event) bool {
+				line, ok := event.(domain.MessageAppended)
+				return ok && line.Message.Buffer == room && line.Message.Text == "welcome back"
+			})
+		})
 	}
 }
