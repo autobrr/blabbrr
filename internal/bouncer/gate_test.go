@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestThePauseWaitsForEveryLineOnItsWay(t *testing.T) {
 			started.server.Mode("ChanServ", "#lounge", "+o", "reader")
 			holds(t, "the operator role", func() bool {
 				powers, err := started.bouncer.Powers(t.Context(), started.lounge)
-				return err == nil && len(powers.May) > 0
+				return err == nil && slices.Contains(powers.May, moderation.Key)
 			})
 			done := make(chan error, 1)
 			go func() {
@@ -51,6 +52,8 @@ func TestThePauseWaitsForEveryLineOnItsWay(t *testing.T) {
 			}()
 			select {
 			case <-arrived:
+			case err := <-done:
+				t.Fatalf("it ended before the server heard it: %v", err)
 			case <-time.After(waitLimit):
 				t.Fatalf("the server never heard %q", test.line)
 			}
