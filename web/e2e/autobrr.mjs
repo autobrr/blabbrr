@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR__DEMO_PORT)
@@ -17,6 +17,7 @@ const prompt = page.locator('[data-panel="autobrr"]')
 const button = name => prompt.getByRole("button", { name, exact: true })
 const account = edit.getByLabel("Account", { exact: true })
 const save = edit.getByRole("button", { name: "Save and reconnect" })
+const fromSettings = process.argv.includes("--settings")
 async function open() {
   await page.locator(".network-head").click({ button: "right" })
   await page.getByRole("menuitem", { name: "Edit network" }).click()
@@ -62,10 +63,16 @@ try {
   assert.equal(await composer.inputValue(), leave)
   await open()
   const original = await account.inputValue()
-  await edit.getByLabel("Nick", { exact: true }).fill("willow")
+  await edit.getByLabel("Nick", { exact: true }).fill(fromSettings ? "birch" : "willow")
   await save.click()
   await edit.waitFor({ state: "detached" })
-  await open()
+  if (fromSettings) {
+    const settings = await openSettings(page, "networks")
+    await settings.locator(".network-card").first().getByRole("button", { name: "Edit" }).click()
+    await settings.waitFor({ state: "detached" })
+  } else {
+    await open()
+  }
   await account.fill("brook")
   await save.click()
   await button("Cancel").waitFor()
@@ -78,9 +85,15 @@ try {
   await button("Save and revoke").click()
   await edit.waitFor({ state: "detached" })
   await button("Dismiss").waitFor()
+  assert.equal(await page.locator('[data-panel="settings"]').count(), 0)
+  assert(await button("Dismiss").evaluate(node => node === document.activeElement))
   const revoked = await layouts(null)
   assert.match(revoked[0].warning, /\.\/blabbrr autobrr grant NETWORK CHANNEL/)
   await button("Dismiss").click()
+  if (fromSettings) {
+    await page.locator('.settings-section[data-section="networks"]').waitFor()
+    await dismissPanel(page, "settings")
+  }
   await open()
   assert.equal(await account.inputValue(), "brook")
   await account.fill(original)

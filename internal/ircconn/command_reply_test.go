@@ -221,28 +221,37 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 		{"who while the accounts arrive", "WHO", []string{"WHO #announce"}, []string{people, listed}},
 		{"who for a person while the accounts arrive", "WHO", []string{"WHO mira"}, []string{people, "mira End of /WHO list."}},
 		{"a refusal while the accounts arrive", "WHO", []string{"KNOCK #announce"}, []string{"#announce Too many knocks"}},
+		{"names and who for a channel whose accounts wait their turn", "WHO", []string{"WHO #attic", "NAMES #attic", "WHO #announce"}, []string{"#attic m host server mira H 0 m", "#attic End of /WHO list.", "= #attic tester mira", "#attic End of /NAMES list.", people, listed}},
 		{"names and who once the channel is full", "", []string{"NAMES #announce", "WHO #announce"}, []string{names, ends, people, listed}},
 	} {
 		t.Run(each.name, func(t *testing.T) {
 			var held strings.Builder
-			holding, fences := false, 0
+			holding, asked, fences, accounts := false, false, 0, 0
 			reached := make(chan struct{})
 			numeric := func(code, rest string) string { return ":server " + code + " tester " + rest + "\r\n" }
 			session, sink := refusingSession(t, func(line string, _ int) string {
 				verb, rest, _ := strings.Cut(line, " ")
+				room, _, _ := strings.Cut(rest, " ")
 				if verb == each.heldFrom && !holding && fences == 0 {
 					holding = true
 					close(reached)
 				}
 				switch {
 				case verb == "JOIN":
-					held.WriteString(":tester!t@host JOIN #announce\r\n" + numeric("353", "= #announce :tester mira") + numeric("366", "#announce :End of /NAMES list."))
+					for _, room := range []string{"#announce", "#attic"} {
+						held.WriteString(":tester!t@host JOIN " + room + "\r\n" + numeric("353", "= "+room+" :tester mira") + numeric("366", room+" :End of /NAMES list."))
+					}
 				case verb == "NAMES":
-					held.WriteString(numeric("353", "= #announce :tester mira") + numeric("366", "#announce :End of /NAMES list."))
+					held.WriteString(numeric("353", "= "+room+" :tester mira") + numeric("366", room+" :End of /NAMES list."))
 				case strings.HasSuffix(line, ",152"):
-					held.WriteString(numeric("354", "152 #announce mira :0") + numeric("315", "#announce :End of /WHO list."))
+					accounts++
+					held.WriteString(numeric("354", "152 "+room+" mira :0") + numeric("315", room+" :End of /WHO list."))
 				case verb == "WHO":
-					held.WriteString(numeric("352", "#announce m host server mira H :0 m") + numeric("315", rest+" :End of /WHO list."))
+					found := room
+					if room == "mira" {
+						found = "#announce"
+					}
+					held.WriteString(numeric("352", found+" m host server mira H :0 m") + numeric("315", room+" :End of /WHO list."))
 				case verb == "KNOCK":
 					held.WriteString(numeric("712", "#announce :Too many knocks"))
 				case strings.Contains(line, "blabbrr-"):
@@ -250,9 +259,13 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 					holding = holding && fences < len(each.typed)
 					held.WriteString(pong(line))
 				case verb == "PRIVMSG":
-					held.WriteString(marker("answered"))
+					asked = true
 				default:
 					held.WriteString(pong(line))
+				}
+				if asked && accounts == 2 {
+					asked = false
+					held.WriteString(marker("answered"))
 				}
 				if holding {
 					return ""

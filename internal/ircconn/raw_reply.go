@@ -10,7 +10,6 @@ import (
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
-	"github.com/s0up4200/blabbrr/internal/roster"
 )
 
 const rawReplyWait = 2 * time.Minute
@@ -31,15 +30,6 @@ func hiddenRequest(lastNumeric, command string, params ...string) rawRequest {
 	replies := newRelay(ircmsg.MakeMessage(nil, "", command, params...), nil)
 	replies.labeled = false
 	return rawRequest{replies: replies, until: time.Now().Add(rawReplyWait), hiddenUntil: lastNumeric}
-}
-
-func (s *Session) askAccounts(channel string) {
-	ask := roster.WhoAsk(channel)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn.Send("WHO", ask...) == nil {
-		s.asked = append(s.asked, hiddenRequest(ircevent.RPL_ENDOFWHO, "WHO", ask...))
-	}
 }
 
 func (s *Session) answersHiddenRequest(message ircmsg.Message) bool {

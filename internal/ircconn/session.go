@@ -126,17 +126,21 @@ type Line struct {
 	Joined     *Support
 	Left       bool
 	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	// JoinRefused marks an error that can only answer a JOIN.
+	JoinRefused bool
+	// NotIn is the channel of an error that says we are not in it.
+	NotIn   string
+	Target  string
+	Kind    domain.MessageKind
+	Nick    string
+	Text    string
+	Style   []domain.Span
+	Role    domain.Role
+	Time    time.Time
+	Self    bool
+	Quiet   bool
+	MsgID   string
+	ReplyTo string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -188,8 +192,10 @@ type Session struct {
 
 	mu            guard.Mutex
 	transport     net.Conn
+	who           whoQueue
 	channels      []Channel
 	refused       []string
+	lostNick      lostNick
 	retrying      []string
 	registered    bool
 	roster        *roster.Roster
@@ -198,6 +204,7 @@ type Session struct {
 	onceNext      int
 	authTimer     *time.Timer
 	generation    uint64
+	leaving       map[string]bool
 	connection    string
 	operator      bool
 	operReply     chan error
@@ -371,6 +378,9 @@ func (s *Session) track(message ircmsg.Message) []string {
 
 func (s *Session) membersChanged(channels []string, change domain.NickChange) {
 	for _, channel := range channels {
+		if member, present := s.roster.Member(channel, change.Added); present {
+			change.Member = &member
+		}
 		s.sink.Members(channel, change)
 	}
 }
@@ -454,7 +464,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("AWAY", s.onPerson)
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
-	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onEndOfWho)
 	conn.AddRawCallback(s.onAnswer)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onNamesEnd)
 	conn.AddCallback(ircevent.RPL_TOPIC, s.onTopicReply)
@@ -595,6 +605,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 }
 
 func (s *Session) onDisconnected() {
+	s.wantNickAgain()
 	s.mu.Lock()
 	s.registered = false
 	if s.stopConnect != nil {
@@ -603,6 +614,8 @@ func (s *Session) onDisconnected() {
 	}
 	s.connectReplies = nil
 	s.refused, s.retrying = nil, nil
+	s.dropWhoLocked()
+	s.who.waiting = nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -612,6 +625,7 @@ func (s *Session) onDisconnected() {
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
+	s.leaving = nil
 	if s.authTimer != nil {
 		s.authTimer.Stop()
 		s.authTimer = nil
@@ -631,6 +645,7 @@ func (s *Session) onDisconnected() {
 }
 
 func (s *Session) markAuthenticated() {
+	s.wantNickAgain()
 	s.mu.Lock()
 	pending := s.authTimer != nil
 	if pending {
@@ -685,15 +700,16 @@ func (s *Session) joinChannels(confirmed bool) {
 	if once {
 		s.sendOnce(s.whisper)
 	}
-	var deferred []Channel
+	var direct, deferred []Channel
 	run := confirmed && len(s.config.OnConnect) > 0
 	for _, channel := range channels {
 		if run && s.joinsOnConnect(channel.Name) {
 			deferred = append(deferred, channel)
 			continue
 		}
-		_ = s.join(channel)
+		direct = append(direct, channel)
 	}
+	s.joinAll(direct)
 	if len(channels) == len(deferred) {
 		s.report(domain.PhaseReady, "")
 	}
@@ -744,14 +760,24 @@ func (s *Session) Remember(channel Channel, generation uint64) bool {
 	return s.registered
 }
 
+// Join keeps a channel for later connections and joins it now, unless the
+// network already has us in it. An IRC client that joins its own list of
+// channels each time it attaches would otherwise flood the network.
 func (s *Session) Join(channel Channel) {
 	s.stopRetrying(channel.Name)
-	if s.Remember(channel, 0) {
+	if !s.Remember(channel, 0) {
+		return
+	}
+	s.mu.Lock()
+	leaving := s.leaving[domain.Fold(channel.Name)]
+	s.mu.Unlock()
+	if leaving || !s.Joined(channel.Name) {
 		_ = s.join(channel)
 	}
 }
 
-func (s *Session) Part(name, reason string) {
+// Part leaves a channel and reports whether the server was asked to.
+func (s *Session) Part(name, reason string) bool {
 	s.mu.Lock()
 	before := len(s.channels)
 	s.channels = slices.DeleteFunc(s.channels, named(name))
@@ -764,13 +790,13 @@ func (s *Session) Part(name, reason string) {
 	registered := s.registered
 	s.mu.Unlock()
 	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
-		return
+		return false
 	}
+	s.setLeaving(name, true)
 	if reason == "" {
-		_ = s.conn.Part(name)
-		return
+		return s.conn.Part(name) == nil
 	}
-	_ = s.conn.Send("PART", name, reason)
+	return s.conn.Send("PART", name, reason) == nil
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
@@ -811,6 +837,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 			s.stopRetrying(channel)
 		}
 	}
+	if message.Command == "PART" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.setLeaving(channel, true)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.registered || generation != s.generation {
@@ -836,6 +867,20 @@ func (s *Session) join(channel Channel) error {
 		return s.conn.Send("JOIN", channel.Name, channel.Key)
 	}
 	return s.conn.Join(channel.Name)
+}
+
+// setLeaving notes a PART on its way, so a JOIN right after it still goes out.
+func (s *Session) setLeaving(name string, leaving bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !leaving {
+		delete(s.leaving, domain.Fold(name))
+		return
+	}
+	if s.leaving == nil {
+		s.leaving = make(map[string]bool)
+	}
+	s.leaving[domain.Fold(name)] = true
 }
 
 func (s *Session) configured(channel string) (Channel, bool) {
@@ -936,7 +981,7 @@ func (s *Session) onJoin(message ircmsg.Message) {
 		s.awaitTopic(line.Target)
 		s.report(domain.PhaseReady, "")
 		if _, whox := s.conn.ISupport()["WHOX"]; whox {
-			s.askAccounts(line.Target)
+			s.askWho(line.Target)
 		}
 	}
 	s.sink.Line(line)
@@ -958,6 +1003,9 @@ func (s *Session) onPart(message ircmsg.Message) {
 		s.forgetModes(line.Target)
 	}
 	changed := s.track(message)
+	if line.Self {
+		s.setLeaving(line.Target, false)
+	}
 	s.sink.Line(line)
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick})
 }
@@ -1010,6 +1058,7 @@ func (s *Session) onNick(message ircmsg.Message) {
 	}
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick, Added: line.Text})
 	if renamedSelf {
+		s.onRenamed(line.Nick, line.Text)
 		s.report(domain.PhaseReady, "")
 		return
 	}
@@ -1114,6 +1163,7 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	unsure := s.refusedAt(message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	line.JoinRefused = slices.Contains(joinRefusals, message.Command)
 	if !retried {
 		s.sink.Line(line)
 	}

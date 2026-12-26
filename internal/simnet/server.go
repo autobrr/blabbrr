@@ -100,6 +100,7 @@ type Server struct {
 	msgids   atomic.Uint64
 
 	mu       guard.Mutex
+	closed   bool
 	clients  map[*client]struct{}
 	channels map[string]*channel
 	ghosts   map[string]string
@@ -118,6 +119,9 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
+	// holdingJoins keeps each JOIN in heldJoins until ReleaseJoins.
+	holdingJoins bool
+	heldJoins    []func()
 }
 
 type channel struct {
@@ -196,6 +200,9 @@ func (s *Server) Addr() string { return s.listener.Addr().String() }
 
 func (s *Server) Close() {
 	_ = s.listener.Close()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	s.DropConnections()
 }
 
@@ -407,6 +414,25 @@ func (s *Server) ReleaseNames() {
 	s.heldNames = nil
 }
 
+// HoldJoins keeps back the answer to each JOIN until ReleaseJoins, as a
+// network that slows down many joins does.
+func (s *Server) HoldJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = true
+}
+
+// ReleaseJoins answers the JOINs held back since HoldJoins.
+func (s *Server) ReleaseJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = false
+	for _, join := range s.heldJoins {
+		join()
+	}
+	s.heldJoins = nil
+}
+
 // HoldParts keeps back the answer to each PART until ReleaseParts, as a
 // slow network does.
 func (s *Server) HoldParts() {
@@ -471,6 +497,11 @@ func (s *Server) accept() {
 		}
 		c := &client{conn: conn, out: make(chan string, clientQueue), caps: make(map[string]bool)}
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		s.clients[c] = struct{}{}
 		s.mu.Unlock()
 		go s.write(c)
@@ -582,7 +613,15 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				if index < len(keys) {
 					key = keys[index]
 				}
-				s.joinLocked(c, name, key)
+				if s.holdingJoins {
+					s.heldJoins = append(s.heldJoins, func() {
+						if _, connected := s.clients[c]; connected {
+							s.joinLocked(c, name, key)
+						}
+					})
+				} else {
+					s.joinLocked(c, name, key)
+				}
 			}
 		}
 	case "PART":

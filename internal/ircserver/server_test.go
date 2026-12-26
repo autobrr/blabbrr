@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -460,7 +461,7 @@ func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()
 	limits := testLimits
-	limits.queue = 4
+	limits.queue = 256
 	c := newClient(t.Context(), near, limits, zerolog.Nop())
 	defer c.close()
 	for range 64 {
@@ -470,6 +471,44 @@ func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	case <-c.ctx.Done():
 	case <-time.After(waitLimit):
 		t.Fatal("a client that stopped reading was kept")
+	}
+}
+
+// A client on 40 channels of 1500 people gets some 8000 lines at once, far
+// more than a connection takes before the client starts to read.
+func TestAClientCatchesUpWithTheMembersOfManyLargeChannels(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	c := newClient(t.Context(), near, defaultLimits, zerolog.Nop())
+	c.out.allow(defaultLimits.attachedQueue)
+	const lines = 8000
+	names := strings.Repeat("person00001!~user01@host-81-2-69-142.example.net ", 8)
+	for i := range lines {
+		c.reply("353", "=", "#room"+strconv.Itoa(i), names)
+	}
+	go c.close()
+	reader := bufio.NewScanner(far)
+	got := 0
+	for reader.Scan() {
+		if want := "#room" + strconv.Itoa(got) + " "; !strings.Contains(reader.Text(), want) {
+			t.Fatalf("line %d is %q, want %s", got, reader.Text(), want)
+		}
+		got++
+	}
+	if got != lines {
+		t.Fatalf("the client got %d of %d lines", got, lines)
+	}
+}
+
+func TestAClientThatStopsReadingIsReportedOnce(t *testing.T) {
+	out := newOutbox(8)
+	var accepted []bool
+	for _, line := range []string{"12345678", "9", "10"} {
+		accepted = append(accepted, out.add([]byte(line)))
+	}
+	batch, _ := out.take(nil)
+	if !slices.Equal(accepted, []bool{true, false, true}) || string(batch) != "12345678" {
+		t.Fatalf("the lines were accepted as %v and %q went out", accepted, batch)
 	}
 }
 

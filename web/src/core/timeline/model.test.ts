@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import type { Message, Page } from "@/protocol"
 
-import { createTimeline, due, limits, messagesOf, newestId, reduce, type Cursor, type Fetch, type Timeline, type TimelineEvent } from "./model"
+import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, type Cursor, type Fetch, type Timeline, type TimelineEvent } from "./model"
 
 function message(id: number, extra: Partial<Message> = {}): Message {
   return { id, buffer: 1, ts: id * 1000, kind: "message", nick: "zeph", text: `line ${id}`, self: false, highlight: false, ...extra }
 }
 
-function pageFor(log: readonly Message[], cursor: Cursor, head: number): Page {
+function pageFor(log: readonly Message[], cursor: Cursor, head: number, limit: number = limits.page): Page {
   const take = (messages: Message[]): Page => {
     const first = messages[0]
     const last = messages.at(-1)
@@ -28,10 +28,10 @@ function pageFor(log: readonly Message[], cursor: Cursor, head: number): Page {
     return take(older(Number.MAX_SAFE_INTEGER, limits.page))
   }
   if ("before" in cursor) {
-    return take(older(cursor.before, limits.page))
+    return take(older(cursor.before, limit))
   }
   if ("after" in cursor) {
-    return take(newer(cursor.after, limits.page))
+    return take(newer(cursor.after, limit))
   }
   const half = limits.page / 2
   return take([...older(cursor.around + 1, half), ...newer(cursor.around, half)])
@@ -49,7 +49,7 @@ function settle(timeline: Timeline, log: readonly Message[], head: number): Time
       return current
     }
     for (const fetch of fetches) {
-      current = run(current, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, head) })
+      current = run(current, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, head, pageLimit(current, fetch)) })
     }
   }
   throw new Error("the timeline kept asking for pages")
@@ -253,6 +253,110 @@ describe("timeline window", () => {
     expect(newestId(timeline)).toBe(5001)
     expect(timeline.unseen).toEqual({ count: 0, mentions: 0 })
     expect(due(timeline)).toEqual([])
+  })
+
+  it("reaches the talk behind a netsplit while it stays at the latest line", () => {
+    const log = history(3000).map((line) => (line.id > 1000 ? { ...line, kind: line.id > 2000 ? "join" as const : "quit" as const } : line))
+    let timeline = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    let requests = 0
+    while (!messagesOf(timeline).some((line) => line.kind === "message")) {
+      const [older] = due(timeline)
+      expect(older?.slot).toBe("older")
+      timeline = run(timeline, { type: "requested", slot: "older" }, {
+        type: "page", fetch: older!, page: pageFor(log, older!.cursor, log.length, pageLimit(timeline, older!)),
+      })
+      requests++
+    }
+    expect(requests).toBeLessThanOrEqual(6)
+    expect(timeline.edge.kind).toBe("attached")
+    expect(newestId(timeline)).toBe(log.length)
+  })
+
+  it("stays at the latest line when much talk precedes a few joins", () => {
+    const log = history(1100).map((line) => (line.id > 400 && (line.id <= 500 || line.id % 50 >= 8) ? { ...line, kind: "join" as const } : line))
+    let timeline = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    for (let [older] = due(timeline); older !== undefined; [older] = due(timeline)) {
+      timeline = run(timeline, { type: "requested", slot: "older" }, {
+        type: "page", fetch: older, page: pageFor(log, older.cursor, log.length, pageLimit(timeline, older)),
+      })
+      expect(newestId(timeline)).toBe(log.length)
+    }
+    expect(messagesOf(timeline)[0]?.id).toBeLessThanOrEqual(401)
+  })
+
+  it("keeps no more talk than before behind many joins and drops the oldest first", () => {
+    const joins = history(40_000).map((line) => ({ ...line, kind: "join" as const }))
+    let timeline = settle(run(opened(joins, joins.length), { type: "near", edge: "older", near: true }), joins, joins.length)
+    expect(messagesOf(timeline).length).toBeLessThanOrEqual(limits.chunk * limits.chunks * 8)
+    for (let id = 40_001; id <= 42_000; id++) timeline = run(timeline, { type: "live", message: message(id) })
+    const kept = messagesOf(timeline)
+    expect(kept.at(-1)?.id).toBe(42_000)
+    expect(kept.every((line) => line.kind === "message")).toBe(true)
+    expect(kept.length).toBeLessThanOrEqual(limits.chunk * limits.chunks)
+  })
+
+  it("keeps the line being read when talk fills up a chunk of joins", () => {
+    const size = limits.chunk * limits.chunks
+    const log = history(size).map((line) => (line.id > size - 43 ? { ...line, kind: "join" as const } : line))
+    let timeline = settle(run(opened(log, size), { type: "near", edge: "older", near: true }), log, size)
+    timeline = run(timeline, { type: "near", edge: "older", near: false }, { type: "follow", following: false })
+    const oldest = messagesOf(timeline)[0]?.id
+    for (let id = size + 1; id <= size + 60; id++) timeline = run(timeline, { type: "live", message: message(id) })
+    expect(oldest).toBe(1)
+    expect(messagesOf(timeline)[0]?.id).toBe(1)
+    expect(timeline.edge.kind).toBe("detached")
+  })
+
+  const reading = (log: readonly Message[], id: number) => {
+    const load = { kind: "around", id } as const
+    const start = { ...createTimeline(log.length, null), load, following: false }
+    return run(start, { type: "requested", slot: "window" }, { type: "page", fetch: { slot: "window", load, cursor: { around: id } }, page: pageFor(log, { around: id }, log.length) })
+  }
+  const turn = (timeline: Timeline, log: readonly Message[], direction?: "older" | "newer") => {
+    const fetch = due(timeline, direction)[0]!
+    return run(timeline, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, log.length, pageLimit(timeline, fetch)) })
+  }
+  const joinsWhere = (size: number, quiet: (id: number) => boolean) => history(size).map((line) => (quiet(line.id) ? { ...line, kind: "join" as const } : line))
+
+  it.each([
+    ["long", (id: number) => id <= 30 || id > 455 || (id > 350 && id <= 354) || (id > 50 && id <= 350 && id % 50 >= 10 && id % 50 <= 45 && id % 5 === 0)],
+    ["regular", (id: number) => id <= 50 || [60, 65, 70, 75].includes(id) || (id >= 105 && id <= 140 && id % 5 === 0) || (id > 455 && (id <= 850 || (id > 855 && id <= 950) || id > 955))],
+  ] as const)("keeps the line being read when a %s page of talk fills up the last joins", (_, talk) => {
+    const log = joinsWhere(3000, (id) => !talk(id))
+    let timeline = run(reading(log, 5), { type: "near", edge: "older", near: true }, { type: "near", edge: "newer", near: true })
+    for (let i = 0; due(timeline).length > 0; i++) {
+      expect(i).toBeLessThan(40)
+      timeline = turn(timeline, log)
+      expect(messagesOf(timeline)[0]?.id).toBe(1)
+    }
+    const ids = messagesOf(timeline).map((line) => line.id)
+    expect(ids).toEqual(ids.map((_, i) => i + 1))
+    expect(timeline.edge).toMatchObject({ kind: "detached", behind: true })
+  })
+
+  it("leaves room for the page asked for before the reader stops following", () => {
+    const log = joinsWhere(3000, (id) => id > 30 && id <= 455 && (id > 350 || id % 5 !== 0))
+    let timeline = run(reading(log, 5), { type: "follow", following: true })
+    while (messagesOf(timeline).length <= 455) timeline = turn(timeline, log)
+    timeline = turn(timeline, log)
+    expect(messagesOf(timeline)[0]?.id).toBe(1)
+  })
+
+  it.each(["older", "newer"] as const)("pages %s from a full window without dropping more than a regular page would", (direction) => {
+    const size = 6000
+    const ordered = (id: number) => (direction === "newer" ? id : size + 1 - id)
+    const log = joinsWhere(size, (id) => ordered(id) > 500 && ordered(id) <= 3500)
+    let timeline = reading(log, direction === "newer" ? 5 : size - 5)
+    let steps = 0
+    while (!messagesOf(timeline).some((line) => ordered(line.id) > 3500)) {
+      const before = messagesOf(timeline)
+      timeline = turn(timeline, log, direction)
+      const kept = new Set(messagesOf(timeline).map((line) => line.id))
+      expect(before.filter((line) => line.kind === "message" && !kept.has(line.id)).length).toBeLessThanOrEqual(150)
+      expect(++steps).toBeLessThanOrEqual(22)
+    }
+    const ids = messagesOf(timeline).map((line) => line.id)
+    expect(ids).toEqual(ids.map((_, i) => ids[0]! + i))
   })
 
   it("stops growing when the reader is scrolled up and the room is busy", () => {

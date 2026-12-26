@@ -29,6 +29,7 @@ type recorder struct {
 	lines    []ircconn.Line
 	statuses []ircconn.Status
 	rosters  []string
+	changes  []domain.NickChange
 	topics   []heardTopic
 	people   []domain.PersonChange
 	changed  chan struct{}
@@ -57,9 +58,10 @@ func (r *recorder) Status(status ircconn.Status) {
 	r.signal()
 }
 
-func (r *recorder) Members(channel string, _ domain.NickChange) {
+func (r *recorder) Members(channel string, change domain.NickChange) {
 	r.mu.Lock()
 	r.rosters = append(r.rosters, channel)
+	r.changes = append(r.changes, change)
 	r.mu.Unlock()
 	r.signal()
 }
@@ -235,6 +237,23 @@ func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	sink.waitFor(t, "bitowl gone", members(domain.Member{Nick: "zeph", Role: domain.RoleVoice, Prefix: "+"}, domain.Member{Nick: "silt"}))
 }
 
+func TestSomeoneWhoJoinsIsDescribedToTheClients(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	_, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	server.Join("ash", "#chat")
+	var described *domain.Member
+	sink.waitFor(t, "the join", func([]ircconn.Line, []ircconn.Status) bool {
+		return slices.ContainsFunc(sink.changes, func(change domain.NickChange) bool {
+			described = change.Member
+			return change.Added == "ash"
+		})
+	})
+	if described == nil || described.Nick != "ash" || described.Host != "ash.sim" {
+		t.Fatalf("the join of ash came with %+v", described)
+	}
+}
+
 func TestSessionFallsBackToNickServWhenTheAccountDiffersFromTheNick(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Accounts: map[string]string{"silt": "hunter2"}})
 	_, sink := startSession(t, server, ircconn.Config{Nick: "silt-phone", Account: "silt", AccountPassword: "hunter2"})
@@ -353,6 +372,39 @@ func TestSessionJoinsAChannelWhileRunningAndKeepsItAfterAReconnect(t *testing.T)
 	sink.waitFor(t, "join of #later", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 1 })
 	server.DropConnections()
 	sink.waitFor(t, "join of #later again after the reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 2 })
+}
+
+func TestAChannelAlreadyJoinedIsNotJoinedAgain(t *testing.T) {
+	var asked atomic.Int32
+	server := startNetwork(t, simnet.Options{Received: func(line string) {
+		if strings.EqualFold(line, "JOIN #chat") {
+			asked.Add(1)
+		}
+	}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	count := func(lines []ircconn.Line, kind domain.MessageKind) int {
+		return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return line.Kind != kind || !line.Self || line.Target != "#chat" }))
+	}
+	sink.waitFor(t, "the first join", func(lines []ircconn.Line, _ []ircconn.Status) bool { return count(lines, domain.KindJoin) == 1 })
+	session.Join(ircconn.Channel{Name: "#Chat"})
+	session.Join(ircconn.Channel{Name: "#chat"})
+
+	// A join right after leaving goes out before the network confirms the part.
+	session.Part("#chat", "")
+	session.Join(ircconn.Channel{Name: "#chat"})
+	sink.waitFor(t, "leaving and joining again", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return count(lines, domain.KindPart) == 1 && count(lines, domain.KindJoin) == 2
+	})
+	if err := session.Quote(t.Context(), "part #chat"); err != nil {
+		t.Fatal(err)
+	}
+	session.Join(ircconn.Channel{Name: "#chat"})
+	sink.waitFor(t, "leaving with a raw line and joining again", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return count(lines, domain.KindPart) == 2 && count(lines, domain.KindJoin) == 3
+	})
+	if got := asked.Load(); got != 3 {
+		t.Fatalf("sent JOIN #chat %d times, want once on connect and once after each time it left", got)
+	}
 }
 
 func TestSessionLeavesAChannelAndDoesNotRejoinItAfterAReconnect(t *testing.T) {

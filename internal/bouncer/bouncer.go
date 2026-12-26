@@ -33,7 +33,7 @@ var (
 const (
 	disconnectedDetail = "disconnected"
 	operationQueue     = 1024
-	subscriberQueue    = 512
+	subscriberQueue    = 4096
 	sendTimeout        = 20 * time.Second
 	addressedReplyAge  = 6 * time.Hour
 	maxClientTagLength = 64
@@ -128,10 +128,9 @@ type network struct {
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
-	// deleted holds the folded names of channels deleted since blabbrr last
-	// joined them. Their late lines, such as the echo of our own PART, are
-	// dropped so they cannot start a new conversation.
-	deleted   map[string]struct{}
+	// leaving holds the channels we sent a PART for that the network has not
+	// answered yet, by folded name.
+	leaving   map[string]departure
 	site      string
 	awaySlot  chan struct{}
 	awayState awayState
@@ -683,11 +682,10 @@ func (s networkSink) Status(status ircconn.Status) {
 }
 
 func (s networkSink) Members(channel string, change domain.NickChange) {
-	s.enqueue(func(_ context.Context, running *network) {
-		if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
-			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer, NickChange: change})
-		}
-	})
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, members: &membership{channel: channel, change: change}})
+	if err != nil {
+		s.bouncer.log.Debug().Err(err).Msg("dropped a member change after shutdown")
+	}
 }
 
 // Person publishes the change in order with the lines around it, such as
@@ -748,7 +746,7 @@ func (b *Bouncer) forgetOnce(ctx context.Context, running *network, ids []string
 func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	if status.Phase != domain.PhaseReady && status.Phase != domain.PhaseJoining {
 		running.live.reset()
-		clear(running.deleted)
+		clear(running.leaving)
 	}
 	b.mu.Lock()
 	running.status.Connection, running.status.Operator = status.Connection, status.Operator

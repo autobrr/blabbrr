@@ -3,7 +3,9 @@ import path from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { change, initial } from "../../src/core/presentation/networkEditor.ts"
 import { featureNeeds } from "../../src/core/transport/features.ts"
+import { createApi } from "../../src/core/transport/http.ts"
 import { compareBaseline, inventory, readBaseline } from "./baseline.mjs"
 
 const compat = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../../internal/compat/compat.json"), "utf8"))
@@ -15,6 +17,25 @@ describe("the baseline of requests", () => {
     expect(unused, "Run node scripts/lint/baseline.mjs --write to drop what the client no longer sends").toEqual([])
     expect(unknown, "These features match no request of the client").toEqual([])
   }, 60_000)
+
+  it("covers every field that the network editor sends", async () => {
+    const draft = initial({
+      id: 1, name: "Local", nick: "guest", account: "", address: "irc.example.invalid:6697", tls: true, website: "", guessedWebsite: "",
+      connected: true, hasAccountPassword: false, hasServerPassword: false, inviteCommands: [], inviteSecrets: [],
+      inviteRevision: "first", invites: [{ id: "c1", template: "Gate enter", state: "none" }],
+    })
+    const sent = []
+    const api = createApi({ exchange: (_, __, { body }) => {
+      sent.push(...Object.keys(JSON.parse(JSON.stringify(body))))
+      return Promise.reject(new Error("sent"))
+    } })
+    await expect(api.editNetwork(1, change({ ...draft, nick: "renamed" }))).rejects.toThrow("sent")
+    expect(sent).toContain("nick")
+    const prefix = "editNetwork.1."
+    const uses = [...readBaseline(), ...Object.values(featureNeeds).flat()].filter((use) => use.startsWith(prefix))
+    const listed = new Set(uses.map((use) => use.slice(prefix.length).split(/[.=]/)[0]))
+    expect(sent.filter((field) => !listed.has(field))).toEqual([])
+  })
 
   it("only names features that the server lists", () => {
     expect(Object.keys(featureNeeds).filter((feature) => !compat.features.includes(feature))).toEqual([])

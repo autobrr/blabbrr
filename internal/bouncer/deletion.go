@@ -30,9 +30,6 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		if err != nil {
 			return struct{}{}, err
 		}
-		// While the network has us in the channel, the answer to a PART is still
-		// to come, whether this delete sends it or an earlier leave did.
-		parted := room.Kind == domain.BufferChannel && running.session != nil && running.session.Joined(room.Name)
 		switch room.Kind {
 		case domain.BufferChannel:
 			granted, err := b.reader.AutobrrChannels(ctx, room.Network)
@@ -74,11 +71,9 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 				delete(running.buffers, name)
 			}
 		}
-		if parted {
-			if running.deleted == nil {
-				running.deleted = make(map[string]struct{})
-			}
-			running.deleted[domain.Fold(room.Name)] = struct{}{}
+		if left, waiting := running.leaving[domain.Fold(room.Name)]; waiting && room.Kind == domain.BufferChannel {
+			left.deleted, left.rejoined = true, false
+			running.leaving[domain.Fold(room.Name)] = left
 		}
 		b.hub.Publish(domain.BufferRemoved{ID: id, Network: gone.Network})
 		select {
@@ -94,26 +89,52 @@ func readByAutobrr(channel string) error {
 	return fmt.Errorf("%w: autobrr reads %s. Run blabbrr autobrr revoke first, or grant the network again without this channel", ErrRefused, channel)
 }
 
+// departure counts the PARTs to a channel that the network has not answered yet.
+type departure struct {
+	parts    int
+	deleted  bool
+	rejoined bool
+}
+
 // forgets reports whether a line belongs to a channel that blabbrr left to
 // delete it and that the network has not yet confirmed leaving. The echo of
 // our PART, or the error that answers it, ends the wait and is dropped too.
-// Our own JOIN starts the channel again.
+// The answer to a JOIN sent before the PART is late as well, unless you asked
+// to join again.
 func (n *network) forgets(line *ircconn.Line) bool {
-	if len(n.deleted) == 0 || !domain.IsChannelName(line.Target) {
+	if len(n.leaving) == 0 {
+		return false
+	}
+	if line.NotIn != "" {
+		n.parted(domain.Fold(line.NotIn))
 		return false
 	}
 	folded := domain.Fold(line.Target)
-	if _, gone := n.deleted[folded]; !gone {
+	left, waiting := n.leaving[folded]
+	if !waiting {
 		return false
 	}
 	switch {
-	case line.Self && line.Kind == domain.KindJoin:
-		delete(n.deleted, folded)
+	case left.rejoined && line.Self && line.Kind == domain.KindJoin:
+		delete(n.leaving, folded)
 		return false
-	case line.Self && line.Kind == domain.KindPart, line.Kind == domain.KindError:
-		delete(n.deleted, folded)
+	case line.Self && line.Kind == domain.KindPart, line.Kind == domain.KindError && !line.JoinRefused:
+		n.parted(folded)
 	}
-	return true
+	return left.deleted
+}
+
+// parted notes that the network answered one PART to a channel.
+func (n *network) parted(folded string) {
+	left, waiting := n.leaving[folded]
+	if !waiting {
+		return
+	}
+	if left.parts--; left.parts > 0 {
+		n.leaving[folded] = left
+	} else {
+		delete(n.leaving, folded)
+	}
 }
 
 // removeDeleted removes the history of deleted conversations in small
