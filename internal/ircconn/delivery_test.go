@@ -2,6 +2,7 @@ package ircconn_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -877,4 +878,42 @@ func TestAFailedSignInDoesNotEnableLabelsOnTheNextConnection(t *testing.T) {
 	case <-time.After(waitLimit):
 		t.Fatal("no send on retry")
 	}
+}
+
+func TestAMessageKeepsItsNickAndRoleWhenTheConnectionDropsBeforeTheAnswer(t *testing.T) {
+	server, session, _ := chatting(t, modern, simnet.Options{}, 5*time.Second)
+	server.Mode("zeph", "#chat", "+o", "silt")
+	eventually(t, "the role", func() bool { return roleIn(session, "silt") == "op" })
+	server.HoldAnswers()
+	const waiting = 5
+	heard := make(chan struct{}, waiting)
+	server.OnHeard(func(simnet.Heard) {
+		select {
+		case heard <- struct{}{}:
+		default:
+		}
+	})
+	var sending sync.WaitGroup
+	for i := range waiting {
+		sending.Go(func() {
+			lines, err := session.Say(t.Context(), "#chat", fmt.Sprintf("message %d", i), ircconn.SayOptions{})
+			if err != nil || len(lines) != 1 || lines[0].Nick != "silt" || lines[0].Role != "op" || !lines[0].Unconfirmed {
+				t.Errorf("a message was saved as %+v: %v", lines, err)
+			}
+		})
+	}
+	for range waiting {
+		<-heard
+	}
+	server.DropConnections()
+	sending.Wait()
+}
+
+func roleIn(session *ircconn.Session, nick string) string {
+	for _, member := range session.Members("#chat") {
+		if member.Nick == nick {
+			return string(member.Role)
+		}
+	}
+	return ""
 }

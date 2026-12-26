@@ -351,6 +351,9 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	if options.Action {
 		payload = actionPrefix + piece + ctcpDelimiter
 	}
+	// A lost connection forgets both.
+	nick := s.conn.CurrentNick()
+	role := s.roster.Role(target, nick)
 	got, entry, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, own)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
@@ -358,7 +361,7 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	if got.refused {
 		return Line{}, false, RefusedError{Target: target, Reason: got.reason}
 	}
-	line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true, Unconfirmed: true}
+	line := Line{Target: target, Kind: kind, Nick: nick, Role: role, Time: time.Now(), Self: true, Unconfirmed: true}
 	line.Text, line.Style = Styled(piece)
 	echoed := func(echo ircmsg.Message) (Line, bool) {
 		confirmed, readable := s.spoken(echo)
