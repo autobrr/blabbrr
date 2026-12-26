@@ -392,6 +392,13 @@ func (s *Server) Away(nick, message string) {
 	s.away[domain.Fold(nick)] = message
 }
 
+// SetPassword changes the password of an account, for logins from now on.
+func (s *Server) SetPassword(account, password string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Accounts[account] = password
+}
+
 func (s *Server) HoldAnswers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -25,6 +25,13 @@ func reachedDifferently(before, after domain.NetworkConfig) bool {
 		before.Secrets.Readable(domain.SecretServerPassword) != after.Secrets.Readable(domain.SecretServerPassword)
 }
 
+// changesOnlyItsLogin tells whether an edit changes nothing about the connection
+// but the password and the trusted certificate, which the way back to soju can need.
+func changesOnlyItsLogin(before, after domain.NetworkConfig) bool {
+	after.Pins, after.Secrets.AccountPassword, after.Secrets.Unreadable = before.Pins, before.Secrets.AccountPassword, before.Secrets.Unreadable
+	return !reachedDifferently(before, after)
+}
+
 // InviteSetting describes a saved invite command without its secrets. A
 // command with no template is secret as a whole, and only its state is told.
 type InviteSetting struct {
@@ -240,13 +247,22 @@ func (b *Bouncer) applyInvites(saved *domain.NetworkConfig, edit NetworkEdit) er
 var errSendingOnce = fmt.Errorf("%w: one-time invites are being sent. Try again in a moment", ErrInvalid)
 
 func (b *Bouncer) editableNetwork(id domain.NetworkID) (*network, error) {
+	running, err := b.returningNetwork(id)
+	if err == nil && b.holds(running) {
+		return nil, errMovingChange
+	}
+	return running, err
+}
+
+// returningNetwork is editableNetwork for what can also change on the way back to soju.
+func (b *Bouncer) returningNetwork(id domain.NetworkID) (*network, error) {
 	running, err := b.running(id)
 	switch {
 	case err != nil:
 		return nil, err
 	case running.sendingOnce:
 		return nil, errSendingOnce
-	case b.holds(running) && !running.returning:
+	case b.holds(running) && running.returning == nil:
 		return nil, errMovingChange
 	}
 	return running, nil
@@ -271,7 +287,7 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		}
 	}
 	return perform(ctx, b, func(ctx context.Context) (domain.NetworkStatus, error) {
-		running, err := b.editableNetwork(id)
+		running, err := b.returningNetwork(id)
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
@@ -319,9 +335,13 @@ func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit Net
 		if err := applyConnect(&config, beforeConnect, edit.OnConnect); err != nil {
 			return domain.NetworkStatus{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
+		if running.returning != nil && !changesOnlyItsLogin(before, config) {
+			return domain.NetworkStatus{}, errReturningChange
+		}
 		if err := b.saveNetwork(ctx, running, config, edit.ConfirmAutobrr); err != nil {
 			return domain.NetworkStatus{}, err
 		}
+		running.returnNow()
 		if !config.Disabled && reachedDifferently(before, config) {
 			b.disconnect(running)
 			b.connect(ctx, running, channelsOf(config))
@@ -356,7 +376,7 @@ func (b *Bouncer) SetConnected(ctx context.Context, id domain.NetworkID, connect
 
 func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		running, err := b.editableNetwork(id)
+		running, err := b.returningNetwork(id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -367,6 +387,8 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 		b.mu.Lock()
 		delete(b.networks, id)
 		b.mu.Unlock()
+		b.releaseSends(running)
+		running.returnNow()
 		b.hub.Publish(domain.NetworkRemoved{ID: id})
 		return struct{}{}, nil
 	})

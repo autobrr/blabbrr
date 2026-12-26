@@ -13,9 +13,11 @@ import (
 
 const confirmWithin = 10 * 60_000
 
-// Confirm gives a message that was saved without an answer the time and ID that the server gave it.
+// Confirm notes the time and ID that the server gave a message that was saved
+// without an answer. The message keeps its own time, because the ones after it
+// were saved with earlier times than the server's.
 func (s *Store) Confirm(ctx context.Context, id domain.MessageID, at domain.UnixMilli, msgid string) (domain.Message, error) {
-	confirmed, err := s.writer.ExecContext(ctx, `UPDATE message_log SET ts=?1,msgid=coalesce(?2,msgid),flags=flags&~?3 WHERE id=?4 AND flags&?3!=0 AND block_id IS NULL`,
+	confirmed, err := s.writer.ExecContext(ctx, `UPDATE message_log SET echoed_ts=?1,echoed_after=(SELECT seq FROM sqlite_sequence WHERE name='message_log'),msgid=coalesce(?2,msgid),flags=flags&~?3 WHERE id=?4 AND flags&?3!=0 AND block_id IS NULL`,
 		at, nullable(msgid), flagUnconfirmed, id)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("confirm message %d: %w", id, err)
@@ -24,6 +26,14 @@ func (s *Store) Confirm(ctx context.Context, id domain.MessageID, at domain.Unix
 		return domain.Message{}, errors.Join(ErrNotFound, err)
 	}
 	return s.Reader().Message(ctx, id)
+}
+
+// Refuse marks a message that the server did not take, so nothing confirms it later.
+func (s *Store) Refuse(ctx context.Context, id domain.MessageID) error {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE message_log SET flags=flags&~?1|?2 WHERE id=?3 AND flags&?1!=0`, flagUnconfirmed, flagRefused, id); err != nil {
+		return fmt.Errorf("mark message %d as refused: %w", id, err)
+	}
+	return nil
 }
 
 // Unconfirmed finds the oldest message that was saved without an answer and
@@ -48,6 +58,15 @@ func (r *Reader) Newest(ctx context.Context, room domain.BufferID) (domain.UnixM
 	if err := r.db.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND flags&? !=0 ORDER BY ts DESC LIMIT 1),0)`,
 		room, flagConversational).Scan(&at); err != nil {
 		return 0, fmt.Errorf("find the newest message of conversation %d: %w", room, err)
+	}
+	return at, nil
+}
+
+// Oldest returns when the oldest message of a network was sent, or 0.
+func (r *Reader) Oldest(ctx context.Context, network domain.NetworkID) (domain.UnixMilli, error) {
+	var at domain.UnixMilli
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(min((SELECT ts FROM message_log WHERE buffer_id=b.id ORDER BY ts LIMIT 1)),0) FROM buffers b WHERE b.network_id=?`, network).Scan(&at); err != nil {
+		return 0, fmt.Errorf("find the oldest message of network %d: %w", network, err)
 	}
 	return at, nil
 }
@@ -77,7 +96,7 @@ func (r *Reader) Late(ctx context.Context, room domain.Buffer, drafts []Draft) (
 		from, to = min(from, draft.Time), max(to, draft.Time)
 	}
 	from, to = wholeSecond(from)-confirmWithin, to+confirmWithin
-	saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?!=0`, room.ID, from, to, flagConversational)
+	saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room.ID, from, to, flagConversational|flagRefused, flagConversational)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -124,12 +143,15 @@ func sameID(draft Draft, saved domain.Message) bool {
 }
 
 func sameMoment(draft Draft, saved domain.Message) bool {
-	return !saved.Unconfirmed && draft.Time == saved.Time && !differentIDs(draft, saved)
+	return !saved.Unconfirmed && draft.Time == heardAt(saved) && !differentIDs(draft, saved)
 }
 
 func sameSecond(draft Draft, saved domain.Message) bool {
-	return !saved.Unconfirmed && draft.Time%1000 == 0 && draft.Time == wholeSecond(saved.Time) && !differentIDs(draft, saved)
+	return !saved.Unconfirmed && draft.Time%1000 == 0 && draft.Time == wholeSecond(heardAt(saved)) && !differentIDs(draft, saved)
 }
+
+// heardAt is the time that soju has for a message.
+func heardAt(saved domain.Message) domain.UnixMilli { return cmp.Or(saved.Echoed.At, saved.Time) }
 
 func answers(draft Draft, saved domain.Message) bool {
 	return saved.Unconfirmed && max(draft.Time-saved.Time, saved.Time-draft.Time) <= confirmWithin

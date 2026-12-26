@@ -120,19 +120,10 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 	rest(t.Context(), 50*time.Millisecond)
 	reader.hearsLive(t, network)
 	var sent atomic.Int64
-	quiet := func() (resume func()) { return func() {} }
-	if store == "fs" || len(upstream.Lacks) > 0 {
-		// soju can save a message that crosses one of your own in the other order, and then only message IDs in a database tell them apart.
-		quiet = func() func() {
-			talk.mu.Lock()
-			rest(t.Context(), 50*time.Millisecond)
-			return talk.mu.Unlock
-		}
-	}
 	send := func(reader *sojuReader) (stop func()) {
 		ended := make(chan struct{})
 		var sending sync.WaitGroup
-		sending.Go(func() { reader.send(t, ended, network, &sent, quiet, trouble == sojuTrouble{name: "undisturbed"}) })
+		sending.Go(func() { reader.send(t, ended, network, &sent, trouble == sojuTrouble{name: "undisturbed"}) })
 		stop = sync.OnceFunc(func() { close(ended); sending.Wait() })
 		t.Cleanup(stop)
 		return stop
@@ -417,7 +408,7 @@ func (r *sojuReader) news(t *testing.T) {
 	}
 }
 
-func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.NetworkID, sent *atomic.Int64, quiet func() (resume func()), undisturbed bool) {
+func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.NetworkID, sent *atomic.Int64, undisturbed bool) {
 	for {
 		pace := 300 * time.Millisecond
 		if sent.Load() >= 3 {
@@ -440,9 +431,7 @@ func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.Ne
 		if err != nil {
 			continue
 		}
-		resume := quiet()
 		_, err = r.chat.Send(r.running, SendRequest{Buffer: room.ID, Text: text, ClientTag: rand.Text()})
-		resume()
 		if err == nil {
 			sent.Add(1)
 		} else if undisturbed {

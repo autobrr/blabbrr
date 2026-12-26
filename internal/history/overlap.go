@@ -40,6 +40,7 @@ type liveLine struct {
 	sighting
 	id          domain.MessageID
 	newest      domain.UnixMilli
+	late        bool
 	unconfirmed bool
 	taken       bool
 }
@@ -166,9 +167,9 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	words := fingerprint{maphash.MakeSeed()}
 	var live []liveLine
 	var replies []waitingReply
-	for after := reserved; ; after = live[len(live)-1].id {
-		saved, err := queryMessages(ctx, db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? != 0 ORDER BY m.id LIMIT ?`,
-			room, after, flagConversational, comparedAtOnce)
+	for after := reserved; ; {
+		saved, err := queryMessages(ctx, db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? = ? ORDER BY m.id LIMIT ?`,
+			room, after, flagConversational|flagRefused, flagConversational, comparedAtOnce)
 		if err != nil {
 			return overlap{}, err
 		}
@@ -176,7 +177,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 			if m.Reply == nil && m.Origin.ReplyTo != "" && len(live) < comparedAtOnce {
 				replies = append(replies, waitingReply{msgid: m.Origin.ReplyTo, id: m.ID})
 			}
-			live = append(live, asLive(words, m))
+			live, after = append(live, asLive(words, m)), m.ID
 		}
 		if len(saved) < comparedAtOnce {
 			break
@@ -185,7 +186,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	for _, m := range notices {
 		live = append(live, asLive(words, m))
 	}
-	slices.SortFunc(live, func(a, b liveLine) int { return cmp.Compare(a.id, b.id) })
+	slices.SortStableFunc(live, inOrderOfArrival)
 	if len(live) == 0 {
 		return overlap{}, nil
 	}
@@ -198,8 +199,22 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	return out, err
 }
 
+// asLive puts a message that the server answered late where the answer arrived.
 func asLive(words fingerprint, m domain.Message) liveLine {
-	return liveLine{sighting: sighting{at: m.Time, said: words.of(wordingOf(m)), msgid: words.ofID(m.MsgID)}, id: m.ID, unconfirmed: m.Unconfirmed}
+	return liveLine{
+		sighting: sighting{at: heardAt(m), said: words.of(wordingOf(m)), msgid: words.ofID(m.MsgID)},
+		id:       max(m.ID, m.Echoed.After), late: m.Echoed.After != 0, unconfirmed: m.Unconfirmed,
+	}
+}
+
+func inOrderOfArrival(a, b liveLine) int {
+	switch {
+	case a.id != b.id || a.late == b.late:
+		return cmp.Compare(a.id, b.id)
+	case a.late:
+		return 1
+	}
+	return -1
 }
 
 func wordingOf(m domain.Message) wording {

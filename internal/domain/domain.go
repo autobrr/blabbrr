@@ -111,7 +111,15 @@ type Message struct {
 	Via         string      `json:"via,omitempty"`
 	MsgID       string      `json:"-"`
 	Unconfirmed bool        `json:"-"`
+	Echoed      LateEcho    `json:"-"`
 	Origin      Origin      `json:"-"`
+}
+
+// LateEcho is the server's answer to a message that was already saved: the time
+// it gave the message and the newest message here when the answer arrived.
+type LateEcho struct {
+	At    UnixMilli
+	After MessageID
 }
 
 // Origin is the IRC framing of a stored line. The chat view does not show

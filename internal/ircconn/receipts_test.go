@@ -112,11 +112,11 @@ func TestSojuGetsAReceiptForYourOwnMessageOnceItIsSaved(t *testing.T) {
 	saving, release := make(chan struct{}), make(chan struct{})
 	sent := make(chan error, 1)
 	go func() {
-		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) (func(ircconn.Line), error) {
+		_, err := session.Say(t.Context(), "#chat", "mine", savedBy(func() (func(ircconn.Line), error) {
 			close(saving)
 			<-release
 			return nil, nil
-		}})
+		}))
 		select {
 		case sent <- err:
 		case <-t.Context().Done():
@@ -235,7 +235,7 @@ func TestAMessageThatWasNotSavedHoldsBackLaterReceiptsOfItsChat(t *testing.T) {
 func TestYourOwnMessageThatWasNotSavedGetsNoReceipt(t *testing.T) {
 	server, session, _, saved := throughSoju(t)
 	refused := errors.New("disk full")
-	if _, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) (func(ircconn.Line), error) { return nil, refused }}); !errors.Is(err, refused) {
+	if _, err := session.Say(t.Context(), "#chat", "mine", savedBy(func() (func(ircconn.Line), error) { return nil, refused })); !errors.Is(err, refused) {
 		t.Fatalf("got %v", err)
 	}
 	server.Say("zeph", "#chat", "after yours")
@@ -256,11 +256,11 @@ func TestARepeatIsNotMistakenForTheMessageBeforeYourOwn(t *testing.T) {
 	saved.save()
 	eventually(t, "its receipt", confirms(server, "ok"))
 	second := heardLine(sink, "ok").Time
-	if _, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) (func(ircconn.Line), error) {
+	if _, err := session.Say(t.Context(), "#chat", "mine", savedBy(func() (func(ircconn.Line), error) {
 		server.Withdraw("batch")
 		reconnected(t, server, session, sink)
 		return nil, nil
-	}}); err != nil {
+	})); err != nil {
 		t.Fatal(err)
 	}
 	server.SayTagged("zeph", "silt", "ok", map[string]string{"batch": "1", "time": second.UTC().Format("2006-01-02T15:04:05.000Z")})
@@ -272,11 +272,11 @@ func TestAStopDoesNotWaitForAMessageThatIsStillBeingSaved(t *testing.T) {
 	saving, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	go func() {
-		_, _ = session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) (func(ircconn.Line), error) {
+		_, _ = session.Say(t.Context(), "#chat", "mine", savedBy(func() (func(ircconn.Line), error) {
 			close(saving)
 			<-release
 			return nil, nil
-		}})
+		}))
 	}()
 	<-saving
 	for range 200 {

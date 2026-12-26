@@ -102,7 +102,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
-			case op.line.Echoed && b.confirmSaved(incoming, draft):
+			case op.line.Repeated && b.confirmSaved(incoming, draft, flush):
 				op.line.Settle(true)
 				running.live.prepare(op.line).finish(nil)
 			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
@@ -165,11 +165,12 @@ func (b *Bouncer) process(ctx context.Context) error {
 	return nil
 }
 
-// confirmSaved takes a line of our own as the answer to a message that was
-// saved without one, such as before the connection dropped.
-func (b *Bouncer) confirmSaved(ctx context.Context, draft history.Draft) bool {
+// confirmSaved takes a line of our own that soju repeats as the answer to a
+// message that was saved without one before the connection dropped.
+func (b *Bouncer) confirmSaved(ctx context.Context, draft history.Draft, flush func()) bool {
 	id, err := b.reader.Unconfirmed(ctx, draft)
 	if err == nil {
+		flush()
 		err = b.confirm(ctx, id, draft.Time, draft.MsgID)
 	}
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
@@ -277,6 +278,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Role:        line.Role,
 		Self:        line.Self,
 		Unconfirmed: line.Unconfirmed,
+		Refused:     line.Refused,
 		MsgID:       line.MsgID,
 		Highlight:   !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:       reply,

@@ -122,13 +122,40 @@ func TestLateMessagesAreOnlyTheOnesThatNeverArrived(t *testing.T) {
 		t.Fatalf("the unconfirmed message is %d: %v", found, err)
 	}
 	message, err := r.store.Confirm(t.Context(), saved[3].ID, echo.Time, "own")
-	if err != nil || message.Unconfirmed || message.MsgID != "own" || message.Time != echo.Time {
+	if err != nil || message.Unconfirmed || message.MsgID != "own" || message.Time != saved[3].Time || message.Echoed.At != echo.Time {
 		t.Fatalf("the confirmed message is %+v: %v", message, err)
+	}
+	unnumbered := echo
+	unnumbered.MsgID = ""
+	if again, _, err := r.reader.Late(t.Context(), room, []Draft{unnumbered}); err != nil || len(again) != 0 {
+		t.Errorf("a confirmed message is missing the next time: %+v, %v", again, err)
 	}
 	if _, err := r.store.Confirm(t.Context(), saved[3].ID, echo.Time+5, "other"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a confirmed message was confirmed again: %v", err)
 	}
 	if _, err := r.reader.Unconfirmed(t.Context(), echo); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a confirmed message still waits: %v", err)
+	}
+}
+
+func TestARefusedMessageIsNoCopyOfTheSameWords(t *testing.T) {
+	r := openRooms(t)
+	room, err := r.reader.Buffer(t.Context(), r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := Draft{Buffer: r.lounge, Time: domain.UnixMilli(firstMoment.UnixMilli()), Kind: domain.KindMessage, Nick: "silt", Text: "typed", Self: true, Unconfirmed: true}
+	refused := r.say(t, mine)[0]
+	if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reader.Unconfirmed(t.Context(), mine); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a refused message still waits: %v", err)
+	}
+	fromThePhone := mine
+	fromThePhone.Unconfirmed = false
+	missing, confirmed, err := r.reader.Late(t.Context(), room, []Draft{fromThePhone})
+	if err != nil || len(missing) != 1 || len(confirmed) != 0 {
+		t.Errorf("missing are %+v and confirmed %+v: %v", missing, confirmed, err)
 	}
 }

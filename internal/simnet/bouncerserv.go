@@ -14,6 +14,13 @@ func (s *Server) Paused(upstream string) bool {
 	return s.paused[strings.ToLower(upstream)]
 }
 
+// Resume connects a paused network again, as somebody does in another client.
+func (s *Server) Resume(upstream string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused[strings.ToLower(upstream)] = false
+}
+
 func (s *Server) boundLocked(c *client) (Upstream, bool) {
 	_, bound, _ := strings.Cut(c.account, "/")
 	bound, _, _ = strings.Cut(bound, "@")

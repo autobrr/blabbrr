@@ -186,6 +186,8 @@ type sojuMove struct {
 	move    history.MoveRecord
 	plan    history.MovePlan
 	timing  MoveTiming
+	// resumed is set once soju has the network on again on the way back.
+	resumed bool
 }
 
 func (b *Bouncer) newSojuMove(move history.MoveRecord) *sojuMove {
@@ -198,8 +200,7 @@ func (b *Bouncer) newSojuMove(move history.MoveRecord) *sojuMove {
 // runSoju works through the moves and the fetches of old messages, one at a
 // time. A network that goes back to soju does not hold up the others.
 func (b *Bouncer) runSoju(ctx context.Context) {
-	returning := make(map[domain.NetworkID]bool)
-	returned := make(chan domain.NetworkID)
+	var returning sync.Map
 	var coming sync.WaitGroup
 	defer coming.Wait()
 	for ctx.Err() == nil {
@@ -212,24 +213,23 @@ func (b *Bouncer) runSoju(ctx context.Context) {
 			continue
 		}
 		for _, move := range moves {
-			if move.State == domain.MoveReturning && !returning[move.Network] {
-				returning[move.Network] = true
-				coming.Go(func() {
-					b.newSojuMove(move).comeBack(ctx)
-					select {
-					case returned <- move.Network:
-					case <-ctx.Done():
-					}
-				})
+			if move.State != domain.MoveReturning {
+				continue
 			}
+			if _, already := returning.LoadOrStore(move.Network, true); already {
+				continue
+			}
+			coming.Go(func() {
+				b.newSojuMove(move).comeBack(ctx)
+				returning.Delete(move.Network)
+				b.wakeSoju()
+			})
 		}
 		if b.workOnSoju(ctx, moves) {
 			continue
 		}
 		select {
 		case <-b.sojuWake:
-		case network := <-returned:
-			delete(returning, network)
 		case <-ctx.Done():
 		}
 	}
@@ -331,7 +331,9 @@ func (w *sojuMove) giveUp(ctx context.Context, cause error) error {
 			return struct{}{}, err
 		}
 		if running, err := w.bouncer.running(w.network); err == nil {
-			running.returning = held
+			if held {
+				running.returning = make(chan struct{}, 1)
+			}
 		}
 		return struct{}{}, nil
 	})
@@ -437,7 +439,11 @@ func (w *sojuMove) check(ctx context.Context) error {
 		}
 		return &moveError{reason: fmt.Sprintf("blabbrr could not connect to %s: %s.", w.plan.Config.Address, plainCause(err))}
 	}
-	if err := w.insist(ctx, w.bouncer.sojuPatience(), sojuRetryFirst, sojuRetryLast, func() error { return w.fetchLate(ctx) }); err != nil {
+	var checked domain.UnixMilli
+	if err := w.insist(ctx, w.bouncer.sojuPatience(), sojuRetryFirst, sojuRetryLast, func() (err error) {
+		checked, err = w.fetchLate(ctx)
+		return err
+	}); err != nil {
 		return err
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
@@ -446,7 +452,7 @@ func (w *sojuMove) check(ctx context.Context) error {
 			return struct{}{}, err
 		}
 		err = w.save(ctx, &w.plan, func(move *history.MoveRecord) {
-			move.State, move.Reason, move.Begun = domain.MovePausing, "", domain.UnixMilli(time.Now().UnixMilli())
+			move.State, move.Reason, move.Begun = domain.MovePausing, "", checked
 			move.Paused, move.Owed = link.Paused, move.Owed || !link.Paused
 		})
 		if err == nil {
@@ -486,6 +492,12 @@ func (w *sojuMove) inspect(ctx context.Context) (ircconn.SojuLink, error) {
 	link, err := control.Link(ctx)
 	if err != nil {
 		return ircconn.SojuLink{}, err
+	}
+	// Someone can have turned the network on again in soju since the last move.
+	if link.Paused != w.move.Paused || w.move.Owed && !link.Paused {
+		if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Paused, move.Owed = link.Paused, move.Owed && link.Paused }); err != nil {
+			return ircconn.SojuLink{}, err
+		}
 	}
 	names := make([]string, 0, len(w.plan.Config.Channels))
 	for _, channel := range w.plan.Config.Channels {
@@ -645,10 +657,15 @@ func (w *sojuMove) sojuName() string {
 }
 
 func (w *sojuMove) fetch(ctx context.Context) error {
-	if err := w.insist(ctx, w.timing.Patience, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchLate(ctx) }); err != nil {
+	if err := w.insist(ctx, w.timing.Patience, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchArrived(ctx) }); err != nil {
 		return err
 	}
 	return w.advance(ctx, domain.MoveConnecting)
+}
+
+func (w *sojuMove) fetchArrived(ctx context.Context) error {
+	_, err := w.fetchLate(ctx)
+	return err
 }
 
 func (w *sojuMove) connect(ctx context.Context) error {
@@ -779,15 +796,28 @@ func (w *sojuMove) comeBack(ctx context.Context) {
 			return
 		}
 		w.log.Warn().Err(err).Msg("could not turn the network on again in soju yet")
-		if reason := cause + notBackYet + w.explain(err); reason != w.move.Reason && w.move.State == domain.MoveReturning {
+		if reason := cause + notBackYet + w.explain(err); !w.resumed && reason != w.move.Reason && w.move.State == domain.MoveReturning {
 			if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Reason = reason }); err != nil && ctx.Err() == nil {
 				w.log.Error().Err(err).Msg("could not save why the network is not back in soju yet")
 			}
 		}
-		if !rest(ctx, wait) {
+		if !w.restUntilEdit(ctx, wait) {
 			return
 		}
 	}
+}
+
+func (w *sojuMove) restUntilEdit(ctx context.Context, wait time.Duration) bool {
+	running, err := w.bouncer.running(w.network)
+	if err != nil {
+		return false
+	}
+	select {
+	case <-running.returning:
+	case <-time.After(wait):
+	case <-ctx.Done():
+	}
+	return ctx.Err() == nil
 }
 
 func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err error) {
@@ -800,7 +830,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	}
 	config := w.bouncer.configOf(running)
 	if _, _, soju := sojuBinding(config); !soju || sourceOf(config) != w.move.Source {
-		return true, "Its connection changed meanwhile, so blabbrr did not turn the old network on again in soju.", nil
+		return !w.resumed, "Its connection to soju changed meanwhile. Check in soju whether the network is on.", nil
 	}
 	control, err := ircconn.OpenSojuControl(ctx, w.bouncer.sojuLogin(running, sojuMoveClient))
 	if err != nil {
@@ -817,6 +847,11 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 			return true, fmt.Sprintf("soju did not turn the network on again: %s. Send network update %s -enabled true to BouncerServ.", trimStop(string(refused)), w.sojuName()), nil
 		}
 		if err != nil {
+			return false, "", err
+		}
+	}
+	if w.resumed = true; w.move.Paused {
+		if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Paused = false }); err != nil {
 			return false, "", err
 		}
 	}
@@ -838,7 +873,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 // fetchMissed brings what arrived in soju before blabbrr was back. soju before
 // 0.10.0 forgets what it still owes a client when a network is turned on again.
 func (w *sojuMove) fetchMissed(ctx context.Context) (note string, err error) {
-	err = w.insist(ctx, reviveWait, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchLate(ctx) })
+	err = w.insist(ctx, reviveWait, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchArrived(ctx) })
 	switch {
 	case err == nil:
 		return "", nil
@@ -860,7 +895,7 @@ func (w *sojuMove) endReturn(ctx context.Context, reason string, paused bool) er
 		}); err != nil {
 			return struct{}{}, err
 		}
-		running.returning = false
+		running.returning = nil
 		w.bouncer.releaseSends(running)
 		return struct{}{}, nil
 	})

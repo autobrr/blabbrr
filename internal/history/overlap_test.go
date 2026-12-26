@@ -382,6 +382,39 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatCameLateLeavesTheRestOfTheChatAlone(t *testing.T) {
+	for _, coarse := range []bool{false, true} {
+		t.Run("seconds="+strconv.FormatBool(coarse), func(t *testing.T) {
+			b := openReserved(t)
+			room := b.open(t, b.network, "#room")
+			mine := said(0, 2300, "silt", "mine")
+			mine.Self = true
+			typed := mine
+			typed.Time, typed.Unconfirmed = said(0, 200, "", "").Time, true
+			talk := []Draft{said(0, 0, "ivy", "before"), said(0, 100, "ivy", "a"), said(0, 1200, "ivy", "ok"), said(0, 1500, "oak", "b"), mine, said(0, 2400, "ivy", "ok"), said(0, 3100, "oak", "c")}
+			if coarse {
+				talk = wholeSecondTimes(talk)
+			}
+			answer := talk[4]
+			saved := b.say(t, numbered(room, talk[1], typed, talk[2], talk[3])...)
+			confirmed, err := b.store.Confirm(t.Context(), saved[1].ID, answer.Time, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if confirmed.Time != typed.Time {
+				t.Errorf("the message moved from %d to %d, behind the ones after it", typed.Time, confirmed.Time)
+			}
+			b.say(t, numbered(room, talk[5], talk[6])...)
+			b.stage(t, room, "", "end", numbered(room, talk...)...)
+			b.settle(t)
+			b.place(t)
+			if got, want := b.texts(t, room), []string{"before", "a", "mine", "ok", "b", "ok", "c"}; !slices.Equal(got, want) {
+				t.Fatalf("the chat reads %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAMessageIDMatchesWhenTheClocksDisagree(t *testing.T) {
 	for _, drift := range []domain.UnixMilli{-40, 40, -2000, 2000} {
 		t.Run(strconv.Itoa(int(drift)), func(t *testing.T) {

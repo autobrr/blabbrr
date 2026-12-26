@@ -11,3 +11,6 @@ CREATE TABLE soju_moves (
     channels   TEXT    NOT NULL DEFAULT '[]',
     plan       TEXT    NOT NULL DEFAULT ''
 );
+
+ALTER TABLE message_log ADD COLUMN echoed_ts INTEGER;
+ALTER TABLE message_log ADD COLUMN echoed_after INTEGER;

@@ -134,8 +134,8 @@ type network struct {
 	// held is closed when sending may go on. It is nil while nothing holds the sends back.
 	held    chan struct{}
 	sending int
-	// returning is set while soju takes the network back, when the network can be edited again.
-	returning bool
+	// returning is set while soju takes the network back. A value ends the wait before the next attempt.
+	returning chan struct{}
 	position  int
 	status    domain.NetworkStatus
 	buffers   map[string]domain.BufferID
@@ -468,7 +468,10 @@ func newNetwork(saved domain.Network) *network {
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network, moving domain.SojuMoveState) error {
 	running := newNetwork(saved)
 	if moving.Holds() {
-		running.held, running.returning = make(chan struct{}), moving == domain.MoveReturning
+		running.held = make(chan struct{})
+	}
+	if moving == domain.MoveReturning {
+		running.returning = make(chan struct{}, 1)
 	}
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
@@ -707,11 +710,12 @@ func perform[T any](ctx context.Context, b *Bouncer, work func(context.Context) 
 	return submit(ctx, b, false, work)
 }
 
-func finish[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
-	return submit(ctx, b, true, work)
+func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (T, error) {
+	return enlist(ctx, b, finish, work)()
 }
 
-func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (T, error) {
+// enlist gives work its place in the queue. The function it returns waits for the outcome.
+func enlist[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (wait func() (T, error)) {
 	done := make(chan outcome[T], 1)
 	answer := func(value T, err error) {
 		select {
@@ -727,19 +731,19 @@ func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(conte
 			answer(zero, ErrStopped)
 		},
 	})
-	if err != nil {
+	return func() (T, error) {
 		var zero T
-		return zero, err
-	}
-	select {
-	case result := <-done:
-		return result.value, result.err
-	case <-ctx.Done():
-		var zero T
-		return zero, ctx.Err()
-	case <-b.stopped:
-		var zero T
-		return zero, ErrStopped
+		if err != nil {
+			return zero, err
+		}
+		select {
+		case result := <-done:
+			return result.value, result.err
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-b.stopped:
+			return zero, ErrStopped
+		}
 	}
 }
 

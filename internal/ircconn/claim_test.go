@@ -52,7 +52,7 @@ func TestDelayedInviteEchoStaysPrivateAfterOtherMessages(t *testing.T) {
 	if s.claimedLocked("PRIVMSG", "gate", "other", "") >= 0 {
 		t.Fatal("an unrelated message was hidden")
 	}
-	s.refusedAt("gate")
+	s.refusedAt("401", "gate")
 	if s.claimedLocked("PRIVMSG", "gate", "enter disposable", "") < 0 {
 		t.Fatal("an unrelated refusal exposed a late sign-in echo")
 	}

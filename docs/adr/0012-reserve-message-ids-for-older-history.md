@@ -23,7 +23,9 @@ blabbrr walks backwards from the newest older message. The same message ID, spea
 
 A live message without a shared ID only counts if it was saved before that page of older messages was. soju stores a message before it sends it, so such a copy must turn up in that page or a later one.
 
-A message that you send from blabbrr normally comes back from the server with its time. When it does not come back within five seconds, or the connection drops first, blabbrr saves it with its own time and marks it. A marked message never stands in for an older one. If an older message has the same speaker and text and the two times are within a minute, both stay and the walk goes on, because the older one is probably the same message.
+A message that you send from blabbrr normally comes back from the server with its time. When it does not come back within five seconds, or the connection drops first, blabbrr saves it with its own time and marks it. A marked message never stands in for an older one. If an older message has the same speaker and text and the two times are within a minute, both stay and the walk goes on, because the older one is probably the same message. When the answer comes after all, the message loses its mark and keeps the time it was saved with. Its place in the walk is the moment of the answer, because soju stored it then. A message that the server refused keeps its mark and is no copy of anything.
+
+Only the answer to that message removes the mark: one with its label, one with its message ID, the repeat that soju sends after a reconnect, or the last fetch of a move, which counts how often soju holds the same words. The same words from another client show as a message of their own.
 
 This asks a few things of the fetch:
 
@@ -37,7 +39,7 @@ This asks a few things of the fetch:
 
 Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's, or if blabbrr never got them back from the server.
 
-soju lets ten messages through to the network at once and then one every two seconds, and signing in uses the same allowance. A message that waits longer than five seconds for that is saved with blabbrr's time and shows twice. Your own message and one that arrives within the same few milliseconds can be stored in the other order. In text logs, and on networks without message IDs, the messages before them that arrived both ways then show twice. The same happens with soju before 0.6.0, whose text logs have whole seconds while its live messages have milliseconds.
+soju lets ten messages through to the network at once and then one every two seconds, and signing in uses the same allowance. A message that waits longer than five seconds for that is saved with blabbrr's time and shows twice if its answer never comes. blabbrr saves your own message where its answer arrived among the others, so the two sides have the same order. If they still differ in text logs or on networks without message IDs, the messages before that place that arrived both ways show twice. That happens with soju before 0.6.0, whose text logs have whole seconds while its live messages have milliseconds.
 
 Three rare cases can lose a message. All of them need the same person to write the same text twice at the same time, which means the same second in text logs and the same millisecond otherwise:
 

@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -11,54 +12,65 @@ import (
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
-const lateMargin = 10 * time.Minute
+const lateMargin = domain.UnixMilli(10 * 60_000)
 
 // fetchLate brings the messages that soju saved and never sent here. It can
-// run as often as needed, because it only adds what is missing.
-func (w *sojuMove) fetchLate(ctx context.Context) error {
+// run as often as needed, because it only adds what is missing. It goes through
+// every chat until the pause. After that only the chats that soju saved to
+// since then are left, so that a long list of old chats does not prolong the
+// pause. newest is the time of soju's newest message, by soju's own clock.
+func (w *sojuMove) fetchLate(ctx context.Context) (newest domain.UnixMilli, err error) {
 	work := &sojuImport{bouncer: w.bouncer, network: w.network}
 	if _, _, err := work.live(); err != nil {
-		return err
+		return 0, err
 	}
-	err := work.open(ctx)
+	err = work.open(ctx)
 	if errors.Is(err, ircconn.ErrNoHistory) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer work.old.Close()
 	chats, complete, err := work.old.List(ctx)
 	if errors.Is(err, ircconn.ErrNoHistory) {
-		return nil
+		return 0, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !complete {
 		w.log.Warn().Int("chats", len(chats)).Msg("soju did not list all of its chats")
 	}
-	begun := time.Now()
-	if w.move.Begun != 0 {
-		begun = time.UnixMilli(int64(w.move.Begun))
+	for _, chat := range chats {
+		newest = max(newest, chat.Latest)
+	}
+	checked := cmp.Or(w.move.Begun, newest, domain.UnixMilli(time.Now().UnixMilli()))
+	var earliest domain.UnixMilli
+	if !w.plan.OldMessages {
+		if earliest, err = w.bouncer.reader.Oldest(ctx, w.network); err != nil {
+			return 0, err
+		}
+		earliest = cmp.Or(earliest, checked+1)
 	}
 	for _, chat := range chats {
-		if err := w.fetchLateChat(ctx, work, chat, begun); err != nil {
-			return err
+		if w.move.Begun != 0 && chat.Latest != 0 && chat.Latest < checked-lateMargin {
+			continue
+		}
+		if err := w.fetchLateChat(ctx, work, chat, checked, earliest); err != nil {
+			return 0, err
 		}
 	}
-	return nil
+	return newest, nil
 }
 
-func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat ircconn.OldChat, begun time.Time) error {
-	since, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.arrivedUntil(ctx, chat.Name, begun) })
+func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat ircconn.OldChat, checked, earliest domain.UnixMilli) error {
+	since, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.arrivedUntil(ctx, chat, checked) })
 	if err != nil {
 		return err
 	}
-	if chat.Latest != 0 && chat.Latest < since {
-		return nil
-	}
-	through, err := ircconn.Since(since)
+	since = max(since-lateMargin, earliest)
+	through, err := ircconn.Since(since-since%1000, chat.Latest)
 	if err != nil {
 		return err
 	}
@@ -75,11 +87,6 @@ func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat irc
 			w.log.Warn().Str("chat", chat.Name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
 		}
 		last := page.Through == through
-		if len(page.Lines) > 0 {
-			if err := session.CaughtUp(ctx, generation); err != nil {
-				return err
-			}
-		}
 		ready := slices.Concat(waiting, slices.DeleteFunc(page.Lines, session.Ignores))
 		waiting = nil
 		if !last {
@@ -87,7 +94,7 @@ func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat irc
 		}
 		if len(ready) > 0 {
 			page.Lines = ready
-			if _, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, w.addLate(ctx, page) }); err != nil {
+			if err := w.addPage(ctx, page, func() error { return session.CaughtUp(ctx, generation) }); err != nil {
 				return err
 			}
 		}
@@ -96,6 +103,22 @@ func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat irc
 		}
 		through = page.Through
 	}
+}
+
+// addPage adds what is missing, but only once the messages that soju sent
+// before the page are saved. Most pages miss nothing and need no wait.
+func (w *sojuMove) addPage(ctx context.Context, page ircconn.OldPage, caughtUp func() error) error {
+	add := func(certain bool) (bool, error) {
+		return w.bouncer.moveStep(ctx, func(ctx context.Context) (bool, error) { return w.addLate(ctx, page, certain) })
+	}
+	if done, err := add(false); done || err != nil {
+		return err
+	}
+	if err := caughtUp(); err != nil {
+		return err
+	}
+	_, err := add(true)
+	return err
 }
 
 // Text logs only have whole seconds, so a second is compared as a whole.
@@ -108,22 +131,18 @@ func beforeLastSecond(lines []ircconn.Line) (before, last []ircconn.Line) {
 	return lines[:cut:cut], slices.Clone(lines[cut:])
 }
 
-func (w *sojuMove) arrivedUntil(ctx context.Context, chat string, begun time.Time) (domain.UnixMilli, error) {
-	since := domain.UnixMilli(begun.UnixMilli())
-	room, err := w.roomOf(ctx, ircconn.OldPage{Name: chat})
+func (w *sojuMove) arrivedUntil(ctx context.Context, chat ircconn.OldChat, checked domain.UnixMilli) (domain.UnixMilli, error) {
+	room, err := w.roomOf(ctx, ircconn.OldPage{Name: chat.Name})
 	if err != nil {
 		return 0, err
 	}
+	var saved domain.UnixMilli
 	if room.ID != 0 {
-		newest, err := w.bouncer.reader.Newest(ctx, room.ID)
-		if err != nil {
+		if saved, err = w.bouncer.reader.Newest(ctx, room.ID); err != nil {
 			return 0, err
 		}
-		if newest != 0 {
-			since = min(since, newest)
-		}
 	}
-	return since - domain.UnixMilli(lateMargin.Milliseconds()), nil
+	return min(checked, cmp.Or(saved, checked), cmp.Or(chat.Latest, checked)), nil
 }
 
 func (w *sojuMove) roomOf(ctx context.Context, page ircconn.OldPage) (domain.Buffer, error) {
@@ -142,18 +161,18 @@ func (w *sojuMove) roomOf(ctx context.Context, page ircconn.OldPage) (domain.Buf
 	return room, err
 }
 
-func (w *sojuMove) addLate(ctx context.Context, page ircconn.OldPage) error {
+func (w *sojuMove) addLate(ctx context.Context, page ircconn.OldPage, certain bool) (done bool, err error) {
 	b := w.bouncer
 	running, err := w.unchanged()
 	if err != nil {
-		return err
+		return false, err
 	}
 	room, err := w.roomOf(ctx, page)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, deleted := running.deleted[domain.Fold(room.Name)]; deleted || room.Kind == domain.BufferServer {
-		return nil
+		return true, nil
 	}
 	ownNick := b.statusOf(running).Nick
 	drafts := make([]history.Draft, 0, len(page.Lines))
@@ -168,18 +187,21 @@ func (w *sojuMove) addLate(ctx context.Context, page ircconn.OldPage) error {
 	}
 	missing, confirmed, err := b.reader.Late(ctx, room, drafts)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if !certain && len(missing)+len(confirmed) > 0 {
+		return false, nil
 	}
 	for _, answer := range confirmed {
 		if err := b.confirm(ctx, answer.Message, answer.Draft.Time, answer.Draft.MsgID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if len(missing) == 0 {
-		return nil
+		return true, nil
 	}
 	w.log.Info().Str("chat", room.Name).Int("messages", len(missing)).Msg("added messages that soju had not sent")
-	return w.append(ctx, running, room, missing)
+	return true, w.append(ctx, running, room, missing)
 }
 
 func (w *sojuMove) append(ctx context.Context, running *network, room domain.Buffer, missing []history.Draft) error {

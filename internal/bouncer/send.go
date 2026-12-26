@@ -53,10 +53,12 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		return Sent{}, err
 	}
 	if parsed.kind.speaks() {
-		if err := b.awaitGate(ctx, buffer.Network, b.options.Move.withDefaults().Hold); err != nil {
-			return Sent{}, err
-		}
+		return afterMove(ctx, b, buffer.Network, b.options.Move.withDefaults().Hold, func() (Sent, error) { return b.run(ctx, request, buffer, parsed) })
 	}
+	return b.run(ctx, request, buffer, parsed)
+}
+
+func (b *Bouncer) run(ctx context.Context, request SendRequest, buffer domain.Buffer, parsed command) (Sent, error) {
 	switch parsed.kind {
 	case commandOpenQuery:
 		opened, err := b.openQuery(ctx, buffer.Network, parsed.target)
@@ -176,7 +178,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		stored   []domain.Message
 		storeErr error
 	)
-	options.Sent = func(line ircconn.Line) (func(ircconn.Line), error) {
+	options.Sent = func(line ircconn.Line) func() (func(ircconn.Line), error) {
 		if text := kept(line.Text); text != line.Text {
 			line.Text, line.Style = text, nil
 		}
@@ -188,15 +190,17 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 			line.ReplyTo = options.ReplyMsgID
 		}
 		tag := lineTag(clientTag, len(stored))
-		var message domain.Message
-		message, storeErr = finish(ctx, b, func(ctx context.Context) (domain.Message, error) {
+		saved := enlist(ctx, b, true, func(ctx context.Context) (domain.Message, error) {
 			return b.ingest(ctx, id, line, tag, replyTo)
 		})
-		if storeErr != nil {
-			return nil, storeErr
+		return func() (func(ircconn.Line), error) {
+			var message domain.Message
+			if message, storeErr = saved(); storeErr != nil {
+				return nil, storeErr
+			}
+			stored = append(stored, message)
+			return func(answer ircconn.Line) { b.answeredLate(context.WithoutCancel(ctx), message.ID, answer) }, nil
 		}
-		stored = append(stored, message)
-		return func(echo ircconn.Line) { b.confirmLate(context.WithoutCancel(ctx), message.ID, echo) }, nil
 	}
 	_, sayErr := session.Say(ctx, target, text, options)
 	switch {
@@ -218,14 +222,20 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 	return stored, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
 }
 
-func (b *Bouncer) confirmLate(ctx context.Context, id domain.MessageID, echo ircconn.Line) {
+func (b *Bouncer) answeredLate(ctx context.Context, id domain.MessageID, answer ircconn.Line) {
 	err := b.enqueue(ctx, func(ctx context.Context) {
-		if err := b.confirm(ctx, id, domain.UnixMilli(echo.Time.UnixMilli()), echo.MsgID); err != nil {
-			b.log.Error().Err(err).Msg("could not confirm a message that the server answered late")
+		var err error
+		if answer.Refused {
+			err = b.store.Refuse(ctx, id)
+		} else {
+			err = b.confirm(ctx, id, domain.UnixMilli(answer.Time.UnixMilli()), answer.MsgID)
+		}
+		if err != nil {
+			b.log.Error().Err(err).Msg("could not save the late answer to a message")
 		}
 	})
 	if err != nil {
-		b.log.Debug().Err(err).Msg("dropped a late echo after shutdown")
+		b.log.Debug().Err(err).Msg("dropped a late answer after shutdown")
 	}
 }
 

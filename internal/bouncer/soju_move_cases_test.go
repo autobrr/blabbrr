@@ -5,19 +5,25 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
+
+// longestPause leaves a slow machine room. It usually takes a third of a second.
+const longestPause = 5 * time.Second
 
 type movingRig struct {
 	*sojuRig
@@ -122,7 +128,7 @@ func (m *movingRig) finish(t *testing.T, stopTalking func()) {
 	for _, name := range m.rooms {
 		waitForLine(t, m.reader.chat, m.network, name, "the end")
 	}
-	m.checkMoved(t, m.reader.chat, m.network, m.own, false)
+	m.checkMoved(t, m.reader.chat, m.network, m.own, 0)
 }
 
 func (m *movingRig) reason(t *testing.T, move domain.SojuMove, part string) {
@@ -501,27 +507,65 @@ func moveFive(t *testing.T, version, store string) {
 }
 
 func TestAMoveWithMoreThanAThousandChats(t *testing.T) {
-	t.Parallel()
-	chats, began := make(map[string][]spoken), time.Now().Add(-60*24*time.Hour).UTC().Truncate(time.Second)
-	for i := range 1150 {
-		name := fmt.Sprintf("friend%d", i)
-		chats[name] = oldTalk(name, name, 3, began.Add(time.Duration(i/3)*time.Hour), time.Minute, time.Second)
+	for _, test := range []manyChats{
+		{version: "v0.11.1", store: "db", chats: 1150, unit: time.Millisecond, old: true},
+		{version: "v0.11.1", store: "fs", chats: 1150, unit: time.Second},
+		// Importing text logs is slow, and the pause must be short with any number of chats.
+		{version: "v0.8.2", store: "fs", chats: 300, unit: time.Second, old: true},
+	} {
+		t.Run(fmt.Sprintf("%s %s %d chats, old messages %v", test.version, test.store, test.chats, test.old), func(t *testing.T) {
+			t.Parallel()
+			moveManyChats(t, test)
+		})
 	}
-	rig := startRig(t, "v0.11.1", "db", simnet.Options{}, backlogtest.SojuTalk{Chats: chats})
+}
+
+type manyChats struct {
+	version, store string
+	chats          int
+	unit           time.Duration
+	old            bool
+}
+
+func moveManyChats(t *testing.T, test manyChats) {
+	chats, now := make(map[string][]spoken), time.Now().UTC().Truncate(time.Second)
+	for i := range test.chats {
+		name := fmt.Sprintf("friend%d", i)
+		chats[name] = oldTalk(name, name, 3, now.Add(-60*24*time.Hour-time.Duration(i)*24*time.Hour/3), time.Minute, test.unit)
+	}
+	rig := startRig(t, test.version, test.store, simnet.Options{}, backlogtest.SojuTalk{Chats: chats})
 	reader := startReader(t, filepath.Join(t.TempDir(), "chat.db"))
 	network := reader.importSim(t, rig.wire.address, false)
 	reader.hearsLive(t, network)
 	stopTalking := rig.talk.start(t)
 	waitForRoom(t, reader.chat, network, "zephyr")
 	m := &movingRig{sojuRig: rig, reader: reader, network: network, direct: listenBetween(t, rig.server.Addr()), request: reader.request(t, network)}
-	m.request.Address = m.direct.address
+	m.request.Address, m.request.OldMessages = m.direct.address, test.old
+	var asked atomic.Int32
+	rig.wire.watch(func(out bool, text string) bool {
+		if out {
+			asked.Add(int32(strings.Count(text, "CHATHISTORY ")))
+		}
+		return true
+	})
 	var paused time.Time
-	move := m.move(t, during{domain.MoveFetching, func() { paused = time.Now() }})
+	var before int32
+	move := m.move(t, during{domain.MoveFetching, func() { paused, before = time.Now(), asked.Load() }})
+	took, requests := time.Since(paused), asked.Load()-before
 	m.checkSide(t, move, true, true)
-	t.Logf("nobody was connected for %v", time.Since(paused).Round(time.Millisecond))
+	t.Logf("nobody was connected for %v, and blabbrr asked soju for messages %d times meanwhile", took.Round(time.Millisecond), requests)
+	if took > longestPause || requests > 30 {
+		t.Errorf("the old chats prolonged the pause to %v and %d requests", took, requests)
+	}
 	m.finish(t, stopTalking)
 	for name, want := range chats {
 		room, err := reader.chat.reader.BufferNamed(t.Context(), network, name)
+		if !test.old {
+			if !errors.Is(err, history.ErrNotFound) {
+				t.Errorf("%s came along: %v", name, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%s is missing: %v", name, err)
 		}

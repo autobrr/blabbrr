@@ -21,6 +21,7 @@ const (
 	flagBookmark
 	flagMentionRead
 	flagUnconfirmed
+	flagRefused
 )
 
 const (
@@ -47,6 +48,7 @@ type Draft struct {
 	Role        domain.Role
 	Self        bool
 	Unconfirmed bool
+	Refused     bool
 	Highlight   bool
 	MsgID       string
 	ClientTag   string
@@ -621,6 +623,9 @@ func draftFlags(draft Draft) int {
 	}
 	if draft.Unconfirmed {
 		flags |= flagUnconfirmed
+	}
+	if draft.Refused {
+		flags |= flagRefused
 	}
 	if draft.Highlight {
 		flags |= flagHighlight

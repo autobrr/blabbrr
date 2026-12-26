@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,19 +175,16 @@ func TestAnAnswerThatComesLateConfirmsTheMessage(t *testing.T) {
 			server, session, _ := chatting(t, kind, simnet.Options{}, 30*time.Millisecond)
 			server.HoldAnswers()
 			late := make(chan ircconn.Line, 2)
-			options := ircconn.SayOptions{Sent: func(line ircconn.Line) (func(ircconn.Line), error) {
-				if !line.Unconfirmed {
-					t.Errorf("the line counts as confirmed: %+v", line)
-				}
+			options := savedBy(func() (func(ircconn.Line), error) {
 				return func(echo ircconn.Line) {
 					select {
 					case late <- echo:
 					case <-t.Context().Done():
 					}
 				}, nil
-			}}
-			if _, err := session.Say(t.Context(), "#chat", "one", options); err != nil {
-				t.Fatal(err)
+			})
+			if sent, err := session.Say(t.Context(), "#chat", "one", options); err != nil || !sent[0].Unconfirmed {
+				t.Fatalf("the send answered %+v: %v", sent, err)
 			}
 			server.ReleaseAnswers()
 			select {
@@ -196,6 +194,89 @@ func TestAnAnswerThatComesLateConfirmsTheMessage(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("the late answer never confirmed the message")
+			}
+		})
+	}
+}
+
+func TestYourOwnMessageKeepsItsPlaceAmongTheOthers(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, sink := chatting(t, kind, simnet.Options{}, 5*time.Second)
+			heard := make(chan struct{}, 1)
+			server.OnHeard(func(line simnet.Heard) {
+				if strings.HasPrefix(line.Text, "mine") {
+					select {
+					case heard <- struct{}{}:
+					default:
+					}
+				}
+			})
+			options := ircconn.SayOptions{Sent: func(line ircconn.Line) func() (func(ircconn.Line), error) {
+				sink.Line(line)
+				return func() (func(ircconn.Line), error) { return nil, nil }
+			}}
+			const rounds = 100
+			for i := range rounds {
+				server.HoldAnswers()
+				sent := make(chan error, 1)
+				go func() {
+					_, err := session.Say(t.Context(), "#chat", "mine "+strconv.Itoa(i), options)
+					select {
+					case sent <- err:
+					case <-t.Context().Done():
+					}
+				}()
+				<-heard
+				server.ReleaseAnswers()
+				server.Say("zeph", "#chat", "next "+strconv.Itoa(i))
+				if err := <-sent; err != nil {
+					t.Fatal(err)
+				}
+			}
+			lines := slices.DeleteFunc(sink.settled(t, session), func(line ircconn.Line) bool { return line.Kind != domain.KindMessage })
+			for i := range rounds {
+				if mine, next := lines[2*i].Text, lines[2*i+1].Text; mine != "mine "+strconv.Itoa(i) || next != "next "+strconv.Itoa(i) {
+					t.Fatalf("message %d and the one after it arrived as %q and %q", i, mine, next)
+				}
+			}
+		})
+	}
+}
+
+func TestARefusedMessageNoLongerWaitsForAnAnswer(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, sink := chatting(t, kind, simnet.Options{}, 30*time.Millisecond)
+			server.HoldAnswers()
+			late := make(chan ircconn.Line, 1)
+			sent, err := session.Say(t.Context(), "#closed", "anyone", savedBy(func() (func(ircconn.Line), error) {
+				return func(answer ircconn.Line) {
+					select {
+					case late <- answer:
+					case <-t.Context().Done():
+					}
+				}, nil
+			}))
+			if err != nil || !sent[0].Unconfirmed {
+				t.Fatalf("the send answered %+v: %v", sent, err)
+			}
+			server.ReleaseAnswers()
+			select {
+			case answer := <-late:
+				if !answer.Refused {
+					t.Fatalf("the late answer is %+v", answer)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the message still waits for its answer")
+			}
+			session.Join(ircconn.Channel{Name: "#closed"})
+			sink.waitFor(t, "the join", hasLine(func(line ircconn.Line) bool {
+				return line.Kind == domain.KindJoin && line.Self && line.Target == "#closed"
+			}))
+			server.Say("silt", "#closed", "anyone")
+			if got := ownTalk(sink.settled(t, session)); len(got) != 1 || got[0].Target != "#closed" || got[0].Text != "anyone" {
+				t.Fatalf("the same words from another client arrived as %+v", got)
 			}
 		})
 	}

@@ -92,9 +92,11 @@ type oldLine struct {
 }
 
 type historyPlace struct {
-	At   domain.UnixMilli `json:"at"`
-	End  domain.UnixMilli `json:"end,omitzero"`
-	Seen []string         `json:"seen,omitempty"`
+	At  domain.UnixMilli `json:"at"`
+	End domain.UnixMilli `json:"end,omitzero"`
+	// Until is where the search for messages after a long silence ends.
+	Until domain.UnixMilli `json:"until,omitzero"`
+	Seen  []string         `json:"seen,omitempty"`
 }
 
 func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
@@ -313,7 +315,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	}
 	switch {
 	case read.crowded && len(fresh) == 0:
-		next = historyPlace{At: place.At + 1, End: place.End}
+		next = historyPlace{At: place.At + 1, End: place.End, Until: place.Until}
 		if place.At%1000 == 0 && !read.exact {
 			next.At = place.At + 1000
 		}
@@ -323,10 +325,10 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 			covered += 1000
 		}
 		if len(fresh) == 0 && (place.End == 0 || covered < place.End) {
-			next = historyPlace{At: covered, End: place.End}
+			next = historyPlace{At: covered, End: place.End, Until: place.Until}
 		}
 	case len(fresh) == 0:
-		if next.At, err = o.beyondSilence(ctx, chat, place.At, read.exact); err != nil {
+		if next.At, err = o.beyondSilence(ctx, chat, place, read.exact); err != nil {
 			return OldPage{}, err
 		}
 		if next.At != place.At {
@@ -352,9 +354,14 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	return page, nil
 }
 
-// Since is the place to ask for everything from a time onwards.
-func Since(at domain.UnixMilli) (string, error) {
-	encoded, err := json.Marshal(historyPlace{At: at})
+// Since is the place to ask for everything from a time onwards in a chat that
+// soju listed with its latest message, if it did.
+func Since(at, latest domain.UnixMilli) (string, error) {
+	place := historyPlace{At: at}
+	if latest != 0 {
+		place.Until = latest + domain.UnixMilli(quietStretch.Milliseconds())
+	}
+	encoded, err := json.Marshal(place)
 	if err != nil {
 		return "", fmt.Errorf("record where to continue a chat: %w", err)
 	}
@@ -387,7 +394,7 @@ func (o *OldChats) line(chat string, old oldLine) (Line, bool) {
 }
 
 func (p historyPlace) after(lines []oldLine) historyPlace {
-	next := historyPlace{At: p.At, End: p.End, Seen: nil}
+	next := historyPlace{At: p.At, End: p.End, Until: p.Until}
 	for _, line := range lines {
 		if next.End == 0 || line.at < next.End {
 			next.At = max(next.At, line.at)
@@ -541,7 +548,11 @@ func footprint(message ircmsg.Message) string {
 
 func tomorrow() domain.UnixMilli { return domain.UnixMilli(time.Now().AddDate(0, 0, 1).UnixMilli()) }
 
-func (o *OldChats) beyondSilence(ctx context.Context, chat string, since domain.UnixMilli, exact bool) (domain.UnixMilli, error) {
+func (o *OldChats) beyondSilence(ctx context.Context, chat string, place historyPlace, exact bool) (domain.UnixMilli, error) {
+	since, until := place.At, tomorrow()
+	if place.Until != 0 {
+		until = min(until, place.Until)
+	}
 	if exact {
 		return since, nil
 	}
@@ -550,10 +561,10 @@ func (o *OldChats) beyondSilence(ctx context.Context, chat string, since domain.
 	if since != historyStart {
 		from += stretch
 	}
-	for from < tomorrow() {
+	for from < until {
 		var starts []domain.UnixMilli
 		var requests [][]string
-		for ; len(requests) < probesAtOnce && from < tomorrow(); from += stretch {
+		for ; len(requests) < probesAtOnce && from < until; from += stretch {
 			starts = append(starts, from)
 			requests = append(requests, []string{"BETWEEN", chat, stamped(from + stretch + 1), stamped(from - 1), "1"})
 		}

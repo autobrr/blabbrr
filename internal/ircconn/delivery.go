@@ -59,6 +59,8 @@ type receipt struct {
 	refused  bool
 	reason   string
 	answered bool
+	// turnedDown is a refusal that names the target and not the message.
+	turnedDown bool
 }
 
 type responseLabel struct {
@@ -81,8 +83,10 @@ type awaited struct {
 	hidden    bool
 	private   bool
 	result    chan receipt
-	late      *ircmsg.Message
-	confirm   func(ircmsg.Message)
+	// heard gets the echo before the server's next line reaches the sink.
+	heard func(ircmsg.Message)
+	late  *receipt
+	later func(receipt)
 }
 
 func (s *Session) negotiated(name string) bool {
@@ -121,17 +125,20 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 		s.receipts.said = utteranceOf(*got.echo)
 		s.receipts.await(entry.own)
 	}
-	confirm := entry.confirm
-	late := !waiting && entry.result != nil && got.echo != nil
+	later := entry.later
+	late := !waiting && entry.result != nil && (got.echo != nil || got.refused || got.turnedDown)
 	if late {
-		entry.late, entry.confirm = got.echo, nil
+		entry.late, entry.later = &got, nil
 	}
 	s.mu.Unlock()
-	if late && confirm != nil {
-		confirm(*got.echo)
+	if late && later != nil {
+		later(got)
 	}
 	if !waiting || entry.result == nil {
 		return false
+	}
+	if got.echo != nil && entry.heard != nil {
+		entry.heard(*got.echo)
 	}
 	select {
 	case entry.result <- got:
@@ -140,16 +147,16 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	return true
 }
 
-// confirmLater passes on the echo that arrives after the send gave up on it.
-func (s *Session) confirmLater(entry *awaited, confirm func(ircmsg.Message)) {
+// answerLater passes on the answer that arrives after the send gave up on it.
+func (s *Session) answerLater(entry *awaited, later func(receipt)) {
 	s.mu.Lock()
 	late := entry.late
 	if late == nil {
-		entry.confirm = confirm
+		entry.later = later
 	}
 	s.mu.Unlock()
 	if late != nil {
-		confirm(*late)
+		later(*late)
 	}
 }
 
@@ -235,12 +242,22 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 	return -1
 }
 
-func (s *Session) refusedAt(target string) []*awaited {
+// refusesSpeech lists the errors that a server answers a message with.
+var refusesSpeech = []string{
+	ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN, "408", ircevent.ERR_NEEDREGGEDNICK, "489", "531", "716",
+}
+
+// refusedAt returns the send that an error about a target most likely refuses,
+// which is the oldest one, and the others that it may be about.
+func (s *Session) refusedAt(command, target string) (refused *awaited, unsure []*awaited) {
 	folded := domain.Fold(target)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var unsure []*awaited
 	s.awaited = slices.DeleteFunc(s.awaited, func(entry *awaited) bool {
+		if refused == nil && entry.target == folded && entry.result != nil && entry.label == nil && entry.echoID == "" && slices.Contains(refusesSpeech, command) {
+			refused = entry
+			return true
+		}
 		if entry.target != folded || !entry.waiting {
 			return false
 		}
@@ -253,7 +270,7 @@ func (s *Session) refusedAt(target string) []*awaited {
 		}
 		return entry.hidden
 	})
-	return unsure
+	return refused, unsure
 }
 
 func (s *Session) dropAwaitedLocked() []*awaited {
@@ -262,7 +279,8 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 	return dropped
 }
 
-func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration, own *saving) (receipt, *awaited, error) {
+func (s *Session) transmit(ctx context.Context, entry *awaited, reply string, patience time.Duration) (receipt, error) {
+	command, target, payload := entry.command, entry.target, entry.payload
 	self := s.isSelf(target)
 	s.mu.Lock()
 	var tags map[string]string
@@ -273,9 +291,9 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 	labeled := s.caps[labelCap] && s.caps[batchCap]
 	if !echoed && !labeled {
 		s.mu.Unlock()
-		return receipt{}, &awaited{}, s.conn.SendWithTags(tags, command, target, payload)
+		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
-	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1), own: own}
+	entry.result = make(chan receipt, 1)
 	entry.selfCopy = echoed && self
 	if labeled {
 		entry.label = &responseLabel{}
@@ -290,24 +308,24 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 	}
 	if err != nil {
 		s.unexpect(entry)
-		return receipt{}, nil, err
+		return receipt{}, err
 	}
 	if patience > 0 {
 		timer := time.NewTimer(patience)
 		defer timer.Stop()
 		select {
 		case got := <-entry.result:
-			return got, entry, nil
+			return got, nil
 		case <-timer.C:
 			if s.answer(entry, receipt{}) && entry.unclaimed && s.config.OnMissedEcho != nil {
 				s.config.OnMissedEcho()
 			}
-			return <-entry.result, entry, nil
+			return <-entry.result, nil
 		case <-ctx.Done():
 		}
 	}
 	s.answer(entry, receipt{})
-	return <-entry.result, entry, nil
+	return <-entry.result, nil
 }
 
 func (s *Session) sendLabeled(entry *awaited, tags map[string]string, target string) error {

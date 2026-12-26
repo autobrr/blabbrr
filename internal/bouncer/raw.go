@@ -76,9 +76,10 @@ func (b *Bouncer) Raw(ctx context.Context, id domain.NetworkID, line string, rep
 		}
 		return answered, nil
 	}
-	if err := b.awaitGate(ctx, id, gateWaitIRC); err != nil {
-		return RawResult{}, err
-	}
+	return afterMove(ctx, b, id, gateWaitIRC, func() (RawResult, error) { return b.forward(ctx, id, line, reply) })
+}
+
+func (b *Bouncer) forward(ctx context.Context, id domain.NetworkID, line string, reply func(ircconn.Answer)) (RawResult, error) {
 	session, sent, err := b.speaker(id)
 	if err != nil {
 		return RawResult{}, err

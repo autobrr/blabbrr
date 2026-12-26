@@ -143,7 +143,7 @@ func sayBehind(t *testing.T, chat *Bouncer, network domain.NetworkID, message pe
 	}()
 }
 
-func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.NetworkID, own []personalMessage, mayShowTwice bool) {
+func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.NetworkID, own []personalMessage, mostTwice int) {
 	t.Helper()
 	twice := 0
 	saved := make(map[string]int)
@@ -197,12 +197,12 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 		if times := r.timesHeard(message.text); times != 1 {
 			t.Errorf("the IRC server heard %q %d times", message.text, times)
 		}
-		if times := saved["silt "+message.text]; times != 1 && (times == 0 || !mayShowTwice) {
+		if times := saved["silt "+message.text]; times != 1 && (times == 0 || times > 1+mostTwice) {
 			t.Errorf("%q is saved %d times", message.text, times)
 		}
 	}
-	if twice > 0 && !mayShowTwice {
-		t.Errorf("%d messages show twice", twice)
+	if twice > mostTwice {
+		t.Errorf("%d messages show twice, and at most %d may", twice, mostTwice)
 	}
 	t.Logf("%d messages, %d said while nobody was connected, %d twice", len(r.talk.said), missing, twice)
 }
@@ -279,7 +279,12 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 		waitForLine(t, reader.chat, network, name, "the end")
 	}
 	rig.rooms = append(rig.rooms, "elm")
-	rig.checkMoved(t, reader.chat, network, own, version == "v0.5.2")
+	mostTwice := 0
+	if version == "v0.5.2" {
+		// Its text logs have whole seconds and its live messages have milliseconds, see ADR 0012.
+		mostTwice = 300
+	}
+	rig.checkMoved(t, reader.chat, network, own, mostTwice)
 	quiet, err := reader.chat.reader.BufferNamed(t.Context(), network, "#quiet")
 	if err != nil || !quiet.Closed || quiet.Unread != 0 {
 		t.Errorf("the detached channel is %+v: %v", quiet, err)

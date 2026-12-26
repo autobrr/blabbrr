@@ -138,12 +138,14 @@ type Line struct {
 	Time        time.Time
 	Self        bool
 	Unconfirmed bool
-	// Echoed is set on a line of our own from a server that repeats
-	// everything we send, so the line can be the answer to an earlier send.
-	Echoed  bool
-	Quiet   bool
-	MsgID   string
-	ReplyTo string
+	// Refused is set on a line of our own that the server probably did not take.
+	Refused bool
+	// Repeated is set on a line of our own that soju hands out again after a
+	// lost connection, so it can be the answer to an earlier send.
+	Repeated bool
+	Quiet    bool
+	MsgID    string
+	ReplyTo  string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -291,9 +293,11 @@ type SayOptions struct {
 	Action     bool
 	Notice     bool
 	ReplyMsgID string
-	// Sent saves a line. The function it returns gets the server's copy of
-	// that line, if it arrives after the send stopped waiting for it.
-	Sent func(Line) (confirm func(Line), err error)
+	// Sent puts a line in its place among the lines that arrive, without
+	// waiting. The function it returns waits until the line is saved. When
+	// the server answers after the send stopped waiting, answered gets its
+	// copy of the line or one that is refused.
+	Sent func(Line) (saved func() (answered func(Line), err error))
 }
 
 func (s *Session) online() bool {
@@ -354,38 +358,52 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	// A lost connection forgets both.
 	nick := s.conn.CurrentNick()
 	role := s.roster.Role(target, nick)
-	got, entry, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, own)
+	echoed := func(echo ircmsg.Message) (Line, bool) {
+		confirmed, readable := s.spoken(echo)
+		confirmed.Self, confirmed.Kind = true, kind
+		return confirmed, readable
+	}
+	var line Line
+	var saved func() (func(Line), error)
+	place := func(placed Line) {
+		if line = placed; options.Sent != nil {
+			saved = options.Sent(line)
+		}
+	}
+	entry := &awaited{command: command, target: target, payload: payload, own: own}
+	entry.heard = func(echo ircmsg.Message) {
+		if confirmed, readable := echoed(echo); readable {
+			place(confirmed)
+		}
+	}
+	got, err := s.transmit(ctx, entry, options.ReplyMsgID, patience)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
 	}
 	if got.refused {
 		return Line{}, false, RefusedError{Target: target, Reason: got.reason}
 	}
-	line := Line{Target: target, Kind: kind, Nick: nick, Role: role, Time: time.Now(), Self: true, Unconfirmed: true}
-	line.Text, line.Style = Styled(piece)
-	echoed := func(echo ircmsg.Message) (Line, bool) {
-		confirmed, readable := s.spoken(echo)
-		confirmed.Self, confirmed.Kind = true, kind
-		return confirmed, readable
+	if line.Time.IsZero() {
+		typed := Line{Target: target, Kind: kind, Nick: nick, Role: role, Time: time.Now(), Self: true, Unconfirmed: !got.turnedDown, Refused: got.turnedDown}
+		typed.Text, typed.Style = Styled(piece)
+		place(typed)
 	}
-	if got.echo != nil {
-		if confirmed, readable := echoed(*got.echo); readable {
-			line = confirmed
-		}
+	if saved == nil {
+		return line, got.answered, nil
 	}
-	if options.Sent != nil {
-		confirm, err := options.Sent(line)
-		if err != nil {
-			kept = false
-			return Line{}, false, err
-		}
-		if line.Unconfirmed && confirm != nil {
-			s.confirmLater(entry, func(echo ircmsg.Message) {
-				if line, readable := echoed(echo); readable {
-					confirm(line)
-				}
-			})
-		}
+	answered, err := saved()
+	if err != nil {
+		kept = false
+		return Line{}, false, err
+	}
+	if line.Unconfirmed && answered != nil {
+		s.answerLater(entry, func(late receipt) {
+			if late.echo == nil {
+				answered(Line{Refused: true})
+			} else if line, readable := echoed(*late.echo); readable {
+				answered(line)
+			}
+		})
 	}
 	return line, got.answered, nil
 }
@@ -951,7 +969,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		line.Target = line.Nick
 	}
 	line.Role = s.roster.Role(line.Target, line.Nick)
-	line.Echoed = line.Self && s.negotiated(echoCap)
+	line.Repeated = line.Self && s.config.Receipts && message.HasTag("batch")
 	return line, true
 }
 
@@ -1183,12 +1201,15 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	if s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
-	unsure := s.refusedAt(message.Params[1])
+	refused, unsure := s.refusedAt(message.Command, message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
 	line.BadKey = message.Command == ircevent.ERR_BADCHANNELKEY
 	if !retried {
 		s.sink.Line(line)
+	}
+	if refused != nil {
+		s.answer(refused, receipt{turnedDown: true})
 	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})

@@ -242,7 +242,12 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	if record, err := reader.chat.store.SojuMovePlan(t.Context(), network); err == nil {
 		t.Errorf("the login is still saved for %s", record.Config.Address)
 	}
-	rig.checkMoved(t, reader.chat, network, []personalMessage{own}, true)
+	mostTwice := 0
+	if how == syscall.SIGKILL {
+		// soju repeats what was saved but not confirmed, which is a few milliseconds of talk.
+		mostTwice = 5
+	}
+	rig.checkMoved(t, reader.chat, network, []personalMessage{own}, mostTwice)
 }
 
 func (r *sojuRig) paused(t *testing.T) bool {

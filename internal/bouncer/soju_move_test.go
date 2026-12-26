@@ -21,6 +21,7 @@ type leaving struct {
 	chat
 	soju, irc *simnet.Server
 	network   domain.NetworkID
+	others    []domain.NetworkID
 	request   MoveRequest
 	heard     chan string
 }
@@ -29,7 +30,7 @@ func quickMoves(patience time.Duration) Options {
 	return Options{Move: MoveTiming{Retry: 20 * time.Millisecond, Patience: patience}, SojuPatience: patience}
 }
 
-func startLeaving(t *testing.T, upstream simnet.Upstream, irc simnet.Options, options Options) leaving {
+func startLeaving(t *testing.T, upstream simnet.Upstream, irc simnet.Options, options Options, more ...string) leaving {
 	t.Helper()
 	l := leaving{heard: make(chan string, 64)}
 	var err error
@@ -56,19 +57,24 @@ func startLeaving(t *testing.T, upstream simnet.Upstream, irc simnet.Options, op
 	if upstream.Archive == nil {
 		upstream.Archive = &simnet.Archive{}
 	}
-	if l.soju, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, Upstreams: []simnet.Upstream{upstream}}); err != nil {
+	upstreams, names := []simnet.Upstream{upstream}, append([]string{"sim"}, more...)
+	for _, name := range more {
+		upstream.Name = name
+		upstreams = append(upstreams, upstream)
+	}
+	if l.soju, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Accounts: map[string]string{"silt": "hunter2"}, Upstreams: upstreams}); err != nil {
 		t.Fatal(err)
 	}
 	l.chat = startChatWith(t, simnet.Options{}, options)
-	imported, err := l.bouncer.ImportSoju(t.Context(), SojuLogin{Address: l.soju.Addr(), Username: "silt", Password: "hunter2"}, []string{"sim"}, false)
+	imported, err := l.bouncer.ImportSoju(t.Context(), SojuLogin{Address: l.soju.Addr(), Username: "silt", Password: "hunter2"}, names, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.network = imported[0].ID
-	l.waitFor(t, "soju to be ready", func(event domain.Event) bool {
-		changed, ok := event.(domain.NetworkChanged)
-		return ok && changed.Status.ID == l.network && changed.Status.Phase == domain.PhaseReady
-	})
+	for _, network := range imported {
+		l.others = append(l.others, network.ID)
+		waitForPhase(t, l.bouncer, network.ID, domain.PhaseReady)
+	}
+	l.network, l.others = l.others[0], l.others[1:]
 	if err := l.bouncer.Join(t.Context(), l.network, "#lounge", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +90,35 @@ func (l leaving) start(t *testing.T) {
 	}
 }
 
+func (l leaving) startOther(t *testing.T, network domain.NetworkID) {
+	t.Helper()
+	l.request.Network = network
+	l.start(t)
+}
+
+func waitForPhase(t *testing.T, b *Bouncer, network domain.NetworkID, phase domain.NetworkPhase) {
+	t.Helper()
+	for expired, tick := time.After(waitLimit), time.Tick(5*time.Millisecond); ; {
+		running, err := b.running(network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.statusOf(running).Phase == phase {
+			return
+		}
+		select {
+		case <-tick:
+		case <-expired:
+			t.Fatalf("network %d is %+v", network, b.statusOf(running))
+		}
+	}
+}
+
 func (l leaving) reaches(t *testing.T, state domain.SojuMoveState) domain.SojuMove {
 	t.Helper()
 	return l.waitFor(t, "the move to be "+string(state), func(event domain.Event) bool {
 		changed, ok := event.(domain.SojuMoveChanged)
-		if ok && !changed.Move.State.Active() && changed.Move.State != state {
+		if ok = ok && changed.Move.Network == l.network; ok && !changed.Move.State.Active() && changed.Move.State != state {
 			t.Fatalf("the move ended as %+v, want %s", changed.Move, state)
 		}
 		return ok && changed.Move.State == state
@@ -186,8 +216,6 @@ func TestWhileAMoveHoldsTheNetworkMessagesWaitAndNothingElseChangesIt(t *testing
 		},
 		"a disconnect":  func() error { _, err := l.bouncer.SetConnected(ctx, l.network, false); return err },
 		"a removal":     func() error { return l.bouncer.RemoveNetwork(ctx, l.network) },
-		"a join":        func() error { return l.bouncer.Join(ctx, l.network, "#other", "") },
-		"a part":        func() error { return l.bouncer.Part(ctx, l.network, "#lounge", "") },
 		"a second move": func() error { _, err := l.bouncer.StartMove(ctx, l.request); return err },
 		"old messages":  func() error { _, err := l.bouncer.BringOldMessages(ctx, l.network); return err },
 	} {
@@ -195,8 +223,23 @@ func TestWhileAMoveHoldsTheNetworkMessagesWaitAndNothingElseChangesIt(t *testing
 			t.Errorf("%s went through: %v", name, err)
 		}
 	}
-	sent := make(chan error, 1)
+	sent, joined := make(chan error, 1), make(chan error, 1)
 	sayBehind(t, l.bouncer, l.network, personalMessage{room: "#lounge", text: "waits", tag: "one"}, sent)
+	go func() {
+		err := l.bouncer.Join(ctx, l.network, "#other", "")
+		if err == nil {
+			_, err = l.bouncer.Rename(ctx, l.network, "silt2")
+		}
+		select {
+		case joined <- err:
+		case <-ctx.Done():
+		}
+	}()
+	select {
+	case err := <-joined:
+		t.Fatalf("an IRC client's join did not wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 	l.irc.Quit("silt", "Ping timeout")
 	if move := l.reaches(t, domain.MoveMoved); !move.Paused || len(move.Channels) != 0 {
 		t.Errorf("the move ended as %+v", move)
@@ -204,6 +247,10 @@ func TestWhileAMoveHoldsTheNetworkMessagesWaitAndNothingElseChangesIt(t *testing
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	waitForMembers(t, l.irc, "#other", "silt2")
 	l.hears(t, "waits")
 	l.savedOnce(t, "waits")
 	snapshot, err := l.bouncer.Snapshot(ctx)
@@ -260,6 +307,135 @@ func TestBlabbrrStopsWhileANetworkCannotGoBackToSojuYet(t *testing.T) {
 	l.stop()
 }
 
+func TestAMoveThatBeginsJustAfterTheWaitIsWaitedForToo(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, Options{})
+	running, err := l.bouncer.running(l.network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	_, err = afterMove(t.Context(), l.bouncer, l.network, waitLimit, func() (struct{}, error) {
+		if attempts++; attempts == 1 {
+			l.bouncer.holdSends(running)
+			time.AfterFunc(50*time.Millisecond, func() { l.bouncer.releaseSends(running) })
+		}
+		_, done, err := l.bouncer.speaker(l.network)
+		if err == nil {
+			done()
+		}
+		return struct{}{}, err
+	})
+	if err != nil || attempts != 2 {
+		t.Errorf("after %d attempts the request ended with %v", attempts, err)
+	}
+}
+
+// cannotReturn starts a move that fails and cannot go back to soju, because soju has another password by then.
+func cannotReturn(t *testing.T) leaving {
+	t.Helper()
+	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	l.reaches(t, domain.MoveConnecting)
+	l.soju.SetPassword("silt", "changed")
+	l.waitFor(t, "blabbrr to keep trying", func(event domain.Event) bool {
+		changed, ok := event.(domain.SojuMoveChanged)
+		return ok && changed.Move.State == domain.MoveReturning && strings.Contains(changed.Move.Reason, notBackYet)
+	})
+	return l
+}
+
+func TestOnTheWayBackToSojuOnlyItsLoginCanChange(t *testing.T) {
+	l := cannotReturn(t)
+	ctx := t.Context()
+	saved, err := l.bouncer.NetworkSettings(ctx, l.network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := NetworkEdit{Address: saved.Address, Nick: saved.Nick, Account: saved.Account}
+	direct := edit
+	direct.Address, direct.Account = l.irc.Addr(), ""
+	if _, err := l.bouncer.EditNetwork(ctx, l.network, direct); !errors.Is(err, ErrInvalid) {
+		t.Errorf("the network left soju while soju has it paused: %v", err)
+	}
+	if _, err := l.bouncer.SetConnected(ctx, l.network, false); !errors.Is(err, ErrInvalid) {
+		t.Errorf("the network was disconnected while soju has it paused: %v", err)
+	}
+	// By now the next attempt is seconds away.
+	rest(ctx, 2*time.Second)
+	edit.AccountPassword = new("changed")
+	started := time.Now()
+	if _, err := l.bouncer.EditNetwork(ctx, l.network, edit); err != nil {
+		t.Fatal(err)
+	}
+	if move := l.reaches(t, domain.MoveFailed); move.Paused || l.soju.Paused("sim") {
+		t.Errorf("the move ended as %+v, and soju has the network paused: %v", move, l.soju.Paused("sim"))
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Errorf("the network was back %s after the new password", took)
+	}
+}
+
+func TestRemovingANetworkOnTheWayBackEndsItsWaitingMessages(t *testing.T) {
+	l := cannotReturn(t)
+	room := l.room(t, l.network, "#lounge").ID
+	sent := make(chan error, 1)
+	go func() {
+		_, err := l.bouncer.Send(t.Context(), SendRequest{Buffer: room, Text: "waits", ClientTag: "one"})
+		select {
+		case sent <- err:
+		case <-t.Context().Done():
+		}
+	}()
+	rest(t.Context(), 50*time.Millisecond)
+	if err := l.bouncer.RemoveNetwork(t.Context(), l.network); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-sent:
+		if !errors.Is(err, ErrOffline) || errors.Is(err, ErrMoving) {
+			t.Errorf("the waiting message ended with %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("the message still waits for the removed network")
+	}
+}
+
+func TestASecondAttemptKnowsThatSojuHasTheNetworkOnAgain(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{RefusesResume: "maximum number of networks reached"}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	if move := l.reaches(t, domain.MoveFailed); !move.Paused {
+		t.Fatalf("the move ended as %+v", move)
+	}
+	l.soju.Resume("sim")
+	l.request.Account, l.request.AccountPassword = "silt", "wrong"
+	l.start(t)
+	if move := l.reaches(t, domain.MoveFailed); move.Paused {
+		t.Errorf("the move ended as %+v, but soju has the network on", move)
+	}
+}
+
+func TestANetworkThatFailsTwiceDoesNotWaitForTheOthersToComeBack(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, quickMoves(time.Second), "second", "third", "fourth")
+	l.irc.Hold("silt")
+	others := l.others
+	l.start(t)
+	for _, other := range others[:2] {
+		l.startOther(t, other)
+	}
+	l.reaches(t, domain.MoveFailed)
+	l.start(t)
+	l.startOther(t, others[2])
+	ended := l.waitFor(t, "the first network or the last to come back", func(event domain.Event) bool {
+		changed, ok := event.(domain.SojuMoveChanged)
+		return ok && changed.Move.State == domain.MoveFailed && (changed.Move.Network == l.network || changed.Move.Network == others[2])
+	}).(domain.SojuMoveChanged).Move
+	if ended.Network != l.network {
+		t.Error("the first network stayed paused until the last one was done")
+	}
+}
+
 func TestAMoveStopsBeforeThePauseForAChannelThatWouldKeepYouOut(t *testing.T) {
 	l := startLeaving(t, simnet.Upstream{
 		Channels: []string{"#lounge [joined]", "#secret [joined]", "#hidden [joined]", "#locked [joined]"},
@@ -298,11 +474,13 @@ func TestAMoveStopsBeforeThePauseForAChannelThatWouldKeepYouOut(t *testing.T) {
 }
 
 func TestTheLastFetchAddsOnlyWhatSojuNeverSent(t *testing.T) {
-	now := time.Now()
-	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{
-		"#lounge": {{At: now, Nick: "zeph", Text: "never sent", MsgID: "late-1"}},
-		"oak":     {{At: now, Nick: "oak", Text: "silt: are you there?", MsgID: "late-2"}},
-	}}
+	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{}}
+	archive.Asked = func([]string) {
+		if now := time.Now(); len(archive.Chats) == 0 {
+			archive.Chats["#lounge"] = []simnet.Archived{{At: now, Nick: "zeph", Text: "never sent", MsgID: "late-1"}}
+			archive.Chats["oak"] = []simnet.Archived{{At: now, Nick: "oak", Text: "silt: are you there?", MsgID: "late-2"}}
+		}
+	}
 	l := startLeaving(t, simnet.Upstream{Archive: archive}, simnet.Options{}, quickMoves(waitLimit))
 	l.start(t)
 	l.waitFor(t, "the message that soju kept", func(event domain.Event) bool {
@@ -315,6 +493,94 @@ func TestTheLastFetchAddsOnlyWhatSojuNeverSent(t *testing.T) {
 	if said := textsOf(wholeRoom(t, l.bouncer, oak.ID)); oak.Closed || oak.Unread != 1 || oak.Mentions != 1 || !slices.Equal(said, []string{"silt: are you there?"}) {
 		t.Errorf("the private chat is %+v with %q", oak, said)
 	}
+}
+
+func TestAMoveWithoutOldMessagesBringsNoneOfThem(t *testing.T) {
+	now := time.Now()
+	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Chats: map[string][]simnet.Archived{
+		"#lounge": {{At: now.AddDate(0, 0, -20), Nick: "zeph", Text: "weeks ago"}},
+		"oak":     {{At: now.AddDate(0, 0, -20), Nick: "oak", Text: "silt: are you there?"}},
+		"fern":    {{At: now.Add(-5 * time.Minute), Nick: "fern", Text: "just before you added this"}},
+	}}}, simnet.Options{}, quickMoves(waitLimit))
+	l.start(t)
+	l.reaches(t, domain.MoveMoved)
+	for _, name := range []string{"oak", "fern"} {
+		if room, err := l.reader.BufferNamed(t.Context(), l.network, name); !errors.Is(err, history.ErrNotFound) {
+			t.Errorf("the move opened %+v: %v", room, err)
+		}
+	}
+	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "#lounge").ID)); slices.Contains(said, "weeks ago") {
+		t.Errorf("the channel has %q", said)
+	}
+}
+
+func TestTheLastFetchReadsTextLogsWholeAndOnlyTheChatsThatChanged(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	archive := &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{}}
+	for i := range 30 {
+		archive.Chats["old"+strconv.Itoa(i)] = []simnet.Archived{{At: today.AddDate(0, 0, -400).Add(time.Hour), Nick: "old" + strconv.Itoa(i), Text: "long ago"}}
+	}
+	lists, reads := 0, 0
+	archive.Asked = func(request []string) {
+		if request[0] != "TARGETS" {
+			reads++
+			return
+		}
+		reads = 0
+		if lists++; lists == 2 {
+			archive.Chats["old7"] = append(archive.Chats["old7"], simnet.Archived{At: today, Nick: "old7", Text: "at midnight"})
+		}
+	}
+	l := startLeaving(t, simnet.Upstream{Archive: archive}, simnet.Options{}, quickMoves(waitLimit))
+	l.request.OldMessages = true
+	l.start(t)
+	l.reaches(t, domain.MoveMoved)
+	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "old7").ID)); !slices.Equal(said, []string{"long ago", "at midnight"}) {
+		t.Errorf("the chat has %q", said)
+	}
+	if lists != 3 || reads > 8 {
+		t.Errorf("soju was asked for messages %d times after its list number %d, while the network was paused", reads, lists)
+	}
+}
+
+func TestTheLastFetchGoesOnPastALongSilenceInTextLogs(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	long := today.AddDate(0, 0, -400).Add(time.Hour)
+	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{
+		"oak": {{At: long, Nick: "oak", Text: "hello"}, {At: today, Nick: "oak", Text: "at midnight"}},
+	}}}, simnet.Options{}, quickMoves(waitLimit))
+	if _, err := perform(t.Context(), l.bouncer, func(ctx context.Context) (domain.Message, error) {
+		hello := ircconn.Line{Target: "oak", Kind: domain.KindMessage, Nick: "oak", Text: "hello", Time: long}
+		if _, err := l.bouncer.ingest(ctx, l.network, hello, "", 0); err != nil {
+			return domain.Message{}, err
+		}
+		neverArrived := ircconn.Line{Target: "oak", Kind: domain.KindMessage, Nick: "silt", Text: "hi", Self: true, Unconfirmed: true, Time: long.Add(30*time.Minute + 123*time.Millisecond)}
+		return l.bouncer.ingest(ctx, l.network, neverArrived, "one", 0)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.start(t)
+	l.reaches(t, domain.MoveMoved)
+	if said := textsOf(wholeRoom(t, l.bouncer, l.room(t, l.network, "oak").ID)); !slices.Equal(said, []string{"hello", "hi", "at midnight"}) {
+		t.Errorf("the chat has %q", said)
+	}
+}
+
+func TestTheSameWordsFromAnotherClientShow(t *testing.T) {
+	started := startChatWith(t, simnet.Options{}, Options{Timing: ircconn.Timing{EchoWait: 30 * time.Millisecond}})
+	mine := ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "reader", Text: "ok", Self: true, Time: time.Now()}
+	unanswered := mine
+	unanswered.Unconfirmed = true
+	if _, err := perform(t.Context(), started.bouncer, func(ctx context.Context) (domain.Message, error) {
+		return started.bouncer.ingest(ctx, 1, unanswered, "one", 0)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started.server.Say("reader", "#lounge", "ok")
+	started.waitFor(t, "the message from the other client", func(event domain.Event) bool {
+		appended, ok := event.(domain.MessageAppended)
+		return ok && appended.Message.Self && appended.Message.ClientTag == "" && appended.Message.Text == "ok"
+	})
 }
 
 func TestAnEchoThatComesLateConfirmsTheSavedMessage(t *testing.T) {
@@ -340,7 +606,7 @@ func TestAnEchoThatComesLateConfirmsTheSavedMessage(t *testing.T) {
 		t.Errorf("the message still waits for its answer: %v", err)
 	}
 	// A bouncer repeats the message on the next connection.
-	echo := ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "reader", Text: "slow", Self: true, Echoed: true, Time: time.UnixMilli(int64(revised.Time))}
+	echo := ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "reader", Text: "slow", Self: true, Repeated: true, Time: time.UnixMilli(int64(revised.Time))}
 	second, err := perform(t.Context(), started.bouncer, func(ctx context.Context) (domain.Message, error) {
 		return started.bouncer.ingest(ctx, 1, ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "reader", Text: "slow", Self: true, Unconfirmed: true, Time: echo.Time}, "two", 0)
 	})
