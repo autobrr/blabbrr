@@ -3,6 +3,7 @@ package history
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -25,6 +26,12 @@ func (r rooms) count(t *testing.T, query string, args ...any) int {
 		t.Fatal(query, err)
 	}
 	return n
+}
+
+// holder returns the row that owns the conversations of removed networks.
+func (r rooms) holder(t *testing.T) domain.NetworkID {
+	t.Helper()
+	return domain.NetworkID(r.count(t, `SELECT id FROM networks WHERE name=`+removedNetworks))
 }
 
 // fillNetwork gives a network everything a removal has to reach: credentials,
@@ -173,7 +180,7 @@ func TestADeletedNetworkIsGoneBeforeItsHistoryIs(t *testing.T) {
 	if err := r.store.DeleteNetwork(ctx, network.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted it twice:", err)
 	}
-	if err := r.store.DeleteNetwork(ctx, removedNetworks); !errors.Is(err, ErrNotFound) {
+	if err := r.store.DeleteNetwork(ctx, r.holder(t)); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted the row that holds removed conversations:", err)
 	}
 
@@ -202,7 +209,7 @@ func TestAddingADeletedNetworkAgainStartsEmptyAndKeepsItsNewHistory(t *testing.T
 		t.Fatal(err)
 	}
 	again, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: network.Config.Name, Address: network.Config.Address, Nick: "reader"})
-	if err != nil || again.ID == network.ID || again.ID == removedNetworks {
+	if err != nil || again.ID == network.ID || again.ID == r.holder(t) {
 		t.Fatal(again, err)
 	}
 	networks, err := r.store.Networks(ctx)
@@ -219,6 +226,9 @@ func TestAddingADeletedNetworkAgainStartsEmptyAndKeepsItsNewHistory(t *testing.T
 	}
 	if err := r.store.DeleteNetwork(ctx, again.ID); err != nil {
 		t.Fatal("removed a second network while the first was being removed:", err)
+	}
+	if n := r.count(t, `SELECT count(DISTINCT network_id) FROM buffers`); n != 1 || r.holder(t) == 0 {
+		t.Fatal("two removals keep their conversations in", n, "rows")
 	}
 	third, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: network.Config.Name, Address: network.Config.Address, Nick: "reader"})
 	if err != nil {
@@ -283,6 +293,90 @@ func TestABackupDuringANetworkDeletionIsSoundAndFinishesTheDeletion(t *testing.T
 	}
 }
 
+// An earlier version of blabbrr knows nothing about the row, so 0 would mean
+// every network to it, and it lets you edit or remove the row.
+func TestAnEarlierVersionSeesTheRemovedNetworksAsAnOrdinaryNetwork(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	network, _ := fillNetwork(t, r)
+	if err := r.store.DeleteNetwork(ctx, network.ID); err != nil {
+		t.Fatal(err)
+	}
+	holder := r.holder(t)
+	if holder <= network.ID {
+		t.Fatal("the row has the ID", holder)
+	}
+	edited, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited.ID, edited.Config.Name = holder, "Removed networks"
+	if err := r.store.UpdateNetwork(ctx, edited, ""); err != nil {
+		t.Fatal(err)
+	}
+	if networks, err := r.store.Networks(ctx); err != nil || len(networks) != 2 {
+		t.Fatal("hides a network that was saved with an ordinary name:", networks, err)
+	}
+	r.deleteAll(t)
+	if networks, err := r.store.Networks(ctx); err != nil || len(networks) != 2 {
+		t.Fatal("removed a network that was saved with an ordinary name:", networks, err)
+	}
+}
+
+func TestNoNameOfANetworkCollidesWithTheRemovedNetworks(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	for _, name := range []string{"\x00", "Removed networks"} {
+		if _, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: name, Disabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	networks, err := r.store.Networks(ctx)
+	if err != nil || len(networks) != 3 {
+		t.Fatal(networks, err)
+	}
+	for _, network := range networks {
+		if err := r.store.DeleteNetwork(ctx, network.ID); err != nil {
+			t.Fatalf("remove %q: %v", network.Config.Name, err)
+		}
+	}
+	r.deleteAll(t)
+	if n := r.count(t, `SELECT count(*) FROM networks`); n != 0 {
+		t.Fatal("left", n, "networks")
+	}
+}
+
+func TestReconnectingDuringANetworkDeletionReplaysWhatWasMissed(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	kept, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "kept", Disabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, _, err := r.store.EnsureBuffer(ctx, kept.ID, "#kept", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := r.say(t, line(room.ID, 0, "ivy", "seen"), line(r.lounge, 1, "ivy", "expired"), line(room.ID, 2, "ivy", "missed"))
+	if _, err := r.store.writer.ExecContext(ctx, `UPDATE buffers SET expired_through=? WHERE id=?`, stored[1].ID, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete, err := r.reader.Since(ctx, stored[0].ID, 20); err != nil || complete {
+		t.Fatal("replayed past expired history:", err)
+	}
+	networks, err := r.store.Networks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.DeleteNetwork(ctx, networks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	missed, complete, err := r.reader.Since(ctx, stored[0].ID, 20)
+	if err != nil || !complete || len(missed) != 1 || missed[0].ID != stored[2].ID {
+		t.Fatal("asked for a reload instead of the missed line:", missed, complete, err)
+	}
+}
+
 func TestOpeningHidesWhatAnEarlierVersionAddedToTheRemovedNetworks(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "history.db")
@@ -291,13 +385,17 @@ func TestOpeningHidesWhatAnEarlierVersionAddedToTheRemovedNetworks(t *testing.T)
 	if err := r.store.DeleteNetwork(ctx, network.ID); err != nil {
 		t.Fatal(err)
 	}
-	added, _, err := r.store.EnsureBuffer(ctx, removedNetworks, domain.ServerBufferName, domain.BufferServer, false)
+	added, _, err := r.store.EnsureBuffer(ctx, r.holder(t), domain.ServerBufferName, domain.BufferServer, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.say(t, line(added.ID, 900, "", "earlier version"))
+	holder := r.holder(t)
 	if err := r.store.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := PreviewImport(ctx, path, testArchive(), archiveRows(6), ImportOptions{Into: holder}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("an import into the row that holds removed conversations gave", err)
 	}
 	store, err := Open(ctx, path)
 	if err != nil {

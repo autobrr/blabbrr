@@ -134,7 +134,7 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 				return nil, err
 			}
 		case p.Network != 0:
-			if err := db.QueryRowContext(ctx, "SELECT name FROM networks WHERE id=?", p.Network).Scan(&p.Name); err != nil {
+			if err := db.QueryRowContext(ctx, "SELECT name FROM networks WHERE id=? AND name!="+removedNetworks, p.Network).Scan(&p.Name); err != nil {
 				return nil, fmt.Errorf("select destination network %d: %w", p.Network, err)
 			}
 		default:

@@ -144,10 +144,15 @@ func TestChatGoesOnWhileTheHistoryOfARemovedNetworkGoes(t *testing.T) {
 	if _, err := chat.bouncer.store.Append(ctx, drafts...); err != nil {
 		t.Fatal(err)
 	}
-	chat.maintain(t)
 	if err := chat.bouncer.RemoveNetwork(ctx, old.ID); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-chat.bouncer.maintenanceWake:
+	default:
+		t.Fatal("the history waits for the next round of maintenance")
+	}
+	chat.maintain(t)
 	again, err := chat.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: "leaving", Address: "127.0.0.1:1", Nick: "reader", Disabled: true, Channels: []domain.ChannelConfig{{Name: "#news"}}})
 	if err != nil || again.ID == old.ID {
 		t.Fatal("could not add the network again:", again.ID, err)

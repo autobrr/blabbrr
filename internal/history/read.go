@@ -304,7 +304,7 @@ func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) (
 	}
 	defer rollback(tx)
 	var gap bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers WHERE expired_through>?)`, after).Scan(&gap); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers WHERE expired_through>? AND NOT deleting)`, after).Scan(&gap); err != nil {
 		return nil, false, fmt.Errorf("check retained history: %w", err)
 	}
 	if gap {

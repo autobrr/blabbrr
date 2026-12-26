@@ -26,18 +26,24 @@ const (
 	deletionBlocks = 2
 )
 
-// removedNetworks is the ID of the row that owns the conversations of removed
-// networks until their history is gone. SQLite numbers networks from 1. An
-// earlier version of blabbrr lists the row as a disconnected network.
+// removedNetworks is the name of the row that owns the conversations of removed
+// networks until their history is gone. It is a blob, and blabbrr saves names as
+// text, so no other network can have it. An earlier version lists the row as a
+// disconnected network. Saving it there gives it an ordinary name, and it is an
+// ordinary network from then on. Its ID is ordinary too, because 0 stands for
+// every network in cleanup, retention and event rules.
 const (
-	removedNetworks       domain.NetworkID = 0
-	removedNetworksConfig                  = `{"config":{"name":"Removed networks","disabled":true}}`
+	removedNetworks       = `CAST('Removed networks' AS BLOB)`
+	removedNetworksConfig = `{"config":{"name":"Removed networks","disabled":true}}`
 )
 
 // setAsideRooms hides every conversation of a network and moves it to
-// removedNetworks, so the row of the network can go before their history.
+// removedNetworks, so the row of the network can go before their history. It
+// also hides any conversation that an earlier version added to removedNetworks.
 func setAsideRooms(ctx context.Context, db executor, network domain.NetworkID) error {
-	if _, err := db.ExecContext(ctx, `UPDATE buffers SET network_id=?, deleting=1, folded=char(0)||id WHERE network_id=?`, removedNetworks, network); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE buffers SET network_id=removed.id, deleting=1, folded=char(0)||buffers.id
+ FROM networks AS removed WHERE removed.name=`+removedNetworks+`
+ AND (buffers.network_id=? OR buffers.network_id=removed.id AND NOT buffers.deleting)`, network); err != nil {
 		return fmt.Errorf("hide the conversations of network %d: %w", network, err)
 	}
 	return nil
@@ -155,7 +161,7 @@ func (s *Store) DeleteStep(ctx context.Context) (bool, error) {
 	var room domain.BufferID
 	err = tx.QueryRowContext(ctx, `SELECT id FROM buffers WHERE deleting ORDER BY id LIMIT 1`).Scan(&room)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE id=?`, removedNetworks); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE name=`+removedNetworks); err != nil {
 			return false, fmt.Errorf("finish removing networks: %w", err)
 		}
 		return false, tx.Commit()

@@ -152,7 +152,7 @@ func storage(ctx context.Context, db queryer, detect func(string, string) string
 		return Storage{}, fmt.Errorf("read database usage: %w", err)
 	}
 	networks, err := db.QueryContext(ctx, `SELECT id,name,coalesce(json_extract(config,'$.config.address'),''),retention
- FROM networks WHERE id!=? ORDER BY position,id`, removedNetworks)
+ FROM networks WHERE name!=`+removedNetworks+` ORDER BY position,id`)
 	if err != nil {
 		return Storage{}, fmt.Errorf("list network retention: %w", err)
 	}
