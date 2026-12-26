@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -567,20 +569,95 @@ func TestTheLastFetchGoesOnPastALongSilenceInTextLogs(t *testing.T) {
 }
 
 func TestTheSameWordsFromAnotherClientShow(t *testing.T) {
-	started := startChatWith(t, simnet.Options{}, Options{Timing: ircconn.Timing{EchoWait: 30 * time.Millisecond}})
-	mine := ircconn.Line{Target: "#lounge", Kind: domain.KindMessage, Nick: "reader", Text: "ok", Self: true, Time: time.Now()}
-	unanswered := mine
-	unanswered.Unconfirmed = true
-	if _, err := perform(t.Context(), started.bouncer, func(ctx context.Context) (domain.Message, error) {
-		return started.bouncer.ingest(ctx, 1, unanswered, "one", 0)
-	}); err != nil {
-		t.Fatal(err)
+	const soon = 30 * time.Millisecond
+	const (
+		echo    = "@label=%s;msgid=mine :reader!u@host PRIVMSG #lounge :ok"
+		plain   = "@label=%s :reader!u@host PRIVMSG #lounge :ok"
+		refusal = "@label=%s :irc.test 404 reader #lounge :Cannot send to channel"
+	)
+	for name, test := range map[string]struct {
+		wait     time.Duration
+		answer   string
+		noIDs    bool
+		answered bool
+		saved    int
+		unsure   int
+	}{
+		"answered late":              {wait: soon, answer: echo, saved: 2},
+		"answered late, no IDs":      {wait: soon, answer: plain, noIDs: true, saved: 2},
+		"refused late":               {wait: soon, answer: refusal, saved: 2},
+		"dropped":                    {wait: soon, saved: 2, unsure: 1},
+		"still waiting":              {wait: waitLimit, answer: echo, saved: 2},
+		"still waiting, no IDs":      {wait: waitLimit, answer: plain, noIDs: true, saved: 2},
+		"taken, with its echo later": {wait: soon, answer: "@label=%s ACK", answered: true, saved: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			labels := make(chan string, 1)
+			options := simnet.Options{MessageReplies: func(target, label string) []string {
+				if target == "#lounge" {
+					labels <- label
+					return []string{}
+				}
+				lines := []string{":zeph!u@host PRIVMSG #lounge :answered"}
+				if test.answer != "" {
+					lines = append([]string{fmt.Sprintf(test.answer, <-labels)}, lines...)
+				}
+				return lines
+			}}
+			if test.noIDs {
+				options.Lacks = []string{"message-tags"}
+			}
+			started := startChatWith(t, options, Options{Timing: ircconn.Timing{EchoWait: test.wait}})
+			says := func(text string) error {
+				_, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: text, ClientTag: text})
+				return err
+			}
+			own := func() (own []domain.Message) {
+				return slices.DeleteFunc(wholeRoom(t, started.bouncer, started.lounge), func(m domain.Message) bool { return !m.Self || m.Text != "ok" })
+			}
+			hears := func(nick, text string, times int) {
+				started.server.Say(nick, "#lounge", text)
+				holds(t, text, func() bool {
+					said := textsOf(wholeRoom(t, started.bouncer, started.lounge))
+					return len(said)-len(slices.DeleteFunc(said, func(each string) bool { return each == text })) >= times
+				})
+			}
+			var sent sync.WaitGroup
+			sent.Go(func() {
+				if err := says("ok"); err != nil {
+					t.Error(err)
+				}
+			})
+			if test.wait == soon {
+				sent.Wait()
+			}
+			holds(t, "the server to hear the message", func() bool { return len(labels) == 1 })
+			if !test.answered {
+				started.server.Say("reader", "#lounge", "ok")
+				hears("zeph", "said", 1)
+			}
+			if err := says("/quote PRIVMSG cue :now"); err != nil {
+				t.Fatal(err)
+			}
+			hears("zeph", "answered", 2)
+			if test.answered {
+				started.server.Say("reader", "#lounge", "ok")
+				hears("zeph", "said", 1)
+			}
+			sent.Wait()
+			saved, unsure, ids := own(), 0, make(map[string]bool)
+			for _, message := range saved {
+				ids[message.MsgID] = true
+				if message.Unconfirmed {
+					unsure++
+				}
+			}
+			if len(saved) != test.saved || unsure != test.unsure || !test.noIDs && len(ids) != test.saved {
+				t.Errorf("%d messages are saved and %d without an answer, want %d and %d: %+v", len(saved), unsure, test.saved, test.unsure, saved)
+			}
+		})
 	}
-	started.server.Say("reader", "#lounge", "ok")
-	started.waitFor(t, "the message from the other client", func(event domain.Event) bool {
-		appended, ok := event.(domain.MessageAppended)
-		return ok && appended.Message.Self && appended.Message.ClientTag == "" && appended.Message.Text == "ok"
-	})
 }
 
 func TestAnEchoThatComesLateConfirmsTheSavedMessage(t *testing.T) {

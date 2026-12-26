@@ -70,13 +70,19 @@ type responseLabel struct {
 }
 
 type awaited struct {
-	own       *saving
-	command   string
-	target    string
-	payload   string
-	label     *responseLabel
-	echoID    string
-	selfCopy  bool
+	own      *saving
+	command  string
+	target   string
+	payload  string
+	label    *responseLabel
+	echoID   string
+	selfCopy bool
+	// labeled is set on a send whose answer carries a label. Until the server
+	// took it with a bare ACK, an echo without the label can be another client's.
+	labeled bool
+	acked   bool
+	// echoed is set once an echo without a label counted as the answer.
+	echoed    bool
 	unclaimed bool
 	sent      time.Time
 	waiting   bool
@@ -190,7 +196,7 @@ func (s *Session) claim(message ircmsg.Message) bool {
 		s.hid(message)
 		return true
 	}
-	entry.echoID = id
+	entry.echoID, entry.echoed = id, !entry.selfCopy
 	// A message to our own nick arrives both as a delivery and as an echo.
 	// Both copies belong to this send, in either order.
 	if entry.selfCopy {
@@ -226,7 +232,7 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 			}
 			continue
 		}
-		if pending >= 0 || entry.label != nil && !s.caps[echoCap] {
+		if pending >= 0 || !s.takesEchoLocked(entry) {
 			continue
 		}
 		if !entry.waiting && !entry.private && entry.sent.Before(recent) {
@@ -251,6 +257,16 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 		}
 	}
 	return -1
+}
+
+// takesEchoLocked reports whether an echo without a label can be the answer to
+// a send. A server can stop with labels and not say so, so a send that waits
+// takes one. When its labeled echo still comes, that one is shown as well.
+func (s *Session) takesEchoLocked(entry *awaited) bool {
+	if !entry.labeled {
+		return true
+	}
+	return s.caps[echoCap] && (entry.waiting || entry.selfCopy || entry.acked || !s.caps[labelCap])
 }
 
 // refusesSpeech lists the errors that a server answers a message with.
@@ -305,7 +321,7 @@ func (s *Session) transmit(ctx context.Context, entry *awaited, reply string, pa
 		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
 	entry.result = make(chan receipt, 1)
-	entry.selfCopy = echoed && self
+	entry.selfCopy, entry.labeled = echoed && self, labeled
 	if labeled {
 		entry.label = &responseLabel{}
 	}
@@ -447,6 +463,7 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		_, id := got.echo.GetTag("msgid")
 		s.mu.Lock()
 		plainID := entry.echoID
+		another := entry.echoed && id == "" || id != "" && plainID != "" && plainID != id
 		entry.echoID = id
 		firstCopy := entry.selfCopy
 		entry.selfCopy = false
@@ -454,11 +471,15 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		if !firstCopy && (id == "" || plainID != "") {
 			s.unexpect(entry)
 		}
-		if id != "" && plainID != "" && plainID != id {
-			rest = append(rest, *got.echo)
+		if another {
+			rest, got.echo = append(rest, *got.echo), nil
 		}
 	} else if got.refused || got.answered && !s.negotiated(echoCap) {
 		s.unexpect(entry)
+	} else if got.answered {
+		s.mu.Lock()
+		entry.acked = true
+		s.mu.Unlock()
 	}
 	if s.answer(entry, got) && got.refused {
 		refusals = refusals[1:]
