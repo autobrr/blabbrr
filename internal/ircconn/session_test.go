@@ -203,6 +203,74 @@ func TestARefusedChannelStillLeavesTheNetworkReady(t *testing.T) {
 	sink.waitFor(t, "ready without a channel", lastNick("silt"))
 }
 
+func TestEveryRefusedJoinFinishesJoining(t *testing.T) {
+	for _, code := range []string{"403", "405", "407", "437", "470", "471", "473", "474", "475", "476", "477", "479", "480", "485", "489", "520"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			_, sink := refusingSession(t, func(line string, _ int) string {
+				if strings.HasPrefix(line, "JOIN #announce") {
+					return ":server " + code + " tester #announce :Cannot join channel\r\n"
+				}
+				return pong(line)
+			})
+			sink.waitFor(t, "ready without a channel", lastNick("tester"))
+		})
+	}
+}
+
+func TestARefusalThatNamesNoChannelLeavesTheNetworkJoining(t *testing.T) {
+	for _, answer := range []string{
+		"437 tester wanted :Nick/channel is temporarily unavailable",
+		"480 tester :Cannot knock on #announce",
+		"485 tester Oper :Cannot kick a network service",
+		"520 tester Oper :Permission denied",
+	} {
+		code, _, _ := strings.Cut(answer, " ")
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			session, sink := refusingSession(t, func(line string, joins int) string {
+				switch {
+				case !strings.HasPrefix(line, "JOIN #announce"):
+					return pong(line)
+				case joins == 1:
+					return ":server " + answer + "\r\n" + marker("answered")
+				default:
+					return joinRefusal
+				}
+			})
+			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+			sink.mu.Lock()
+			phase := sink.statuses[len(sink.statuses)-1].Phase
+			sink.mu.Unlock()
+			if phase != domain.PhaseJoining {
+				t.Fatalf("the network is %q, want %q", phase, domain.PhaseJoining)
+			}
+			session.Join(ircconn.Channel{Name: "#announce"})
+			sink.waitFor(t, "ready once the channel refuses", lastNick("tester"))
+		})
+	}
+}
+
+func TestFollowingARefusedChannelSaysWhy(t *testing.T) {
+	for _, code := range []string{"480", "485", "520"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			session, sink := refusingSession(t, func(line string, _ int) string {
+				if name, joining := strings.CutPrefix(line, "JOIN "); joining {
+					return ":server " + code + " tester " + name + " :Cannot join " + name + "\r\n"
+				}
+				return pong(line)
+			})
+			sink.waitFor(t, "ready without a channel", lastNick("tester"))
+			_, err := session.Follow(t.Context(), "#lounge")
+			refused, ok := errors.AsType[ircconn.RefusedError](err)
+			if !ok || refused.Target != "#lounge" || refused.Reason != "Cannot join #lounge" {
+				t.Fatalf("following the channel returned %v, want the reason from the server", err)
+			}
+		})
+	}
+}
+
 func TestSessionKnowsWhoHoldsWhichRoleAndTellsWhenItChanges(t *testing.T) {
 	server := startNetwork(t, simnet.Options{})
 	server.Join("zeph", "#chat")
