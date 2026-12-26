@@ -342,7 +342,7 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	case auth.NoLogin:
 		log.Warn().Msg("No sign-in method is available because no user has a password and OpenID Connect is disabled. Run blabbrr reset-password with the server's --data-dir and --encryption-key-file settings, or restore OpenID Connect.")
 	}
-	parts := api.Parts{Tenants: registry, ExternalUploads: true, UploadLimit: limit, OIDC: provider, Accounts: accounts, Logins: controlStore.Logins(), Web: dist, Log: log}
+	parts := api.Parts{Tenants: registry, ExternalUploads: true, UploadLimit: limit, OIDC: provider, Accounts: accounts, Logins: controlStore.Logins(), Web: dist, Log: log, Stopping: groupCtx.Done()}
 	server := &http.Server{
 		DisableGeneralOptionsHandler: config.UploadsURL != "",
 		Addr:                         config.Listen,

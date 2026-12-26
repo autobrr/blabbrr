@@ -57,6 +57,9 @@ type Parts struct {
 	UploadLimit int64
 	Web         fs.FS
 	Log         zerolog.Logger
+	// Stopping closes when the server shuts down. It ends the event streams,
+	// which otherwise stay open until the grace period runs out.
+	Stopping <-chan struct{}
 }
 
 type Config struct {
@@ -97,6 +100,7 @@ type site struct {
 	public          Public
 	version         string
 	compat          compat.Versions
+	stopping        <-chan struct{}
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -124,6 +128,7 @@ func New(parts Parts, config Config) http.Handler {
 		public:          config.Public,
 		version:         config.Version,
 		compat:          compat.Read().For(config.Version),
+		stopping:        parts.Stopping,
 	}}
 
 	router := chi.NewRouter()
