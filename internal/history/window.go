@@ -15,7 +15,22 @@ const (
 	roomLinkWindow = 96
 	maxScanWindows = 8
 	searchBudget   = 85 * time.Millisecond
+	searchStretch  = 500 * time.Millisecond
 )
+
+// SearchBack searches on through older history until a message matches, so a
+// search that finds nothing recent does not need a request for each stretch of
+// it. After half a second it returns where to go on from.
+func (r *Reader) SearchBack(ctx context.Context, request SearchRequest) (SearchResult, error) {
+	end := time.Now().Add(searchStretch)
+	for {
+		result, err := r.Search(ctx, request)
+		if err != nil || len(result.Hits) > 0 || result.Next == 0 || time.Now().After(end) {
+			return result, err
+		}
+		request.Before = result.Next
+	}
+}
 
 func (s search) scanThrough(ctx context.Context, db queryer, before domain.MessageID, size int) (domain.MessageID, error) {
 	var oldest domain.MessageID

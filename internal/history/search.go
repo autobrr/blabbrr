@@ -84,10 +84,21 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 			return SearchResult{}, err
 		}
 	}
-	if wanted.scope == 0 && len(query.In) == 1 {
-		err := tx.QueryRowContext(ctx, `SELECT CASE count(*) WHEN 1 THEN min(id) ELSE 0 END FROM buffers WHERE folded=?`, query.In[0]).Scan(&wanted.scope)
-		if err != nil {
+	if len(query.In) > 0 {
+		names := make([]any, len(query.In))
+		for index, name := range query.In {
+			names[index] = name
+		}
+		var rooms int
+		var only domain.BufferID
+		err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(min(id), 0) FROM buffers WHERE folded IN (`+placeholders(len(names))+`)`, names...).Scan(&rooms, &only)
+		switch {
+		case err != nil:
 			return SearchResult{}, fmt.Errorf("read search scope: %w", err)
+		case rooms == 0:
+			return result, nil
+		case rooms == 1 && wanted.scope == 0:
+			wanted.scope = only
 		}
 	}
 	plan, err := r.choosePlan(ctx, tx, wanted, before)
@@ -334,7 +345,13 @@ func (s search) indexConditions() (where []string, args []any) {
 			args = append(args, name)
 		}
 	}
-	if len(query.From) > 0 {
+	switch {
+	case len(query.From) == 1 && s.scope != 0 && !query.Mentions && !query.Bookmarked:
+		// With = SQLite seeks this nick in the room's index. With IN it reads
+		// the whole room. Mentions and bookmarks have smaller indexes.
+		where = append(where, `m.nick_folded = `+nameParameter)
+		args = append(args, query.From[0])
+	case len(query.From) > 0:
 		where = append(where, `m.nick_folded IN (`+strings.TrimSuffix(strings.Repeat(nameParameter+", ", len(query.From)), ", ")+`)`)
 		for _, nick := range query.From {
 			args = append(args, nick)

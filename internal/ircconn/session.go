@@ -27,6 +27,7 @@ var (
 	ErrOffline = errors.New("ircconn: network is not connected")
 	ErrEmpty   = errors.New("ircconn: nothing to send")
 	ErrTooLong = errors.New("ircconn: message needs too many lines")
+	ErrRank    = errors.New("ircconn: the server does not take messages to this rank")
 )
 
 const (
@@ -126,28 +127,34 @@ type Line struct {
 	Joined     *Support
 	Left       bool
 	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	// JoinRefused marks an error that can only answer a JOIN.
+	JoinRefused bool
+	// NotIn is the channel of an error that says we are not in it.
+	NotIn   string
+	Target  string
+	Kind    domain.MessageKind
+	Nick    string
+	Text    string
+	Style   []domain.Span
+	Role    domain.Role
+	Time    time.Time
+	Self    bool
+	Quiet   bool
+	MsgID   string
+	ReplyTo string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
 	// from an extended-join JOIN.
 	Account string
+	// OpenOnly drops the line unless its private chat is in use.
+	OpenOnly bool
 	// Realname is the real name an extended-join JOIN came with.
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
-	// Aside is the nick a line the person sent went to when the line is
-	// kept in the server buffer instead, as "nick: text".
+	// Aside is where a line went when it is kept somewhere else, as
+	// "nick: text" in the server buffer or "@#chan: text" in the channel.
 	Aside string
 }
 
@@ -171,6 +178,9 @@ type Sink interface {
 	Person(domain.PersonChange)
 }
 
+// maxClosingLength keeps the reason short enough for the sidebar.
+const maxClosingLength = 200
+
 type Session struct {
 	ctx            context.Context
 	stopConnect    context.CancelFunc
@@ -188,16 +198,20 @@ type Session struct {
 
 	mu            guard.Mutex
 	transport     net.Conn
+	who           whoQueue
 	channels      []Channel
 	refused       []string
+	lostNick      lostNick
 	retrying      []string
 	registered    bool
+	joining       bool
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
 	onceNext      int
 	authTimer     *time.Timer
 	generation    uint64
+	leaving       map[string]bool
 	connection    string
 	operator      bool
 	operReply     chan error
@@ -216,6 +230,8 @@ type Session struct {
 	listed        time.Time
 	renaming      bool
 	awaying       bool
+	// lost is why this connection ends, once the server or blabbrr knows.
+	lost string
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -269,6 +285,7 @@ func (s *Session) waitForStop() {
 type SayOptions struct {
 	Action     bool
 	Notice     bool
+	Ranked     bool
 	ReplyMsgID string
 	Sent       func(Line) error
 }
@@ -282,6 +299,9 @@ func (s *Session) online() bool {
 func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
 	if !s.online() {
 		return nil, ErrOffline
+	}
+	if options.Ranked && !s.ranked(target) {
+		return nil, ErrRank
 	}
 	defer s.writeTo(target)()
 	action := options.Action
@@ -323,8 +343,10 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if !got.answered {
 			patience = 0
 		}
-		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
+		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Time: time.Now(), Self: true}
 		line.Text, line.Style = Styled(piece)
+		line = s.toRank(line, target)
+		line.Role = s.roster.Role(line.Target, line.Nick)
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {
 				line = confirmed
@@ -373,6 +395,9 @@ func (s *Session) track(message ircmsg.Message) []string {
 
 func (s *Session) membersChanged(channels []string, change domain.NickChange) {
 	for _, channel := range channels {
+		if member, present := s.roster.Member(channel, change.Added); present {
+			change.Member = &member
+		}
 		s.sink.Members(channel, change)
 	}
 }
@@ -404,11 +429,17 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			s.mu.Lock()
+			s.lost = ""
+			s.mu.Unlock()
 			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
 			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
 			}
 			if err != nil {
+				if _, pin := errors.AsType[domain.UntrustedCertificateError](err); !pin && ctx.Err() == nil && s.reconnecting() {
+					s.report(domain.PhaseWaiting, err.Error())
+				}
 				return nil, err
 			}
 			s.mu.Lock()
@@ -432,6 +463,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
+	conn.AddCallback(ircevent.ERR_YOUREBANNEDCREEP, s.onServerCloses)
+	conn.AddCallback("ERROR", s.onServerCloses)
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback("PRIVMSG", s.onPrivmsg)
@@ -457,7 +490,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_AWAY, s.onAwayReply)
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
-	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onEndOfWho)
 	conn.AddRawCallback(s.onAnswer)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onNamesEnd)
 	conn.AddCallback(ircevent.RPL_TOPIC, s.onTopicReply)
@@ -468,11 +501,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
 	conn.AddConnectCallback(s.onRegistered)
-	for _, numeric := range []string{
-		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
-		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
-		ircevent.ERR_BADCHANNELKEY, ircevent.ERR_NEEDREGGEDNICK, "405", "476",
-	} {
+	for _, numeric := range append([]string{ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN}, joinRefusals...) {
 		conn.AddCallback(numeric, s.onTargetError)
 	}
 	return conn
@@ -493,7 +522,7 @@ func (s *Session) run(ctx context.Context) {
 			break
 		}
 		if _, refused = errors.AsType[domain.UntrustedCertificateError](err); !refused {
-			s.report(domain.PhaseWaiting, err.Error())
+			s.report(domain.PhaseWaiting, s.whyLost(err.Error()))
 		}
 		timer := time.NewTimer(backoff + rand.N(backoff/2+1)) //nolint:gosec // G404: reconnect jitter is not a secret
 		select {
@@ -519,6 +548,7 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 			s.mu.Unlock()
 			return
 		}
+		s.joining = false
 		status.Connection, status.Operator = s.connection, s.operator
 		s.mu.Unlock()
 	}
@@ -570,8 +600,8 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	generation := s.generation
 	needsIdentify := s.config.AccountPassword != "" && !s.authenticated
 	if needsIdentify && s.config.RequireSASL {
+		s.lost = "the server did not confirm SASL sign-in"
 		s.mu.Unlock()
-		s.report(domain.PhaseWaiting, "the server did not confirm SASL sign-in")
 		s.conn.Reconnect()
 		return
 	}
@@ -598,14 +628,17 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 }
 
 func (s *Session) onDisconnected() {
+	s.wantNickAgain()
 	s.mu.Lock()
-	s.registered = false
+	s.registered, s.joining = false, false
 	if s.stopConnect != nil {
 		s.stopConnect()
 		s.stopConnect = nil
 	}
 	s.connectReplies = nil
 	s.refused, s.retrying = nil, nil
+	s.dropWhoLocked()
+	s.who.waiting = nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -615,6 +648,7 @@ func (s *Session) onDisconnected() {
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
+	s.leaving = nil
 	if s.authTimer != nil {
 		s.authTimer.Stop()
 		s.authTimer = nil
@@ -629,10 +663,51 @@ func (s *Session) onDisconnected() {
 		s.answer(entry, receipt{})
 	}
 	s.membersChanged(s.roster.Reset(), domain.NickChange{})
-	s.report(domain.PhaseWaiting, "connection lost, reconnecting")
+	s.report(domain.PhaseWaiting, s.whyLost("connection lost, reconnecting"))
+}
+
+// onServerCloses keeps the reason a server gives before it closes the
+// connection. A ban comes with a 465 and then an ERROR that can say less, so
+// the first one counts.
+func (s *Session) onServerCloses(message ircmsg.Message) {
+	if len(message.Params) == 0 || s.ctx.Err() != nil {
+		return
+	}
+	reason, style := Styled(strings.TrimSpace(message.Params[len(message.Params)-1]))
+	reason, _ = shortened(reason, style, maxClosingLength)
+	s.mu.Lock()
+	if reason == "" || s.lost != "" {
+		s.mu.Unlock()
+		return
+	}
+	s.lost = "The server said: " + reason
+	registered := s.registered
+	s.mu.Unlock()
+	if registered {
+		s.sink.Line(Line{Kind: domain.KindError, Text: "The server closed the connection: " + reason, Time: time.Now()})
+		return
+	}
+	if s.reconnecting() {
+		s.report(domain.PhaseWaiting, s.whyLost(""))
+	}
+}
+
+func (s *Session) whyLost(otherwise string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cmp.Or(s.lost, otherwise)
+}
+
+// reconnecting reports whether the session has been connected before. The
+// first connection reports its own failures.
+func (s *Session) reconnecting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation > 0
 }
 
 func (s *Session) markAuthenticated() {
+	s.wantNickAgain()
 	s.mu.Lock()
 	pending := s.authTimer != nil
 	if pending {
@@ -668,7 +743,19 @@ func (s *Session) finishAuthentication(generation uint64) {
 	}
 }
 
+func (s *Session) finishJoining() {
+	s.mu.Lock()
+	joining := s.joining
+	s.mu.Unlock()
+	if joining {
+		s.report(domain.PhaseReady, "")
+	}
+}
+
 func (s *Session) joinChannels(confirmed bool) {
+	s.mu.Lock()
+	s.joining = true
+	s.mu.Unlock()
 	s.report(domain.PhaseJoining, "")
 	for _, problem := range s.config.Problems {
 		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
@@ -687,15 +774,16 @@ func (s *Session) joinChannels(confirmed bool) {
 	if once {
 		s.sendOnce(s.whisper)
 	}
-	var deferred []Channel
+	var direct, deferred []Channel
 	run := confirmed && len(s.config.OnConnect) > 0
 	for _, channel := range channels {
 		if run && s.joinsOnConnect(channel.Name) {
 			deferred = append(deferred, channel)
 			continue
 		}
-		_ = s.join(channel)
+		direct = append(direct, channel)
 	}
+	s.joinAll(direct)
 	if len(channels) == len(deferred) {
 		s.report(domain.PhaseReady, "")
 	}
@@ -746,15 +834,45 @@ func (s *Session) Remember(channel Channel, generation uint64) bool {
 	return s.registered
 }
 
+// Join keeps a channel for later connections and joins it now, unless the
+// network already has us in it. An IRC client that joins its own list of
+// channels each time it attaches would otherwise flood the network.
 func (s *Session) Join(channel Channel) {
 	s.stopRetrying(channel.Name)
-	if s.Remember(channel, 0) {
+	if !s.Remember(channel, 0) {
+		return
+	}
+	s.mu.Lock()
+	leaving := s.leaving[domain.Fold(channel.Name)]
+	s.mu.Unlock()
+	if leaving || !s.Joined(channel.Name) {
 		_ = s.join(channel)
 	}
 }
 
-func (s *Session) Part(name, reason string) {
+// Part leaves a channel and reports whether the server was asked to.
+func (s *Session) Part(name, reason string) bool {
 	s.mu.Lock()
+	configured := s.forgetLocked(name)
+	registered := s.registered
+	s.mu.Unlock()
+	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
+		return false
+	}
+	s.setLeaving(name, true)
+	if reason == "" {
+		return s.conn.Part(name) == nil
+	}
+	return s.conn.Send("PART", name, reason) == nil
+}
+
+func (s *Session) Forget(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetLocked(name)
+}
+
+func (s *Session) forgetLocked(name string) bool {
 	before := len(s.channels)
 	s.channels = slices.DeleteFunc(s.channels, named(name))
 	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
@@ -762,17 +880,7 @@ func (s *Session) Part(name, reason string) {
 	})
 	s.refused = slices.DeleteFunc(s.refused, func(refused string) bool { return refused == domain.Fold(name) })
 	s.retrying = slices.DeleteFunc(s.retrying, func(retrying string) bool { return retrying == domain.Fold(name) })
-	configured := len(s.channels) < before
-	registered := s.registered
-	s.mu.Unlock()
-	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
-		return
-	}
-	if reason == "" {
-		_ = s.conn.Part(name)
-		return
-	}
-	_ = s.conn.Send("PART", name, reason)
+	return len(s.channels) < before
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {
@@ -813,6 +921,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 			s.stopRetrying(channel)
 		}
 	}
+	if message.Command == "PART" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.setLeaving(channel, true)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.registered || generation != s.generation {
@@ -840,6 +953,20 @@ func (s *Session) join(channel Channel) error {
 	return s.conn.Join(channel.Name)
 }
 
+// setLeaving notes a PART on its way, so a JOIN right after it still goes out.
+func (s *Session) setLeaving(name string, leaving bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !leaving {
+		delete(s.leaving, domain.Fold(name))
+		return
+	}
+	if s.leaving == nil {
+		s.leaving = make(map[string]bool)
+	}
+	s.leaving[domain.Fold(name)] = true
+}
+
 func (s *Session) configured(channel string) (Channel, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -861,7 +988,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
-		if s.config.Live && !line.Self && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
+		if s.config.Live && !line.Self && line.Aside == "" && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
@@ -881,8 +1008,32 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
 	}
+	line = s.toRank(line, message.Params[0])
 	line.Role = s.roster.Role(line.Target, line.Nick)
 	return line, true
+}
+
+// toRank puts a line sent to part of a channel, such as @#chan for its ops,
+// in that channel. The text then starts with the target it was sent to.
+func (s *Session) toRank(line Line, target string) Line {
+	if !s.ranked(target) {
+		return line
+	}
+	prefix := target + ": "
+	if line.Style != nil {
+		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
+	}
+	line.Target, line.Aside, line.Text = target[strings.IndexByte(target, '#'):], target, prefix+line.Text
+	return line
+}
+
+func (s *Session) Ranks() string {
+	return cmp.Or(s.conn.ISupport()["STATUSMSG"], "@")
+}
+
+func (s *Session) ranked(target string) bool {
+	at := strings.IndexByte(target, '#')
+	return at > 0 && strings.Trim(target[:at], s.Ranks()) == ""
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
@@ -893,6 +1044,9 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	line.Text, line.Style = Styled(line.Text)
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
+	}
+	line = s.toRank(line, message.Params[0])
+	if line.Target != "" {
 		line.Role = s.roster.Role(line.Target, line.Nick)
 	}
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
@@ -938,7 +1092,7 @@ func (s *Session) onJoin(message ircmsg.Message) {
 		s.awaitTopic(line.Target)
 		s.report(domain.PhaseReady, "")
 		if _, whox := s.conn.ISupport()["WHOX"]; whox {
-			_ = s.conn.Send("WHO", roster.WhoAsk(line.Target)...)
+			s.askWho(line.Target)
 		}
 	}
 	s.sink.Line(line)
@@ -960,6 +1114,9 @@ func (s *Session) onPart(message ircmsg.Message) {
 		s.forgetModes(line.Target)
 	}
 	changed := s.track(message)
+	if line.Self {
+		s.setLeaving(line.Target, false)
+	}
 	s.sink.Line(line)
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick})
 }
@@ -1012,8 +1169,16 @@ func (s *Session) onNick(message ircmsg.Message) {
 	}
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick, Added: line.Text})
 	if renamedSelf {
+		s.onRenamed(line.Nick, line.Text)
 		s.report(domain.PhaseReady, "")
 		return
+	}
+	line.OpenOnly = true
+	line.Target = line.Nick
+	s.sink.Line(line)
+	if domain.Fold(line.Text) != domain.Fold(line.Nick) {
+		line.Target = line.Text
+		s.sink.Line(line)
 	}
 	s.regainNickFrom(line.Nick)
 }
@@ -1075,9 +1240,26 @@ func (s *Session) onInvite(message ircmsg.Message) {
 	if len(message.Params) < 2 || !s.isSelf(message.Params[0]) {
 		return
 	}
-	if channel, ok := s.configured(message.Params[1]); ok {
+	name := message.Params[1]
+	if channel, ok := s.configured(name); ok {
 		_ = s.join(channel)
+		return
 	}
+	if !domain.IsChannelName(name) || s.ignores(message.Source) || s.Joined(name) {
+		return
+	}
+	line := s.lineFrom(message, domain.KindNotice, "You are invited to "+name+".")
+	line.Quiet = s.asksForInvites(line.Nick)
+	s.sink.Line(line)
+}
+
+// asksForInvites reports whether the person has blabbrr ask this bot for
+// invites on every connection.
+func (s *Session) asksForInvites(bot string) bool {
+	return slices.ContainsFunc(s.config.InviteCommands, func(command string) bool {
+		name, _, _ := strings.Cut(strings.TrimSpace(command), " ")
+		return domain.Fold(name) == domain.Fold(bot)
+	})
 }
 
 func (s *Session) onMode(message ircmsg.Message) {
@@ -1102,11 +1284,22 @@ func (s *Session) onMode(message ircmsg.Message) {
 
 var joinRefusals = []string{
 	ircevent.ERR_TOOMANYCHANNELS, ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
-	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK,
+	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK, ircevent.ERR_UNAVAILRESOURCE,
+	// A forward, a name the server does not allow, too many joins, a reserved
+	// name, a channel for TLS and a channel for operators. Servers differ in
+	// the names of these.
+	linkedChannel, "479", "480", "485", "489", "520",
 }
+
+// linkedChannel says that the server joins another channel instead.
+const linkedChannel = "470"
 
 func (s *Session) onTargetError(message ircmsg.Message) {
 	if len(message.Params) < 3 {
+		return
+	}
+	// A nick may be unavailable too, and Rename reads that answer.
+	if message.Command == ircevent.ERR_UNAVAILRESOURCE && !domain.IsChannelName(message.Params[1]) {
 		return
 	}
 	retried := s.noteJoinRefusal(message)
@@ -1114,8 +1307,13 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
-	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
+	text := message.Params[len(message.Params)-1]
+	if message.Command == linkedChannel && len(message.Params) > 3 {
+		text += " (" + message.Params[2] + ")"
+	}
+	line := errorLine(message.Params[1], text)
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	line.JoinRefused = slices.Contains(joinRefusals, message.Command)
 	if !retried {
 		s.sink.Line(line)
 	}

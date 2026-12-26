@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
@@ -74,6 +75,39 @@ func (b *Bouncer) Powers(ctx context.Context, buffer domain.BufferID) (Powers, e
 		return none, nil
 	}
 	return Powers{May: may, ByAccount: session.AccountMasks()}, nil
+}
+
+// moderateEach changes the rank of each nick in a list separated by spaces. A
+// nick that is refused does not keep the others from their turn, and the answer
+// names everyone who may not have got the change.
+func (b *Bouncer) moderateEach(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
+	nicks := strings.Fields(action.Nick)
+	if !slices.Contains([]moderation.Kind{moderation.Op, moderation.Deop, moderation.Voice, moderation.Devoice}, action.Kind) || len(nicks) < 2 {
+		return b.moderate(ctx, network, channel, action)
+	}
+	all := Moderated{Confirmed: true}
+	refused := false
+	var told []string
+	for _, nick := range nicks {
+		action.Nick = nick
+		one, err := b.moderate(ctx, network, channel, action)
+		if err != nil && !errors.Is(err, moderation.ErrRefused) {
+			return Moderated{}, err
+		}
+		if err != nil {
+			refused = true
+			one.Note = moderation.Sentence(err)
+		}
+		all.Confirmed = all.Confirmed && one.Confirmed
+		if one.Note != "" && !slices.Contains(told, one.Note) {
+			told = append(told, one.Note)
+		}
+	}
+	all.Note = strings.Join(told, " ")
+	if refused {
+		return Moderated{}, fmt.Errorf("%w: %s", moderation.ErrRefused, all.Note)
+	}
+	return all, nil
 }
 
 func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {

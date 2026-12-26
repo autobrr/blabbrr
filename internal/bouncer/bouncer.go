@@ -33,7 +33,7 @@ var (
 const (
 	disconnectedDetail = "disconnected"
 	operationQueue     = 1024
-	subscriberQueue    = 512
+	subscriberQueue    = 4096
 	sendTimeout        = 20 * time.Second
 	addressedReplyAge  = 6 * time.Hour
 	maxClientTagLength = 64
@@ -128,10 +128,9 @@ type network struct {
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
-	// deleted holds the folded names of channels deleted since blabbrr last
-	// joined them. Their late lines, such as the echo of our own PART, are
-	// dropped so they cannot start a new conversation.
-	deleted   map[string]struct{}
+	// leaving holds the channels we sent a PART for that the network has not
+	// answered yet, by folded name.
+	leaving   map[string]departure
 	site      string
 	awaySlot  chan struct{}
 	awayState awayState
@@ -403,10 +402,33 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 	if err != nil {
 		return ReplyPlan{}, err
 	}
-	return b.planReply(ctx, message, mode)
+	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
+	if err != nil {
+		return ReplyPlan{}, err
+	}
+	said, _ := answered(message, buffer.Name, b.ranks(buffer.Network))
+	return b.planReply(ctx, message, said, mode)
 }
 
-func (b *Bouncer) planReply(ctx context.Context, target domain.Message, mode QuoteMode) (ReplyPlan, error) {
+func (b *Bouncer) ranks(network domain.NetworkID) string {
+	session, err := b.sessionOf(network)
+	if err != nil {
+		return ""
+	}
+	return session.Ranks()
+}
+
+func answered(message domain.Message, channel, ranks string) (said replies.Target, recipient string) {
+	said = replies.Target{Nick: message.Nick, Text: message.Text}
+	ranked, name := rankTarget(message.Text, knownRanks+ranks)
+	if ranked == "" || domain.Fold(name) != domain.Fold(channel) {
+		return said, channel
+	}
+	said.Text = strings.TrimPrefix(said.Text, ranked+": ")
+	return said, ranked
+}
+
+func (b *Bouncer) planReply(ctx context.Context, target domain.Message, said replies.Target, mode QuoteMode) (ReplyPlan, error) {
 	quoted := mode == QuoteAlways
 	if mode == QuoteAuto || mode == "" {
 		messages, err := b.reader.Distance(ctx, target, replies.FarMessages)
@@ -416,7 +438,7 @@ func (b *Bouncer) planReply(ctx context.Context, target domain.Message, mode Quo
 		age := time.Since(time.UnixMilli(int64(target.Time)))
 		quoted = replies.Distance{Messages: messages, Age: age}.Far()
 	}
-	prefix := replies.Prefix(replies.Target{Nick: target.Nick, Text: target.Text}, quoted)
+	prefix := replies.Prefix(said, quoted)
 	return ReplyPlan{Prefix: prefix, Quoted: quoted && strings.Contains(prefix, `"`)}, nil
 }
 
@@ -683,11 +705,10 @@ func (s networkSink) Status(status ircconn.Status) {
 }
 
 func (s networkSink) Members(channel string, change domain.NickChange) {
-	s.enqueue(func(_ context.Context, running *network) {
-		if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
-			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer, NickChange: change})
-		}
-	})
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, members: &membership{channel: channel, change: change}})
+	if err != nil {
+		s.bouncer.log.Debug().Err(err).Msg("dropped a member change after shutdown")
+	}
 }
 
 // Person publishes the change in order with the lines around it, such as
@@ -748,7 +769,7 @@ func (b *Bouncer) forgetOnce(ctx context.Context, running *network, ids []string
 func (b *Bouncer) applyStatus(running *network, status ircconn.Status) {
 	if status.Phase != domain.PhaseReady && status.Phase != domain.PhaseJoining {
 		running.live.reset()
-		clear(running.deleted)
+		clear(running.leaving)
 	}
 	b.mu.Lock()
 	running.status.Connection, running.status.Operator = status.Connection, status.Operator

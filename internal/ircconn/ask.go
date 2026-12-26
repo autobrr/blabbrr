@@ -333,6 +333,7 @@ func (s *Session) Rename(ctx context.Context, nick string) (string, error) {
 	}()
 	before, wanted := s.conn.CurrentNick(), s.conn.PreferredNick()
 	if nick == before {
+		s.keepNick()
 		s.conn.SetNick(nick)
 		return nick, nil
 	}

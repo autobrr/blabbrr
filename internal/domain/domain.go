@@ -127,8 +127,9 @@ type Origin struct {
 	// Lead is the text a relay bot put before the speech that Relayed cut
 	// off, such as "<alice> ".
 	Lead string
-	// Aside is the nick a line the person sent went to when the line is
-	// kept in the server buffer as "nick: text". Only the live event has it.
+	// Aside is where a line went when it is kept somewhere else, as
+	// "nick: text" in the server buffer or "@#chan: text" in the channel.
+	// Only the live event and the channel history of IRC clients have it.
 	Aside string
 	// Realname is the real name an extended-join JOIN came with. Only the
 	// live event has it.
@@ -362,8 +363,9 @@ type BuffersOrdered struct {
 type NetworksOrdered struct{ Networks []NetworkID }
 
 type NickChange struct {
-	Added   string `json:"added,omitempty"`
-	Removed string `json:"removed,omitempty"`
+	Added   string  `json:"added,omitempty"`
+	Removed string  `json:"removed,omitempty"`
+	Member  *Member `json:"member,omitempty"`
 }
 
 type MembersChanged struct {

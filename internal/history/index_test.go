@@ -63,6 +63,11 @@ func TestSearchUsesSelectiveIndexes(t *testing.T) {
 			checkIndex(t, reader, check.index, sql, args...)
 		})
 	}
+	t.Run("a person in one room", func(t *testing.T) {
+		wanted := search{query: ParseQuery("from:missing", time.Now()), scope: opened.lounge, limit: 10}
+		sql, args := wanted.statement(planScan, newestPossibleID)
+		checkIndex(t, reader, "messages_buffer_nick (buffer_id=? AND nick_folded=? AND id<?)", sql, args...)
+	})
 }
 
 func checkIndex(t *testing.T, reader *Reader, index string, sql string, args ...any) {
@@ -113,6 +118,23 @@ func TestHistoryIndexesWithBoundValues(t *testing.T) {
 	for _, index := range []string{"messages_buffer_mentions", "messages_unread"} {
 		checkIndex(t, opened.reader, index, bufferSelect+" WHERE b.id = ?", opened.lounge)
 	}
+}
+
+func TestUnreadCountsKeepTheirIndexBesideARoomWithoutChat(t *testing.T) {
+	opened := openRooms(t)
+	join := line(opened.help, 0, "ivy", "")
+	join.Kind = domain.KindJoin
+	drafts := []Draft{join}
+	for minute := range 40 {
+		drafts = append(drafts, line(opened.lounge, minute, "feed", "news"))
+	}
+	opened.say(t, drafts...)
+	if _, err := opened.store.writer.ExecContext(t.Context(), "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	// A new connection reads the new statistics.
+	opened.store.reader.SetMaxIdleConns(0)
+	checkIndex(t, opened.reader, "messages_unread", bufferSelect)
 }
 
 func TestTimeSearchPagesByIDAcrossOutOfOrderTimestamps(t *testing.T) {

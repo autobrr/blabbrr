@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -313,6 +314,21 @@ func TestTwoIRCClientsAndTheWebClientShareOneNetwork(t *testing.T) {
 		}
 	}
 
+	// A message to the ops names its real target, without the note that the
+	// web client shows.
+	w.network.Say("zeph", "@#lounge", "ops only")
+	irssi.send("PRIVMSG @#lounge :got it")
+	for _, client := range []*ircClient{weechat, irssi} {
+		line := client.expectCommand("PRIVMSG")
+		if line.Params[0] != "@#lounge" || last(line) != "ops only" {
+			t.Fatalf("%s got %s", client.name, render([]ircmsg.Message{line}))
+		}
+	}
+	if line := weechat.expectCommand("PRIVMSG"); line.Params[0] != "@#lounge" || last(line) != "got it" {
+		t.Fatalf("weechat got %s", render([]ircmsg.Message{line}))
+	}
+	webSaw("the answer to the ops", func(m domain.Message) bool { return m.Self && m.Text == "@#lounge: got it" })
+
 	// Joining, the topic, nick changes and parting reach every client.
 	weechat.send("JOIN #elsewhere")
 	for _, client := range []*ircClient{weechat, irssi} {
@@ -456,11 +472,58 @@ func TestRawAnswersReachTheClientFromANetworkWithoutLabels(t *testing.T) {
 	}
 }
 
+func TestLookupsHoldUpNeitherAMessageNorAPing(t *testing.T) {
+	timing := fastTiming
+	timing.SendInterval = 50 * time.Millisecond
+	w := startWorldTimed(t, testLimits, simnet.Options{LabelAll: true}, timing)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token, "echo-message")
+	const lookups = 20
+	for range lookups {
+		client.send("MODE #lounge")
+	}
+	client.send("PRIVMSG #lounge :hello", "PING :lag")
+	sent, ponged := false, false
+	_, seen := client.expect("the message and the PONG", func(message ircmsg.Message) bool {
+		sent = sent || message.Command == "PRIVMSG" && last(message) == "hello"
+		ponged = ponged || message.Command == "PONG"
+		return sent && ponged
+	})
+	before := 0
+	for _, message := range seen {
+		if message.Command == "324" {
+			before++
+		}
+	}
+	if before > lookups/2 {
+		t.Fatalf("the message and the PONG came after %d of %d lookups", before, lookups)
+	}
+	for range lookups - before {
+		client.expectCommand("324")
+	}
+}
+
+func TestAWaitingLookupKeepsItsLabel(t *testing.T) {
+	timing := fastTiming
+	timing.SendInterval = 50 * time.Millisecond
+	w := startWorldTimed(t, testLimits, simnet.Options{LabelAll: true}, timing)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token, "labeled-response", "batch", "message-tags")
+	for range 10 {
+		client.send("@label=early MODE #lounge")
+	}
+	client.send("@label=late MODE #lounge", "CAP REQ :-labeled-response")
+	client.expect("the answer to the last lookup", func(message ircmsg.Message) bool {
+		_, label := message.GetTag("label")
+		return label == "late"
+	})
+}
+
 func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()
 	limits := testLimits
-	limits.queue = 4
+	limits.queue = 256
 	c := newClient(t.Context(), near, limits, zerolog.Nop())
 	defer c.close()
 	for range 64 {
@@ -470,6 +533,44 @@ func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	case <-c.ctx.Done():
 	case <-time.After(waitLimit):
 		t.Fatal("a client that stopped reading was kept")
+	}
+}
+
+// A client on 40 channels of 1500 people gets some 8000 lines at once, far
+// more than a connection takes before the client starts to read.
+func TestAClientCatchesUpWithTheMembersOfManyLargeChannels(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	c := newClient(t.Context(), near, defaultLimits, zerolog.Nop())
+	c.out.allow(defaultLimits.attachedQueue)
+	const lines = 8000
+	names := strings.Repeat("person00001!~user01@host-81-2-69-142.example.net ", 8)
+	for i := range lines {
+		c.reply("353", "=", "#room"+strconv.Itoa(i), names)
+	}
+	go c.close()
+	reader := bufio.NewScanner(far)
+	got := 0
+	for reader.Scan() {
+		if want := "#room" + strconv.Itoa(got) + " "; !strings.Contains(reader.Text(), want) {
+			t.Fatalf("line %d is %q, want %s", got, reader.Text(), want)
+		}
+		got++
+	}
+	if got != lines {
+		t.Fatalf("the client got %d of %d lines", got, lines)
+	}
+}
+
+func TestAClientThatStopsReadingIsReportedOnce(t *testing.T) {
+	out := newOutbox(8)
+	var accepted []bool
+	for _, line := range []string{"12345678", "9", "10"} {
+		accepted = append(accepted, out.add([]byte(line)))
+	}
+	batch, _ := out.take(nil)
+	if !slices.Equal(accepted, []bool{true, false, true}) || string(batch) != "12345678" {
+		t.Fatalf("the lines were accepted as %v and %q went out", accepted, batch)
 	}
 }
 
