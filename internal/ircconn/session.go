@@ -231,6 +231,7 @@ type Session struct {
 	caps          map[string]bool
 	awaited       []*awaited
 	inquiries     []*inquiry
+	asked         []rawRequest
 	relays        []*relay
 	isupport      isupport
 	modes         channelModes
@@ -687,6 +688,7 @@ func (s *Session) onDisconnected() {
 	s.dropRelaysLocked()
 	s.isupport = isupport{}
 	s.modes = nil
+	s.asked = nil
 	unanswered := s.dropAwaitedLocked()
 	s.mu.Unlock()
 	for _, entry := range unanswered {
