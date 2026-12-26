@@ -59,9 +59,9 @@ func TestOneCommandGivesARankToSeveralPeople(t *testing.T) {
 	c.server.Join("zeph", "#lounge")
 	c.server.Join("mira", "#lounge")
 	c.becomeOperator(t)
-	_, err := c.bouncer.Send(t.Context(), SendRequest{Buffer: c.lounge, Text: "/voice zeph gone  mira", ClientTag: "voice"})
-	if err == nil || moderation.Sentence(err) != "gone is not in #lounge." {
-		t.Errorf("a nick that is not there gave %v", err)
+	_, err := c.bouncer.Send(t.Context(), SendRequest{Buffer: c.lounge, Text: "/voice zeph gone  mira away", ClientTag: "voice"})
+	if err == nil || moderation.Sentence(err) != "gone is not in #lounge. away is not in #lounge." {
+		t.Errorf("two nicks that are not there gave %v", err)
 	}
 	members, err := c.bouncer.Members(t.Context(), c.lounge)
 	if err != nil {
