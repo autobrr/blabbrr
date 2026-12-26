@@ -604,6 +604,9 @@ func plainScan(messages []domain.Message, query Query, scope domain.BufferID) []
 		for _, term := range query.Excluded {
 			keep = keep && !strings.Contains(text, strings.ToLower(term))
 		}
+		for _, words := range query.ExcludedWords {
+			keep = keep && !wholeWords(words).MatchString(message.Text)
+		}
 		if len(query.From) > 0 {
 			keep = keep && slices.Contains(query.From, domain.Fold(message.Nick))
 		}
@@ -660,6 +663,9 @@ func TestSearchAgreesWithAPlainScan(t *testing.T) {
 		}
 		if random.IntN(4) == 0 {
 			parts = append(parts, "-"+word())
+		}
+		if random.IntN(4) == 0 {
+			parts = append(parts, `-"`+word()+`"`)
 		}
 		if random.IntN(4) == 0 {
 			parts = append(parts, "from:Nick"+strconv.Itoa(random.IntN(4)))
@@ -738,6 +744,9 @@ func TestSearchFilters(t *testing.T) {
 		{"hardlinks before:2026-02-15", []domain.MessageID{stored[3].ID, stored[1].ID, stored[0].ID}},
 		{"hardlinks -pool -filesystem", []domain.MessageID{stored[4].ID, stored[3].ID}},
 		{`hardlinks -"same pool" -"inside one"`, []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`hardlinks -"one file"`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[1].ID, stored[0].ID}},
+		{`hardlinks -"ONE filesystem"`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[1].ID}},
+		{`from:zeph -"one file" -pool`, []domain.MessageID{stored[4].ID, stored[0].ID}},
 		{`hardlinks -"" -"same`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[0].ID}},
 		{`"one filesystem"`, []domain.MessageID{stored[0].ID}},
 		{`"one file"`, nil},
@@ -832,13 +841,13 @@ func TestAQuotedWordWithManyLookalikesStillFillsThePage(t *testing.T) {
 }
 
 func FuzzParseQuery(f *testing.F) {
-	for _, seed := range []string{"", "hardlinks", `"two words" from:zeph -not`, "in:#lounge", "after:3d before:2026-01-01", "has:link is:mention", "a_b 100%", `"unclosed`, "from:", "-", "::"} {
+	for _, seed := range []string{"", "hardlinks", `"two words" from:zeph -not`, "in:#lounge", "after:3d before:2026-01-01", "has:link is:mention", `word -"two words" -"`, "a_b 100%", `"unclosed`, "from:", "-", "::"} {
 		f.Add(seed)
 	}
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	f.Fuzz(func(t *testing.T, input string) {
 		query := ParseQuery(input, now)
-		for _, term := range slices.Concat(query.Terms, query.Words, query.Excluded, query.From, query.In) {
+		for _, term := range slices.Concat(query.Terms, query.Words, query.Excluded, query.ExcludedWords, query.From, query.In) {
 			if term == "" {
 				t.Fatalf("%q parsed to an empty word, which would match every line: %+v", input, query)
 			}
