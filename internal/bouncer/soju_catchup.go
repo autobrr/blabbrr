@@ -45,8 +45,6 @@ type catchUp struct {
 	written time.Time
 	// newest is the time of the newest message that is saved.
 	newest domain.UnixMilli
-	// back becomes the one of the mark once everything before it is saved.
-	back *history.TurnedClock
 	// unbased is the sign-in whose first live message made the mark, before
 	// blabbrr had looked where the older messages end.
 	unbased      uint64
@@ -74,11 +72,9 @@ type catchUpPlan struct {
 	login        ircconn.HistoryLogin
 	marked       bool
 	since        domain.UnixMilli
-	// from is before since when the network's clock went back.
-	from   domain.UnixMilli
-	start  string
-	listed domain.UnixMilli
-	seen   map[string]int
+	start        string
+	listed       domain.UnixMilli
+	seen         map[string]int
 }
 
 type missedChat struct {
@@ -97,7 +93,6 @@ type missedPage struct {
 	head    domain.MessageID
 	number  int
 	blocked map[string]bool
-	since   domain.UnixMilli
 }
 
 func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
@@ -118,7 +113,7 @@ func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config doma
 		c.log.Error().Err(err).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
 		return nil
 	default:
-		c.mark, c.marked, c.newest, c.back = mark, true, mark.At, mark.Chats.Back
+		c.mark, c.marked, c.newest = mark, true, mark.At
 		c.mark.Source = source
 	}
 	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
@@ -179,7 +174,7 @@ func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, re
 func (b *Bouncer) sent(network domain.NetworkID, line *ircconn.Line, kept bool) {
 	if running, err := b.running(network); err == nil && running.catchUp != nil {
 		running.catchUp.mixed = true
-		running.catchUp.saved(line, kept, true)
+		running.catchUp.saved(line, kept)
 	}
 }
 
@@ -241,7 +236,7 @@ func (c *catchUp) behind() {
 }
 
 // follow reports whether a line was saved, next to whoever else asks.
-func (c *catchUp) follow(line *ircconn.Line, live bool) {
+func (c *catchUp) follow(line *ircconn.Line) {
 	if c == nil {
 		return
 	}
@@ -250,11 +245,11 @@ func (c *catchUp) follow(line *ircconn.Line, live bool) {
 		if settled != nil {
 			settled(kept)
 		}
-		c.saved(&followed, kept, live)
+		c.saved(&followed, kept)
 	}
 }
 
-func (c *catchUp) saved(line *ircconn.Line, kept, live bool) {
+func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	switch {
 	case !c.history:
 		return
@@ -269,9 +264,6 @@ func (c *catchUp) saved(line *ircconn.Line, kept, live bool) {
 	}
 	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
 	c.newest = max(c.newest, at)
-	if live {
-		c.hears(at)
-	}
 	switch {
 	case !c.marked:
 		c.mark.At, c.mark.Floor, c.marked, c.unbased = at, at, true, c.registration
@@ -284,43 +276,6 @@ func (c *catchUp) saved(line *ircconn.Line, kept, live bool) {
 			c.write()
 		}
 	}
-}
-
-// hears follows the clock of the live messages. While it is behind the newest
-// message, the mark also says where that clock was.
-func (c *catchUp) hears(at domain.UnixMilli) {
-	if c.back = nil; at < c.newest-catchUpOverlap/2 {
-		c.back = &history.TurnedClock{At: at, Heard: domain.UnixMilli(time.Now().UnixMilli())}
-	}
-	was := c.mark.Chats.Back
-	switch {
-	case c.current:
-		c.mark.Chats.Back = c.back
-	case c.back != nil && (was == nil || at < was.At):
-		c.mark.Chats.Back = c.back
-	}
-	if now := c.mark.Chats.Back; now != nil && (was == nil || now.At < was.At) {
-		c.write()
-	}
-}
-
-// turned is the stretch of time in which the network's clock can have stamped
-// something since it was last heard, when that is behind the mark.
-func (c *catchUp) turned() (from, until domain.UnixMilli, ok bool) {
-	back := c.mark.Chats.Back
-	if back == nil {
-		return 0, 0, false
-	}
-	passed := max(0, domain.UnixMilli(time.Now().UnixMilli())-back.Heard)
-	from = back.At - catchUpOverlap
-	return from - from%1000, back.At + passed + catchUpOverlap, true
-}
-
-// again reports whether a time comes after the last live message on a clock
-// that went back, so what was removed at a later time tells nothing about it.
-func (c *catchUp) again(at domain.UnixMilli) bool {
-	_, until, ok := c.turned()
-	return ok && at > c.mark.Chats.Back.At && at <= until
 }
 
 // lost makes sure that a message is fetched which could not be saved while
@@ -420,7 +375,7 @@ func (c *catchUp) gone(chat string, until domain.UnixMilli) {
 func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool) bool {
 	at := domain.UnixMilli(line.Time.UnixMilli())
 	for gone, until := range c.mark.Chats.Gone {
-		if at <= until && !c.again(at) && ircconn.SameChat(gone, chat) {
+		if at <= until && ircconn.SameChat(gone, chat) {
 			return true
 		}
 	}
@@ -519,13 +474,9 @@ func (c *catchUp) begin(ctx context.Context, cancel context.CancelFunc) (plan ca
 		if plan.since == c.mark.Floor {
 			plan.seen = maps.Clone(c.mark.Chats.Seen)
 		}
-		plan.from = plan.since
-		if from, _, ok := c.turned(); ok {
-			plan.from = min(plan.from, from)
-		}
-		plan.listed = min(plan.from, c.mark.Saved) - catchUpClocks
-		if plan.from > 0 {
-			plan.start, err = ircconn.Since(plan.from)
+		plan.listed = min(plan.since, c.mark.Saved) - catchUpClocks
+		if plan.since > 0 {
+			plan.start, err = ircconn.Since(plan.since)
 		}
 		return plan, err
 	})
@@ -574,7 +525,7 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 }
 
 func (c *catchUp) caughtUp() {
-	c.mark.At, c.mark.Chats.Back = max(c.mark.At, c.newest), c.back
+	c.mark.At = max(c.mark.At, c.newest)
 	c.current = true
 	c.write()
 	close(c.done)
@@ -653,7 +604,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 			}
 		}
 		for i, chat := range round {
-			page := missedPage{OldPage: pages[i], whole: whole, head: cut.head, number: cut.number, blocked: blocked, since: plan.since}
+			page := missedPage{OldPage: pages[i], whole: whole, head: cut.head, number: cut.number, blocked: blocked}
 			finished, err := step(ctx, c, plan, func(context.Context) (bool, error) { return c.deliver(chat, page) })
 			if err != nil {
 				return fmt.Errorf("%s: %w", chat.name, err)
@@ -670,7 +621,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 					continue
 				}
 				named[chat.Name] = true
-				if !whole && chat.Latest < plan.from {
+				if !whole && chat.Latest < plan.since {
 					continue
 				}
 				waiting = append(waiting, &missedChat{name: chat.Name, through: plan.start, seen: plan.seen[chat.Name]})
@@ -757,11 +708,6 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		return false, err
 	}
 	name := running.nameOf(page.OldPage)
-	page.Lines = slices.DeleteFunc(page.Lines, func(line ircconn.Line) bool {
-		at := domain.UnixMilli(line.Time.UnixMilli())
-		_, until, ok := c.turned()
-		return at < page.since && ok && at > until
-	})
 	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
 	var held []heldEntry
 	if len(lines) > 0 {
@@ -892,7 +838,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 			line = aside(line)
 		}
 		line.Settled, c.mixed = nil, true
-		c.follow(&line, false)
+		c.follow(&line)
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
 		added++
 	}
