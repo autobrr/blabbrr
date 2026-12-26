@@ -53,7 +53,7 @@ type randomMove struct {
 	apart  map[randomLine]int
 	newest map[string]domain.UnixMilli
 	mark   domain.UnixMilli
-	// began is where blabbrr starts to read when nobody wants the old messages.
+	// began is when blabbrr first looked, if nobody wants the old messages.
 	began  domain.UnixMilli
 	missed domain.UnixMilli
 	// said has what a broken connection may not have brought, and hidden what
@@ -74,7 +74,6 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.early && !m.old {
-		m.began = max(m.began, ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now()))
 		return
 	}
 	line, alone := randomLine{chat, said.Nick, said.Text}, m.alone && chat == randomDetached
@@ -362,8 +361,15 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 	}
 	m.start(t)
 	m.catchesUp(t)
+	mark, err := m.b.reader.SojuMark(t.Context(), m.id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m.mu.Lock()
 	m.early = false
+	if !m.old {
+		m.began = mark.Chats.Began
+	}
 	m.mu.Unlock()
 	for range m.random.IntN(30) {
 		m.stir(t, trouble)
