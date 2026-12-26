@@ -587,6 +587,37 @@ func TestAnOpenStreamEndsSoonAfterThePasswordChanges(t *testing.T) {
 	}
 }
 
+func TestStoppingTheServerDoesNotWaitForOpenStreams(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	runCtx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = chat.Run(runCtx)
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+	parts := newParts(t, store, chat, fstest.MapFS{})
+	stopping := make(chan struct{})
+	parts.Stopping = stopping
+	server := httptest.NewServer(parts.serve(Config{}))
+	t.Cleanup(server.Close)
+	laptop := newBrowser(t, server, "/")
+	laptop.expect("creating the account", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
+	streamWith(t, laptop.client, server.URL+"/api/events").next(t, "snapshot")
+
+	close(stopping)
+	ctx, cancelShutdown := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancelShutdown()
+	if err := server.Config.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown waited for the open stream: %v", err)
+	}
+}
+
 func TestADeviceSignsUpForNotificationsAndLeavesAgain(t *testing.T) {
 	started := startRig(t, Config{})
 	call := func(method, path, body string) (int, string) {
