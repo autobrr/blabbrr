@@ -45,7 +45,7 @@ func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) (RecentPa
 	if err != nil {
 		return RecentPage{}, err
 	}
-	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < o.page/10}
+	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < max(1, o.page/10)}
 	for _, chat := range chats {
 		page.Next = max(page.Next, chat.Latest)
 	}
@@ -54,18 +54,19 @@ func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) (RecentPa
 
 func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 	now := time.Now()
+	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	latest := make(map[string]domain.UnixMilli)
 	for since, last := historyStart, false; !last; {
 		page, err := o.Recent(ctx, since)
 		if err != nil {
 			return Edge{}, err
 		}
+		known := len(latest)
 		for _, chat := range page.Chats {
 			latest[chat.Name] = chat.Latest
 		}
-		since, last = page.Next, len(page.Chats) == 0 || page.Next > domain.UnixMilli(now.UnixMilli())
+		since, last = page.Next, page.Next > ahead || page.Last && len(latest) == known
 	}
-	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	var newest domain.UnixMilli
 	files := true
 	for _, at := range latest {
