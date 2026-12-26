@@ -49,7 +49,7 @@ func webpWith(t *testing.T, exif []byte) []byte {
 	return picture
 }
 
-func TestAPhotoFromAPhoneIsMeasuredUpright(t *testing.T) {
+func TestAPhotoFromAPhoneKeepsItsStoredSizeAndSaysItIsSideways(t *testing.T) {
 	p, _ := newFakeWeb(t, nil)
 	for turn := range uint16(10) {
 		for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
@@ -57,18 +57,17 @@ func TestAPhotoFromAPhoneIsMeasuredUpright(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			width, height := 40, 20
-			if turn >= 5 && turn <= 8 {
-				width, height = 20, 40
+			if picture.Width != 40 || picture.Height != 20 {
+				t.Errorf("orientation %d in %v: %dx%d, want 40x20", turn, order, picture.Width, picture.Height)
 			}
-			if picture.Width != width || picture.Height != height {
-				t.Errorf("orientation %d in %v: %dx%d, want %dx%d", turn, order, picture.Width, picture.Height, width, height)
+			if want := turn >= 5 && turn <= 8; picture.Sideways != want {
+				t.Errorf("orientation %d in %v: sideways is %t, want %t", turn, order, picture.Sideways, want)
 			}
 		}
 	}
 	padded := bytes.Replace(jpegWith(t, exifWith(binary.BigEndian, 6)), []byte{0xff, 0xe1}, []byte{0xff, 0xff, 0xff, 0xe1}, 1)
 	if !sideways("jpeg", padded) {
-		t.Error("a JPEG photo with padding before its Exif data is not measured upright")
+		t.Error("a JPEG photo with padding before its Exif data is not sideways")
 	}
 }
 
@@ -78,8 +77,8 @@ func TestAWebPKeepsTheSizeThatBrowsersShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if picture.Width != 180 || picture.Height != 88 {
-		t.Errorf("got %dx%d, want 180x88", picture.Width, picture.Height)
+	if picture.Width != 180 || picture.Height != 88 || picture.Sideways {
+		t.Errorf("got %dx%d, sideways %t, want 180x88 as stored", picture.Width, picture.Height, picture.Sideways)
 	}
 }
 

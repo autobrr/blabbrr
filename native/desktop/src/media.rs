@@ -62,7 +62,7 @@ pub(super) fn bunny(size: f32) -> El {
         .pixels_fit(&MARK, rune::SurfaceFit::Fit)
 }
 
-/// Reads a picture and turns it the way its Exif data asks for.
+/// Reads a picture and, like a browser, turns a JPEG the way its Exif data asks for.
 pub(super) struct UprightReader<'a> {
     reader: image::ImageReader<std::io::Cursor<&'a [u8]>>,
     limits: image::Limits,
@@ -86,11 +86,16 @@ impl<'a> UprightReader<'a> {
 
     pub(super) fn decode(self) -> image::ImageResult<image::DynamicImage> {
         use image::{ImageDecoder, metadata::Orientation};
+        let turns = self.reader.format() == Some(image::ImageFormat::Jpeg);
         let mut decoder = self.reader.into_decoder()?;
         let mut limits = self.limits;
         limits.reserve(decoder.total_bytes())?;
         decoder.set_limits(limits)?;
-        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let orientation = if turns {
+            decoder.orientation().unwrap_or(Orientation::NoTransforms)
+        } else {
+            Orientation::NoTransforms
+        };
         let mut picture = image::DynamicImage::from_decoder(decoder)?;
         picture.apply_orientation(orientation);
         Ok(picture)
@@ -560,6 +565,9 @@ impl Window {
     }
 }
 
+#[cfg(test)]
+const QUARTER_TURN: &[u8] = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+
 /// A white picture of 40 by 20 that asks for a quarter turn.
 #[cfg(test)]
 pub(super) fn sideways() -> Vec<u8> {
@@ -570,16 +578,37 @@ pub(super) fn sideways() -> Vec<u8> {
             image::ImageFormat::Jpeg,
         )
         .unwrap();
-    let exif =
-        b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
-    jpeg.splice(2..2, exif.iter().copied());
+    let exif = [b"\xff\xe1\x00\x22Exif\0\0", QUARTER_TURN].concat();
+    jpeg.splice(2..2, exif);
     jpeg
+}
+
+#[cfg(test)]
+pub(super) fn sideways_webp() -> Vec<u8> {
+    use image::ImageEncoder;
+    let mut webp = Vec::new();
+    let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
+    encoder.set_exif_metadata(QUARTER_TURN.to_vec()).unwrap();
+    encoder
+        .write_image(&[255; 40 * 20 * 3], 40, 20, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    webp
 }
 
 #[test]
 fn a_photo_from_a_phone_stands_upright() {
     let photo = UprightReader::new(&sideways()).unwrap().decode().unwrap();
     assert_eq!((photo.width(), photo.height()), (20, 40));
+}
+
+#[test]
+fn a_webp_photo_lies_as_it_does_in_a_browser() {
+    use image::{ImageDecoder, metadata::Orientation};
+    let webp = sideways_webp();
+    let mut asks = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&webp)).unwrap();
+    assert_eq!(asks.orientation().unwrap(), Orientation::Rotate90);
+    let photo = UprightReader::new(&webp).unwrap().decode().unwrap();
+    assert_eq!((photo.width(), photo.height()), (40, 20));
 }
 
 #[test]

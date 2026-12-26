@@ -72,6 +72,7 @@ type Picture struct {
 	Type     string `json:"type"`
 	Bytes    int    `json:"bytes"`
 	Animated bool   `json:"animated"`
+	Sideways bool   `json:"sideways,omitzero"`
 }
 
 type Preview struct {
@@ -481,9 +482,6 @@ func (p *Previewer) keep(address string, data []byte, sites []string) (Picture, 
 	if config.Width < 1 || config.Height < 1 || config.Width*config.Height > maxPixels {
 		return Picture{}, PictureData{}, fmt.Errorf("the picture is %dx%d", config.Width, config.Height)
 	}
-	if sideways(format, data) {
-		config.Width, config.Height = config.Height, config.Width
-	}
 	sum := sha256.Sum256([]byte(address))
 	token := base64.RawURLEncoding.EncodeToString(sum[:18])
 	picture := PictureData{Type: kind, Data: data}
@@ -493,7 +491,7 @@ func (p *Previewer) keep(address string, data []byte, sites []string) (Picture, 
 	p.mu.Unlock()
 	return Picture{
 		Token: token, Width: config.Width, Height: config.Height, Type: kind,
-		Bytes: len(data), Animated: animated(format, data),
+		Bytes: len(data), Animated: animated(format, data), Sideways: sideways(format, data),
 	}, picture, nil
 }
 

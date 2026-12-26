@@ -523,4 +523,10 @@ mod tests {
         let copied = as_png(&media::sideways()).unwrap();
         assert_eq!(copied.size(), (20, 40));
     }
+
+    #[test]
+    fn a_webp_photo_is_copied_as_it_is_shown() {
+        let copied = as_png(&media::sideways_webp()).unwrap();
+        assert_eq!(copied.size(), (40, 20));
+    }
 }
