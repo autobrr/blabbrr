@@ -168,14 +168,23 @@ func (s *Store) OrderNetworks(ctx context.Context, order []domain.NetworkID) err
 	return nil
 }
 
+// DeleteNetwork removes a network with its credentials and takes its
+// conversations out of every list. DeleteStep then removes their history in
+// small batches.
 func (s *Store) DeleteNetwork(ctx context.Context, id domain.NetworkID) error {
+	if id == removedNetworks {
+		return ErrNotFound
+	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin network delete: %w", err)
 	}
 	defer rollback(tx)
-	if err := removePostings(ctx, tx, 1, newestPossibleID, `WHERE buffer_id IN (SELECT id FROM buffers WHERE network_id=?)`, id); err != nil {
-		return fmt.Errorf("drop the text index of network %d: %w", id, err)
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO networks (id, name, config) VALUES (?, char(0), ?)`, removedNetworks, removedNetworksConfig); err != nil {
+		return fmt.Errorf("prepare to delete network %d: %w", id, err)
+	}
+	if err := setAsideRooms(ctx, tx, id); err != nil {
+		return err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, id)
 	if err != nil {
@@ -270,7 +279,7 @@ func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed 
 }
 
 func (s *Store) Networks(ctx context.Context) ([]domain.Network, error) {
-	rows, err := s.writer.QueryContext(ctx, `SELECT id, config, muted, position FROM networks ORDER BY position, id`)
+	rows, err := s.writer.QueryContext(ctx, `SELECT id, config, muted, position FROM networks WHERE id != ? ORDER BY position, id`, removedNetworks)
 	if err != nil {
 		return nil, fmt.Errorf("list networks: %w", err)
 	}

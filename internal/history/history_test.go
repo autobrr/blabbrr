@@ -26,16 +26,22 @@ var firstMoment = time.Date(2026, 1, 10, 12, 0, 0, 0, time.Local)
 
 func openRooms(t *testing.T) rooms {
 	t.Helper()
-	ctx := t.Context()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	opened := openRoomsAt(t, filepath.Join(t.TempDir(), "history.db"))
 	t.Cleanup(func() {
-		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+		if err := opened.store.Close(context.WithoutCancel(t.Context())); err != nil {
 			t.Error(err)
 		}
 	})
+	return opened
+}
+
+func openRoomsAt(t *testing.T, path string) rooms {
+	t.Helper()
+	ctx := t.Context()
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	network, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "testnet", Address: "127.0.0.1:1", Nick: "reader"})
 	if err != nil {
 		t.Fatal(err)

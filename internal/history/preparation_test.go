@@ -154,6 +154,7 @@ func TestBackgroundCompressionReusesEmptyBlocksAfterExpiry(t *testing.T) {
 	if err := r.store.DeleteNetwork(ctx, networks[0].ID); err != nil {
 		t.Fatal(err)
 	}
+	r.deleteAll(t)
 	if err := verifyIndexes(ctx, r.store.writer); err != nil {
 		t.Fatal(err)
 	}

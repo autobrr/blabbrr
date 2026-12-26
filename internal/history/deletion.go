@@ -26,6 +26,23 @@ const (
 	deletionBlocks = 2
 )
 
+// removedNetworks is the ID of the row that owns the conversations of removed
+// networks until their history is gone. SQLite numbers networks from 1. An
+// earlier version of blabbrr lists the row as a disconnected network.
+const (
+	removedNetworks       domain.NetworkID = 0
+	removedNetworksConfig                  = `{"config":{"name":"Removed networks","disabled":true}}`
+)
+
+// setAsideRooms hides every conversation of a network and moves it to
+// removedNetworks, so the row of the network can go before their history.
+func setAsideRooms(ctx context.Context, db executor, network domain.NetworkID) error {
+	if _, err := db.ExecContext(ctx, `UPDATE buffers SET network_id=?, deleting=1, folded=char(0)||id WHERE network_id=?`, removedNetworks, network); err != nil {
+		return fmt.Errorf("hide the conversations of network %d: %w", network, err)
+	}
+	return nil
+}
+
 // CheckpointBehind reports that the write-ahead log waits for a checkpoint,
 // so background removal should wait too.
 func (s *Store) CheckpointBehind() bool {
@@ -126,9 +143,9 @@ func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID) (domain.B
 	return buffer, nil
 }
 
-// DeleteStep removes one batch of a conversation that BeginDeletion hid, and
-// the conversation itself once its history is gone. It reports whether any
-// conversation still waits for removal.
+// DeleteStep removes one batch of a conversation that BeginDeletion or
+// DeleteNetwork hid, and the conversation itself once its history is gone. It
+// reports whether any conversation still waits for removal.
 func (s *Store) DeleteStep(ctx context.Context) (bool, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -138,7 +155,10 @@ func (s *Store) DeleteStep(ctx context.Context) (bool, error) {
 	var room domain.BufferID
 	err = tx.QueryRowContext(ctx, `SELECT id FROM buffers WHERE deleting ORDER BY id LIMIT 1`).Scan(&room)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		if _, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE id=?`, removedNetworks); err != nil {
+			return false, fmt.Errorf("finish removing networks: %w", err)
+		}
+		return false, tx.Commit()
 	}
 	if err != nil {
 		return false, fmt.Errorf("find a deleted conversation: %w", err)

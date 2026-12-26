@@ -115,6 +115,10 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 		return nil, errors.Join(err, writer.Close())
 	}
 	credentials.Generated = setup.generated
+	// An earlier version of blabbrr opens a conversation on every network it lists.
+	if err := setAsideRooms(ctx, writer, removedNetworks); err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
 	reader, err := openReader(path)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open history reader: %w", err), writer.Close())

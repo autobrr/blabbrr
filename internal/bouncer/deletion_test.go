@@ -128,6 +128,65 @@ func TestDeletingAnOpenChannelLeavesItAndRemovesItsHistory(t *testing.T) {
 	}
 }
 
+func TestChatGoesOnWhileTheHistoryOfARemovedNetworkGoes(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	old, err := chat.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: "leaving", Address: "127.0.0.1:1", Nick: "reader", Disabled: true, Channels: []domain.ChannelConfig{{Name: "#news"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	news := chat.bufferNamed(t, "#news")
+	const lines = 8000
+	drafts := make([]history.Draft, lines)
+	for i := range drafts {
+		drafts[i] = history.Draft{Buffer: news.ID, Kind: domain.KindMessage, Nick: "zeph", Text: fmt.Sprintf("old line %d", i), Time: domain.UnixMilli(i + 1)}
+	}
+	if _, err := chat.bouncer.store.Append(ctx, drafts...); err != nil {
+		t.Fatal(err)
+	}
+	chat.maintain(t)
+	if err := chat.bouncer.RemoveNetwork(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := chat.bouncer.AddNetwork(ctx, domain.NetworkConfig{Name: "leaving", Address: "127.0.0.1:1", Nick: "reader", Disabled: true, Channels: []domain.ChannelConfig{{Name: "#news"}}})
+	if err != nil || again.ID == old.ID {
+		t.Fatal("could not add the network again:", again.ID, err)
+	}
+	fresh := chat.bufferNamed(t, "#news")
+	if fresh.ID == news.ID || fresh.Newest != 0 {
+		t.Fatal("the network came back with its old conversation:", fresh)
+	}
+	if _, err := chat.bouncer.store.Append(ctx, history.Draft{Buffer: fresh.ID, Kind: domain.KindMessage, Nick: "zeph", Text: "new line", Time: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: chat.lounge, Text: "still chatting", ClientTag: "during"}); err != nil {
+		t.Fatal(err)
+	}
+	chat.waitForOwnLine(t, "during", nil)
+	if chat.deleting(t) == 0 {
+		t.Fatal("the removal finished before the message was stored, so the test proves nothing")
+	}
+	snapshot, err := chat.bouncer.Snapshot(ctx)
+	if err != nil || len(snapshot.Networks) != 2 || slices.ContainsFunc(snapshot.Buffers, func(b domain.Buffer) bool { return b.ID == news.ID }) {
+		t.Fatal("still shows the removed network:", snapshot.Networks, err)
+	}
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	for chat.deleting(t) != 0 {
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			t.Fatal("timed out waiting for the history to be removed")
+		}
+	}
+	page, err := chat.reader.Page(ctx, fresh.ID, history.Latest(), 50)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Text != "new line" {
+		t.Fatal("the network that was added again shows", page.Messages, err)
+	}
+}
+
 func TestDeletingAPrivateChatClosesItFirst(t *testing.T) {
 	chat := startChat(t)
 	ctx := t.Context()

@@ -92,7 +92,7 @@ func inUse(err error) error {
 }
 
 func (b *Batch) NetworkNames(ctx context.Context) ([]string, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT name FROM networks ORDER BY id`)
+	rows, err := b.tx.QueryContext(ctx, `SELECT name FROM networks WHERE id != ? ORDER BY id`, removedNetworks)
 	if err != nil {
 		return nil, fmt.Errorf("list network names: %w", err)
 	}

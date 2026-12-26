@@ -364,6 +364,10 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 		delete(b.networks, id)
 		b.mu.Unlock()
 		b.hub.Publish(domain.NetworkRemoved{ID: id})
+		select {
+		case b.maintenanceWake <- struct{}{}:
+		default:
+		}
 		return struct{}{}, nil
 	})
 	return err

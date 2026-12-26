@@ -75,6 +75,7 @@ func TestSearchIndexRotatesWithinABurstAndSurvivesExpiry(t *testing.T) {
 	if err := r.store.DeleteNetwork(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
+	r.deleteAll(t)
 	assertRanges(0, 0)
 }
 

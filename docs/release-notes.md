@@ -74,6 +74,10 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 
 In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
 
+### Remove a network without a pause
+
+Removing a network with a long history no longer holds up chat on your other networks, because blabbrr hides the network at once and removes its messages in the background. If you go back to an earlier version of blabbrr before it finishes, that version lists a disconnected network called **Removed networks**, which you can remove.
+
 ### Delete a conversation
 
 Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](storage.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.
