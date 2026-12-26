@@ -248,6 +248,24 @@ func TestAutoAwayWaitsForTheLastClientAndYourOwnAwayWins(t *testing.T) {
 	}
 }
 
+func TestYourOwnAwayWaitsForAutoAwayToClear(t *testing.T) {
+	started := startChat(t)
+	id := started.network(t)
+	away := func() string { return started.server.AwayOf("reader") }
+	if err := started.bouncer.SetAutoAway(t.Context(), domain.AutoAway{Enabled: true, Message: "detached", Delay: 1}); err != nil {
+		t.Fatal(err)
+	}
+	started.unwatch()
+	eventually(t, "auto away", func() bool { return away() == "detached" })
+	started.server.HoldAnswers()
+	t.Cleanup(started.bouncer.Attach(id))
+	eventually(t, "auto away cleared on the server", func() bool { return away() == "" })
+	time.AfterFunc(50*time.Millisecond, started.server.ReleaseAnswers)
+	if _, got := started.raw(t, id, "AWAY :lunch"); !slices.Equal(got.commands(), []string{"306"}) || away() != "lunch" {
+		t.Fatalf("AWAY answered %v and the server has %q", got.commands(), away())
+	}
+}
+
 func TestAutoAwayFollowsANewDelayWhileTheGracePeriodRuns(t *testing.T) {
 	started := startChat(t)
 	away := func() string { return started.server.AwayOf("reader") }
