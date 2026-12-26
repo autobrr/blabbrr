@@ -187,9 +187,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		var message domain.Message
 		message, storeErr = submit(ctx, b, operation{finish: true, network: id, line: &line}, func(ctx context.Context) (domain.Message, error) {
 			saved, err := b.ingest(ctx, id, line, tag, replyTo)
-			if err != nil {
-				b.missed(id)
-			}
+			b.sent(id, &line, err == nil)
 			return saved, err
 		})
 		if storeErr != nil {

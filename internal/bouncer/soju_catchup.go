@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -50,8 +49,11 @@ type catchUp struct {
 	// blabbrr had looked where the older messages end.
 	unbased      uint64
 	registration uint64
-	head         domain.MessageID
-	history      bool
+	// head is the newest message from before the live ones of this sign-in.
+	// While mixed is set, others can have come after it.
+	head    domain.MessageID
+	mixed   bool
+	history bool
 	// current is set while everything that soju stored is saved or on its way.
 	current bool
 	broken  bool
@@ -167,9 +169,9 @@ func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, re
 	}
 }
 
-func (b *Bouncer) missed(network domain.NetworkID) {
+func (b *Bouncer) sent(network domain.NetworkID, line *ircconn.Line, kept bool) {
 	if running, err := b.running(network); err == nil && running.catchUp != nil {
-		running.catchUp.saved(nil, false)
+		running.catchUp.saved(line, kept)
 	}
 }
 
@@ -201,7 +203,7 @@ func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistor
 	if err != nil {
 		c.log.Error().Err(err).Msg("could not read the newest message")
 	}
-	c.head = head
+	c.head, c.mixed = head, false
 	if !hasHistory || !c.marked || c.closed || c.hold == nil && time.UnixMilli(c.earliest.Load()).After(time.Now().Add(catchUpSoon)) {
 		c.giveUp()
 	} else {
@@ -250,6 +252,7 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 		return
 	case !kept:
 		c.broken = true
+		c.lost(line)
 		c.behind()
 		c.start()
 		return
@@ -270,6 +273,20 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 			c.write()
 		}
 	}
+}
+
+// lost makes sure that a message is fetched which could not be saved while
+// blabbrr did not know yet where the older ones end.
+func (c *catchUp) lost(line *ircconn.Line) {
+	if c.marked && c.unbased != c.registration || !line.Kind.Conversational() || line.Unconfirmed {
+		return
+	}
+	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
+	if !c.marked {
+		c.mark.At, c.mark.Floor, c.marked = at, at, true
+	}
+	c.mark.At, c.mark.Floor, c.unbased = min(c.mark.At, at), min(c.mark.Floor, at), 0
+	c.write()
 }
 
 func (c *catchUp) first(line *ircconn.Line) {
@@ -320,7 +337,6 @@ func (c *catchUp) forget(chat string) {
 	if c == nil {
 		return
 	}
-	c.sift()
 	until := max(c.newest, c.mark.At)
 	if c.hold != nil {
 		c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool {
@@ -333,6 +349,7 @@ func (c *catchUp) forget(chat string) {
 		})
 	}
 	c.gone(chat, until)
+	c.sift()
 }
 
 func (c *catchUp) gone(chat string, until domain.UnixMilli) {
@@ -393,7 +410,7 @@ func (c *catchUp) run() {
 			if time.Since(ended) > catchUpLast {
 				wait = 0
 			}
-			if !rest(c.ctx, wait) {
+			if !rest(c.ctx, time.Until(ended.Add(wait))) {
 				return
 			}
 			ctx, cancel := context.WithCancel(c.ctx)
@@ -477,9 +494,7 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 	}
 	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
 		if c.hold != nil {
-			c.finishChats(func(string) bool { return true }, true)
-			c.hold.timer.Stop()
-			c.hold = nil
+			c.giveUp()
 			c.bouncer.intake.flush()
 		}
 		if !c.broken {
@@ -507,6 +522,9 @@ func (c *catchUp) baseline(ctx context.Context, old *ircconn.OldChats, plan catc
 		return err
 	}
 	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
+		if c.bouncer.intake.flush(); c.broken {
+			return struct{}{}, errUnsaved
+		}
 		c.marked, c.unbased = true, 0
 		c.mark.Floor, c.mark.Chats.Seen, c.mark.Chats.First = edge.At, edge.Seen, nil
 		c.mark.At, c.newest = max(edge.At, c.newest), max(edge.At, c.newest)
@@ -525,10 +543,6 @@ type cut struct {
 // that soju sent live before its answers is in the queue or saved.
 func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUpPlan) error {
 	var blocked map[string]bool
-	askBlocked := sync.OnceValue(func() (err error) {
-		blocked, err = old.Blocked(ctx)
-		return err
-	})
 	var waiting []*missedChat
 	named := make(map[string]bool)
 	listed, whole := false, true
@@ -551,7 +565,12 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 		}
 		var more ircconn.RecentPage
 		if !listed {
-			asking.Go(askBlocked)
+			if since == plan.listed {
+				asking.Go(func() (err error) {
+					blocked, err = old.Blocked(asked)
+					return err
+				})
+			}
 			asking.Go(func() (err error) {
 				more, err = old.Recent(asked, since)
 				return err
@@ -600,9 +619,18 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 }
 
 func (c *catchUp) cut(ctx context.Context) (cut, error) {
+	if c.mixed {
+		c.bouncer.intake.flush()
+	}
 	head, err := c.bouncer.reader.Head(ctx)
-	if err != nil || c.hold == nil {
-		return cut{head: head}, err
+	if err != nil {
+		return cut{}, err
+	}
+	if c.mixed {
+		c.head, c.mixed = head, false
+	}
+	if c.hold == nil {
+		return cut{head: head}, nil
 	}
 	return cut{head: head, number: c.hold.next}, nil
 }
@@ -616,7 +644,7 @@ func (c *catchUp) narrow(waiting []*missedChat, listed bool) {
 	for _, chat := range waiting {
 		c.hold.waiting = append(c.hold.waiting, chat.name)
 	}
-	c.finishChats(func(chat string) bool { return !c.hold.covers(chat) }, true)
+	c.finishChats(func(chat string) bool { return !c.hold.covers(chat) })
 }
 
 func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*history.Copies, error) {
@@ -706,7 +734,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	}
 	if c.hold != nil {
 		c.hold.done = append(c.hold.done, chat.name, name)
-		c.finishChats(func(each string) bool { return ircconn.SameChat(each, name) || ircconn.SameChat(each, chat.name) }, !chat.skipped)
+		c.finishChats(func(each string) bool { return ircconn.SameChat(each, name) || ircconn.SameChat(each, chat.name) })
 	}
 	return true, nil
 }
@@ -731,11 +759,7 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 		draft := said(line)
 		twin := wording{at: draft.Time, nick: domain.Fold(draft.Nick), text: draft.Text, msgid: draft.MsgID}
 		equals[twin]++
-		known, found := copies.Take(draft)
-		if masked := withoutSecrets(line.Text); !found && line.Self && masked != line.Text {
-			draft.Text = masked
-			known, found = copies.Take(draft)
-		}
+		known, found := take(copies, line)
 		if i < before {
 			continue
 		}
@@ -743,7 +767,7 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 			steps = append(steps, placing{line: line})
 			continue
 		}
-		entry, since := (*heldEntry)(nil), known.ID > c.head
+		entry, since := (*heldEntry)(nil), known.ID > c.head && !c.mixed
 		fresh := known.ID > page.head
 		if known.Held >= 0 {
 			entry = &held[known.Held]
@@ -759,6 +783,17 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 	return steps, true
 }
 
+// take finds the copy of a line, which history keeps without its secrets.
+func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
+	draft := said(line)
+	known, found := copies.Take(draft)
+	if masked := withoutSecrets(line.Text); !found && line.Self && masked != line.Text {
+		draft.Text = masked
+		return copies.Take(draft)
+	}
+	return known, found
+}
+
 func (c *catchUp) place(running *network, name string, steps []placing, blocked map[string]bool) {
 	b, added := c.bouncer, 0
 	for _, next := range steps {
@@ -766,6 +801,9 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		if next.held == nil || next.held.line.Repeated {
 			if c.leavesOut(name, line, blocked) {
+				if next.held != nil {
+					c.drop(*next.held)
+				}
 				continue
 			}
 		}
@@ -781,7 +819,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 		if line.Self && line.Kind == domain.KindNotice && !domain.IsChannelName(name) {
 			line = aside(line)
 		}
-		line.Settled = nil
+		line.Settled, c.mixed = nil, true
 		c.follow(&line)
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
 		added++

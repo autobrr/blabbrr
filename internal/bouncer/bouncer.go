@@ -635,6 +635,11 @@ func (b *Bouncer) hearSojuOut(ctx context.Context) <-chan struct{} {
 	for id, session := range sessions {
 		hearing.Go(func() {
 			awaitHeld(ctx, held[id])
+			_ = b.queue(ctx, operation{finish: true, run: func(context.Context) {
+				if running, err := b.running(id); err == nil {
+					running.catchUp.close()
+				}
+			}})
 			if err := session.HearOut(ctx); err != nil && !errors.Is(err, ircconn.ErrOffline) {
 				b.log.Warn().Err(err).Int64("network", int64(id)).Msg("stopped before soju had handed over everything")
 			}

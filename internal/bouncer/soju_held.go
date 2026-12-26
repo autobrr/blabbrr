@@ -34,6 +34,7 @@ type hold struct {
 	waiting []string
 	done    []string
 	timer   *time.Timer
+	ended   chan struct{}
 }
 
 type heldEntry struct {
@@ -107,17 +108,12 @@ func (b *Bouncer) holdsBack(op operation) bool {
 	return true
 }
 
-func (b *Bouncer) let(entry heldEntry) {
-	entry.released = true
-	b.intake.receive(entry.operation)
-}
-
 func (c *catchUp) startHold() {
 	if c.hold != nil {
 		c.hold.listed, c.hold.waiting, c.hold.done = false, nil, nil
 		return
 	}
-	held := &hold{}
+	held := &hold{ended: make(chan struct{})}
 	held.timer = time.AfterFunc(holdLimit, func() {
 		_ = c.bouncer.queue(c.ctx, operation{finish: true, run: func(context.Context) {
 			if c.hold == held {
@@ -137,18 +133,31 @@ func (c *catchUp) giveUp() {
 	if held := c.hold; held != nil {
 		held.timer.Stop()
 		c.hold = nil
-		for _, entry := range held.entries {
-			if entry.line.Repeated {
-				c.repeats = append(c.repeats, entry)
-				continue
-			}
-			if entry.line.Kind.Conversational() {
-				c.sift()
-			}
-			c.bouncer.let(entry)
-		}
+		c.let(held.entries)
+		close(held.ended)
+		return
 	}
 	c.sift()
+}
+
+// let hands on lines in their order. What soju sent again is compared first.
+func (c *catchUp) let(entries []heldEntry) {
+	for _, entry := range entries {
+		if entry.line.Repeated {
+			c.repeats = append(c.repeats, entry)
+			continue
+		}
+		if entry.line.Kind.Conversational() {
+			c.sift()
+		}
+		c.hand(entry)
+	}
+	c.sift()
+}
+
+func (c *catchUp) hand(entry heldEntry) {
+	c.mixed, entry.released = true, true
+	c.bouncer.intake.receive(entry.operation)
 }
 
 // repeat keeps what soju sends again until its first live message, or for
@@ -183,7 +192,7 @@ func (c *catchUp) sift() {
 			entry.line.Settle(true)
 			continue
 		}
-		c.bouncer.let(entry)
+		c.hand(entry)
 	}
 	c.bouncer.intake.flush()
 }
@@ -207,7 +216,8 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 			continue
 		}
 		for n, i := range places {
-			_, known[i] = copies.Take(said(lines[n]))
+			_, found := take(copies, lines[n])
+			known[i] = found || c.leavesOut(chat, lines[n], nil)
 		}
 	}
 	return known
@@ -219,27 +229,31 @@ func (c *catchUp) release(entry heldEntry, chat string) {
 	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool {
 		before := each.number < entry.number && !each.line.Kind.Conversational() && ircconn.SameChat(each.chat, chat)
 		if before || each.number == entry.number {
-			c.bouncer.let(each)
+			c.hand(each)
 			return true
 		}
 		return false
 	})
 }
 
-// finishChat lets go what is left of chats that are caught up. A repeat that
-// is left has its copy saved, unless soju could not hand out everything.
-func (c *catchUp) finishChats(finished func(chat string) bool, whole bool) {
-	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool {
-		switch {
-		case !finished(each.chat):
-			return false
-		case each.line.Repeated && whole:
-			each.line.Settle(true)
-		default:
-			c.bouncer.let(each)
+// drop forgets a held line that stays in soju.
+func (c *catchUp) drop(entry heldEntry) {
+	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool { return each.number == entry.number })
+	entry.line.Settle(true)
+}
+
+// finishChats lets go what is left of chats that are caught up.
+func (c *catchUp) finishChats(finished func(chat string) bool) {
+	var left, stay []heldEntry
+	for _, each := range c.hold.entries {
+		if finished(each.chat) {
+			left = append(left, each)
+		} else {
+			stay = append(stay, each)
 		}
-		return true
-	})
+	}
+	c.hold.entries = stay
+	c.let(left)
 }
 
 func said(line ircconn.Line) history.Draft {
@@ -254,13 +268,12 @@ func allWhole(lines []ircconn.Line) bool {
 	return !slices.ContainsFunc(lines, func(line ircconn.Line) bool { return line.Time.UnixMilli()%1000 != 0 })
 }
 
-// held is closed when the catch-up lets go of what it holds, or nil when it
-// holds nothing.
+// held is closed once nothing is held any more. It is nil without a hold.
 func (c *catchUp) held() <-chan struct{} {
 	if c == nil || c.hold == nil {
 		return nil
 	}
-	return c.done
+	return c.hold.ended
 }
 
 func awaitHeld(ctx context.Context, held <-chan struct{}) {
