@@ -9,8 +9,8 @@ So a move is one saved job for each network. Before each action outside blabbrr,
 | waiting | Its old messages arrive first, if the person asked for them | failed |
 | checking | Reads the channel modes in soju, tests the server, certificate and login, waits until everything that soju stored is saved here | failed |
 | pausing | Messages wait from here. blabbrr saves everything that soju stored so far, then pauses the network | returning |
-| fetching | Saves what soju stored up to the pause. After it, soju stores nothing more for the network | returning |
-| connecting | Connects directly and joins the channels | returning |
+| fetching | Saves what soju sent up to the pause | returning |
+| connecting | Connects directly and joins the channels, then saves what soju stored without sending it | returning |
 | returning | Turns the network on again in soju, if blabbrr was the one to pause it | failed |
 
 It ends as moved or failed. One transaction saves the direct settings and moved together, so the database always names one side. Signed in with the right nick counts as moved. Channels that refuse are listed with the reason and what they need, and never undo the move.
@@ -35,17 +35,19 @@ A failed job for old messages fails the move before anything changes. The person
 
 ### No message stays behind
 
-The check, the pause and the time after the pause each wait until every message that soju stored before that moment is saved here. No step guesses from which time on something could be missing. blabbrr knows it in one of three ways:
+The check, the pause and the time after the pause each wait until every message that soju sent before that moment is saved here. Once the direct connection has the nick, one last look at soju brings what it stored and never sent. No step guesses from which time on something could be missing. blabbrr knows it in one of three ways:
 
 - **The connection did not break.** soju stores a message and sends it in one step, in the same order for every client. So everything that it stored before it answers a ping has arrived before that answer. blabbrr then waits until those lines are saved, too.
 - **The connection broke.** The catch-up of [ADR 0012](0012-reserve-message-ids-for-older-history.md) fetches what was missed. The move waits for it and runs no fetch of its own beside it.
 - **The channel is detached.** soju never sends its messages here, so the move fetches them. It starts a minute before the last message from someone else that is saved here. Without one, it starts at the beginning if the old messages were added, or else where blabbrr began. A detached channel that was not open here stays hidden. Its messages count as read and alert nobody.
 
-After the reply that a network is off, soju ignores what still arrives from its server. That is why one more look after the pause is the last one, and why a long list of old chats does not prolong the pause.
+The last look is needed because soju 0.8.2 and 0.11.1 close the connection to the IRC server shortly after they answer that a network is off. A message that arrives in between is stored and sent to nobody. The connection is certainly closed once the IRC server has given blabbrr the nick that soju used. Where one nick can have several connections, or the nick changes with the move, blabbrr relies on the time that signing in takes. blabbrr is in the channels by then, so this look costs no message. It compares what soju stored since a minute before the pause, and reads the detached channels, which are therefore no part of the pause either.
+
+A move that fails makes the same comparison on the way back. The place from which it compares stays where it was at the pause, however long the network was off. What it finds then can stand below newer messages.
 
 The wait shows how many messages it has read, and it ends:
 
-- A soju that stores no history has nothing to fetch, so the move goes on.
+- A soju that stores no history has nothing to fetch, so the move goes on. A message from the moment between its answer and the closed connection is then lost.
 - When soju cannot be reached, cannot read its messages or does not say which channels are detached, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once.
 - When the connection breaks more than five times before everything is here, the step ends and says that the connection keeps breaking.
 

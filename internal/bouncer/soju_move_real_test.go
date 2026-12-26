@@ -312,10 +312,15 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 		waitForLine(t, reader.chat, network, name, "the end")
 	}
 	rig.rooms = append(rig.rooms, "elm")
+	// ADR 0012 says when messages can show twice.
 	mostTwice := 0
-	if version == "v0.5.2" {
-		// Its text logs have whole seconds and its live messages have milliseconds, see ADR 0012.
+	switch {
+	case version == "v0.5.2":
+		// Its text logs have whole seconds and its live messages have milliseconds.
 		mostTwice = 300
+	case slices.Contains(options.Lacks, "echo-message"):
+		// soju stamps your own messages and the server stamps the others, so soju can keep them in another order.
+		mostTwice = 100
 	}
 	rig.checkMoved(t, reader.chat, network, own, mostTwice)
 	quiet, err := reader.chat.reader.BufferNamed(t.Context(), network, "#quiet")
