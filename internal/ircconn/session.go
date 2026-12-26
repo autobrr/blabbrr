@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ergochat/irc-go/ircevent"
@@ -194,6 +195,7 @@ type Session struct {
 	sink           Sink
 	conn           *ircevent.Connection
 	limiter        *rate.Limiter
+	answered       atomic.Bool
 	cancel         context.CancelFunc
 	done           chan struct{}
 	pace           pace
@@ -483,6 +485,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("CAP", s.onCapabilities)
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
+	conn.AddRawCallback(s.noteAnswer)
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
 	conn.AddCallback(ircevent.ERR_YOUREBANNEDCREEP, s.onServerCloses)
 	conn.AddCallback("ERROR", s.onServerCloses)
@@ -543,6 +546,7 @@ func (s *Session) run(ctx context.Context) {
 		stop := context.AfterFunc(ctx, s.conn.Quit)
 		err := s.connect()
 		stop()
+		err = s.explainMismatch(err)
 		if err == nil {
 			break
 		}
