@@ -64,4 +64,9 @@ func TestSessionSaysWhyTheServerClosedTheConnection(t *testing.T) {
 	}))
 	sink.waitFor(t, "a refused reconnect", waitingWith("The server said: Reconnecting too fast"))
 	sink.waitFor(t, "a server that is gone", waitingWith("connection refused"))
+
+	sink = newRecorder()
+	never := ircconn.Start(t.Context(), ircconn.Config{Address: closingServer(t, banned), Nick: "silt", Timing: fastTiming}, sink)
+	t.Cleanup(never.Stop)
+	sink.waitFor(t, "a server that is gone after a ban", waitingWith("connection refused"))
 }
