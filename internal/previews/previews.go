@@ -481,6 +481,9 @@ func (p *Previewer) keep(address string, data []byte, sites []string) (Picture, 
 	if config.Width < 1 || config.Height < 1 || config.Width*config.Height > maxPixels {
 		return Picture{}, PictureData{}, fmt.Errorf("the picture is %dx%d", config.Width, config.Height)
 	}
+	if sideways(format, data) {
+		config.Width, config.Height = config.Height, config.Width
+	}
 	sum := sha256.Sum256([]byte(address))
 	token := base64.RawURLEncoding.EncodeToString(sum[:18])
 	picture := PictureData{Type: kind, Data: data}
