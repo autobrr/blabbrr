@@ -1234,6 +1234,26 @@ func TestAChannelIsModeratedFromTheMenuAndFromSlashCommands(t *testing.T) {
 		t.Fatalf("/kick in the server buffer answered %d %s", code, body)
 	}
 
+	if code, body := send(lounge, "/join #help"); code != http.StatusOK {
+		t.Fatalf("/join answered %d %s", code, body)
+	}
+	buffers, err = started.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	help := strconv.FormatInt(int64(buffers[slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.Name == "#help" })].ID), 10)
+	for _, buffer := range []string{help, server} {
+		if code, body := send(buffer, "/kick #lounge nobody"); code != http.StatusConflict || !strings.Contains(body, `"nobody is not in #lounge."`) {
+			t.Fatalf("/kick naming #lounge from another buffer answered %d %s, want it to look in #lounge", code, body)
+		}
+		if code, body := send(buffer, "/topic #lounge"); code != http.StatusBadRequest || !strings.Contains(body, "write /topic and the new topic") {
+			t.Fatalf("/topic with only a channel answered %d %s, want no topic changed", code, body)
+		}
+	}
+	if code, body := send(server, "/topic #Lounge Be kind here"); code != http.StatusOK {
+		t.Fatalf("/topic naming #lounge from the server buffer answered %d %s", code, body)
+	}
+
 	if code, body := send(lounge, "/mode +m"); code != http.StatusOK || strings.Contains(body, "note") {
 		t.Fatalf("/mode +m answered %d %s, want it confirmed", code, body)
 	}

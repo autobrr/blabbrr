@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/replies"
 )
@@ -47,7 +49,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if err != nil {
 		return Sent{}, err
 	}
-	parsed, err := parseCommand(request.Text, buffer)
+	buffer, text, err := b.namedChannel(ctx, buffer, request.Text)
+	if err != nil {
+		return Sent{}, err
+	}
+	parsed, err := parseCommand(text, buffer)
 	if err != nil {
 		return Sent{}, err
 	}
@@ -115,7 +121,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
-	text := parsed.text
+	text = parsed.text
 	if request.ReplyTo != 0 {
 		target, err := b.reader.Message(ctx, request.ReplyTo)
 		if err != nil {
@@ -212,6 +218,26 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		}
 	}
 	return stored, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
+}
+
+var channelVerbs = []string{"topic", "t", "kick", "k", "kickban", "kb", "ban", "unban", "quiet", "unquiet", "op", "deop", "voice", "devoice"}
+
+// namedChannel moves a command such as "/topic #other Hello" to the channel
+// it names. A name the network has no channel for stays part of the text.
+func (b *Bouncer) namedChannel(ctx context.Context, buffer domain.Buffer, text string) (domain.Buffer, string, error) {
+	verb, rest, _ := strings.Cut(text, " ")
+	name, rest, _ := strings.Cut(strings.TrimSpace(rest), " ")
+	if !strings.HasPrefix(verb, "/") || !slices.Contains(channelVerbs, strings.ToLower(verb[1:])) || !domain.IsChannelName(name) {
+		return buffer, text, nil
+	}
+	named, err := b.reader.BufferNamed(ctx, buffer.Network, name)
+	if errors.Is(err, history.ErrNotFound) {
+		return buffer, text, nil
+	}
+	if err != nil {
+		return domain.Buffer{}, "", err
+	}
+	return named, verb + " " + rest, nil
 }
 
 func lineTag(clientTag string, index int) string {
