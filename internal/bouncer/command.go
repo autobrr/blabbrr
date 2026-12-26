@@ -220,8 +220,7 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		}
 		return moderate(buffer, verb, action)
 	case "op", "deop", "voice", "devoice":
-		nick, _, _ := strings.Cut(rest, " ")
-		return moderate(buffer, verb, moderation.Action{Kind: rankVerbs[strings.ToLower(verb)], Nick: nick})
+		return moderate(buffer, verb, moderation.Action{Kind: rankVerbs[strings.ToLower(verb)], Nick: strings.Join(strings.Fields(rest), " ")})
 	case "topic", "t":
 		if rest == "" {
 			return command{}, fmt.Errorf("%w: write /topic and the new topic", ErrInvalid)
