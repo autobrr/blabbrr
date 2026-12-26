@@ -38,6 +38,21 @@ try {
   }))
   check(live.coloured >= 3 && live.bold === "New release:", "an announce line that arrives while you watch shows its colours and bold", JSON.stringify(live))
   check((await wanted.locator(".irc[data-bg]").count()) > 0, "a line with a background colour from the bot shows up")
+  bot.send(`PRIVMSG #announce :שלום לכולם ${tag}!`)
+  const hebrew = rows.filter({ hasText: "שלום לכולם" })
+  await hebrew.waitFor()
+  const gaps = await hebrew.evaluate((text) => {
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const line = range.getBoundingClientRect()
+    const mark = document.createRange()
+    const end = text.lastChild
+    mark.setStart(end, end.data.length - 1)
+    mark.setEnd(end, end.data.length)
+    const box = text.getBoundingClientRect()
+    return { start: box.right - line.right, end: mark.getBoundingClientRect().left - line.left }
+  })
+  check(Math.abs(gaps.start) < 1 && Math.abs(gaps.end) < 1, "a Hebrew line starts on the right and ends with its exclamation mark on the left", JSON.stringify(gaps))
 } finally {
   bot.close()
 }

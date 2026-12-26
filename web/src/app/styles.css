@@ -1400,6 +1400,14 @@
     min-inline-size: 0;
   }
 
+  .row .text,
+  .reply-snippet,
+  .hit-text,
+  .topic-full,
+  .composer textarea {
+    unicode-bidi: plaintext;
+  }
+
   .row:not([data-lead]) > time,
   .row:not([data-lead]) > .nick {
     display: none;
