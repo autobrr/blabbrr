@@ -53,7 +53,7 @@ type search struct {
 
 func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
 	query := ParseQuery(request.Text, time.Now())
-	result := SearchResult{Query: query, Hits: []domain.Message{}}
+	result := SearchResult{Query: query.reported(), Hits: []domain.Message{}}
 	if !query.Selective() {
 		result.Empty = true
 		return result, nil
@@ -103,7 +103,7 @@ func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResul
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search: %w", err)
 	}
-	separate := plan == planTextIndex || plan == planScan && (len(query.needles()) > 0 || len(query.Excluded) > 0)
+	separate := plan == planTextIndex || plan == planScan && (len(query.needles()) > 0 || len(query.Excluded) > 0 || len(query.ExcludedWords) > 0)
 	if separate {
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM history_blocks)").Scan(&separate); err != nil {
 			return SearchResult{}, fmt.Errorf("check compressed history: %w", err)
@@ -315,6 +315,10 @@ func (s search) filterConditions(text string) (where []string, args []any) {
 	query := s.query
 	for _, words := range query.Words {
 		where = append(where, wordsFunction+`(`+text+`, ?)`)
+		args = append(args, words)
+	}
+	for _, words := range query.ExcludedWords {
+		where = append(where, `NOT `+wordsFunction+`(`+text+`, ?)`)
 		args = append(args, words)
 	}
 	for _, term := range query.Excluded {

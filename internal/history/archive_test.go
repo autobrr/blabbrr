@@ -363,6 +363,51 @@ func TestCommonSearchDoesNotOpenOlderBlocksForAFullPage(t *testing.T) {
 	}
 }
 
+func TestQuotedExclusionLeavesOutOnlyWholeWords(t *testing.T) {
+	r := openRooms(t)
+	texts := []string{"report red car", "report RED CAR!", "report red carpet", "report scarred car", "report car red", "report één", "report éénmaal"}
+	drafts := make([]Draft, 768)
+	for i := range drafts {
+		drafts[i] = line(r.lounge, i, "ivy", texts[i%len(texts)])
+	}
+	messages := r.say(t, drafts...)
+	check := func(when string) {
+		t.Helper()
+		for _, test := range []struct {
+			text     string
+			excluded []string
+			hidden   []string
+		}{
+			{`report -"red car"`, []string{"red car"}, texts[:2]},
+			{`from:ivy -"red car"`, []string{"red car"}, texts[:2]},
+			{`report -"ÉÉN"`, []string{"ÉÉN"}, texts[5:6]},
+			{`report -car`, []string{"car"}, texts[:5]},
+			{`report -"red car" -carpet`, []string{"carpet", "red car"}, texts[:3]},
+			{`report -"red" -red`, []string{"red", "red"}, texts[:5]},
+		} {
+			var want []domain.MessageID
+			for _, message := range slices.Backward(messages) {
+				if !slices.Contains(test.hidden, message.Text) {
+					want = append(want, message.ID)
+				}
+			}
+			req := SearchRequest{Text: test.text, Limit: 31}
+			if got := ids(archiveHits(t, r, req)); !slices.Equal(got, want) {
+				t.Errorf("%s, search %q found %d messages, want %d", when, test.text, len(got), len(want))
+			}
+			page, err := r.reader.Search(t.Context(), req)
+			if err != nil || !slices.Equal(page.Query.Excluded, test.excluded) {
+				t.Errorf("%s, search %q reports %q as left out, want %q: %v", when, test.text, page.Query.Excluded, test.excluded, err)
+			}
+		}
+	}
+	check("before compression")
+	sealForTest(t, r, r.lounge, messages[383].ID)
+	check("half compressed")
+	sealForTest(t, r, r.lounge, messages[len(messages)-1].ID)
+	check("after compression")
+}
+
 func TestInterleavedSearchKeepsSparseMatchesInOrder(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
