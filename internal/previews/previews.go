@@ -11,6 +11,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"mime"
 	"net/url"
 	"path"
@@ -239,7 +240,7 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 	}
 	answer, err := p.web.Get(ctx, publicweb.Ask{
 		URL: target.String(), Accept: pageAccept, AcceptLanguage: previewLanguage,
-		Limit: maxPictureBytes, Follow: follow,
+		Limit: maxPictureBytes, Follow: follow, Skim: skimHead,
 	})
 	if err != nil {
 		if !errors.Is(err, ErrRefused) && hasDirectOEmbed && directOEmbed.Endpoint.String() != triedOEmbed {
@@ -265,8 +266,8 @@ func (p *Previewer) fetch(ctx context.Context, target *url.URL, site string, all
 			return p.remember(target.String(), found{err: fmt.Errorf("%w: %w", ErrNothing, err), sites: sites})
 		}
 		preview.Kind, preview.Picture = Image, picture
-	case kind == "text/html" || kind == "application/xhtml+xml":
-		tags := readHead(answer.Body, answer.Type)
+	case isHTML(kind):
+		tags := readHead(bytes.NewReader(answer.Body), answer.Type)
 		if tags.ogTitle == "" && tags.twitterTitle == "" {
 			if endpoint, ok := fallbackOEmbedEndpoint(target, answer.URL, tags.oembedURL, triedOEmbed); ok {
 				oembedPreview, oembedSites, oerr := p.fetchOEmbed(ctx, target, site, endpoint, allow)
@@ -533,10 +534,23 @@ type head struct {
 	oembedURL                                      string
 }
 
-func readHead(body []byte, contentType string) head {
-	reader, err := charset.NewReader(bytes.NewReader(body), contentType)
+func isHTML(kind string) bool {
+	return kind == "text/html" || kind == "application/xhtml+xml"
+}
+
+// skimHead ends the download of a page after its head, which has all that a
+// card shows. The rest can be megabytes, or come slowly.
+func skimHead(contentType string) func(io.Reader) {
+	if kind, _, _ := mime.ParseMediaType(contentType); !isHTML(kind) {
+		return nil
+	}
+	return func(page io.Reader) { readHead(page, contentType) }
+}
+
+func readHead(page io.Reader, contentType string) head {
+	reader, err := charset.NewReader(page, contentType)
 	if err != nil {
-		reader = bytes.NewReader(body)
+		reader = page
 	}
 	tokens := html.NewTokenizer(reader)
 	var tags head
