@@ -3,6 +3,7 @@ package bouncer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -66,6 +67,17 @@ func (b *Bouncer) PreviewMentions(ctx context.Context, words []string) (MentionP
 		if !found {
 			continue
 		}
+		label, err := b.rankLabel(ctx, message)
+		if err != nil {
+			return MentionPreview{}, err
+		}
+		if label > 0 {
+			if match, found = rule.Find(message.Text[label:], ""); !found {
+				continue
+			}
+			match.Start += label
+			match.End += label
+		}
 		preview.Count++
 		if len(preview.Hits) < previewShown {
 			preview.Hits = append(preview.Hits, MentionHit{
@@ -77,6 +89,22 @@ func (b *Bouncer) PreviewMentions(ctx context.Context, words []string) (MentionP
 		}
 	}
 	return preview, nil
+}
+
+func (b *Bouncer) rankLabel(ctx context.Context, message domain.Message) (int, error) {
+	target, _, labelled := strings.Cut(message.Text, ": ")
+	at := strings.IndexByte(target, '#')
+	if !labelled || at < 1 || strings.Trim(target[:at], "~&!@%+") != "" {
+		return 0, nil
+	}
+	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
+	if err != nil {
+		return 0, err
+	}
+	if domain.Fold(target[at:]) != domain.Fold(buffer.Name) {
+		return 0, nil
+	}
+	return len(target) + len(": "), nil
 }
 
 func (b *Bouncer) loadMentionWords(ctx context.Context) error {
