@@ -190,7 +190,7 @@ func (w *roomWriter) pack(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if compressed.storageSize() < compressed.raw {
-			if err := installBlock(ctx, tx, w.id, source, compressed, false); err != nil {
+			if err := installBlock(ctx, tx, w.id, source, compressed, collectedRows); err != nil {
 				return err
 			}
 		}

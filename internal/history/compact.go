@@ -171,7 +171,7 @@ func compactBatch(ctx context.Context, db *sql.DB, request SealRequest, totals *
 				return false, err
 			}
 			if b.storageSize() < b.raw {
-				if err := installBlock(ctx, tx, request.Buffer, source, b, false); err != nil {
+				if err := installBlock(ctx, tx, request.Buffer, source, b, collectedRows); err != nil {
 					return false, err
 				}
 				totals.Messages += int64(len(source.lines))
