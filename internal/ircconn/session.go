@@ -191,6 +191,7 @@ type Session struct {
 	channels      []Channel
 	refused       []string
 	retrying      []string
+	wroteTo       map[string]time.Time
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
@@ -306,6 +307,9 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if err := s.limiter.Wait(ctx); err != nil {
 			return lines, fmt.Errorf("wait for send slot: %w", err)
 		}
+		if !options.Notice {
+			s.noteRecipient(target)
+		}
 		payload := piece
 		if action {
 			payload = actionPrefix + piece + ctcpDelimiter
@@ -332,6 +336,9 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 			if err := options.Sent(line); err != nil {
 				return lines, err
 			}
+		}
+		if got.complaint != nil {
+			s.sink.Line(*got.complaint)
 		}
 		lines = append(lines, line)
 	}
@@ -463,6 +470,9 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_MOTD, s.onMotdLine)
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
+	for _, numeric := range messageRefusals {
+		conn.AddCallback(numeric, s.onMessageRefused)
+	}
 	conn.AddConnectCallback(s.onRegistered)
 	for _, numeric := range []string{
 		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
@@ -1113,7 +1123,7 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
 	if !retried {
-		s.sink.Line(line)
+		unsure = s.complain(message.Params[1], line, unsure)
 	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})
