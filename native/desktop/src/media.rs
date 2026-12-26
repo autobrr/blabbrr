@@ -34,21 +34,39 @@ impl std::fmt::Display for CardId {
     }
 }
 
+struct Card {
+    data: Option<Value>,
+    attempt: u64,
+}
+
+pub struct CardRequest {
+    key: (u64, String),
+    attempt: u64,
+}
+
 #[derive(Default)]
 pub struct Media {
     photos: HashMap<Picture, Option<Photo>>,
     players: HashMap<CardId, Player>,
     hovered: Option<CardId>,
     inflight: HashSet<Picture>,
-    cards: HashMap<(u64, String), Value>,
-    requests: HashMap<u64, (u64, String)>,
+    cards: HashMap<(u64, String), Card>,
+    requests: HashMap<u64, CardRequest>,
+    attempt: u64,
 }
 impl Media {
     pub(super) fn card_data(&self, room: u64, url: &str) -> Option<&Value> {
-        self.cards.get(&(room, url.to_owned()))
+        self.cards.get(&(room, url.to_owned()))?.data.as_ref()
+    }
+    #[cfg(test)]
+    pub(super) fn settled(&self) -> bool {
+        self.requests.is_empty() && self.inflight.is_empty()
     }
     pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
         Some(&self.photos.get(key)?.as_ref()?.poster)
+    }
+    fn failed(&self, key: &Picture) -> bool {
+        self.photos.get(key).is_some_and(Option::is_none)
     }
 }
 
@@ -144,6 +162,7 @@ impl Window {
             return;
         };
         let session = self.session;
+        let attempt = self.media.attempt;
         if !self.media.inflight.insert(key.clone()) {
             return;
         }
@@ -152,7 +171,9 @@ impl Window {
             handle.update(move |s, _| {
                 if s.session == session {
                     s.media.inflight.remove(&key);
-                    s.media.photos.insert(key, photo);
+                    if photo.is_some() || s.media.attempt == attempt {
+                        s.media.photos.insert(key, photo);
+                    }
                     s.version += 1;
                     s.load_media();
                 }
@@ -218,24 +239,36 @@ impl Window {
                 let m = &self.chat.lines[item.first];
                 for (link, url) in item.previews.iter().enumerate() {
                     let key = (m.buffer, url.to_owned());
-                    if let Some(v) = self.media.cards.get(&key) {
-                        if let Some(token) = v["picture"]["token"].as_str()
-                            && v["site"].as_str().is_some_and(|site| self.show_card(site))
-                        {
-                            let animated = v["picture"]["animated"] == true;
-                            if animated {
-                                gifs.insert(CardId {
-                                    message: m.id,
-                                    link,
-                                });
-                            }
-                            needed.push((Picture::Preview(token.into()), animated))
+                    let card = self.media.cards.get(&key);
+                    let mut wanted = card.is_none_or(|card| card.data.is_none());
+                    if let Some(v) = card.and_then(|card| card.data.as_ref())
+                        && let Some(token) = v["picture"]["token"].as_str()
+                        && v["site"].as_str().is_some_and(|site| self.show_card(site))
+                    {
+                        let animated = v["picture"]["animated"] == true;
+                        if animated {
+                            gifs.insert(CardId {
+                                message: m.id,
+                                link,
+                            });
                         }
-                    } else if self.media.requests.len() < 3
-                        && !self.media.requests.values().any(|k| *k == key)
+                        let picture = Picture::Preview(token.into());
+                        wanted = self.media.failed(&picture);
+                        needed.push((picture, animated))
+                    }
+                    if wanted
+                        && card.is_none_or(|card| card.attempt != self.media.attempt)
+                        && self.media.requests.len() < 3
+                        && !self.media.requests.values().any(|r| r.key == key)
                     {
                         self.ticket += 1;
-                        self.media.requests.insert(self.ticket, key.clone());
+                        self.media.requests.insert(
+                            self.ticket,
+                            CardRequest {
+                                key: key.clone(),
+                                attempt: self.media.attempt,
+                            },
+                        );
                         requests.push((self.ticket, Call::Preview(m.buffer, url.clone())));
                     }
                     visible.insert(key);
@@ -258,24 +291,48 @@ impl Window {
             self.fetch_photo(key, animated)
         }
     }
-    pub fn media_response(&mut self, id: u64) -> Option<(u64, String)> {
+    pub fn media_response(&mut self, id: u64) -> Option<CardRequest> {
         self.media.requests.remove(&id)
     }
-    pub fn save_card(&mut self, key: (u64, String), data: Value) {
+    pub fn finish_card(&mut self, request: CardRequest, result: Result<Value, String>) {
+        let CardRequest { key, attempt } = request;
         if self
             .chat
             .channels
             .iter()
             .any(|room| room.id == key.0 && room.previews_shown)
         {
-            self.media.cards.insert(key, data);
+            if let Ok(data) = &result
+                && let Some(token) = data["picture"]["token"].as_str()
+            {
+                let picture = Picture::Preview(token.into());
+                if self.media.failed(&picture) {
+                    self.media.photos.remove(&picture);
+                }
+            }
+            let data = result.ok().or_else(|| self.media.cards.remove(&key)?.data);
+            self.media.cards.insert(key, Card { data, attempt });
             self.version += 1;
         }
         self.load_media()
     }
+    #[cfg(test)]
+    pub(super) fn save_card(&mut self, key: (u64, String), data: Value) {
+        let attempt = self.media.attempt;
+        self.finish_card(CardRequest { key, attempt }, Ok(data));
+    }
+    pub fn retry_media(&mut self) {
+        self.media.attempt += 1;
+        self.media
+            .photos
+            .retain(|key, photo| photo.is_some() || matches!(key, Picture::Preview(_)));
+    }
     pub fn invalidate_cards(&mut self) {
-        self.media.cards.retain(|_, data| data.is_object());
+        self.media
+            .cards
+            .retain(|_, card| card.data.as_ref().is_some_and(Value::is_object));
         self.media.requests.clear();
+        self.retry_media();
         self.version += 1;
     }
     pub(super) fn cards(
