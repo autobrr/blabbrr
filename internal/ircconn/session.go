@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ergochat/irc-go/ircevent"
@@ -100,6 +101,7 @@ type Config struct {
 	Live            bool
 	OnSupport       func(Support)
 	OnMissedEcho    func()
+	AfterSaved      func(func())
 }
 
 type Support struct {
@@ -208,6 +210,7 @@ type Session struct {
 	caps          map[string]bool
 	awaited       []*awaited
 	unsaved       unsaved
+	receipts      receipts
 	inquiries     []*inquiry
 	relays        []*relay
 	isupport      isupport
@@ -234,10 +237,14 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
 		away:      config.Away,
+		receipts:  newReceipts(),
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
 	go session.run(ctx)
+	if config.AfterSaved != nil {
+		go session.confirmSaved()
+	}
 	return session
 }
 
@@ -321,12 +328,13 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 }
 
 func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domain.MessageKind, command string, options SayOptions, patience time.Duration) (Line, bool, error) {
-	defer s.sending()()
+	saved, sent := s.sending()
+	defer sent()
 	payload := piece
 	if options.Action {
 		payload = actionPrefix + piece + ctcpDelimiter
 	}
-	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
+	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, saved)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
 	}
@@ -398,6 +406,7 @@ func (s *Session) onRoster(message ircmsg.Message) {
 }
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
+	answerPings := sync.OnceFunc(s.answerPings)
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
@@ -412,6 +421,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			answerPings()
 			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
 			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
@@ -513,6 +523,7 @@ func (s *Session) run(ctx context.Context) {
 		backoff = min(backoff*2, s.timing.MaxBackoff)
 	}
 	<-ctx.Done()
+	s.sendReceipts()
 	s.conn.Quit()
 	s.conn.Wait()
 	s.report(domain.PhaseStopped, "")
@@ -626,6 +637,7 @@ func (s *Session) onDisconnected() {
 		s.authTimer.Stop()
 		s.authTimer = nil
 	}
+	s.receipts.lost()
 	s.dropWaitersLocked()
 	s.dropRelaysLocked()
 	s.isupport = isupport{}
@@ -864,7 +876,7 @@ func (s *Session) isSelf(nick string) bool {
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
 	received := time.Now()
-	if s.claim(message) || s.ignores(message.Source) {
+	if s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
@@ -893,7 +905,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
-	if len(message.Params) < 2 || s.claim(message) || s.ignores(message.Source) {
+	if len(message.Params) < 2 || s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])

@@ -16,6 +16,7 @@ const (
 	burstLimit   = 64
 	drainTimeout = 5 * time.Second
 	burstDelay   = 12 * time.Millisecond
+	sojuGoodbye  = 2 * time.Second
 )
 
 type operation struct {
@@ -24,6 +25,7 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
+	saved      func()
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -41,17 +43,28 @@ func (b *Bouncer) process(ctx context.Context) error {
 	defer stop()
 	var pending []history.Draft
 	var outbound []delivery
+	var confirmations []func()
+	unsaved := false
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
 	var due <-chan time.Time
 	var last time.Time
 	flush := func() {
-		if len(pending) == 0 {
-			return
+		if len(pending) > 0 {
+			due = nil
+			if err := b.storeIncoming(incoming, pending, outbound); err != nil {
+				unsaved = true
+			}
 		}
-		due = nil
-		b.storeIncoming(incoming, pending, outbound)
+		if !unsaved {
+			for _, confirm := range confirmations {
+				confirm()
+			}
+		}
+		unsaved = false
+		clear(confirmations)
+		confirmations = confirmations[:0]
 		clear(outbound)
 		outbound = outbound[:0]
 		clear(pending)
@@ -71,6 +84,13 @@ func (b *Bouncer) process(ctx context.Context) error {
 				op.update(incoming, running)
 				return
 			}
+			if op.saved != nil {
+				confirmations = append(confirmations, op.saved)
+				if len(pending) == 0 {
+					flush()
+				}
+				return
+			}
 			if !op.line.Received.IsZero() {
 				longest(time.Since(op.line.Received), &b.ingestStats.longestWait)
 			}
@@ -87,6 +107,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			switch {
 			case forgotten:
 			case err != nil:
+				unsaved = true
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
@@ -121,6 +142,16 @@ func (b *Bouncer) process(ctx context.Context) error {
 			receive(op)
 		}
 	}
+	for heard := b.hearSojuOut(incoming); heard != nil; {
+		select {
+		case <-heard:
+			heard = nil
+		case <-due:
+			flush()
+		case op := <-b.ops:
+			receive(op)
+		}
+	}
 	close(b.draining)
 	b.submitting.Lock()
 	close(b.ops)
@@ -138,28 +169,30 @@ func (b *Bouncer) process(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {
+func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) error {
 	started := time.Now()
 	_, err := b.appendLines(ctx, drafts)
 	longest(time.Since(started), &b.ingestStats.longestWrite)
 	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
+		var failed error
 		for i := range drafts {
 			var line []delivery
 			if len(outbound) > 0 {
 				line = outbound[i : i+1]
 			}
-			b.storeIncoming(ctx, drafts[i:i+1], line)
+			failed = errors.Join(failed, b.storeIncoming(ctx, drafts[i:i+1], line))
 		}
-		return
+		return failed
 	}
 	for _, event := range outbound {
 		event.finish(err)
 	}
 	if err == nil {
-		return
+		return nil
 	}
 	b.ingestStats.failures.Add(int64(len(drafts)))
 	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
+	return err
 }
 
 // unlogged is the message a draft would have become, for an activity line

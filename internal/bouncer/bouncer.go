@@ -495,10 +495,14 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 			return
 		}
 	}
+	ctx = context.WithoutCancel(ctx)
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
+	if _, _, soju := sojuBinding(config); soju {
+		connection.AfterSaved = sink.AfterSaved
+	}
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
 	session := ircconn.Start(ctx, connection, sink)
 	b.mu.Lock()
@@ -594,9 +598,41 @@ func (b *Bouncer) stopSessions() {
 		}
 	}
 	b.mu.RUnlock()
+	var stopping sync.WaitGroup
 	for _, session := range sessions {
-		session.Stop()
+		stopping.Go(session.Stop)
 	}
+	stopping.Wait()
+}
+
+func (b *Bouncer) hearSojuOut(ctx context.Context) <-chan struct{} {
+	sessions := make(map[domain.NetworkID]*ircconn.Session)
+	b.mu.RLock()
+	for id, running := range b.networks {
+		if _, _, soju := sojuBinding(running.config); soju && running.session != nil {
+			sessions[id] = running.session
+		}
+	}
+	b.mu.RUnlock()
+	if len(sessions) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sojuGoodbye)
+	var hearing sync.WaitGroup
+	for id, session := range sessions {
+		hearing.Go(func() {
+			if err := session.HearOut(ctx); err != nil && !errors.Is(err, ircconn.ErrOffline) {
+				b.log.Warn().Err(err).Int64("network", int64(id)).Msg("stopped before soju had handed over everything")
+			}
+		})
+	}
+	heard := make(chan struct{})
+	go func() {
+		defer close(heard)
+		defer cancel()
+		hearing.Wait()
+	}()
+	return heard
 }
 
 func (b *Bouncer) enqueue(ctx context.Context, run func(context.Context)) error {
@@ -714,6 +750,12 @@ func (s networkSink) Line(line ircconn.Line) {
 	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, line: &line})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped an incoming line after shutdown")
+	}
+}
+
+func (s networkSink) AfterSaved(call func()) {
+	if err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, saved: call}); err != nil {
+		s.bouncer.log.Debug().Err(err).Msg("left a message unconfirmed after shutdown")
 	}
 }
 

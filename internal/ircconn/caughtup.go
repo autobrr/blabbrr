@@ -12,15 +12,15 @@ import (
 
 type unsaved map[chan struct{}]struct{}
 
-func (s *Session) sending() (sent func()) {
-	saved := make(chan struct{})
+func (s *Session) sending() (saved chan struct{}, sent func()) {
+	saved = make(chan struct{})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.unsaved == nil {
 		s.unsaved = make(unsaved)
 	}
 	s.unsaved[saved] = struct{}{}
-	return func() {
+	return saved, func() {
 		s.mu.Lock()
 		delete(s.unsaved, saved)
 		s.mu.Unlock()

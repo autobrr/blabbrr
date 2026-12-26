@@ -68,6 +68,7 @@ type responseLabel struct {
 }
 
 type awaited struct {
+	saved     <-chan struct{}
 	command   string
 	target    string
 	payload   string
@@ -114,6 +115,9 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	s.mu.Lock()
 	waiting := entry.waiting
 	entry.waiting = false
+	if got.echo != nil && entry.saved != nil {
+		s.receipts.echoed(entry.saved)
+	}
 	s.mu.Unlock()
 	if !waiting || entry.result == nil {
 		return false
@@ -234,7 +238,7 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 	return dropped
 }
 
-func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration) (receipt, error) {
+func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration, saved <-chan struct{}) (receipt, error) {
 	self := s.isSelf(target)
 	s.mu.Lock()
 	var tags map[string]string
@@ -247,7 +251,7 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 		s.mu.Unlock()
 		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
-	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1)}
+	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1), saved: saved}
 	entry.selfCopy = echoed && self
 	if labeled {
 		entry.label = &responseLabel{}
