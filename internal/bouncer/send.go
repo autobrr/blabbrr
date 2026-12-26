@@ -115,14 +115,21 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
-	text := parsed.text
+	text, recipient := parsed.text, buffer.Name
 	if request.ReplyTo != 0 {
+		session, err := b.sessionOf(buffer.Network)
+		if err != nil {
+			return Sent{}, err
+		}
 		target, err := b.reader.Message(ctx, request.ReplyTo)
 		if err != nil {
 			return Sent{}, err
 		}
 		if target.Buffer != buffer.ID {
 			return Sent{}, fmt.Errorf("%w: the reply target is in another buffer", ErrInvalid)
+		}
+		if ranked, channel := rankTarget(target.Text, knownRanks+session.Ranks()); ranked != "" && domain.Fold(channel) == domain.Fold(buffer.Name) {
+			recipient, options.Ranked = ranked, true
 		}
 		plan, err := b.planReply(ctx, target, request.Quote)
 		if err != nil {
@@ -133,7 +140,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 			return Sent{}, err
 		}
 	}
-	messages, err := b.say(ctx, buffer.Network, buffer.Name, text, options, request.ClientTag, request.ReplyTo, func(text string) string { return text })
+	messages, err := b.say(ctx, buffer.Network, recipient, text, options, request.ClientTag, request.ReplyTo, func(text string) string { return text })
 	return Sent{Messages: messages}, err
 }
 
@@ -157,6 +164,8 @@ func (b *Bouncer) offline(err error) error {
 	switch {
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
+	case errors.Is(err, ircconn.ErrRank):
+		return fmt.Errorf("%w: the message you answer went to part of the channel, and the network no longer takes messages to that part, so your reply was not sent", ErrInvalid)
 	case errors.Is(err, ircconn.ErrEmpty):
 		return fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
 	}

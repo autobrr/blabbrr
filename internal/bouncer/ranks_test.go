@@ -1,9 +1,13 @@
 package bouncer
 
 import (
+	"errors"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func (c chat) toOps(t *testing.T, nick, text string) domain.Message {
@@ -64,5 +68,70 @@ func TestAReplyToTheOpsIsLinkedAndStillSaysWhoItWentTo(t *testing.T) {
 		if answer.Reply.Body != "" {
 			t.Errorf("%q to the ops shows as %q, without the group it went to", text, answer.Reply.Body)
 		}
+	}
+}
+
+func TestAReplyGoesOnlyToThoseTheMessageWentTo(t *testing.T) {
+	heard := make(chan simnet.Heard, 32)
+	started := startChat(t)
+	started.server.OnHeard(func(line simnet.Heard) {
+		select {
+		case heard <- line:
+		case <-t.Context().Done():
+		}
+	})
+	public := started.heard(t, "ivy", "is anyone here?")
+	secret := started.toOps(t, "ivy", "shall we lock the topic?")
+	for index := range 7 {
+		started.heard(t, "oak", "line "+strconv.Itoa(index))
+	}
+	for index, check := range []struct {
+		text      string
+		to        domain.MessageID
+		quote     QuoteMode
+		recipient string
+		quoted    bool
+	}{
+		{"yes", secret.ID, QuoteAuto, "@#lounge", true},
+		{"yes", secret.ID, QuoteNever, "@#lounge", false},
+		{"/me nods", secret.ID, QuoteAlways, "@#lounge", true},
+		{"I am", public.ID, QuoteAuto, "#lounge", true},
+		{"hello all", 0, QuoteAuto, "#lounge", false},
+	} {
+		sent, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: check.text, ClientTag: "reply-" + strconv.Itoa(index), ReplyTo: check.to, Quote: check.quote})
+		if err != nil {
+			t.Fatalf("%q: %v", check.text, err)
+		}
+		if got := <-heard; got.Target != check.recipient || strings.Contains(got.Text, `re "`) != check.quoted {
+			t.Errorf("%q went out as %q to %q, want it to %q, quoted: %v", check.text, got.Text, got.Target, check.recipient, check.quoted)
+		}
+		if len(sent.Messages) != 1 || sent.Messages[0].Buffer != started.lounge || strings.HasPrefix(sent.Messages[0].Text, "@#lounge: ") != (check.recipient == "@#lounge") {
+			t.Errorf("%q is kept as %+v", check.text, sent.Messages)
+		}
+		if check.to != 0 && (sent.Messages[0].Reply == nil || sent.Messages[0].Reply.To != check.to) {
+			t.Errorf("%q links to %+v, want %d", check.text, sent.Messages[0].Reply, check.to)
+		}
+	}
+	own := started.command(t, started.lounge, "/msg @#lounge just us")
+	<-heard
+	if _, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: "still us", ClientTag: "own", ReplyTo: own.Messages[0].ID, Quote: QuoteNever}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-heard; got.Target != "@#lounge" {
+		t.Errorf("an answer to your own message to the ops went to %q", got.Target)
+	}
+}
+
+func TestAReplyIsNotSentWhenItsGroupIsGone(t *testing.T) {
+	started := startChat(t)
+	started.server.OnHeard(func(line simnet.Heard) { t.Errorf("%q went to %q", line.Text, line.Target) })
+	started.server.Say("ivy", "#lounge", "!#lounge: only for the admins")
+	event := started.waitFor(t, "the line to the admins", func(event domain.Event) bool {
+		appended, ok := event.(domain.MessageAppended)
+		return ok && appended.Message.Text == "!#lounge: only for the admins"
+	})
+	sent, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: "yes", ClientTag: "gone", ReplyTo: event.(domain.MessageAppended).Message.ID, Quote: QuoteAlways})
+	if !errors.Is(err, ErrInvalid) || len(sent.Messages) != 0 {
+		t.Fatalf("the reply gave %+v, %v, want a refusal", sent, err)
 	}
 }

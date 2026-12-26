@@ -16,6 +16,7 @@ const (
 	previewBefore = 40
 	previewAfter  = 90
 	ellipsis      = "…"
+	knownRanks    = "~&!@%+"
 )
 
 type MentionPreview struct {
@@ -92,19 +93,27 @@ func (b *Bouncer) PreviewMentions(ctx context.Context, words []string) (MentionP
 }
 
 func (b *Bouncer) rankLabel(ctx context.Context, message domain.Message) (int, error) {
-	target, _, labelled := strings.Cut(message.Text, ": ")
-	at := strings.IndexByte(target, '#')
-	if !labelled || at < 1 || strings.Trim(target[:at], "~&!@%+") != "" {
+	target, channel := rankTarget(message.Text, knownRanks)
+	if target == "" {
 		return 0, nil
 	}
 	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
 	if err != nil {
 		return 0, err
 	}
-	if domain.Fold(target[at:]) != domain.Fold(buffer.Name) {
+	if domain.Fold(channel) != domain.Fold(buffer.Name) {
 		return 0, nil
 	}
 	return len(target) + len(": "), nil
+}
+
+func rankTarget(text, ranks string) (target, channel string) {
+	target, _, labelled := strings.Cut(text, ": ")
+	at := strings.IndexByte(target, '#')
+	if !labelled || at < 1 || strings.Trim(target[:at], ranks) != "" {
+		return "", ""
+	}
+	return target, target[at:]
 }
 
 func (b *Bouncer) loadMentionWords(ctx context.Context) error {

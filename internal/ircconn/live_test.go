@@ -21,6 +21,8 @@ func TestAnnounceFeedKeepsOnlyLiveChannelPayloads(t *testing.T) {
 	const raw = "\x0307release\x0f  keeps spacing "
 	before := time.Now()
 	server.Say("feedbot", "#feed", raw)
+	server.Say("feedbot", "@#feed", "ops only")
+	server.Say("feedbot", "+#feed", "voiced only")
 	server.Say("feedbot", "silt", "private")
 	server.Say("feedbot", "#feed", "\x01ACTION nods\x01")
 	server.Notice("feedbot", "#feed", "notice")
