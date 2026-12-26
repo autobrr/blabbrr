@@ -218,7 +218,7 @@ func lowerASCIIInPlace(text []byte) bool {
 }
 
 func (q Query) likelyMatch(text []byte, terms []string) bool {
-	if len(terms) == 0 && len(q.Words) == 0 && len(q.Excluded) == 0 {
+	if len(terms) == 0 && len(q.Words) == 0 && len(q.Excluded) == 0 && len(q.ExcludedWords) == 0 {
 		return true
 	}
 	folded := text
@@ -232,6 +232,11 @@ func (q Query) likelyMatch(text []byte, terms []string) bool {
 	}
 	for _, term := range q.Words {
 		if !hasWords(string(text), term) {
+			return false
+		}
+	}
+	for _, words := range q.ExcludedWords {
+		if hasWords(string(text), words) {
 			return false
 		}
 	}

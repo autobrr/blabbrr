@@ -62,6 +62,8 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+
+	FallbackReplies map[string][]string
 	// LabelAll labels the answer to every command, as servers with
 	// labeled-response do. Without it only messages are labeled.
 	LabelAll bool
@@ -732,7 +734,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.bouncerLocked(c, params)
 	case "QUIT", "PONG", "BATCH", "TAGMSG":
 	default:
-		if c.registered {
+		answers, scripted := s.options.FallbackReplies[message.Command]
+		for _, line := range answers {
+			s.rawLocked(c, line)
+		}
+		if c.registered && !scripted {
 			s.numericLocked(c, "421", message.Command, "Unknown command")
 		}
 	}

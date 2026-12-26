@@ -433,6 +433,23 @@ func TestSayReportsOfflineBeforeTheFirstConnect(t *testing.T) {
 	})
 }
 
+func TestSplitKeepsTheIndentationOfEachLine(t *testing.T) {
+	for _, c := range []struct {
+		text  string
+		limit int
+		want  []string
+	}{
+		{"if ready:\n    go()\n\tstop()  \n  \nend", 40, []string{"if ready:", "    go()", "\tstop()", "end"}},
+		{"    alpha beta", 10, []string{"    alpha", "beta"}},
+		{"      alphabet", 10, []string{"      alph", "abet"}},
+		{"            a", 10, []string{"a"}},
+	} {
+		if got := ircconn.Split(c.text, c.limit); !slices.Equal(got, c.want) {
+			t.Errorf("Split(%q, %d) = %q, want %q", c.text, c.limit, got, c.want)
+		}
+	}
+}
+
 func FuzzSplitKeepsEveryWordWithinTheLimit(f *testing.F) {
 	f.Add("hello world", 8)
 	f.Add("a\r\nb\n\nc", 4)
@@ -1011,7 +1028,7 @@ func refusingSession(t *testing.T, answer func(line string, joins int) string) (
 			case strings.HasPrefix(line, "CAP REQ "):
 				fmt.Fprintf(conn, ":server CAP * NAK :%s\r\n", strings.TrimPrefix(line, "CAP REQ :"))
 			case line == "CAP END":
-				fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 422 tester :no MOTD\r\n")
+				fmt.Fprint(conn, ":server 001 tester :Welcome\r\n:server 005 tester WHOX :are supported by this server\r\n:server 422 tester :no MOTD\r\n")
 			default:
 				if strings.HasPrefix(line, "JOIN #announce") {
 					joins++

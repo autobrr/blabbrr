@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergochat/irc-go/ircevent"
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -105,13 +106,15 @@ func (s *Session) askNextWhoLocked() {
 	for len(s.who.waiting) > 0 && s.who.asked == "" {
 		channel := s.who.waiting[0]
 		s.who.waiting = s.who.waiting[1:]
-		if !s.roster.Seat(channel, "", "").Joined || s.conn.Send("WHO", roster.WhoAsk(channel)...) != nil {
+		ask := roster.WhoAsk(channel)
+		if !s.roster.Seat(channel, "", "").Joined || s.conn.Send("WHO", ask...) != nil {
 			continue
 		}
+		s.asked = append(s.asked, hiddenRequest(ircevent.RPL_ENDOFWHO, "WHO", ask...))
 		s.who.asked = channel
 		s.who.asks++
-		ask := s.who.asks
-		s.who.late = time.AfterFunc(whoWait, func() { s.whoLate(ask) })
+		asks := s.who.asks
+		s.who.late = time.AfterFunc(whoWait, func() { s.whoLate(asks) })
 	}
 }
 
