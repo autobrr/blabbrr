@@ -2630,7 +2630,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", uploads: "uploads", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
+      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
