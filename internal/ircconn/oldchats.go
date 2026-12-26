@@ -290,25 +290,51 @@ func SameChat(name, listed string) bool {
 }
 
 // unnamed returns the channels that are not among the listed chats. Only text
-// logs, which have whole seconds, list a channel by the name of its file.
+// logs, which have whole seconds, list a channel by the name of its file, and
+// channels with one file are one chat there.
 func (o *OldChats) unnamed(rooms []BouncerChannel, listed []OldChat) []OldChat {
-	fold := domain.Fold
-	if o.conn.ISupport()["CASEMAPPING"] == "ascii" {
-		fold = strings.ToLower
+	files := len(listed) > 0 && !slices.ContainsFunc(listed, func(chat OldChat) bool { return chat.Latest%1000 != 0 })
+	casemap := o.conn.ISupport()["CASEMAPPING"]
+	stored := func(name string) string {
+		if name = foldLikeSoju(casemap, name); files {
+			return inFileName.Replace(name)
+		}
+		return name
 	}
-	names, files := make(map[string]bool, len(listed)), true
+	names := make(map[string]bool, len(listed))
 	for _, chat := range listed {
-		names[fold(chat.Name)] = true
-		files = files && chat.Latest%1000 == 0
+		names[stored(chat.Name)] = true
 	}
 	var left []OldChat
 	for _, room := range rooms {
-		if names[fold(room.Name)] || files && names[fold(inFileName.Replace(room.Name))] {
-			continue
+		if name := stored(room.Name); !names[name] {
+			names[name] = true
+			left = append(left, OldChat{Name: room.Name})
 		}
-		left = append(left, OldChat{Name: room.Name})
 	}
 	return left
+}
+
+// foldLikeSoju folds a name the way soju does before it saves a message. It
+// leaves letters outside ASCII alone.
+func foldLikeSoju(casemap, name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case 'A' <= r && r <= 'Z':
+			return r + 'a' - 'A'
+		case casemap == "ascii":
+			return r
+		case r == '[':
+			return '{'
+		case r == ']':
+			return '}'
+		case r == '\\':
+			return '|'
+		case r == '~' && casemap != "rfc1459-strict":
+			return '^'
+		}
+		return r
+	}, name)
 }
 
 func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, error) {

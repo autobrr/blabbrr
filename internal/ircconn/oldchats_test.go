@@ -353,6 +353,10 @@ func TestAlikeChannelNamesHideNothing(t *testing.T) {
 		"brackets that differ":       {saved: []string{"#a{b}", "#a[b]"}, detached: []string{"#a[b]"}, rooms: []string{"#a[b] [joined, detached]"}, want: []string{"#a[b]", "#a{b}"}, casemap: "ascii"},
 		"brackets that are the same": {saved: []string{"#a{b}"}, rooms: []string{"#a[b] [joined]"}, want: []string{"#a{b}"}},
 		"text logs share a file":     {saved: []string{"#a-b"}, rooms: []string{"#a/b [joined, detached]", "#a-b [joined]"}, want: []string{"#a-b"}, textLogs: true},
+		"text logs hide the file":    {saved: []string{"#a-b"}, detached: []string{"#a-b"}, rooms: []string{"#a-b [joined, detached]", "#a/b [joined]"}, want: []string{"#a-b"}, textLogs: true},
+		"a backslash in text logs":   {saved: []string{"#a-b", "#a|b"}, detached: []string{"#a|b"}, rooms: []string{`#a\b [joined, detached]`}, want: []string{"#a-b", `#a\b`}, textLogs: true},
+		"a tilde that differs":       {saved: []string{"#a^b", "#a~b"}, detached: []string{"#a~b"}, rooms: []string{"#a~b [joined, detached]"}, want: []string{"#a^b", "#a~b"}, casemap: "rfc1459-strict"},
+		"letters outside ASCII":      {saved: []string{"#øl", "#Øl"}, detached: []string{"#Øl"}, rooms: []string{"#Øl [joined, detached]"}, want: []string{"#øl", "#Øl"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"later": {{At: at.Add(time.Hour), Nick: "later", Text: "hi"}}}, Detached: test.detached, TextLogs: test.textLogs}
@@ -373,7 +377,7 @@ func TestAlikeChannelNamesHideNothing(t *testing.T) {
 			slices.Sort(got)
 			slices.Sort(want)
 			if err != nil || !complete || !slices.Equal(got, want) {
-				t.Fatalf("listed %d of %d chats, complete=%v: %v", len(got), len(want), complete, err)
+				t.Fatalf("listed %d of %d chats, among them %q, complete=%v: %v", len(got), len(want), got[:3], complete, err)
 			}
 		})
 	}
