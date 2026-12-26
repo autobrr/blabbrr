@@ -194,6 +194,7 @@ type Session struct {
 	transport     net.Conn
 	channels      []Channel
 	refused       []string
+	lostNick      lostNick
 	retrying      []string
 	registered    bool
 	roster        *roster.Roster
@@ -601,6 +602,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 }
 
 func (s *Session) onDisconnected() {
+	s.wantNickAgain()
 	s.mu.Lock()
 	s.registered = false
 	if s.stopConnect != nil {
@@ -636,6 +638,7 @@ func (s *Session) onDisconnected() {
 }
 
 func (s *Session) markAuthenticated() {
+	s.wantNickAgain()
 	s.mu.Lock()
 	pending := s.authTimer != nil
 	if pending {
@@ -1015,6 +1018,7 @@ func (s *Session) onNick(message ircmsg.Message) {
 	}
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick, Added: line.Text})
 	if renamedSelf {
+		s.onRenamed(line.Nick, line.Text)
 		s.report(domain.PhaseReady, "")
 		return
 	}
