@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ergochat/irc-go/ircevent"
@@ -100,6 +101,12 @@ type Config struct {
 	Live            bool
 	OnSupport       func(Support)
 	OnMissedEcho    func()
+	Receipts        bool
+	// OnRegistered hears about every sign-in before the first line that follows
+	// it, and whether the server hands out older messages.
+	OnRegistered func(generation uint64, history bool)
+	// OnHidden hears when the server received something that live chat hides.
+	OnHidden func(target, text string, at time.Time)
 }
 
 type Support struct {
@@ -126,6 +133,7 @@ type Line struct {
 	Joined      *Support
 	Left        bool
 	InviteOnly  bool
+	BadKey      bool
 	Target      string
 	Kind        domain.MessageKind
 	Nick        string
@@ -135,9 +143,13 @@ type Line struct {
 	Time        time.Time
 	Self        bool
 	Unconfirmed bool
-	Quiet       bool
-	MsgID       string
-	ReplyTo     string
+	// Refused is set on a line of our own that the server probably did not take.
+	Refused bool
+	// Repeated is set on a line that soju hands out again after a sign-in.
+	Repeated bool
+	Quiet    bool
+	MsgID    string
+	ReplyTo  string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -147,19 +159,29 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
+	Settled func(saved bool)
+	Queued  func()
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer instead, as "nick: text".
 	Aside string
 }
 
+func (line Line) Settle(saved bool) {
+	if line.Settled != nil {
+		line.Settled(saved)
+	}
+}
+
 type Status struct {
-	Untrusted  domain.UntrustedCertificateError
-	Phase      domain.NetworkPhase
-	Connection string
-	Operator   bool
-	Nick       string
-	Detail     string
-	Support    Support
+	Untrusted domain.UntrustedCertificateError
+	Phase     domain.NetworkPhase
+	// LoginRefused is what the server said when it turned down the account or the server password.
+	LoginRefused string
+	Connection   string
+	Operator     bool
+	Nick         string
+	Detail       string
+	Support      Support
 }
 
 type Sink interface {
@@ -193,6 +215,7 @@ type Session struct {
 	refused       []string
 	retrying      []string
 	registered    bool
+	loginRefused  string
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
@@ -208,6 +231,7 @@ type Session struct {
 	caps          map[string]bool
 	awaited       []*awaited
 	unsaved       unsaved
+	receipts      receipts
 	inquiries     []*inquiry
 	relays        []*relay
 	isupport      isupport
@@ -234,10 +258,14 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
 		away:      config.Away,
+		receipts:  newReceipts(),
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
 	go session.run(ctx)
+	if config.Receipts {
+		go session.confirmSaved()
+	}
 	return session
 }
 
@@ -270,7 +298,11 @@ type SayOptions struct {
 	Action     bool
 	Notice     bool
 	ReplyMsgID string
-	Sent       func(Line) error
+	// Sent puts a line in its place among the lines that arrive, without
+	// waiting. The function it returns waits until the line is saved. When
+	// the server answers after the send stopped waiting, answered gets its
+	// copy of the line or one that is refused.
+	Sent func(Line) (saved func() (answered func(Line), err error))
 }
 
 func (s *Session) online() bool {
@@ -321,30 +353,63 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 }
 
 func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domain.MessageKind, command string, options SayOptions, patience time.Duration) (Line, bool, error) {
-	defer s.sending()()
+	own, sent := s.sending()
+	kept := true
+	defer func() { sent(kept) }()
 	payload := piece
 	if options.Action {
 		payload = actionPrefix + piece + ctcpDelimiter
 	}
-	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
+	// A lost connection forgets both.
+	nick := s.conn.CurrentNick()
+	role := s.roster.Role(target, nick)
+	echoed := func(echo ircmsg.Message) (Line, bool) {
+		confirmed, readable := s.spoken(echo)
+		confirmed.Self, confirmed.Kind = true, kind
+		return confirmed, readable
+	}
+	var line Line
+	var saved func() (func(Line), error)
+	place := func(placed Line) {
+		placed.Queued = own.enter
+		if line = placed; options.Sent != nil {
+			saved = options.Sent(line)
+		}
+	}
+	entry := &awaited{command: command, target: target, payload: payload, own: own}
+	entry.heard = func(echo ircmsg.Message) {
+		if confirmed, readable := echoed(echo); readable {
+			place(confirmed)
+		}
+	}
+	got, err := s.transmit(ctx, entry, options.ReplyMsgID, patience)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
 	}
 	if got.refused {
 		return Line{}, false, RefusedError{Target: target, Reason: got.reason}
 	}
-	line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true, Unconfirmed: true}
-	line.Text, line.Style = Styled(piece)
-	if got.echo != nil {
-		if confirmed, readable := s.spoken(*got.echo); readable {
-			line = confirmed
-			line.Self, line.Kind = true, kind
-		}
+	if line.Time.IsZero() {
+		typed := Line{Target: target, Kind: kind, Nick: nick, Role: role, Time: time.Now(), Self: true, Unconfirmed: !got.turnedDown, Refused: got.turnedDown}
+		typed.Text, typed.Style = Styled(piece)
+		place(typed)
 	}
-	if options.Sent != nil {
-		if err := options.Sent(line); err != nil {
-			return Line{}, false, err
-		}
+	if saved == nil {
+		return line, got.answered, nil
+	}
+	answered, err := saved()
+	if err != nil {
+		kept = false
+		return Line{}, false, err
+	}
+	if line.Unconfirmed && answered != nil {
+		s.answerLater(entry, func(late receipt) {
+			if late.echo == nil {
+				answered(Line{Refused: true})
+			} else if line, readable := echoed(*late.echo); readable {
+				answered(line)
+			}
+		})
 	}
 	return line, got.answered, nil
 }
@@ -398,6 +463,7 @@ func (s *Session) onRoster(message ircmsg.Message) {
 }
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
+	answerPings := sync.OnceFunc(s.answerPings)
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
@@ -412,6 +478,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			answerPings()
 			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
 			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
@@ -427,6 +494,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 			}
 			s.caps = make(map[string]bool)
 			s.transport = transport
+			s.loginRefused = ""
 			return gateCapabilities(transport, s.conn.RequestCaps), nil
 		},
 	}
@@ -440,6 +508,9 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
 	conn.AddDisconnectCallback(func(ircmsg.Message) { s.onDisconnected() })
+	for _, numeric := range []string{ircevent.ERR_SASLFAIL, ircevent.ERR_PASSWDMISMATCH} {
+		conn.AddCallback(numeric, s.onLoginRefused)
+	}
 	conn.AddCallback(ircevent.RPL_SASLSUCCESS, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback(ircevent.RPL_LOGGEDIN, func(ircmsg.Message) { s.markAuthenticated() })
 	conn.AddCallback("PRIVMSG", s.onPrivmsg)
@@ -520,6 +591,11 @@ func (s *Session) run(ctx context.Context) {
 
 func (s *Session) report(phase domain.NetworkPhase, detail string) {
 	status := Status{Phase: phase, Nick: s.conn.CurrentNick(), Detail: detail}
+	if phase == domain.PhaseWaiting {
+		s.mu.Lock()
+		status.LoginRefused = s.loginRefused
+		s.mu.Unlock()
+	}
 	if phase == domain.PhaseReady {
 		s.mu.Lock()
 		if !s.registered {
@@ -533,6 +609,15 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 		status.Support = s.support()
 	}
 	s.sink.Status(status)
+}
+
+func (s *Session) onLoginRefused(message ircmsg.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loginRefused = "The server refused the login."
+	if len(message.Params) > 1 {
+		s.loginRefused = message.Params[len(message.Params)-1]
+	}
 }
 
 func (s *Session) onCapabilities(message ircmsg.Message) {
@@ -587,6 +672,9 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 	away := s.away
 	s.mu.Unlock()
+	if s.config.OnRegistered != nil {
+		s.config.OnRegistered(generation, s.conn.ISupport()["CHATHISTORY"] != "")
+	}
 	s.membersChanged(s.roster.Reset(), domain.NickChange{})
 	if away != "" {
 		_ = s.conn.Send("AWAY", away)
@@ -626,6 +714,7 @@ func (s *Session) onDisconnected() {
 		s.authTimer.Stop()
 		s.authTimer = nil
 	}
+	s.receipts.lost()
 	s.dropWaitersLocked()
 	s.dropRelaysLocked()
 	s.isupport = isupport{}
@@ -864,7 +953,7 @@ func (s *Session) isSelf(nick string) bool {
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
 	received := time.Now()
-	if s.claim(message) || s.ignores(message.Source) {
+	if s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
@@ -872,7 +961,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
-		s.sink.Line(line)
+		s.told(message, line)
 	}
 }
 
@@ -893,7 +982,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
-	if len(message.Params) < 2 || s.claim(message) || s.ignores(message.Source) {
+	if len(message.Params) < 2 || s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
@@ -905,7 +994,7 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}
-	s.sink.Line(line)
+	s.told(message, line)
 }
 
 func identifiedNotice(text string) bool {
@@ -1120,11 +1209,15 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 	if s.relayWants(message) || s.claimLabel(&ircevent.Batch{Message: message}) || s.connectAnswer(message) {
 		return
 	}
-	unsure := s.refusedAt(message.Params[1])
+	refused, unsure := s.refusedAt(message.Command, message.Params[1])
 	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
+	line.BadKey = message.Command == ircevent.ERR_BADCHANNELKEY
 	if !retried {
 		s.sink.Line(line)
+	}
+	if refused != nil {
+		s.answer(refused, receipt{turnedDown: true})
 	}
 	for _, entry := range unsure {
 		s.answer(entry, receipt{})

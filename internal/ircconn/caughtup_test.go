@@ -39,11 +39,11 @@ func TestCaughtUpWaitsForAMessageOfYourOwnToBeSaved(t *testing.T) {
 	saving, saved := make(chan struct{}), make(chan struct{})
 	sent := make(chan error, 1)
 	go func() {
-		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) error {
+		_, err := session.Say(t.Context(), "#chat", "mine", savedBy(func() (func(ircconn.Line), error) {
 			close(saving)
 			<-saved
-			return nil
-		}})
+			return nil, nil
+		}))
 		select {
 		case sent <- err:
 		case <-t.Context().Done():
@@ -96,4 +96,8 @@ func TestCaughtUpEndsWithTheConnection(t *testing.T) {
 	if err := session.CaughtUp(t.Context(), session.Generation()); !errors.Is(err, ircconn.ErrOffline) || time.Since(began) > time.Second {
 		t.Fatalf("a lost connection gives %v after %s", err, time.Since(began))
 	}
+}
+
+func savedBy(save func() (func(ircconn.Line), error)) ircconn.SayOptions {
+	return ircconn.SayOptions{Sent: func(ircconn.Line) func() (func(ircconn.Line), error) { return save }}
 }

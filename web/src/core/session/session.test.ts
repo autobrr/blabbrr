@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "soju-history": true }),
+    support: () => ({ "soju-history": true, "soju-move": true }),
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -99,6 +99,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     moveSoju: (move) => Promise.resolve({ ...network, id: move.target || 100, nick: move.nick }),
     importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
     bringOldMessages: (network) => Promise.resolve({ network, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 }),
+    startMove: ({ network }) => Promise.resolve({ network, state: "waiting", channels: [] }),
     confirmRetention: () => Promise.reject(new Error("No retention preview")),
     confirmCleanup: () => Promise.reject(new Error("No cleanup preview")),
     saveLogging: () => Promise.reject(new Error("No logging choices")),
@@ -1176,6 +1177,23 @@ describe("session", () => {
     }
     expect(built.sends).toHaveLength(6)
     expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "failed", error: "The server took too long to answer." })
+  })
+
+  it("keeps a message waiting for as long as its network moves off soju, and sends it once with the same tag", async () => {
+    const built = await started([])
+    built.session.send(1, { text: "anyone", quote: "never" })
+    for (let attempt = 0; attempt < 20; attempt++) {
+      built.sends[attempt]?.reject(new ApiError("moving", "This network is moving off soju.", 503))
+      await built.flush()
+      expect(built.session.getState().timelines.get(1)?.pending[0]).toMatchObject({ status: "waiting" })
+      built.runTimers()
+    }
+    expect(built.sends).toHaveLength(21)
+    expect(new Set(built.sends.map((sent) => sent.body.clientTag)).size).toBe(1)
+    built.sends[20]?.resolve({ messages: [message(501, { self: true, clientTag: built.sends[20].body.clientTag })], partial: false })
+    await built.flush()
+    built.runTimers()
+    expect(built.sends).toHaveLength(21)
   })
 
   it("has something unsaved while a send is out, failed or held for sign-in", async () => {
@@ -4454,6 +4472,26 @@ describe("old messages from soju", () => {
     expect(session.getState().sojuJobs.get(100)?.state).toBe("waiting")
     emit({ type: "networkRemoved", network: 100 })
     expect(session.getState().sojuJobs.size).toBe(0)
+  })
+
+  it("follows a move off soju from the request, the stream and each snapshot", async () => {
+    const answer = Promise.withResolvers<{ network: number; state: "waiting"; channels: [] }>()
+    const built = await started([], {}, { startMove: () => answer.promise })
+    const { session, emit } = built
+    const move = { network: 1, address: "irc.example.invalid:6697", tls: true, nick: "silt", username: "", realname: "", channels: [], oldMessages: true }
+    const asked = session.startMove(move)
+    emit({ type: "sojuMove", move: { network: 1, state: "pausing", channels: [] } })
+    answer.resolve({ network: 1, state: "waiting", channels: [] })
+    await asked
+    expect(session.getState().sojuMoves.get(1)?.state).toBe("pausing")
+    emit({ type: "sojuMove", move: { network: 1, state: "failed", reason: "The nick is in use.", channels: [] } })
+    expect(session.getState().sojuMoves.get(1)?.reason).toBe("The nick is in use.")
+    await started([], {}).then((other) => other.session.startMove(move).then(() => expect(other.session.getState().sojuMoves.get(1)?.state).toBe("waiting")))
+    const snapshot = { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences }
+    emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, sojuMoves: [{ network: 1, state: "moved", paused: true, channels: [{ name: "#secret", needs: "invite" }] }] } })
+    expect(session.getState().sojuMoves.get(1)).toMatchObject({ state: "moved", channels: [{ name: "#secret", needs: "invite" }] })
+    emit({ type: "networkRemoved", network: 1 })
+    expect(session.getState().sojuMoves.size).toBe(0)
   })
 
   it("keeps the news that arrived before the answer to a request", async () => {

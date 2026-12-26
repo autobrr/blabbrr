@@ -21,6 +21,8 @@ const (
 	flagBookmark
 	flagMentionRead
 	flagUnconfirmed
+	flagRefused
+	flagDirect
 )
 
 const (
@@ -47,12 +49,16 @@ type Draft struct {
 	Role        domain.Role
 	Self        bool
 	Unconfirmed bool
-	Highlight   bool
-	MsgID       string
-	ClientTag   string
-	Reply       ReplyTarget
-	Speaker     string
-	Cut         int
+	Refused     bool
+	// Direct is set when a message came over a direct connection while the
+	// network was still on soju, which has no copy of it.
+	Direct    bool
+	Highlight bool
+	MsgID     string
+	ClientTag string
+	Reply     ReplyTarget
+	Speaker   string
+	Cut       int
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
@@ -244,6 +250,9 @@ func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name s
 		return domain.Buffer{}, ErrNotFound
 	}
 	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
+		return domain.Buffer{}, err
+	}
+	if err := followMove(ctx, tx, network.ID, ChannelChange{Name: name, Left: true}); err != nil {
 		return domain.Buffer{}, err
 	}
 	var id domain.BufferID
@@ -621,6 +630,12 @@ func draftFlags(draft Draft) int {
 	}
 	if draft.Unconfirmed {
 		flags |= flagUnconfirmed
+	}
+	if draft.Refused {
+		flags |= flagRefused
+	}
+	if draft.Direct {
+		flags |= flagDirect
 	}
 	if draft.Highlight {
 		flags |= flagHighlight

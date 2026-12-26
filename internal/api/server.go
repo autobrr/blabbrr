@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,6 +152,7 @@ func New(parts Parts, config Config) http.Handler {
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.scoped((*Server).previewRetention))
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.scoped((*Server).previewCleanup))
 			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.scoped((*Server).reviewSoju))
+			private.With(middleware.Timeout(40*time.Second)).Post("/soju/moves/plan", server.scoped((*Server).planMove))
 			move := private.With(middleware.Timeout(70 * time.Second))
 			move.Post("/soju/move", server.scoped((*Server).moveSoju))
 			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
@@ -212,6 +214,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/soju/networks", server.scoped((*Server).sojuNetworks))
 				bounded.Post("/soju/imports", server.scoped((*Server).importSoju))
 				bounded.Post("/soju/history", server.scoped((*Server).bringOldMessages))
+				bounded.Post("/soju/moves", server.scoped((*Server).startMove))
 				bounded.Get("/push", server.scoped((*Server).pushKey))
 				bounded.Put("/push/devices", server.scoped((*Server).pushRegister))
 				bounded.Delete("/push/devices", server.scoped((*Server).pushForget))
@@ -874,11 +877,8 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	for _, command := range body.InviteCommands {
-		if len(presets.Placeholders(command)) != 0 {
-			respondError(w, http.StatusBadRequest, "replace the placeholders in the invite command")
-			return
-		}
+	if unfilled(w, body.InviteCommands) {
+		return
 	}
 	status, err := s.chat.MoveSoju(r.Context(), body)
 	if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
@@ -890,6 +890,45 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func unfilled(w http.ResponseWriter, inviteCommands []string) bool {
+	if !slices.ContainsFunc(inviteCommands, func(command string) bool { return len(presets.Placeholders(command)) != 0 }) {
+		return false
+	}
+	respondError(w, http.StatusBadRequest, "replace the placeholders in the invite command")
+	return true
+}
+
+func (s *Server) planMove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Network domain.NetworkID `json:"network"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	plan, err := s.chat.PlanMove(r.Context(), body.Network)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		bouncer.MovePlan
+		Templates []string `json:"templates,omitzero"`
+	}{plan, presets.InviteTemplates(plan.Name, plan.Address)})
+}
+
+func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {
+	var body bouncer.MoveRequest
+	if !decode(w, r, &body) || unfilled(w, body.InviteCommands) {
+		return
+	}
+	move, err := s.chat.StartMove(r.Context(), body)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, move)
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
@@ -935,6 +974,10 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		respond(w, http.StatusConflict, map[string]string{
 			"code": "autobrr_revoke", "network": warning.Network, "revision": string(warning.Revision), "error": warning.Error(),
 		})
+		return
+	}
+	if errors.Is(err, bouncer.ErrMoving) {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"code": "moving", "error": publicMessage(err)})
 		return
 	}
 	status := http.StatusInternalServerError

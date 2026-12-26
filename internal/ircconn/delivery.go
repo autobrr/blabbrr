@@ -59,6 +59,8 @@ type receipt struct {
 	refused  bool
 	reason   string
 	answered bool
+	// turnedDown is a refusal that names the target and not the message.
+	turnedDown bool
 }
 
 type responseLabel struct {
@@ -68,18 +70,29 @@ type responseLabel struct {
 }
 
 type awaited struct {
-	command   string
-	target    string
-	payload   string
-	label     *responseLabel
-	echoID    string
-	selfCopy  bool
+	own      *saving
+	command  string
+	target   string
+	payload  string
+	label    *responseLabel
+	echoID   string
+	selfCopy bool
+	// labeled is set on a send whose answer carries a label. Until the server
+	// took it with a bare ACK, an echo without the label can be another client's.
+	labeled bool
+	acked   bool
+	// echoed is set once an echo without a label counted as the answer.
+	echoed    bool
 	unclaimed bool
 	sent      time.Time
 	waiting   bool
 	hidden    bool
 	private   bool
 	result    chan receipt
+	// heard gets the echo before the server's next line reaches the sink.
+	heard func(ircmsg.Message)
+	late  *receipt
+	later func(receipt)
 }
 
 func (s *Session) negotiated(name string) bool {
@@ -114,15 +127,44 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	s.mu.Lock()
 	waiting := entry.waiting
 	entry.waiting = false
+	if s.config.Receipts && got.echo != nil && entry.own != nil {
+		entry.own.echoed = true
+		s.receipts.said = utteranceOf(*got.echo)
+		s.receipts.await(entry.own)
+	}
+	later := entry.later
+	late := !waiting && entry.result != nil && (got.echo != nil || got.refused || got.turnedDown)
+	if late {
+		entry.late, entry.later = &got, nil
+	}
 	s.mu.Unlock()
+	if late && later != nil {
+		later(got)
+	}
 	if !waiting || entry.result == nil {
 		return false
+	}
+	if got.echo != nil && entry.heard != nil {
+		entry.heard(*got.echo)
 	}
 	select {
 	case entry.result <- got:
 	default:
 	}
 	return true
+}
+
+// answerLater passes on the answer that arrives after the send gave up on it.
+func (s *Session) answerLater(entry *awaited, later func(receipt)) {
+	s.mu.Lock()
+	late := entry.late
+	if late == nil {
+		entry.later = later
+	}
+	s.mu.Unlock()
+	if late != nil {
+		later(*late)
+	}
 }
 
 func (s *Session) claim(message ircmsg.Message) bool {
@@ -151,9 +193,10 @@ func (s *Session) claim(message ircmsg.Message) bool {
 	if entry.private && entry.payload != payload && Plain(entry.payload) != Plain(payload) {
 		entry.waiting = false
 		s.mu.Unlock()
+		s.hid(message)
 		return true
 	}
-	entry.echoID = id
+	entry.echoID, entry.echoed = id, !entry.selfCopy
 	// A message to our own nick arrives both as a delivery and as an echo.
 	// Both copies belong to this send, in either order.
 	if entry.selfCopy {
@@ -162,8 +205,17 @@ func (s *Session) claim(message ircmsg.Message) bool {
 		s.awaited = slices.Delete(s.awaited, index, index+1)
 	}
 	s.mu.Unlock()
+	if entry.hidden {
+		s.hid(message)
+	}
 	s.answer(entry, receipt{echo: &message, answered: true})
 	return true
+}
+
+func (s *Session) hid(message ircmsg.Message) {
+	if s.config.OnHidden != nil {
+		s.config.OnHidden(message.Params[0], Plain(message.Params[len(message.Params)-1]), sentAt(message))
+	}
 }
 
 func (s *Session) claimedLocked(command, target, payload, id string) int {
@@ -180,7 +232,7 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 			}
 			continue
 		}
-		if pending >= 0 || entry.label != nil && !s.caps[echoCap] {
+		if pending >= 0 || !s.takesEchoLocked(entry) {
 			continue
 		}
 		if !entry.waiting && !entry.private && entry.sent.Before(recent) {
@@ -207,12 +259,32 @@ func (s *Session) claimedLocked(command, target, payload, id string) int {
 	return -1
 }
 
-func (s *Session) refusedAt(target string) []*awaited {
+// takesEchoLocked reports whether an echo without a label can be the answer to
+// a send. A server can stop with labels and not say so, so a send that waits
+// takes one. When its labeled echo still comes, that one is shown as well.
+func (s *Session) takesEchoLocked(entry *awaited) bool {
+	if !entry.labeled {
+		return true
+	}
+	return s.caps[echoCap] && (entry.waiting || entry.selfCopy || entry.acked || !s.caps[labelCap])
+}
+
+// refusesSpeech lists the errors that a server answers a message with.
+var refusesSpeech = []string{
+	ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN, "408", ircevent.ERR_NEEDREGGEDNICK, "489", "531", "716",
+}
+
+// refusedAt returns the send that an error about a target most likely refuses,
+// which is the oldest one, and the others that it may be about.
+func (s *Session) refusedAt(command, target string) (refused *awaited, unsure []*awaited) {
 	folded := domain.Fold(target)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var unsure []*awaited
 	s.awaited = slices.DeleteFunc(s.awaited, func(entry *awaited) bool {
+		if refused == nil && entry.target == folded && entry.result != nil && entry.label == nil && entry.echoID == "" && slices.Contains(refusesSpeech, command) {
+			refused = entry
+			return true
+		}
 		if entry.target != folded || !entry.waiting {
 			return false
 		}
@@ -225,7 +297,7 @@ func (s *Session) refusedAt(target string) []*awaited {
 		}
 		return entry.hidden
 	})
-	return unsure
+	return refused, unsure
 }
 
 func (s *Session) dropAwaitedLocked() []*awaited {
@@ -234,7 +306,8 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 	return dropped
 }
 
-func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration) (receipt, error) {
+func (s *Session) transmit(ctx context.Context, entry *awaited, reply string, patience time.Duration) (receipt, error) {
+	command, target, payload := entry.command, entry.target, entry.payload
 	self := s.isSelf(target)
 	s.mu.Lock()
 	var tags map[string]string
@@ -247,8 +320,8 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 		s.mu.Unlock()
 		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
-	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1)}
-	entry.selfCopy = echoed && self
+	entry.result = make(chan receipt, 1)
+	entry.selfCopy, entry.labeled = echoed && self, labeled
 	if labeled {
 		entry.label = &responseLabel{}
 	}
@@ -386,10 +459,12 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		got.refused = true
 		got.reason = strings.TrimSpace(refusals[0].Params[len(refusals[0].Params)-1])
 	}
-	if got.echo != nil {
+	switch {
+	case got.echo != nil:
 		_, id := got.echo.GetTag("msgid")
 		s.mu.Lock()
 		plainID := entry.echoID
+		another := entry.echoed && id == "" || id != "" && plainID != "" && plainID != id
 		entry.echoID = id
 		firstCopy := entry.selfCopy
 		entry.selfCopy = false
@@ -397,11 +472,15 @@ func (s *Session) onLabeled(entry *awaited, answer *ircevent.Batch) {
 		if !firstCopy && (id == "" || plainID != "") {
 			s.unexpect(entry)
 		}
-		if id != "" && plainID != "" && plainID != id {
-			rest = append(rest, *got.echo)
+		if another {
+			rest, got.echo = append(rest, *got.echo), nil
 		}
-	} else if got.refused || got.answered && !s.negotiated(echoCap) {
+	case got.refused || got.answered && !s.negotiated(echoCap):
 		s.unexpect(entry)
+	case got.answered:
+		s.mu.Lock()
+		entry.acked = true
+		s.mu.Unlock()
 	}
 	if s.answer(entry, got) && got.refused {
 		refusals = refusals[1:]

@@ -2,7 +2,9 @@ package ircconn_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -162,6 +164,119 @@ func TestAnAnswerThatComesLateDoesNotShowTheMessageTwice(t *testing.T) {
 			server.ReleaseAnswers()
 			if extra := ownTalk(sink.settled(t, session)); len(extra) != 0 {
 				t.Fatalf("the late answers arrived as more messages: %+v", extra)
+			}
+		})
+	}
+}
+
+func TestAnAnswerThatComesLateConfirmsTheMessage(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, _ := chatting(t, kind, simnet.Options{}, 30*time.Millisecond)
+			server.HoldAnswers()
+			late := make(chan ircconn.Line, 2)
+			options := savedBy(func() (func(ircconn.Line), error) {
+				return func(echo ircconn.Line) {
+					select {
+					case late <- echo:
+					case <-t.Context().Done():
+					}
+				}, nil
+			})
+			if sent, err := session.Say(t.Context(), "#chat", "one", options); err != nil || !sent[0].Unconfirmed {
+				t.Fatalf("the send answered %+v: %v", sent, err)
+			}
+			server.ReleaseAnswers()
+			select {
+			case echo := <-late:
+				if echo.Text != "one" || echo.MsgID == "" || echo.Unconfirmed {
+					t.Errorf("the late answer is %+v", echo)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the late answer never confirmed the message")
+			}
+		})
+	}
+}
+
+func TestYourOwnMessageKeepsItsPlaceAmongTheOthers(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, sink := chatting(t, kind, simnet.Options{}, 5*time.Second)
+			heard := make(chan struct{}, 1)
+			server.OnHeard(func(line simnet.Heard) {
+				if strings.HasPrefix(line.Text, "mine") {
+					select {
+					case heard <- struct{}{}:
+					default:
+					}
+				}
+			})
+			options := ircconn.SayOptions{Sent: func(line ircconn.Line) func() (func(ircconn.Line), error) {
+				sink.Line(line)
+				return func() (func(ircconn.Line), error) { return nil, nil }
+			}}
+			const rounds = 100
+			for i := range rounds {
+				server.HoldAnswers()
+				sent := make(chan error, 1)
+				go func() {
+					_, err := session.Say(t.Context(), "#chat", "mine "+strconv.Itoa(i), options)
+					select {
+					case sent <- err:
+					case <-t.Context().Done():
+					}
+				}()
+				<-heard
+				server.ReleaseAnswers()
+				server.Say("zeph", "#chat", "next "+strconv.Itoa(i))
+				if err := <-sent; err != nil {
+					t.Fatal(err)
+				}
+			}
+			lines := slices.DeleteFunc(sink.settled(t, session), func(line ircconn.Line) bool { return line.Kind != domain.KindMessage })
+			for i := range rounds {
+				if mine, next := lines[2*i].Text, lines[2*i+1].Text; mine != "mine "+strconv.Itoa(i) || next != "next "+strconv.Itoa(i) {
+					t.Fatalf("message %d and the one after it arrived as %q and %q", i, mine, next)
+				}
+			}
+		})
+	}
+}
+
+func TestARefusedMessageNoLongerWaitsForAnAnswer(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, sink := chatting(t, kind, simnet.Options{}, 30*time.Millisecond)
+			server.HoldAnswers()
+			late := make(chan ircconn.Line, 1)
+			sent, err := session.Say(t.Context(), "#closed", "anyone", savedBy(func() (func(ircconn.Line), error) {
+				return func(answer ircconn.Line) {
+					select {
+					case late <- answer:
+					case <-t.Context().Done():
+					}
+				}, nil
+			}))
+			if err != nil || !sent[0].Unconfirmed {
+				t.Fatalf("the send answered %+v: %v", sent, err)
+			}
+			server.ReleaseAnswers()
+			select {
+			case answer := <-late:
+				if !answer.Refused {
+					t.Fatalf("the late answer is %+v", answer)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the message still waits for its answer")
+			}
+			session.Join(ircconn.Channel{Name: "#closed"})
+			sink.waitFor(t, "the join", hasLine(func(line ircconn.Line) bool {
+				return line.Kind == domain.KindJoin && line.Self && line.Target == "#closed"
+			}))
+			server.Say("silt", "#closed", "anyone")
+			if got := ownTalk(sink.settled(t, session)); len(got) != 1 || got[0].Target != "#closed" || got[0].Text != "anyone" {
+				t.Fatalf("the same words from another client arrived as %+v", got)
 			}
 		})
 	}
@@ -844,4 +959,42 @@ func TestAFailedSignInDoesNotEnableLabelsOnTheNextConnection(t *testing.T) {
 	case <-time.After(waitLimit):
 		t.Fatal("no send on retry")
 	}
+}
+
+func TestAMessageKeepsItsNickAndRoleWhenTheConnectionDropsBeforeTheAnswer(t *testing.T) {
+	server, session, _ := chatting(t, modern, simnet.Options{}, 5*time.Second)
+	server.Mode("zeph", "#chat", "+o", "silt")
+	eventually(t, "the role", func() bool { return roleIn(session, "silt") == "op" })
+	server.HoldAnswers()
+	const waiting = 5
+	heard := make(chan struct{}, waiting)
+	server.OnHeard(func(simnet.Heard) {
+		select {
+		case heard <- struct{}{}:
+		default:
+		}
+	})
+	var sending sync.WaitGroup
+	for i := range waiting {
+		sending.Go(func() {
+			lines, err := session.Say(t.Context(), "#chat", fmt.Sprintf("message %d", i), ircconn.SayOptions{})
+			if err != nil || len(lines) != 1 || lines[0].Nick != "silt" || lines[0].Role != "op" || !lines[0].Unconfirmed {
+				t.Errorf("a message was saved as %+v: %v", lines, err)
+			}
+		})
+	}
+	for range waiting {
+		<-heard
+	}
+	server.DropConnections()
+	sending.Wait()
+}
+
+func roleIn(session *ircconn.Session, nick string) string {
+	for _, member := range session.Members("#chat") {
+		if member.Nick == nick {
+			return string(member.Role)
+		}
+	}
+	return ""
 }

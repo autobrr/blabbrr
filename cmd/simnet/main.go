@@ -22,7 +22,7 @@ func run() error {
 	defer stop()
 	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
 		Accounts:  map[string]string{"silt": "correct horse battery"},
-		Upstreams: []simnet.Upstream{{Name: "Lantern", Host: "irc.lantern.test", Port: 6697, Nick: "silt", State: "connected", Archive: simnet.OldChats("silt")}},
+		Upstreams: []simnet.Upstream{{Name: "Lantern", Host: "irc.lantern.test", Port: 6697, Nick: "silt", State: "connected", Channels: []string{"#workshop [joined]"}, Archive: simnet.OldChats("silt")}},
 	})
 	if err != nil {
 		return err

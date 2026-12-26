@@ -80,6 +80,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			}
 			running.deleted[domain.Fold(room.Name)] = struct{}{}
 		}
+		running.catchUp.forget(room.Name)
 		b.hub.Publish(domain.BufferRemoved{ID: id, Network: gone.Network})
 		select {
 		case b.maintenanceWake <- struct{}{}:

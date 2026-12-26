@@ -8,7 +8,9 @@ import {
   bufferOrder,
   networkRemoved,
   sojuJob,
+  sojuMove,
   type SojuJob,
+  type SojuMove,
   bufferRemoved,
   networkStatus,
   notification,
@@ -43,6 +45,7 @@ export type StreamEvent =
   | { type: "network"; status: NetworkStatus }
   | { type: "networkRemoved"; network: number }
   | { type: "sojuJob"; job: SojuJob }
+  | { type: "sojuMove"; move: SojuMove }
   | { type: "bufferRemoved"; buffer: number; network: number }
   | { type: "buffersOrdered"; buffers: BufferId[]; pinned: boolean }
   | { type: "networksOrdered"; networks: NetworkId[] }
@@ -151,6 +154,7 @@ export function openStream(handlers: StreamHandlers, platform: StreamPlatform): 
     opened.addEventListener("read", (raw) => read(readState, raw, (value) => handlers.onEvent({ type: "read", state: value })))
     opened.addEventListener("network", (raw) => read(networkStatus, raw, (value) => handlers.onEvent({ type: "network", status: value })))
     opened.addEventListener("soju-job", (raw) => read(sojuJob, raw, (value) => handlers.onEvent({ type: "sojuJob", job: value })))
+    opened.addEventListener("soju-move", (raw) => read(sojuMove, raw, (value) => handlers.onEvent({ type: "sojuMove", move: value })))
     opened.addEventListener("network-removed", (raw) => read(networkRemoved, raw, (value) => handlers.onEvent({ type: "networkRemoved", network: value.id })))
     opened.addEventListener("buffer-removed", (raw) => read(bufferRemoved, raw, (value) => handlers.onEvent({ type: "bufferRemoved", buffer: value.id, network: value.network })))
     opened.addEventListener("buffers-ordered", (raw) => read(bufferOrder, raw, (value) => handlers.onEvent({ type: "buffersOrdered", ...value })))

@@ -77,10 +77,11 @@ func (b *Bouncer) Powers(ctx context.Context, buffer domain.BufferID) (Powers, e
 }
 
 func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
-	session, err := b.sessionOf(network)
+	session, done, err := b.speaker(network)
 	if err != nil {
 		return Moderated{}, err
 	}
+	defer done()
 	err = b.offline(session.Moderate(ctx, channel, action))
 	if errors.Is(err, moderation.ErrNoAnswer) {
 		return Moderated{Note: moderation.Sentence(err)}, nil

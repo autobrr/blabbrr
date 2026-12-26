@@ -215,6 +215,8 @@ func (w *eventWriter) event(event domain.Event) error {
 		}{event.Networks})
 	case domain.SojuJobChanged:
 		return w.write("soju-job", "", event.Job)
+	case domain.SojuMoveChanged:
+		return w.write("soju-move", "", event.Move)
 	case domain.NetworkRemoved:
 		return w.write("network-removed", "", struct {
 			ID domain.NetworkID `json:"id"`

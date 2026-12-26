@@ -153,7 +153,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := b.sojuJobEnded(run, d.Target); err != nil {
+		if err := b.sojuWorkEnded(run, d.Target); err != nil {
 			return nil, err
 		}
 		if strings.EqualFold(review.address, config.Address) {
@@ -178,40 +178,15 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 			session.Abort()
 		}
 	}()
-	select {
-	case <-trial.done:
-		trial.mu.Lock()
-		err = trial.failed
-		trial.mu.Unlock()
-		if err != nil {
-			return zero, err
-		}
-	case <-b.draining:
-		return zero, ErrStopped
-	case <-ctx.Done():
-		trial.mu.Lock()
-		err = trial.timedOutLocked()
-		trial.mu.Unlock()
+	if err := b.awaitTrial(ctx, trial); err != nil {
 		return zero, err
 	}
 	if previous != nil {
-		select {
-		case previous.awaySlot <- struct{}{}:
-			defer func() { <-previous.awaySlot }()
-		case <-ctx.Done():
-			return zero, ctx.Err()
-		case <-b.draining:
-			return zero, ErrStopped
+		release, err := b.matchAway(ctx, previous, session, away)
+		if err != nil {
+			return zero, err
 		}
-		b.mu.RLock()
-		latest := b.upstreamAwayLocked(previous)
-		b.mu.RUnlock()
-		if latest != away {
-			if err := session.Away(ctx, latest); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
-				return zero, fmt.Errorf("%w: could not apply the latest away status to the direct connection", ErrInvalid)
-			}
-			away = latest
-		}
+		defer release()
 	}
 	return b.moveStep(ctx, func(run context.Context) (domain.NetworkStatus, error) {
 		trial.mu.Lock()
@@ -229,7 +204,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if old != nil && old.sendingOnce {
 			return zero, errSendingOnce
 		}
-		if err := b.sojuJobEnded(run, d.Target); err != nil {
+		if err := b.sojuWorkEnded(run, d.Target); err != nil {
 			return zero, err
 		}
 		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
@@ -239,30 +214,72 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		running := old
 		if running == nil {
 			running = newNetwork(saved)
-		} else {
-			b.disconnect(running)
 		}
-		b.mu.Lock()
-		running.session = session
-		running.config = config
-		running.edit++
-		running.generation++
-		b.dressLocked(running)
-		b.networks[saved.ID] = running
-		b.mu.Unlock()
-		b.applyStatus(running, trial.ready)
-		for name, id := range running.buffers {
-			if domain.IsChannelName(name) {
-				b.hub.Publish(domain.MembersChanged{Buffer: id})
-			}
-		}
-		for _, room := range rooms {
-			running.buffers[domain.Fold(room.Name)] = room.ID
-			b.hub.Publish(domain.BufferChanged{Buffer: room})
-		}
-		b.wakeIcons()
-		trial.live = &networkSink{bouncer: b, ctx: run, id: saved.ID, generation: running.generation}
-		go trial.release()
+		b.goDirectLocked(run, running, config, session, trial, rooms)
 		return b.statusOf(running), nil
 	})
+}
+
+func (b *Bouncer) awaitTrial(ctx context.Context, trial *directTrial) error {
+	select {
+	case <-trial.done:
+		trial.mu.Lock()
+		defer trial.mu.Unlock()
+		return trial.failed
+	case <-b.draining:
+		return ErrStopped
+	case <-ctx.Done():
+		trial.mu.Lock()
+		defer trial.mu.Unlock()
+		return trial.timedOutLocked()
+	}
+}
+
+// matchAway gives a direct connection the latest away status and keeps it that way until release is called.
+func (b *Bouncer) matchAway(ctx context.Context, running *network, session *ircconn.Session, away string) (release func(), err error) {
+	select {
+	case running.awaySlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-b.draining:
+		return nil, ErrStopped
+	}
+	release = func() { <-running.awaySlot }
+	b.mu.RLock()
+	latest := b.upstreamAwayLocked(running)
+	b.mu.RUnlock()
+	if latest != away {
+		if err := session.Away(ctx, latest); err != nil && !errors.Is(err, ircconn.ErrUnanswered) {
+			release()
+			return nil, fmt.Errorf("%w: could not apply the latest away status to the direct connection", ErrInvalid)
+		}
+	}
+	return release, nil
+}
+
+// goDirectLocked puts a network on the direct connection that a trial opened. The caller holds the lock of the trial.
+func (b *Bouncer) goDirectLocked(ctx context.Context, running *network, config domain.NetworkConfig, session *ircconn.Session, trial *directTrial, rooms []domain.Buffer) {
+	b.disconnect(running)
+	b.leaveSoju(ctx, running.id)
+	b.mu.Lock()
+	running.session = session
+	running.config = config
+	running.edit++
+	running.generation++
+	b.dressLocked(running)
+	b.networks[running.id] = running
+	b.mu.Unlock()
+	b.applyStatus(running, trial.ready)
+	for name, id := range running.buffers {
+		if domain.IsChannelName(name) {
+			b.hub.Publish(domain.MembersChanged{Buffer: id})
+		}
+	}
+	for _, room := range rooms {
+		running.buffers[domain.Fold(room.Name)] = room.ID
+		b.hub.Publish(domain.BufferChanged{Buffer: room})
+	}
+	b.wakeIcons()
+	trial.live = &networkSink{bouncer: b, ctx: ctx, id: running.id, generation: running.generation}
+	go trial.release()
 }

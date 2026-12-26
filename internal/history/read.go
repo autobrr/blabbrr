@@ -23,7 +23,7 @@ const messageSelect = `SELECT m.id, m.buffer_id, m.ts, ` + messageKind + `, ` + 
 	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
 	coalesce(r.speaker, ` + originalNick + `, ''), coalesce(substr(` + originalText + `, r.cut + 1, 160), ''), coalesce(m.style,''), coalesce(m.role, ''),
 	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0),
-	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, '')`
+	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, ''), coalesce(m.echoed_ts, 0), coalesce(m.echoed_after, 0)`
 
 const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to`
 const messageFrom = ` FROM message_log m` + replyJoin
@@ -401,7 +401,7 @@ func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, er
 	)
 	err := rows.Scan(&message.ID, &message.Buffer, &message.Time, &kind, &message.Nick, &message.Text, &flags,
 		&message.ClientTag, &replyTo, &replyKind, &replyLead, &replyNick, &replySnippet, &style, &role, &speaker, &cut, &replyMissing, &block,
-		&message.MsgID, &message.Origin.User, &message.Origin.Account, &message.Origin.Command, &message.Origin.ReplyTo)
+		&message.MsgID, &message.Origin.User, &message.Origin.Account, &message.Origin.Command, &message.Origin.ReplyTo, &message.Echoed.At, &message.Echoed.After)
 	if err != nil {
 		return domain.Message{}, err
 	}

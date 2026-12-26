@@ -10,21 +10,48 @@ import (
 	"github.com/ergochat/irc-go/ircmsg"
 )
 
-type unsaved map[chan struct{}]struct{}
+type saving struct {
+	finished chan struct{}
+	queued   chan struct{}
+	kept     bool
+	echoed   bool
+}
 
-func (s *Session) sending() (sent func()) {
-	saved := make(chan struct{})
+func newSaving() *saving {
+	return &saving{finished: make(chan struct{}), queued: make(chan struct{})}
+}
+
+func (l *saving) enter() { close(l.queued) }
+
+func (l *saving) finish(kept bool) {
+	l.kept = kept
+	close(l.finished)
+}
+
+func (l *saving) stored() bool {
+	select {
+	case <-l.finished:
+		return l.kept
+	default:
+		return false
+	}
+}
+
+type unsaved map[*saving]struct{}
+
+func (s *Session) sending() (own *saving, sent func(kept bool)) {
+	own = newSaving()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.unsaved == nil {
 		s.unsaved = make(unsaved)
 	}
-	s.unsaved[saved] = struct{}{}
-	return func() {
+	s.unsaved[own] = struct{}{}
+	return own, func(kept bool) {
 		s.mu.Lock()
-		delete(s.unsaved, saved)
+		delete(s.unsaved, own)
 		s.mu.Unlock()
-		close(saved)
+		own.finish(kept)
 	}
 }
 
@@ -32,6 +59,50 @@ func (s *Session) sending() (sent func()) {
 // reached the sink, and every message sent before it has been saved. It fails
 // with ErrOffline when the connection of that generation is gone.
 func (s *Session) CaughtUp(ctx context.Context, generation uint64) error {
+	if err := s.answered(ctx, generation); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	messages := slices.Collect(maps.Keys(s.unsaved))
+	s.mu.Unlock()
+	for _, own := range messages {
+		select {
+		case <-own.finished:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	return s.still(generation)
+}
+
+// Heard is CaughtUp without the wait for messages to be saved. Those that the
+// server had received before this call are on their way to the sink.
+func (s *Session) Heard(ctx context.Context, generation uint64) error {
+	if err := s.answered(ctx, generation); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	messages := slices.DeleteFunc(slices.Collect(maps.Keys(s.unsaved)), func(own *saving) bool { return !own.echoed })
+	s.mu.Unlock()
+	for _, own := range messages {
+		select {
+		case <-own.queued:
+		case <-own.finished:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	return s.still(generation)
+}
+
+func (s *Session) still(generation uint64) error {
+	if s.Generation() != generation {
+		return ErrOffline
+	}
+	return nil
+}
+
+func (s *Session) answered(ctx context.Context, generation uint64) error {
 	token := rand.Text()
 	answer := &inquiry{finished: make(chan struct{}), take: func(message ircmsg.Message) bool {
 		return message.Command == "PONG" && len(message.Params) > 0 && message.Params[len(message.Params)-1] == token
@@ -53,23 +124,10 @@ func (s *Session) CaughtUp(ctx context.Context, generation uint64) error {
 	defer cancel()
 	select {
 	case <-answer.finished:
+		return nil
 	case <-waiting.Done():
 		return context.Cause(waiting)
 	case <-s.done:
 		return ErrOffline
 	}
-	s.mu.Lock()
-	messages := slices.Collect(maps.Keys(s.unsaved))
-	s.mu.Unlock()
-	for _, saved := range messages {
-		select {
-		case <-saved:
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		}
-	}
-	if s.Generation() != generation {
-		return ErrOffline
-	}
-	return nil
 }

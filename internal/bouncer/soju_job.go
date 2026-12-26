@@ -45,20 +45,29 @@ func (b *Bouncer) BringOldMessages(ctx context.Context, id domain.NetworkID) (do
 		if _, _, soju := sojuBinding(b.configOf(running)); !soju {
 			return domain.SojuJob{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
 		}
+		if b.holds(running) {
+			return domain.SojuJob{}, errMovingChange
+		}
 		return b.store.QueueSojuJob(ctx, id)
 	})
 	if errors.Is(err, history.ErrNothingReserved) {
-		return domain.SojuJob{}, fmt.Errorf("%w: old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server", ErrInvalid)
+		return domain.SojuJob{}, errImportOffline
 	}
 	if err != nil {
 		return domain.SojuJob{}, err
 	}
 	b.hub.Publish(domain.SojuJobChanged{Job: job})
+	b.wakeSoju()
+	return job, nil
+}
+
+var errImportOffline = fmt.Errorf("%w: old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server", ErrInvalid)
+
+func (b *Bouncer) wakeSoju() {
 	select {
 	case b.sojuWake <- struct{}{}:
 	default:
 	}
-	return job, nil
 }
 
 func (b *Bouncer) sojuJobEnded(ctx context.Context, network domain.NetworkID) error {
@@ -70,23 +79,6 @@ func (b *Bouncer) sojuJobEnded(ctx context.Context, network domain.NetworkID) er
 		return fmt.Errorf("%w: old messages from soju are still arriving in this network. Wait until that finishes", ErrInvalid)
 	}
 	return err
-}
-
-func (b *Bouncer) runSojuJobs(ctx context.Context) {
-	for ctx.Err() == nil {
-		jobs, err := b.reader.SojuJobs(ctx)
-		if err != nil && ctx.Err() == nil {
-			b.log.Error().Err(err).Msg("could not read which networks still get old messages from soju")
-		}
-		if at := slices.IndexFunc(jobs, domain.SojuJob.Active); at >= 0 {
-			b.runSojuJob(ctx, jobs[at].Network)
-			continue
-		}
-		select {
-		case <-b.sojuWake:
-		case <-ctx.Done():
-		}
-	}
 }
 
 func (b *Bouncer) runSojuJob(ctx context.Context, network domain.NetworkID) {
@@ -376,9 +368,11 @@ func (w *sojuImport) live() (*ircconn.Session, uint64, error) {
 	if w.old != nil && sourceOf(config) != w.source {
 		return nil, 0, errSojuChanged
 	}
-	session, err := w.bouncer.sessionOf(w.network)
-	if err != nil {
-		return nil, 0, err
+	w.bouncer.mu.RLock()
+	session := running.session
+	w.bouncer.mu.RUnlock()
+	if session == nil {
+		return nil, 0, ErrOffline
 	}
 	generation := session.Generation()
 	if generation == 0 {
@@ -393,18 +387,30 @@ func (w *sojuImport) open(ctx context.Context) error {
 		return err
 	}
 	config := w.bouncer.configOf(running)
-	username, name, _ := sojuBinding(config)
 	w.source = sourceOf(config)
-	w.old, err = ircconn.OpenOldChats(ctx, ircconn.HistoryLogin{
+	w.old, err = ircconn.OpenOldChats(ctx, historyLogin(config, w.bouncer.statusOf(running).Nick))
+	return err
+}
+
+func historyLogin(config domain.NetworkConfig, nick string) ircconn.HistoryLogin {
+	return sojuLoginAs(config, nick, sojuHistoryClient)
+}
+
+func (b *Bouncer) sojuLogin(running *network, client string) ircconn.HistoryLogin {
+	return sojuLoginAs(b.configOf(running), b.statusOf(running).Nick, client)
+}
+
+func sojuLoginAs(config domain.NetworkConfig, nick, client string) ircconn.HistoryLogin {
+	username, name, _ := sojuBinding(config)
+	return ircconn.HistoryLogin{
 		Pins:     config.Pins,
 		Address:  config.Address,
 		TLS:      config.TLS,
-		Account:  sojuAccount(username, name) + "@" + sojuHistoryClient,
+		Account:  sojuAccount(username, name) + "@" + client,
 		Password: config.Secrets.AccountPassword,
-		Nick:     w.bouncer.statusOf(running).Nick,
+		Nick:     nick,
 		Network:  name,
-	})
-	return err
+	}
 }
 
 func (w *sojuImport) list(ctx context.Context) error {
@@ -440,6 +446,9 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			}
 		}
 		if len(page.Lines) > 0 {
+			if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
+				return err
+			}
 			if err := session.CaughtUp(ctx, generation); err != nil {
 				return err
 			}

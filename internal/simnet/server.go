@@ -68,6 +68,12 @@ type Options struct {
 
 	// MessageReplies replaces normal delivery when it returns a non-nil script.
 	MessageReplies func(target, label string) []string
+
+	// Receipts asks for a confirmation after each message, as soju does.
+	Receipts bool
+	// ReceiptsOf asks only the clients with this username. soju answers too
+	// slowly for a busy network.
+	ReceiptsOf string
 }
 
 type Upstream struct {
@@ -81,6 +87,13 @@ type Upstream struct {
 	Nick     string
 	State    string
 	Archive  *Archive
+	Account  string
+	// Modes holds the modes that soju remembers of a channel, such as "+k sesame".
+	Modes map[string]string
+	// RefusesPause and RefusesResume are the errors that BouncerServ answers with.
+	RefusesPause, RefusesResume string
+	// HidesChannels leaves a question about the channels without an answer.
+	HidesChannels func() bool
 }
 
 type Heard struct {
@@ -106,6 +119,8 @@ type Server struct {
 	away     map[string]string
 	// hosts holds the user@host a host change gave a nick.
 	hosts map[string]string
+	// paused holds the networks that BouncerServ disabled.
+	paused map[string]bool
 	// realnames holds the real names of people who are not connected.
 	realnames map[string]string
 	heard     func(Heard)
@@ -117,6 +132,11 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
+	// holdingArchive keeps the answers to CHATHISTORY in heldArchive until ReleaseArchive.
+	holdingArchive bool
+	heldArchive    []func()
+	receipts       receipts
+	shift          time.Duration
 }
 
 type channel struct {
@@ -141,7 +161,9 @@ type client struct {
 	out        chan string
 	nick       string
 	user       bool
+	username   string
 	registered bool
+	shadow     bool
 	operator   bool
 	negotiate  bool
 	caps       map[string]bool
@@ -172,6 +194,7 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 		accounts:  make(map[string]string),
 		away:      make(map[string]string),
 		hosts:     make(map[string]string),
+		paused:    make(map[string]bool),
 		realnames: make(map[string]string),
 	}
 	for _, opts := range options.Channels {
@@ -380,6 +403,13 @@ func (s *Server) Away(nick, message string) {
 	s.away[domain.Fold(nick)] = message
 }
 
+// SetPassword changes the password of an account, for logins from now on.
+func (s *Server) SetPassword(account, password string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Accounts[account] = password
+}
+
 func (s *Server) HoldAnswers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -438,8 +468,14 @@ func (s *Server) ReleaseAnswers() {
 func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.nobodyHearsLocked() {
+		return
+	}
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
+	if s.archiveLocked(stamp, nick, command, target, text) {
+		return
+	}
 	if domain.IsChannelName(target) {
 		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
@@ -522,7 +558,7 @@ func (s *Server) disconnectLocked(c *client) {
 		return
 	}
 	delete(s.clients, c)
-	if c.registered {
+	if c.registered && !c.shadow {
 		delete(s.away, domain.Fold(c.nick))
 		s.quitLocked(c.nick, "Connection closed")
 		// The next connection to take the nick starts with its own host.
@@ -565,9 +601,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "USER":
 		c.user = true
 		if len(params) >= 4 {
-			c.realname = params[3]
+			c.username, c.realname = params[0], params[3]
 		}
 		s.registerLocked(c)
+	case "METADATA":
+		s.metadataLocked(c)
 	case "PING":
 		s.sendLocked(c, "", "PONG", serverName, lastParam(params))
 	case "JOIN":
@@ -596,13 +634,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "PRIVMSG", "NOTICE":
 		if c.registered && len(params) > 1 {
 			if len(s.options.Upstreams) > 0 && message.Command == "PRIVMSG" && params[0] == "BouncerServ" {
-				for _, upstream := range s.options.Upstreams {
-					if params[1] == "channel status -network "+strconv.Quote(upstream.Name) {
-						for _, line := range upstream.Channels {
-							s.sendLocked(c, "BouncerServ", "PRIVMSG", c.nick, line)
-						}
-					}
-				}
+				s.serviceLocked(c, params[1])
 				return Heard{}, nil
 			}
 			return s.privmsgLocked(c, message)
@@ -675,7 +707,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			s.topicLocked(c, params)
 		}
 	case "MODE":
-		if c.registered && len(params) > 0 {
+		if c.registered && len(params) > 0 && !s.cachedModesLocked(c, params) {
 			s.modeLocked(c, params)
 		}
 	case "KICK":
@@ -690,7 +722,9 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.bouncerLocked(c, params)
 	case "CHATHISTORY":
 		s.chatHistoryLocked(c, params)
-	case "QUIT", "PONG", "BATCH", "TAGMSG":
+	case "PONG":
+		s.receipts.answer(lastParam(params))
+	case "QUIT", "BATCH", "TAGMSG":
 	default:
 		if c.registered {
 			s.numericLocked(c, "421", message.Command, "Unknown command")
@@ -743,6 +777,12 @@ func (s *Server) Offer(names ...string) {
 	}
 }
 
+func (s *Server) Withdraw(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Lacks = slices.Concat(s.options.Lacks, names)
+}
+
 func (s *Server) offeredLocked() []string {
 	offered := []string{
 		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",
@@ -754,6 +794,9 @@ func (s *Server) offeredLocked() []string {
 	}
 	if slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive != nil }) {
 		offered = append(offered, historyCap)
+	}
+	if live := s.liveArchiveLocked(); live != nil && len(live.Blocked) > 0 {
+		offered = append(offered, metadataCap)
 	}
 	return slices.DeleteFunc(offered, func(name string) bool { return slices.Contains(s.options.Lacks, name) })
 }
@@ -777,6 +820,7 @@ func (s *Server) authenticateLocked(c *client, params []string) {
 		return
 	}
 	c.account = fields[1]
+	c.shadow = s.liveArchiveLocked() != nil && !s.livesLocked(c)
 	s.numericLocked(c, "900", cmpNick(c.nick)+"!sim@sim", c.account, "You are now logged in as "+c.account)
 	s.numericLocked(c, "903", "SASL authentication successful")
 }
@@ -846,7 +890,7 @@ func (s *Server) nickTakenLocked(nick string, asking *client) bool {
 		return true
 	}
 	other := s.clientLocked(nick)
-	return other != nil && other != asking
+	return other != nil && other != asking && s.liveArchiveLocked() == nil
 }
 
 func (s *Server) bouncerLocked(c *client, params []string) {
@@ -904,6 +948,9 @@ func (s *Server) registerLocked(c *client) {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	if s.liveArchiveLocked() != nil {
+		s.sendLocked(c, "", "005", c.nick, "CHATHISTORY="+strconv.Itoa(archivePage), "are supported by this server")
+	}
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
@@ -1078,6 +1125,7 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 	refusal := func(code, reason string) ([]ircmsg.Message, func(), bool) {
 		return []ircmsg.Message{ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason)}, nil, false
 	}
+	s.archiveLocked(stamp, c.nick, command, target, text)
 	var answers []ircmsg.Message
 	if c.caps["echo-message"] {
 		answers = append(answers, stamp.message(c, c.nick, command, target, text))
@@ -1156,9 +1204,13 @@ type stamp struct {
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
+	now := time.Now().Add(s.shift)
+	if live := s.liveArchiveLocked(); live != nil {
+		now = live.kept(now)
+	}
 	return stamp{
 		msgid:  "sim" + strconv.FormatUint(s.msgids.Add(1), 36),
-		at:     time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		at:     now.UTC().Format("2006-01-02T15:04:05.000Z"),
 		client: client,
 		hosts:  s.hosts,
 	}
@@ -1193,7 +1245,7 @@ func (m stamp) line(c *client, source, command string, params ...string) string 
 
 func (s *Server) relayLocked(ch *channel, except *client, stamp stamp, source, command string, params ...string) {
 	for c := range s.clients {
-		if c == except || !c.registered {
+		if c == except || !c.registered || c.shadow {
 			continue
 		}
 		if _, member := ch.members[domain.Fold(c.nick)]; member {
@@ -1283,7 +1335,7 @@ func (s *Server) nickOf(c *client) (nick string, connected bool) {
 
 func (s *Server) clientLocked(nick string) *client {
 	for c := range s.clients {
-		if c.registered && domain.Fold(c.nick) == domain.Fold(nick) {
+		if c.registered && !c.shadow && domain.Fold(c.nick) == domain.Fold(nick) {
 			return c
 		}
 	}
@@ -1292,7 +1344,7 @@ func (s *Server) clientLocked(nick string) *client {
 
 func (s *Server) broadcastLocked(ch *channel, except *client, source, command string, params ...string) {
 	for c := range s.clients {
-		if c == except || !c.registered {
+		if c == except || !c.registered || c.shadow {
 			continue
 		}
 		if _, member := ch.members[domain.Fold(c.nick)]; member {
@@ -1333,10 +1385,18 @@ func (s *Server) rawLocked(c *client, line string) {
 		*c.capture = append(*c.capture, line)
 		return
 	}
-	select {
-	case c.out <- line:
-	default:
-		_ = c.conn.Close()
+	lines := []string{line}
+	if s.options.Receipts || s.options.ReceiptsOf != "" && s.options.ReceiptsOf == c.username {
+		if token, asks := s.receipts.ask(line); asks {
+			lines = append(lines, "PING "+token)
+		}
+	}
+	for _, line := range lines {
+		select {
+		case c.out <- line:
+		default:
+			_ = c.conn.Close()
+		}
 	}
 }
 

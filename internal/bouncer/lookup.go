@@ -40,7 +40,7 @@ func (b *Bouncer) tell(ctx context.Context, id domain.NetworkID, from string, te
 		drafts := make([]history.Draft, 0, len(texts))
 		for _, text := range texts {
 			line := ircconn.Line{Kind: domain.KindNotice, Nick: from, Text: text, Time: time.Now(), Quiet: true}
-			draft, err := b.draft(ctx, running, line, 0, nil)
+			draft, err := b.draft(ctx, running, line, "", 0, nil)
 			if err != nil {
 				return struct{}{}, err
 			}
@@ -173,10 +173,11 @@ func listLines(listing ircconn.Listing) []string {
 }
 
 func (b *Bouncer) rename(ctx context.Context, id domain.NetworkID, nick string) (string, error) {
-	session, err := b.sessionOf(id)
+	session, done, err := b.speaker(id)
 	if err != nil {
 		return "", err
 	}
+	defer done()
 	asked := nick
 	nick, err = session.Rename(ctx, asked)
 	if errors.Is(err, ircconn.ErrUnanswered) {
