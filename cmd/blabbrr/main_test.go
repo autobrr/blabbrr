@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,31 @@ func TestTheUserCommandsAddUsersResetTheirPasswordsAndDeleteThem(t *testing.T) {
 	}
 	if _, err := accounts.Find(t.Context(), "ivy"); !errors.Is(err, auth.ErrNoUser) {
 		t.Fatalf("the deleted user is still found: %v", err)
+	}
+}
+
+func TestServeOnATakenPortSaysSoOnceAndIsNeverReady(t *testing.T) {
+	taken, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	output, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = output.Close() }()
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	os.Args, os.Stderr = []string{"blabbrr", "serve", "--data-dir", t.TempDir(), "--listen", taken.Addr().String()}, output
+
+	code := execute()
+	printed, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := string(printed); code != 1 || strings.Count(said, taken.Addr().String()+": bind") != 1 || strings.Contains(said, "web client ready") {
+		t.Fatalf("serve on a taken port ended with %d and said %s", code, said)
 	}
 }
 

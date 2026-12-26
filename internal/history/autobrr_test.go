@@ -89,7 +89,7 @@ func TestLeavingAGrantedChannelRollsBackWhenClosingFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved.Config.Channels = nil
-	_, err := r.store.LeaveChannel(ctx, saved, "#lounge", "")
+	_, err := r.store.LeaveChannels(ctx, saved, []string{"#lounge"}, "")
 	warning, ok := errors.AsType[*AutobrrRevocationError](err)
 	if !ok {
 		t.Fatalf("expected a warning before leaving, got %v", err)
@@ -98,7 +98,7 @@ func TestLeavingAGrantedChannelRollsBackWhenClosingFails(t *testing.T) {
 		WHEN NEW.closed = 1 BEGIN SELECT RAISE(ABORT, 'disk error fixture'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.LeaveChannel(ctx, saved, "#lounge", warning.Revision); err == nil {
+	if _, err := r.store.LeaveChannels(ctx, saved, []string{"#lounge"}, warning.Revision); err == nil {
 		t.Fatal("leaving succeeded despite the failed write")
 	}
 	if active, err := r.store.AutobrrActive(ctx, grantVerifier); err != nil || !active {
@@ -113,8 +113,8 @@ func TestLeavingAGrantedChannelRollsBackWhenClosingFails(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, "DROP TRIGGER stop_close"); err != nil {
 		t.Fatal(err)
 	}
-	buffer, err := r.store.LeaveChannel(ctx, saved, "#lounge", warning.Revision)
-	if err != nil || buffer.ID != r.lounge || !buffer.Closed {
+	closed, err := r.store.LeaveChannels(ctx, saved, []string{"#lounge"}, warning.Revision)
+	if err != nil || len(closed) != 1 || closed[0].ID != r.lounge || !closed[0].Closed {
 		t.Fatalf("could not retry the same confirmation: %v", err)
 	}
 	if active, err := r.store.AutobrrActive(ctx, grantVerifier); err != nil || active {

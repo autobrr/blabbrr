@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -18,6 +19,7 @@ import (
 	"github.com/alexedwards/scs/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/klauspost/compress/gzhttp"
 	"github.com/rs/zerolog"
 
 	"github.com/s0up4200/blabbrr/internal/auth"
@@ -57,6 +59,9 @@ type Parts struct {
 	UploadLimit int64
 	Web         fs.FS
 	Log         zerolog.Logger
+	// Stopping closes when the server shuts down. It ends the event streams,
+	// which otherwise stay open until the grace period runs out.
+	Stopping <-chan struct{}
 }
 
 type Config struct {
@@ -97,6 +102,7 @@ type site struct {
 	public          Public
 	version         string
 	compat          compat.Versions
+	stopping        <-chan struct{}
 }
 
 func New(parts Parts, config Config) http.Handler {
@@ -124,6 +130,7 @@ func New(parts Parts, config Config) http.Handler {
 		public:          config.Public,
 		version:         config.Version,
 		compat:          compat.Read().For(config.Version),
+		stopping:        parts.Stopping,
 	}}
 
 	router := chi.NewRouter()
@@ -154,8 +161,13 @@ func New(parts Parts, config Config) http.Handler {
 			move := private.With(middleware.Timeout(70 * time.Second))
 			move.Post("/soju/move", server.scoped((*Server).moveSoju))
 			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
+			uncompressed := private.With(middleware.Timeout(requestTimeout))
+			uncompressed.Put("/auth/password", server.scoped((*Server).changePassword))
+			if server.externalUploads {
+				uncompressed.Post("/upload-destinations/{destination}/grant", server.scoped((*Server).grantUpload))
+			}
 			private.Group(func(bounded chi.Router) {
-				bounded.Use(middleware.Timeout(requestTimeout))
+				bounded.Use(middleware.Timeout(requestTimeout), compress(gzip.BestSpeed, "application/json"))
 				bounded.Get("/auth/me", server.scoped((*Server).me))
 				bounded.Get("/version", server.scoped((*Server).versions))
 				if server.externalUploads {
@@ -164,10 +176,8 @@ func New(parts Parts, config Config) http.Handler {
 					bounded.Post("/upload-destinations", server.scoped((*Server).saveDestination))
 					bounded.Put("/upload-destinations/{destination}", server.scoped((*Server).saveDestination))
 					bounded.Delete("/upload-destinations/{destination}", server.scoped((*Server).removeDestination))
-					bounded.Post("/upload-destinations/{destination}/grant", server.scoped((*Server).grantUpload))
 					bounded.Post("/upload-destinations/{destination}/guest", server.scoped((*Server).saveGuest))
 				}
-				bounded.Put("/auth/password", server.scoped((*Server).changePassword))
 				bounded.Get("/buffers/{buffer}/messages", server.scoped((*Server).page))
 				bounded.Post("/buffers/{buffer}/messages", server.scoped((*Server).send))
 				bounded.Put("/buffers/{buffer}/read", server.scoped((*Server).markRead))
@@ -217,7 +227,9 @@ func New(parts Parts, config Config) http.Handler {
 			})
 		})
 	})
-	router.NotFound(server.serveWeb)
+	web := compress(gzip.DefaultCompression,
+		"text/html", "text/css", "text/javascript", "text/plain", "application/json", "application/manifest+json", "application/wasm", "image/svg+xml")
+	router.NotFound(web(http.HandlerFunc(server.serveWeb)).ServeHTTP)
 	return server.routes(router)
 }
 
@@ -567,7 +579,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	result, err := s.history.Search(ctx, history.SearchRequest{
+	result, err := s.history.SearchBack(ctx, history.SearchRequest{
 		Text:   query.Get("q"),
 		Scope:  queryID[domain.BufferID](query.Get("buffer")),
 		Before: queryID[domain.MessageID](query.Get("before")),
@@ -873,6 +885,14 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func compress(level int, types ...string) func(http.Handler) http.Handler {
+	wrap, err := gzhttp.NewWrapper(gzhttp.CompressionLevel(level), gzhttp.ContentTypes(types), gzhttp.EnableZstd(false))
+	if err != nil {
+		panic(err)
+	}
+	return func(next http.Handler) http.Handler { return wrap(next) }
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,8 @@ case ${1:-} in
         "${grant[@]}" >/dev/null
         node web/e2e/autobrr.mjs > "$BLABBRR__WEB_LAYOUT"
         "${grant[@]}" >/dev/null
+        node web/e2e/autobrr.mjs --settings >/dev/null
+        "${grant[@]}" >/dev/null
         shift
         exec "$@"
         ;;
