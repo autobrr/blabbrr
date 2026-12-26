@@ -418,6 +418,71 @@ func TestOpeningHidesWhatAnEarlierVersionAddedToTheRemovedNetworks(t *testing.T)
 	}
 }
 
+func TestOpeningKeepsHistoryThatAnEarlierVersionImportedIntoTheRemovedNetworks(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	path, target := filepath.Join(dir, "history.db"), filepath.Join(dir, "imported.db")
+	r := openRoomsAt(t, path)
+	network, _ := fillNetwork(t, r)
+	if err := r.store.DeleteNetwork(ctx, network.ID); err != nil {
+		t.Fatal(err)
+	}
+	holder := r.holder(t)
+	if _, err := r.store.writer.ExecContext(ctx, `UPDATE networks SET event_logging='{"join":"skip"}' WHERE id=?`, holder); err != nil {
+		t.Fatal(err)
+	}
+	if logging, err := r.reader.Logging(ctx); err != nil || len(logging.Networks) != 0 {
+		t.Fatal("listed the event rule of the removed networks:", logging.Networks, err)
+	}
+	if err := r.store.OrderBuffers(ctx, r.lounge, domain.BuffersOrdered{Buffers: []domain.BufferID{r.lounge}}); !errors.Is(err, ErrNotFound) {
+		t.Fatal("placing a removed conversation gave", err)
+	}
+	rename := func(store *Store, name any) {
+		t.Helper()
+		if _, err := store.writer.ExecContext(ctx, `UPDATE networks SET name=? WHERE id=?`, name, holder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An earlier version reads the name as text and accepts the row.
+	rename(r.store, "Removed networks")
+	if err := r.store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PreviewImport(ctx, path, testArchive(), archiveRows(6), ImportOptions{Into: holder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Write(ctx, CopyOptions{Target: target}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rename(store, []byte("Removed networks"))
+	if err := store.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(ctx)) })
+	r = rooms{store: store, reader: store.Reader()}
+	r.deleteAll(t)
+	networks, err := store.Networks(ctx)
+	if err != nil || len(networks) != 1 || networks[0].ID != holder || !networks[0].Config.Disabled || networks[0].Config.Name != fmt.Sprintf("Removed networks %d", holder) {
+		t.Fatalf("networks %+v (%v)", networks, err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM message_log`); n != 6 {
+		t.Fatal("kept", n, "messages, want the 6 imported ones")
+	}
+	if err := verifyIndexes(ctx, store.writer); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const (
 	killedDeletion = "BLABBRR__TEST_KILLED_DELETION"
 	insideStep     = "inside a step"

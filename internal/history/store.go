@@ -115,6 +115,9 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 		return nil, errors.Join(err, writer.Close())
 	}
 	credentials.Generated = setup.generated
+	if err := keepUsedRemovedNetworks(ctx, writer); err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
 	// An earlier version of blabbrr opens a conversation on every network it lists.
 	if err := setAsideRooms(ctx, writer, 0); err != nil {
 		return nil, errors.Join(err, writer.Close())

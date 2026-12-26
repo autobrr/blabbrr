@@ -76,7 +76,7 @@ In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-c
 
 ### Remove a network without a pause
 
-Removing a network with a long history no longer holds up chat on your other networks, because blabbrr hides the network at once and removes its messages in the background. If you go back to an earlier version of blabbrr before it finishes, that version lists a disconnected network called **Removed networks**, which you can remove. When you upgrade again, blabbrr removes it for you, unless you connected or edited it.
+Removing a network with a long history no longer holds up chat on your other networks, because blabbrr hides the network at once and removes its messages in the background. If you go back to an earlier version of blabbrr before it finishes, that version lists a disconnected network called **Removed networks**, which you can remove. When you upgrade again, blabbrr removes it for you, unless you connected or edited it, or imported messages into it.
 
 ### Delete a conversation
 

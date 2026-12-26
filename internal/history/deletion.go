@@ -49,6 +49,19 @@ func setAsideRooms(ctx context.Context, db executor, network domain.NetworkID) e
 	return nil
 }
 
+// keepUsedRemovedNetworks makes removedNetworks an ordinary network when an
+// earlier version saved history in it that blabbrr did not write itself. Only an
+// import does that: the row is disconnected, and imported lines have no receipt
+// time.
+func keepUsedRemovedNetworks(ctx context.Context, db executor) error {
+	if _, err := db.ExecContext(ctx, `UPDATE networks SET name='Removed networks '||id, config=json_set(config, '$.config.name', 'Removed networks '||id)
+ WHERE name=`+removedNetworks+` AND EXISTS (SELECT 1 FROM buffers b WHERE b.network_id=networks.id AND NOT b.deleting
+  AND (b.kind!='server' OR EXISTS (SELECT 1 FROM message_log m WHERE m.buffer_id=b.id AND m.received IS NULL)))`); err != nil {
+		return fmt.Errorf("keep history imported by an earlier version: %w", err)
+	}
+	return nil
+}
+
 // CheckpointBehind reports that the write-ahead log waits for a checkpoint,
 // so background removal should wait too.
 func (s *Store) CheckpointBehind() bool {

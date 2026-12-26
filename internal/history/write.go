@@ -115,7 +115,7 @@ func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order doma
 	defer rollback(tx)
 	var network domain.NetworkID
 	var kind string
-	err = tx.QueryRowContext(ctx, `SELECT network_id, kind FROM buffers WHERE id = ? AND NOT closed AND kind != 'server'`, id).Scan(&network, &kind)
+	err = tx.QueryRowContext(ctx, `SELECT network_id, kind FROM buffers WHERE id = ? AND NOT closed AND NOT deleting AND kind != 'server'`, id).Scan(&network, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -129,7 +129,7 @@ func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order doma
 		}
 		seen[room] = true
 		result, err := tx.ExecContext(ctx, `UPDATE buffers SET pinned = ?, position = ?
-            WHERE id = ? AND network_id = ? AND kind = ? AND NOT closed AND (id = ? OR pinned = ?)`,
+            WHERE id = ? AND network_id = ? AND kind = ? AND NOT closed AND NOT deleting AND (id = ? OR pinned = ?)`,
 			order.Pinned, index+1, room, network, kind, id, order.Pinned)
 		if err != nil {
 			return fmt.Errorf("place conversation %d: %w", room, err)
