@@ -886,7 +886,7 @@ func TestUnreadPrivateBacklogStartsAtTheReadMarker(t *testing.T) {
 // fakeClient is a client with no connection whose queued lines tests read.
 func fakeClient(t *testing.T, enabled ...string) *client {
 	t.Helper()
-	c := &client{log: zerolog.Nop(), ctx: t.Context(), cancel: func() {}, queue: make(chan []byte, 64), caps: make(caps), nick: "silt"}
+	c := &client{log: zerolog.Nop(), ctx: t.Context(), cancel: func() {}, out: newOutbox(1 << 16), caps: make(caps), nick: "silt"}
 	for _, name := range enabled {
 		c.caps[name] = true
 	}
@@ -895,19 +895,16 @@ func fakeClient(t *testing.T, enabled ...string) *client {
 
 func queued(t *testing.T, c *client) []ircmsg.Message {
 	t.Helper()
+	batch, _ := c.out.take(nil)
 	var lines []ircmsg.Message
-	for {
-		select {
-		case line := <-c.queue:
-			message, err := ircmsg.ParseLine(strings.TrimRight(string(line), "\r\n"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			lines = append(lines, message)
-		default:
-			return lines
+	for line := range strings.Lines(string(batch)) {
+		message, err := ircmsg.ParseLine(strings.TrimRight(line, "\r\n"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		lines = append(lines, message)
 	}
+	return lines
 }
 
 // A marker that arrives during the client's MARKREAD, or right after it,
