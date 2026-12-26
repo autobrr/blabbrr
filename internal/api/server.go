@@ -563,6 +563,19 @@ func (s *Server) replyPlan(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, plan)
 }
 
+// searchBack goes on through older history until a message matches, so a search
+// that finds nothing recent does not need a request for each stretch of it.
+func (s *Server) searchBack(ctx context.Context, request history.SearchRequest) (history.SearchResult, error) {
+	end := time.Now().Add(searchStretch)
+	for {
+		result, err := s.history.Search(ctx, request)
+		if err != nil || len(result.Hits) > 0 || result.Next == 0 || time.Now().After(end) {
+			return result, err
+		}
+		request.Before = result.Next
+	}
+}
+
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
@@ -579,19 +592,6 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, result)
-}
-
-// searchBack goes on through older history until a message matches, so a search
-// that finds nothing recent does not need a request for each stretch of it.
-func (s *Server) searchBack(ctx context.Context, request history.SearchRequest) (history.SearchResult, error) {
-	end := time.Now().Add(searchStretch)
-	for {
-		result, err := s.history.Search(ctx, request)
-		if err != nil || len(result.Hits) > 0 || result.Next == 0 || time.Now().After(end) {
-			return result, err
-		}
-		request.Before = result.Next
-	}
 }
 
 func (s *Server) mentions(w http.ResponseWriter, r *http.Request) {
