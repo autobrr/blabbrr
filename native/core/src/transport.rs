@@ -1388,6 +1388,50 @@ mod tests {
     }
 
     #[test]
+    fn answers_arrive_compressed_and_the_event_stream_does_not() {
+        use std::{io::Write, net::TcpListener};
+
+        const PACKED: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\x56\xca\xcf\x56\xb2\x2a\x29\x2a\x4d\xad\x05\x00\x90\x5f\xd4\xa7\x0b\x00\x00\x00";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (mut connection, received) = upload_connection();
+        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut accepted = Vec::new();
+            for mut client in listener.incoming().take(2).flatten() {
+                let head = BufReader::new(client.try_clone().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty());
+                accepted.extend(head.filter_map(|line| {
+                    let line = line.to_ascii_lowercase();
+                    line.strip_prefix("accept-encoding: ").map(String::from)
+                }));
+                write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    PACKED.len()
+                )
+                .unwrap();
+                client.write_all(PACKED).unwrap();
+            }
+            accepted
+        });
+        connection.perform(
+            serde_json::from_value(json!({
+                "kind":"http", "id":1, "method":"GET", "path":"/api/version", "timeoutMs":5000,
+            }))
+            .unwrap(),
+        );
+        let (id, status, body) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((id, status, body.as_str()), (1, 200, r#"{"ok":true}"#));
+        connection.perform(Effect::Stream {
+            id: 2,
+            path: "/api/events".into(),
+        });
+        assert_eq!(server.join().unwrap(), ["gzip", "identity"]);
+    }
+
+    #[test]
     fn only_the_users_own_server_learns_the_name_and_version_of_the_client() {
         use std::{io::Write, net::TcpListener};
 
@@ -1480,50 +1524,6 @@ mod tests {
             );
             assert!(names(&uploaded, "post /form ").is_empty());
         }
-    }
-
-    #[test]
-    fn answers_arrive_compressed_and_the_event_stream_does_not() {
-        use std::{io::Write, net::TcpListener};
-
-        const PACKED: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\x56\xca\xcf\x56\xb2\x2a\x29\x2a\x4d\xad\x05\x00\x90\x5f\xd4\xa7\x0b\x00\x00\x00";
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let (mut connection, received) = upload_connection();
-        connection.api = format!("http://{}/api", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            let mut accepted = Vec::new();
-            for mut client in listener.incoming().take(2).flatten() {
-                let head = BufReader::new(client.try_clone().unwrap())
-                    .lines()
-                    .map_while(Result::ok)
-                    .take_while(|line| !line.is_empty());
-                accepted.extend(head.filter_map(|line| {
-                    let line = line.to_ascii_lowercase();
-                    line.strip_prefix("accept-encoding: ").map(String::from)
-                }));
-                write!(
-                    client,
-                    "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    PACKED.len()
-                )
-                .unwrap();
-                client.write_all(PACKED).unwrap();
-            }
-            accepted
-        });
-        connection.perform(
-            serde_json::from_value(json!({
-                "kind":"http", "id":1, "method":"GET", "path":"/api/version", "timeoutMs":5000,
-            }))
-            .unwrap(),
-        );
-        let (id, status, body) = received.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!((id, status, body.as_str()), (1, 200, r#"{"ok":true}"#));
-        connection.perform(Effect::Stream {
-            id: 2,
-            path: "/api/events".into(),
-        });
-        assert_eq!(server.join().unwrap(), ["gzip", "identity"]);
     }
 
     #[test]
