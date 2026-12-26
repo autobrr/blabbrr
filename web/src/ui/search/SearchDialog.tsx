@@ -100,7 +100,7 @@ export function SearchBody({ request, scope, onJump, embedded = false }: {
       let reads = 0
       const page = await searchPage(pageParam.before, before => {
         reads++
-        return lookups.search(asked, inside, before, signal)
+        return lookups.search(asked, inside, before, signal, Intl.DateTimeFormat().resolvedOptions().timeZone)
       }, () => session.getState().buffers, () => signal.aborted || started !== revision.current, refreshReads)
       return { ...page, reads, history: pageParam.index === 0 ? history : undefined }
     },

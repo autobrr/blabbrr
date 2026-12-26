@@ -62,6 +62,8 @@ type Options struct {
 	NickLength   int
 	ListLimit    int
 	AwayLimit    int
+
+	FallbackReplies map[string][]string
 	// LabelAll labels the answer to every command, as servers with
 	// labeled-response do. Without it only messages are labeled.
 	LabelAll bool
@@ -99,6 +101,7 @@ type Server struct {
 	msgids   atomic.Uint64
 
 	mu       guard.Mutex
+	closed   bool
 	clients  map[*client]struct{}
 	channels map[string]*channel
 	ghosts   map[string]string
@@ -117,6 +120,9 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
+	// holdingJoins keeps each JOIN in heldJoins until ReleaseJoins.
+	holdingJoins bool
+	heldJoins    []func()
 }
 
 type channel struct {
@@ -195,6 +201,9 @@ func (s *Server) Addr() string { return s.listener.Addr().String() }
 
 func (s *Server) Close() {
 	_ = s.listener.Close()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	s.DropConnections()
 }
 
@@ -406,6 +415,25 @@ func (s *Server) ReleaseNames() {
 	s.heldNames = nil
 }
 
+// HoldJoins keeps back the answer to each JOIN until ReleaseJoins, as a
+// network that slows down many joins does.
+func (s *Server) HoldJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = true
+}
+
+// ReleaseJoins answers the JOINs held back since HoldJoins.
+func (s *Server) ReleaseJoins() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingJoins = false
+	for _, join := range s.heldJoins {
+		join()
+	}
+	s.heldJoins = nil
+}
+
 // HoldParts keeps back the answer to each PART until ReleaseParts, as a
 // slow network does.
 func (s *Server) HoldParts() {
@@ -440,8 +468,8 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
-	if domain.IsChannelName(target) {
-		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
+	if name := channelOf(target); domain.IsChannelName(name) {
+		if ch := s.channelLocked(name); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
 		}
 		return
@@ -450,6 +478,10 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 		s.rawLocked(recipient, stamp.line(recipient, nick, command, target, text))
 	}
 }
+
+// channelOf cuts the rank off a target such as @#chan. Everyone in the
+// channel then hears the message, as if they all held that rank.
+func channelOf(target string) string { return strings.TrimLeft(target, roleSymbols) }
 
 func (s *Server) Members(channelName string) []string {
 	s.mu.Lock()
@@ -470,6 +502,11 @@ func (s *Server) accept() {
 		}
 		c := &client{conn: conn, out: make(chan string, clientQueue), caps: make(map[string]bool)}
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		s.clients[c] = struct{}{}
 		s.mu.Unlock()
 		go s.write(c)
@@ -581,7 +618,15 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 				if index < len(keys) {
 					key = keys[index]
 				}
-				s.joinLocked(c, name, key)
+				if s.holdingJoins {
+					s.heldJoins = append(s.heldJoins, func() {
+						if _, connected := s.clients[c]; connected {
+							s.joinLocked(c, name, key)
+						}
+					})
+				} else {
+					s.joinLocked(c, name, key)
+				}
 			}
 		}
 	case "PART":
@@ -692,7 +737,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.chatHistoryLocked(c, params)
 	case "QUIT", "PONG", "BATCH", "TAGMSG":
 	default:
-		if c.registered {
+		answers, scripted := s.options.FallbackReplies[message.Command]
+		for _, line := range answers {
+			s.rawLocked(c, line)
+		}
+		if c.registered && !scripted {
 			s.numericLocked(c, "421", message.Command, "Unknown command")
 		}
 	}
@@ -903,11 +952,12 @@ func (s *Server) registerLocked(c *client) {
 	if len(s.options.Withdraws) > 0 && c.caps["cap-notify"] && !s.options.SilentDel {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
-	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "STATUSMSG="+roleSymbols, "WHOX", "are supported by this server")
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
 	}
+	s.sendLocked(c, "", "005", c.nick, "MONITOR=100", "are supported by this server")
 	s.motdLocked(c)
 }
 
@@ -1083,8 +1133,8 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 		answers = append(answers, stamp.message(c, c.nick, command, target, text))
 	}
 	switch {
-	case domain.IsChannelName(target):
-		ch := s.channelLocked(target)
+	case domain.IsChannelName(channelOf(target)):
+		ch := s.channelLocked(channelOf(target))
 		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
 			return refusal("404", "Cannot send to channel")
 		}

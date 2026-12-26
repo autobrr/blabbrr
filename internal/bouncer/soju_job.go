@@ -494,7 +494,7 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	}
 	if chat.Buffer == 0 {
 		name := running.nameOf(page)
-		if _, deleted := running.deleted[domain.Fold(name)]; deleted {
+		if running.leaving[domain.Fold(name)].deleted {
 			return 0, history.ErrNotFound
 		}
 		reveal := kind == domain.BufferQuery && chat.Latest > domain.UnixMilli(time.Now().Add(-sojuRecent).UnixMilli())

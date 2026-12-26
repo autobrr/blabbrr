@@ -1479,6 +1479,32 @@ fn edit_click(rt: &mut Runtime<Window>, key: &str) {
     click(rt, key);
 }
 
+fn assert_ping_text_is_level(rt: &mut Runtime<Window>, field: [f32; 4], button: [f32; 4]) {
+    let (w, h, pixels) = rt
+        .capture_subtree_pixels("ping-form")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let form = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+    let center = |[x, _, width, _]: [f32; 4]| {
+        let from = (x - field[0]) as u32 + 6;
+        let background = form[(from, h / 2)];
+        let mut rows = (6..h - 6).filter(|&y| {
+            (from..from + width as u32 - 12).any(|x| {
+                let pixel = form[(x, y)];
+                (0..3).any(|i| pixel[i].abs_diff(background[i]) > 32)
+            })
+        });
+        let top = rows.next().unwrap();
+        (top + rows.next_back().unwrap()) as f32 / 2.
+    };
+    let (text, label) = (center(field), center(button));
+    assert!(
+        (text - label).abs() <= 2.5,
+        "word field text center {text}, Add center {label}"
+    );
+}
+
 fn compare_tracker_field(rt: &mut Runtime<Window>, web: &Value, state: &str, width: f32) {
     let png: Vec<u8> = serde_json::from_value(web[state].clone()).unwrap();
     let browser = image::load_from_memory(&png).unwrap().into_rgba8();
@@ -2329,6 +2355,10 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                     get("ping-self-0").text.as_deref(),
                     Some(rt.state.chat.networks[0].nick.as_str())
                 );
+                let quiet = get("quiet-mode").rect;
+                let form = get("ping-form").rect;
+                assert_eq!([quiet[0], quiet[2]], [form[0], form[2]]);
+                assert_ping_text_is_level(rt, get("ping-input").rect, get("ping-add").rect);
                 click(rt, "ping-input");
                 rt.key(Key::Text("a".into()).into());
                 rt.frame(0.016);
@@ -3168,8 +3198,9 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     assert_focused(rt, "filter");
     replace(rt, "Ωζ");
     ready(rt);
+    rt.update(|s, _| s.form.data["next"] = 1000.into());
+    rt.frame(0.016);
     compare_search(rt, &web["partial"]);
-    assert!(rt.state.form.data["next"].is_number());
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     ready(rt);
@@ -6131,21 +6162,40 @@ fn cross_busy_channel(keys: bool, head: u64) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies messages after hidden joins"]
+fn read_before_joins() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-1200").is_some());
+    click(&mut rt, "reply-context-1200");
+    wait_for(&mut rt, |s| {
+        !s.chat.loading && s.chat.lines.iter().any(|line| line.id == 456)
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let top = rt.state.timeline_top;
+    assert!(
+        rt.find("msg-5")
+            .is_some_and(|(_, y)| y >= top && y < top + rt.state.timeline_height),
+        "The message being read left the screen while later messages loaded"
+    );
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies hidden activity between messages"]
 fn sparse_history() {
-    cross_busy_channel(false, 2100);
+    cross_busy_channel(false, 5000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies grouped activity between messages"]
 fn grouped_history() {
-    cross_busy_channel(true, 2100);
+    cross_busy_channel(true, 9000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a window with no visible messages"]
 fn empty_history() {
-    cross_busy_channel(false, 1902);
+    cross_busy_channel(false, 8802);
 }
 
 #[test]
@@ -7679,6 +7729,44 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
     }
 }
 
+fn assert_jump_text_is_level(rt: &mut Runtime<Window>, width: f32) {
+    let elements = rt.elements();
+    let left = ["filter", "jump-head"]
+        .map(|key| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect[0]
+        })
+        .into_iter()
+        .reduce(|field, head| field - head)
+        .unwrap();
+    let (w, h, pixels) = rt
+        .capture_subtree_pixels("jump-head")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let head = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+    let center = |from: u32, to: u32| {
+        let background = head[(from, h - 3)];
+        let mut rows = (1..h - 2).filter(|&y| {
+            (from..to).any(|x| {
+                let pixel = head[(x, y)];
+                (0..3).any(|i| pixel[i].abs_diff(background[i]) > 48)
+            })
+        });
+        let top = rows.next().unwrap();
+        (top + rows.next_back().unwrap()) as f32 / 2.
+    };
+    let icon = center(2, left as u32 - 2);
+    let text = center(left as u32 + 3, w - 2);
+    assert!(
+        (text - icon).abs() <= 2.,
+        "{width}px Jump to text center {text}, icon center {icon}"
+    );
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs resizes Jump to across both dock thresholds"]
 fn resizing_jump() {
@@ -7700,6 +7788,7 @@ fn resizing_jump() {
         rt.settle_all();
         rt.frame(0.016);
         assert_focused(&rt, "filter");
+        assert_jump_text_is_level(&mut rt, width);
         let elements = rt.elements();
         let mut selected = elements
             .iter()

@@ -1400,6 +1400,14 @@
     min-inline-size: 0;
   }
 
+  .row .text,
+  .reply-snippet,
+  .hit-text,
+  .topic-full,
+  .composer textarea {
+    unicode-bidi: plaintext;
+  }
+
   .row:not([data-lead]) > time,
   .row:not([data-lead]) > .nick {
     display: none;
@@ -1420,6 +1428,10 @@
   .row[data-flash] {
     animation: landed var(--jump-flash) ease-out both;
     box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
+  }
+
+  .row .text {
+    white-space: pre-wrap;
   }
 
   .row[data-kind="action"] .text {

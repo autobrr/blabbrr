@@ -142,7 +142,23 @@ func (b *Bouncer) History(ctx context.Context, network domain.NetworkID, query H
 	if err != nil {
 		return HistoryPage{}, err
 	}
+	if buffer.Kind == domain.BufferChannel {
+		b.restoreRanks(page.Messages, buffer)
+	}
 	return page, nil
+}
+
+func (b *Bouncer) restoreRanks(messages []domain.Message, channel domain.Buffer) {
+	ranks := b.ranks(channel.Network)
+	for index := range messages {
+		message := &messages[index]
+		if !message.Kind.Conversational() {
+			continue
+		}
+		if _, recipient := answered(*message, channel.Name, ranks); recipient != channel.Name {
+			message.Origin.Aside = recipient
+		}
+	}
 }
 
 // wholeMilliseconds trims messages, read with one more than limit, to
