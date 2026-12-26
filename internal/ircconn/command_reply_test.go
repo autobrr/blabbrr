@@ -372,12 +372,22 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 	}{
 		{"names", []string{"NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list."}, []string{"= #other tester mira", "#other End of /NAMES list."}},
 		{"who", []string{"WHO #other"}, []string{"352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{people, listed}},
+		{"who while joining the same channel", []string{"WHO #announce"}, []string{
+			"352 tester #announce m host server mira H :0 m", "315 tester #announce :End of /WHO list.",
+		}, []string{"#announce m host server mira H 0 m", "#announce End of /WHO list."}},
 		{"nicks and accounts", []string{"WHO #other %na"}, []string{"354 tester mira :0", "315 tester #other :End of /WHO list."}, []string{"mira 0", listed}},
 		{"who with a mask", []string{"WHO mira*"}, []string{"352 tester #other m host server mira H :0 m", "315 tester mira* :End of /WHO list."}, []string{people, "mira* End of /WHO list."}},
 		{"nicks and accounts with a mask", []string{"WHO mira* %na"}, []string{"354 tester mira :0", "315 tester mira* :End of /WHO list."}, []string{"mira 0", "mira* End of /WHO list."}},
 		{"two commands answered in the other order", []string{"WHO #other", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{"= #other tester mira", "#other End of /NAMES list.", people, listed}},
 		{"whowas", []string{"WHOWAS mira"}, []string{"314 tester mira m host * :Mira", "312 tester mira server :yesterday", "369 tester mira :End of WHOWAS"}, []string{"mira m host * Mira", "mira server yesterday", "mira End of WHOWAS"}},
 		{"a ban list", []string{"MODE #other +b"}, []string{"367 tester #other bad!*@* mira 1700000000", "368 tester #other :End of channel ban list"}, []string{"#other bad!*@* mira 1700000000", "#other End of channel ban list"}},
+		{"bans and exceptions", []string{"MODE #other +be"}, []string{
+			"367 tester #other *!*@host mira 1700000000", "368 tester #other :End of channel ban list",
+			"348 tester #other zeph!*@host mira 1700000001", "349 tester #other :End of channel exception list",
+		}, []string{
+			"#other *!*@host mira 1700000000", "#other End of channel ban list",
+			"#other zeph!*@host mira 1700000001", "#other End of channel exception list",
+		}},
 		{"counts", []string{"LUSERS"}, []string{"251 tester :There are 12 users", "266 tester 12 40 :Current global users 12, max 40"}, []string{"There are 12 users", "12 40 Current global users 12, max 40"}},
 		{"help among replies to nothing typed", []string{"HELP"}, []string{"305 tester :You are no longer marked as away", "704 tester start :Help System", "396 tester new.host :is now your displayed host", "705 tester start :JOIN PART", "324 tester #other +k dummy-channel-key", "706 tester start :End of /HELP.", "705 tester start :Stray", "305 tester :You are no longer marked as away"}, []string{"start Help System", "start JOIN PART", "start End of /HELP."}},
 		{"help and names", []string{"HELP join", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "704 tester join :JOIN <channel>", "706 tester join :End of /HELP."}, []string{"= #other tester mira", "#other End of /NAMES list.", "join JOIN <channel>", "join End of /HELP."}},

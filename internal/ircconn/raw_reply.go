@@ -22,8 +22,7 @@ type rawRequest struct {
 	replies     *relay
 	until       time.Time
 	hiddenUntil string
-	last        string
-	complete    bool
+	waitingFor  []string
 	fenced      bool
 }
 
@@ -38,20 +37,32 @@ var typedShapes = map[string]replyShape{
 	"KNOCK": {codes: []string{"711", "712", "713", "714", "715"}},
 }
 
-var lastListReplies = map[string]string{
-	"b": ircevent.RPL_ENDOFBANLIST, "e": ircevent.RPL_ENDOFEXCEPTLIST, "I": ircevent.RPL_ENDOFINVITELIST, "q": "729",
+var lastListReplies = map[rune]string{
+	'b': ircevent.RPL_ENDOFBANLIST, 'e': ircevent.RPL_ENDOFEXCEPTLIST, 'I': ircevent.RPL_ENDOFINVITELIST, 'q': "729",
 }
 
-func lastReply(message ircmsg.Message) string {
+func replyEnds(message ircmsg.Message) []string {
 	switch {
 	case message.Command == "MODE" && len(message.Params) == 2:
-		return lastListReplies[strings.TrimLeft(message.Params[1], "+-")]
+		// MODE #channel +be asks for two lists, each with its own end.
+		var ends []string
+		for _, mode := range strings.TrimLeft(message.Params[1], "+-") {
+			end := lastListReplies[mode]
+			if end == "" {
+				return nil
+			}
+			ends = append(ends, end)
+		}
+		return ends
 	case message.Command == "INVITE" && len(message.Params) == 0:
-		return "337"
+		return []string{"337"}
 	case len(message.Params) > 0 && strings.Contains(message.Params[0], ","):
-		return ""
+		return nil
 	}
-	return lastReplies[message.Command]
+	if end := lastReplies[message.Command]; end != "" {
+		return []string{end}
+	}
+	return nil
 }
 
 func hiddenRequest(lastNumeric, command string, params ...string) rawRequest {
@@ -78,6 +89,21 @@ func (s *Session) answersHiddenRequest(message ircmsg.Message) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// soju can answer the automatic WHO from its cache before a WHO the
+	// user typed first. Only the rows carry the token, so keep that request
+	// first for the end of the list too.
+	if message.Command == ircevent.RPL_WHOSPCRPL {
+		for i, request := range s.asked {
+			if request.hiddenUntil != ircevent.RPL_ENDOFWHO || time.Now().After(request.until) {
+				continue
+			}
+			if mine, _ := request.replies.takes(message); mine && request.replies.refers(message, false) {
+				copy(s.asked[1:i+1], s.asked[:i])
+				s.asked[0] = request
+				return true
+			}
+		}
+	}
 	index := s.ownerLocked(message, true)
 	if index < 0 || s.asked[index].hiddenUntil == "" {
 		return false
@@ -103,7 +129,7 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	if s.conn.Send("PING", replies.fence) != nil {
 		return
 	}
-	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait), last: lastReply(message)})
+	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait), waitingFor: replyEnds(message)})
 }
 
 func (s *Session) askedFor(message ircmsg.Message) bool {
@@ -126,8 +152,12 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	}
 	owner := &s.asked[index]
 	owner.fenced = owner.fenced || message.Command == "PONG"
-	owner.complete = owner.complete || message.Command == owner.last || mine && owner.replies.command == "KNOCK" || message.Command == "263" || refuses(message)
-	if owner.fenced && (owner.complete || owner.last == "") {
+	if mine && owner.replies.command == "KNOCK" || message.Command == "263" || refuses(message) {
+		owner.waitingFor = nil
+	} else if i := slices.Index(owner.waitingFor, message.Command); i >= 0 {
+		owner.waitingFor = slices.Delete(owner.waitingFor, i, i+1)
+	}
+	if owner.fenced && len(owner.waitingFor) == 0 {
 		s.asked = slices.Delete(s.asked, index, index+1)
 	}
 	return mine
