@@ -292,8 +292,8 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 				}
 				if now := m.signIns.Load(); breaks.Load() && now != signIns && slices.Contains(m.server.Members("#lounge"), "silt") {
 					rest(t.Context(), 100*time.Millisecond)
+					signIns = now
 					m.server.DropConnections()
-					signIns = m.signIns.Load()
 				}
 				rest(t.Context(), time.Millisecond)
 			}
