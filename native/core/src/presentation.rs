@@ -567,6 +567,7 @@ pub struct SojuProgress {
     pub failed: bool,
     pub retry: String,
     pub moves: bool,
+    pub get: String,
 }
 
 #[derive(Deserialize)]

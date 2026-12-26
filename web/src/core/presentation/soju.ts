@@ -87,16 +87,19 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   const partial = job?.state === "done" && job.partial ? "Some messages could not be fetched." : ""
   if (!move) {
     const failed = job?.state === "failed"
-    return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, retry: failed ? "Try again" : "", moves: false }
+    return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, retry: failed ? "Try again" : "", moves: false, get: "" }
   }
-  const active = sojuMoveActive(move)
+  const moving = sojuMoveActive(move)
   const failed = move.state === "failed"
-  const history = !job || failed || (active && !sojuJobActive(job)) ? "" : progressOf(job)
-  const fetching = active && job !== undefined && sojuJobActive(job) && job.state !== "waiting"
+  const running = job !== undefined && sojuJobActive(job)
+  const history = !job || (moving && !running) ? "" : progressOf(job)
+  const fetching = moving && running && job.state !== "waiting"
+  const said = failed && move.reason?.includes(history)
   return {
     network, name, detail: fetching ? history : moveDetail(move),
-    notes: [move.reason ?? "", ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), active ? "" : history, partial].filter(Boolean),
-    active, failed, retry: failed ? "Try again" : "", moves: true,
+    notes: [move.reason ?? "", ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), moving || said ? "" : history, partial].filter(Boolean),
+    active: moving || (failed && running), failed, retry: failed ? "Try again" : "", moves: true,
+    get: failed && job?.state === "failed" ? oldMessages.get : "",
   }
 }
 

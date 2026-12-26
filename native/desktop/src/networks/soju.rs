@@ -548,5 +548,17 @@ fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
     } else {
         old_messages_link(id, &job.retry, &job.name, busy, rem)
     };
-    row.child(group().px(0.8 * rem).pb(0.7 * rem).child(link))
+    let mut links = Vec::new();
+    if !job.get.is_empty() {
+        links.push(old_messages_link(id, &job.get, &job.name, busy, rem));
+    }
+    links.push(link);
+    row.child(
+        group()
+            .px(0.8 * rem)
+            .pb(0.7 * rem)
+            .gap(1.25 * rem)
+            .flex_wrap()
+            .children(links),
+    )
 }

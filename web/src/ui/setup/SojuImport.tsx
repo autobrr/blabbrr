@@ -230,6 +230,12 @@ function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressPr
             </div>
             {row.retry && (
               <div className="soju-links">
+                {row.get && (
+                  <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
+                    aria-label={row.get + " · " + row.name} onClick={() => onRetry(row.network, false)}>
+                    {row.get}
+                  </Button>
+                )}
                 <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
                   aria-label={row.retry + " · " + row.name} onClick={() => onRetry(row.network, row.moves)}>
                   {row.retry}

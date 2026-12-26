@@ -15,6 +15,7 @@ const FINGERPRINT: &str = "3f1c0b7de29a4456c1870f9b2ad35e6688f4170cbd92e5a34b6d0
 enum Soju {
     Holds,
     Refuses,
+    LostHistory,
 }
 
 struct Account {
@@ -169,6 +170,10 @@ impl Server {
                     "login":"password","account":"fox","paused":false,"complete":true,"channels":[]}),
             ),
             "POST /api/soju/moves" => (400, json!({"error":"Too late"})),
+            "POST /api/soju/history" => (
+                202,
+                json!({"network":2,"state":"fetching","chats":3,"chatsFetched":1,"fetched":0,"added":0,"present":0}),
+            ),
             "GET /api/mention-words" => (200, json!({"words":[]})),
             "POST /api/buffers/3/messages" if !account.accepts_messages => {
                 (503, json!({"error":"restarting"}))
@@ -194,7 +199,13 @@ impl Server {
                     }
                     None => json!([]),
                 };
-                let snapshot = json!({"head":0,"sojuMoves":moves,"networks":[
+                let jobs = match account.soju {
+                    Some(Soju::LostHistory) => {
+                        json!([{"network":2,"state":"failed","reason":"Disconnected","chats":3,"chatsFetched":0,"fetched":0,"added":0,"present":0}])
+                    }
+                    _ => json!([]),
+                };
+                let snapshot = json!({"head":0,"sojuMoves":moves,"sojuJobs":jobs,"networks":[
                     {"id":2,"name":"Simnet","nick":"fox","phase":"ready","muted":false,"revision":1}],
                     "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,
                         "closed":false,"readUpTo":0,"newest":0,"unread":0,"mentions":0}]});
@@ -410,6 +421,37 @@ fn a_retry_that_fails_after_back_stays_away() {
     }
     rt.update(|s, tx| s.respond(late, Err("Too late".into()), tx));
     assert_eq!(rt.state.form.error, "");
+    assert!(rt.find("soju-0-password").is_some());
+}
+
+#[test]
+fn old_messages_have_their_own_retry_after_a_failed_move() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| account.soju = Some(Soju::LostHistory));
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    assert_eq!(shown(rt, "job-detail-2"), "Still using soju");
+    assert_eq!(shown(rt, "job-note-2-0"), "Refused");
+    assert_eq!(shown(rt, "job-note-2-1"), "Disconnected");
+    let elements = rt.elements();
+    let name = |key, label| named_control(&elements, key, "button", &json!(label)).disabled;
+    assert!(!name("old-messages-2", "Get old messages · Simnet"));
+    assert!(!name("retry-move-2", "Try again · Simnet"));
+    edit_click(rt, "old-messages-2");
+    settled(rt);
+    assert_eq!(server.requests("POST /api/soju/history ").len(), 1);
+    assert!(server.requests("POST /api/soju/moves").is_empty());
+    assert_eq!(shown(rt, "job-note-2-0"), "Refused");
+    assert_eq!(shown(rt, "job-note-2-1"), "Getting chats, 2 of 3");
+    assert!(rt.find("old-messages-2").is_none());
+    edit_click(rt, "retry-move-2");
+    settled(rt);
+    assert_eq!(server.requests("POST /api/soju/moves/plan ").len(), 1);
     assert!(rt.find("soju-0-password").is_some());
 }
 

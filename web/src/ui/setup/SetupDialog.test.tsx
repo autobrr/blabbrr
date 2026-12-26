@@ -20,7 +20,7 @@ const services = vi.hoisted(() => {
   }
   const session = {
     getState: () => state, submitForm: (pending: Promise<unknown>) => pending, watchSoju: () => undefined,
-    importSoju: later, startMove: later, moveFromSoju: later,
+    bringOldMessages: vi.fn(() => Promise.resolve()), importSoju: later, startMove: later, moveFromSoju: later,
   }
   const lookups = {
     presets: () => Promise.resolve({ presets: [], custom: offers.custom }),
@@ -132,6 +132,22 @@ it("keeps a retry that fails after Back away from the progress and from the next
   await press("Back")
   await press("Try again")
   await settled(() => { second(undefined) })
+  expect(input("soju-0-password").value).toBe("")
+})
+
+it("gets old messages again without retrying the move that failed too", async () => {
+  services.state.networks = [harbor]
+  services.state.sojuMoves = new Map([[5, failed]])
+  services.state.sojuJobs = new Map([[5, { network: 5, state: "failed", reason: "This network is disconnected.", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 }]])
+  await press("Import from soju")
+  const row = panel()?.querySelector(".soju-choice")
+  expect(row?.textContent).toContain("The IRC server refused the account name or password.")
+  expect(row?.textContent).toContain("This network is disconnected.")
+  await press("Get old messages · Harbor")
+  expect(services.session.bringOldMessages).toHaveBeenCalledExactlyOnceWith(5)
+  expect(panel()?.querySelector(".soju-progress")).not.toBeNull()
+  services.offers.list = [offer({ network: 5 })]
+  await press("Try again · Harbor")
   expect(input("soju-0-password").value).toBe("")
 })
 
