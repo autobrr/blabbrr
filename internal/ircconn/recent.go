@@ -39,13 +39,13 @@ type RecentPage struct {
 }
 
 // Recent lists chats with a message since a time. soju counts detached channels
-// and leaves them out, so half a page can be a full one.
+// and leaves them out, so a short page can be a full one.
 func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) (RecentPage, error) {
 	chats, err := o.targets(ctx, since)
 	if err != nil {
 		return RecentPage{}, err
 	}
-	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < o.page/2}
+	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < o.page/10}
 	for _, chat := range chats {
 		page.Next = max(page.Next, chat.Latest)
 	}
@@ -63,10 +63,7 @@ func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 		for _, chat := range page.Chats {
 			latest[chat.Name] = chat.Latest
 		}
-		since, last = page.Next, page.Last
-	}
-	if len(latest) == 0 {
-		return Edge{}, nil
+		since, last = page.Next, len(page.Chats) == 0 || page.Next > domain.UnixMilli(now.UnixMilli())
 	}
 	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	var newest domain.UnixMilli

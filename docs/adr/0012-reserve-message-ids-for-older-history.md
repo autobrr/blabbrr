@@ -96,6 +96,7 @@ Some messages can still show twice or stay in soju:
 - In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
 - When the network's clock goes back by more than a minute while blabbrr is away, messages from after the step stay in soju if their time is before the mark.
 - If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.
+- soju counts detached channels in its list of conversations and leaves them out. When more than 900 of them have something new, a missed conversation can stay off the list.
 - The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.
 
 A conversation tells the clients which change of its history only added older messages. A client that saw every change before it keeps what it shows and asks for more when the reader scrolls up. Older clients load the conversation again.
