@@ -682,11 +682,10 @@ func (s networkSink) Status(status ircconn.Status) {
 }
 
 func (s networkSink) Members(channel string, change domain.NickChange) {
-	s.enqueue(func(_ context.Context, running *network) {
-		if buffer, cached := running.buffers[domain.Fold(channel)]; cached {
-			s.bouncer.hub.Publish(domain.MembersChanged{Buffer: buffer, NickChange: change})
-		}
-	})
+	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, members: &membership{channel: channel, change: change}})
+	if err != nil {
+		s.bouncer.log.Debug().Err(err).Msg("dropped a member change after shutdown")
+	}
 }
 
 // Person publishes the change in order with the lines around it, such as
