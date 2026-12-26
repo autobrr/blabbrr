@@ -234,6 +234,7 @@ function nextRow<T extends { readonly id: BufferId }>(rows: readonly T[], active
 }
 
 export type Collapsed = {
+  readonly overview?: boolean
   readonly pinned: boolean
   readonly direct: boolean
   readonly following: boolean
@@ -244,18 +245,21 @@ export type Collapsed = {
 export function conversationTarget(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, collapsed: Collapsed, backwards: boolean): BufferId | null {
   const open = buffers.find((buffer) => buffer.id === active)
   const placed = open?.closed ? buffers.map((buffer) => buffer === open ? { ...open, closed: false } : buffer) : buffers
-  const { pinned, direct, following, quiet } = sidebarFor(networks, placed, active, gather)
+  const { pinned, direct, following, quiet, overview } = sidebarFor(networks, placed, active, gather)
   const row = ({ buffer }: SidebarEntry, visible: boolean) => ({ id: buffer.id, visible })
   const section = ({ network, server, rooms }: NetworkSection, shown: boolean) => {
     const folded = collapsed.networks.includes(network.id)
+    const listed = collapsed.overview ? rooms.filter((entry) => entry.buffer.kind === "channel") : rooms
     return [
       ...(server ? [{ id: server.id, visible: false }] : []),
-      ...rooms.map((entry) => row(entry, shown && (!folded || entry.visibleWhenFolded))),
+      ...listed.map((entry) => row(entry, shown && (!folded || entry.visibleWhenFolded))),
     ]
   }
+  const top = collapsed.overview
+    ? [...overview.channelPins, ...overview.directPins, ...overview.directRooms].map((entry) => row(entry, true))
+    : [...pinned.map((entry) => row(entry, !collapsed.pinned)), ...direct.map((entry) => row(entry, !collapsed.direct))]
   const rows = [
-    ...pinned.map((entry) => row(entry, !collapsed.pinned)),
-    ...direct.map((entry) => row(entry, !collapsed.direct)),
+    ...top,
     ...following.flatMap((entry) => section(entry, !collapsed.following)),
     ...quiet.flatMap((entry) => section(entry, !collapsed.muted || (entry.holdsActive && !open?.closed))),
   ]

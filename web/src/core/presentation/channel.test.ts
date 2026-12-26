@@ -47,6 +47,16 @@ describe("conversationTarget", () => {
     expect(step(32, {}, false, rooms, false)).toBe(22)
   })
 
+  it("follows the narrow DMs list even when its network is in the collapsed Muted group", () => {
+    const chats = [...rooms, { ...chat, id: 33, network: 3, kind: "query" as const }]
+    const folded = { pinned: true, direct: true, muted: true, networks: [3] }
+    expect(step(11, folded, true, chats)).toBe(21)
+    const narrow = { ...folded, overview: true }
+    expect(walk(11, narrow, false, chats)).toEqual([11, 12, 14, 21, 22, 23, 33])
+    expect(step(11, narrow, true, chats)).toBe(33)
+    expect(step(33, narrow, false, chats)).toBe(11)
+  })
+
   it("skips the rows of each collapsed group", () => {
     expect(walk(11, { pinned: true })).toEqual([11, 12, 14, 21, 31, 32, 23])
     expect(walk(11, { direct: true })).toEqual([11, 12, 14, 21, 31, 32, 22])

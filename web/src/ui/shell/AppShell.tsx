@@ -226,11 +226,11 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   )
   const moveConversation = useCallback((backwards: boolean) => {
     const { networks, buffers, active, preferences } = session.getState()
-    const next = conversationTarget(networks, buffers, active, preferences.gatherMuted, readCollapsed(), backwards)
+    const next = conversationTarget(networks, buffers, active, preferences.gatherMuted, readCollapsed(!wide), backwards)
     if (next === null) return
     drafts.keepTyping()
     pick(next)
-  }, [drafts, pick, session])
+  }, [drafts, pick, session, wide])
 
   useEffect(() => {
     const markAllRead = (event: KeyboardEvent) => {

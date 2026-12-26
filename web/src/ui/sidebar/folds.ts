@@ -29,7 +29,8 @@ export const sectionFolds = {
   following: stored("snug.networksClosed", (value) => value === true, false),
 }
 
-export const readCollapsed = (): Collapsed => ({
+export const readCollapsed = (overview: boolean): Collapsed => ({
+  overview,
   pinned: sectionFolds.pinned.read(),
   direct: sectionFolds.direct.read(),
   following: sectionFolds.following.read(),
