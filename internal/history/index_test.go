@@ -115,6 +115,23 @@ func TestHistoryIndexesWithBoundValues(t *testing.T) {
 	}
 }
 
+func TestUnreadCountsKeepTheirIndexBesideARoomWithoutChat(t *testing.T) {
+	opened := openRooms(t)
+	join := line(opened.help, 0, "ivy", "")
+	join.Kind = domain.KindJoin
+	drafts := []Draft{join}
+	for minute := range 40 {
+		drafts = append(drafts, line(opened.lounge, minute, "feed", "news"))
+	}
+	opened.say(t, drafts...)
+	if _, err := opened.store.writer.ExecContext(t.Context(), "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	// A new connection reads the new statistics.
+	opened.store.reader.SetMaxIdleConns(0)
+	checkIndex(t, opened.reader, "messages_unread", bufferSelect)
+}
+
 func TestTimeSearchPagesByIDAcrossOutOfOrderTimestamps(t *testing.T) {
 	opened := openRooms(t)
 	stored := opened.say(t,
