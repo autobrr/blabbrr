@@ -36,18 +36,27 @@ func TestAnswersAreCompressedOnlyForClientsThatAskForIt(t *testing.T) {
 		return response
 	}
 
+	varies := func(path string, response *httptest.ResponseRecorder) {
+		t.Helper()
+		if vary := strings.Join(response.Header().Values("Vary"), ","); !strings.Contains(vary, "Accept-Encoding") {
+			t.Errorf("GET %s with encoding %q has Vary %q, so a cache could mix the two answers", path, response.Header().Get("Content-Encoding"), vary)
+		}
+	}
+
 	for _, path := range []string{"/assets/app.js", "/api/presets"} {
 		plain := get(path)
-		if encoding := plain.Header().Get("Content-Encoding"); plain.Code != http.StatusOK || encoding != "" {
-			t.Fatalf("GET %s without Accept-Encoding answered %d with encoding %q", path, plain.Code, encoding)
+		for _, accepted := range []string{"", "identity", "gzip;q=0, identity", "gzip; q=0.0, *"} {
+			refused := get(path, "Accept-Encoding", accepted)
+			if encoding := refused.Header().Get("Content-Encoding"); refused.Code != http.StatusOK || encoding != "" || refused.Body.String() != plain.Body.String() {
+				t.Errorf("GET %s with Accept-Encoding %q answered %d with encoding %q", path, accepted, refused.Code, encoding)
+			}
+			varies(path, refused)
 		}
 		packed := get(path, "Accept-Encoding", "gzip, deflate, br")
 		if encoding := packed.Header().Get("Content-Encoding"); packed.Code != http.StatusOK || encoding != "gzip" {
 			t.Fatalf("GET %s with Accept-Encoding answered %d with encoding %q", path, packed.Code, encoding)
 		}
-		if vary := strings.Join(packed.Header().Values("Vary"), ","); !strings.Contains(vary, "Accept-Encoding") {
-			t.Errorf("GET %s has Vary %q, so a cache could mix the two answers", path, vary)
-		}
+		varies(path, packed)
 		if length := packed.Header().Get("Content-Length"); length != "" {
 			t.Errorf("GET %s kept the Content-Length %s of the plain answer", path, length)
 		}
@@ -65,6 +74,7 @@ func TestAnswersAreCompressedOnlyForClientsThatAskForIt(t *testing.T) {
 	}
 
 	part := get("/assets/app.js", "Accept-Encoding", "gzip", "Range", "bytes=0-5")
+	varies("/assets/app.js", part)
 	if body := part.Body.String(); part.Code != http.StatusPartialContent || part.Header().Get("Content-Encoding") != "" || body != "export" {
 		t.Errorf("a range answered %d with encoding %q and %q", part.Code, part.Header().Get("Content-Encoding"), body)
 	}

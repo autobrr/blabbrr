@@ -150,17 +150,24 @@ func TestS3GrantBindsOnePreparedObject(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, "/api/upload-destinations"+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		if strings.HasSuffix(path, "/grant") {
+			req.Header.Set("Accept-Encoding", "gzip")
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		out := w.Body.String()
+		if encoding := w.Header().Get("Content-Encoding"); encoding != "" {
+			t.Fatalf("%s %s answered with encoding %q", method, path, encoding)
+		}
 		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(out, "secret-marker") || (!strings.HasSuffix(path, "/grant") && strings.Contains(out, "marker")) {
 			t.Fatalf("unsafe or unexpected %s response (%d)", method, w.Code)
 		}
 		return out
 	}
 	const fields = `"service":"s3","uploadBase":"https://put.test/","readBase":"https://read.test/files/","bucket":"travel","region":"auto","addressing":"path"`
-	const keys = `"accessKeyId":"id-marker","apiKey":"secret-marker","sessionToken":"session-marker"`
-	const add = `{"name":"Photos",` + fields + `,` + keys + `}`
+	session := "session-marker" + strings.Repeat("0", 2048)
+	keys := `"accessKeyId":"id-marker","apiKey":"secret-marker","sessionToken":"` + session + `"`
+	add := `{"name":"Photos",` + fields + `,` + keys + `}`
 	var d destination
 	if err := json.Unmarshal([]byte(request("POST", "", add, 200)), &d); err != nil || d.Credential != "saved" {
 		t.Fatal("missing credential")
@@ -179,7 +186,7 @@ func TestS3GrantBindsOnePreparedObject(t *testing.T) {
 			t.Fatal("invalid response")
 		}
 		u, err := url.Parse(g.PutURL)
-		if err != nil || u.Host != "put.test" || !strings.HasPrefix(u.Path, "/travel/") || strings.Contains(u.Path, "clean") || u.Query().Get("X-Amz-SignedHeaders") != "content-disposition;content-length;content-type;host" || u.Query().Get("X-Amz-Expires") != "300" || u.Query().Get("X-Amz-Security-Token") != "session-marker" {
+		if err != nil || u.Host != "put.test" || !strings.HasPrefix(u.Path, "/travel/") || strings.Contains(u.Path, "clean") || u.Query().Get("X-Amz-SignedHeaders") != "content-disposition;content-length;content-type;host" || u.Query().Get("X-Amz-Expires") != "300" || u.Query().Get("X-Amz-Security-Token") != session {
 			t.Fatal("wrong signed request")
 		}
 		if strings.HasPrefix(g.Disposition, "inline") != (body == file) {
