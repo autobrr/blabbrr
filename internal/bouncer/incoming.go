@@ -114,7 +114,12 @@ func (b *Bouncer) process(ctx context.Context) error {
 			forgotten := running.forgets(op.line)
 			var draft history.Draft
 			var err error
-			if !forgotten {
+			if !forgotten && op.line.OpenOnly {
+				var open bool
+				open, err = b.queryOpen(incoming, running, op.line.Target)
+				forgotten = err == nil && !open
+			}
+			if !forgotten && err == nil {
 				draft, err = b.draft(incoming, running, *op.line, 0, flush)
 			}
 			switch {

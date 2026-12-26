@@ -146,6 +146,8 @@ type Line struct {
 	// Account is the sender's services account from the account tag, or
 	// from an extended-join JOIN.
 	Account string
+	// OpenOnly drops the line unless its private chat is in use.
+	OpenOnly bool
 	// Realname is the real name an extended-join JOIN came with.
 	Realname string
 	// Command is the IRC command the line arrived as.
@@ -1059,6 +1061,13 @@ func (s *Session) onNick(message ircmsg.Message) {
 		s.onRenamed(line.Nick, line.Text)
 		s.report(domain.PhaseReady, "")
 		return
+	}
+	line.OpenOnly = true
+	line.Target = line.Nick
+	s.sink.Line(line)
+	if domain.Fold(line.Text) != domain.Fold(line.Nick) {
+		line.Target = line.Text
+		s.sink.Line(line)
 	}
 	s.regainNickFrom(line.Nick)
 }
