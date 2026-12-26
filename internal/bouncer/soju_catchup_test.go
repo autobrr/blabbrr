@@ -589,7 +589,8 @@ func TestAMessageThatCouldNotBeSavedIsFetched(t *testing.T) {
 	s.reads(t, "#lounge", "one")
 	s.server.Keep("#lounge", simnet.Archived{At: time.Now(), Nick: "zeph", Text: "refused"})
 	s.do(t, func(c *catchUp) {
-		s.b.missed(s.id)
+		refused := loungeLine("refused", time.Now())
+		s.b.sent(s.id, &refused, false)
 		if c.current {
 			t.Error("the network still counts as caught up")
 		}
@@ -787,6 +788,201 @@ func TestADeletedChatStaysGoneUnderTheNameOfItsLog(t *testing.T) {
 	s.start(t)
 	s.catchesUp(t)
 	if left := s.room(t, "#a-b"); len(left) > 0 {
+		t.Errorf("the deleted chat came back with %q", textsOf(left))
+	}
+}
+
+func loungeLine(text string, at time.Time) ircconn.Line {
+	return ircconn.Line{Kind: domain.KindMessage, Target: "#lounge", Nick: "zeph", Text: text, Time: at}
+}
+
+func TestAMessageThatCouldNotBeSavedBeforeTheFirstLookIsFetched(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		for _, before := range [][]string{nil, {"one"}} {
+			s := sojuThatKeeps(t, archive, nil)
+			s.server.Keep("wren", simnet.Archived{At: time.Now().Add(-time.Hour), Nick: "wren", Text: "old"})
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			for _, text := range before {
+				s.server.Say("zeph", "#lounge", text)
+			}
+			s.reads(t, "#lounge", before...)
+			at := time.Now()
+			if archive.TextLogs {
+				at = at.Truncate(time.Second)
+			}
+			s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: "refused"})
+			s.do(t, func(*catchUp) {
+				refused := loungeLine("refused", at)
+				s.b.sent(s.id, &refused, false)
+			})
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#lounge", append(before, "refused")...)
+			s.reads(t, "wren")
+		}
+	})
+}
+
+func TestYourOwnMessageMovesTheMark(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.server.HoldArchive()
+	s.start(t)
+	s.signsIn(t)
+	send := func(room, text string) {
+		t.Helper()
+		if _, err := s.b.Send(t.Context(), SendRequest{Buffer: s.buffer(t, room).ID, Text: text, ClientTag: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("#lounge", "first")
+	s.stop()
+	s.server.Say("zeph", "#lounge", "missed")
+	s.server.ReleaseArchive()
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "first", "missed")
+
+	s.server.Say("zeph", "silt", "hi")
+	s.reads(t, "zeph", "hi")
+	send("zeph", "bye")
+	if err := s.b.DeleteConversation(t.Context(), s.buffer(t, "zeph").ID); err != nil {
+		t.Fatal(err)
+	}
+	s.stop()
+	s.start(t)
+	s.catchesUp(t)
+	if left := s.room(t, "zeph"); len(left) > 0 {
+		t.Errorf("the deleted chat came back with %q", textsOf(left))
+	}
+}
+
+func TestStoppingLetsHeldMessagesGoInTime(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.stop()
+	s.server.Say("zeph", "#lounge", "missed")
+	s.server.HoldArchive()
+	s.start(t)
+	s.signsIn(t)
+	s.server.Say("zeph", "#lounge", "live")
+	holds(t, "the message to be held", func() bool { _, held := s.state(t); return held > 0 })
+	began := time.Now()
+	s.stop()
+	if took := time.Since(began); took >= sojuGoodbye {
+		t.Errorf("stopping took %s", took)
+	}
+	s.server.ReleaseArchive()
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "live", "missed")
+}
+
+func TestAMessageThatWasMissedIsNoProofThatTheNextWasNot(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	at := time.Now().Truncate(time.Second)
+	s.do(t, func(c *catchUp) {
+		take := func(line ircconn.Line) {
+			c.hand(heldEntry{operation: operation{network: s.id, generation: s.b.networks[s.id].generation, line: &line}})
+			s.b.intake.flush()
+		}
+		take(loungeLine("missed", at))
+		cut, err := c.cut(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		take(loungeLine("ok", at))
+		c.mixed = false
+		page := []ircconn.Line{loungeLine("missed", at), loungeLine("ok", at)}
+		copies, err := c.copies("#lounge", page, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, sure := c.compare(copies, page, 0, nil, missedPage{head: cut.head}); sure {
+			t.Error("the live message stands in for the missed one")
+		}
+	})
+}
+
+func TestRemovingANetworkSavesWhatItHeldFirst(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.HoldArchive()
+	defer s.server.ReleaseArchive()
+	s.do(t, func(c *catchUp) {
+		c.startHold()
+		for i := range 3 {
+			line := loungeLine(fmt.Sprint("held ", i), time.Now())
+			s.b.intake.receive(operation{network: s.id, generation: s.b.networks[s.id].generation, line: &line})
+		}
+		if len(c.hold.entries) != 3 {
+			t.Errorf("%d lines are held", len(c.hold.entries))
+		}
+	})
+	if err := s.b.RemoveNetwork(t.Context(), s.id); err != nil {
+		t.Fatal(err)
+	}
+	rest(t.Context(), 5*burstDelay)
+	if failures := s.b.ingestStats.failures.Load(); failures != 0 {
+		t.Errorf("%d lines were saved too late", failures)
+	}
+}
+
+func TestLiveChatNeverWaitsForALookThatIsStillFarAway(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	for range 3 {
+		s.server.DropConnections()
+		s.signsIn(t)
+		s.catchesUp(t)
+	}
+	rest(t.Context(), 2100*time.Millisecond)
+	s.server.DropConnections()
+	s.signsIn(t)
+	began := time.Now()
+	s.server.Say("zeph", "#lounge", "live")
+	s.reads(t, "#lounge", "live")
+	if waited := time.Since(began); waited > holdLimit/2 {
+		t.Errorf("a live message waited %s", waited)
+	}
+}
+
+func TestWhatSojuRepeatsIsComparedHoweverItIsLetGo(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#lounge", "saved")
+	s.reads(t, "#lounge", "saved")
+	saved := s.room(t, "#lounge")[0]
+	at := time.UnixMilli(int64(saved.Time))
+	repeat := func(nick, text, msgid string) {
+		line := loungeLine(text, at)
+		line.MsgID, line.Repeated = msgid, true
+		if nick != "" {
+			line.Target, line.Nick = nick, nick
+		}
+		s.b.intake.receive(operation{network: s.id, generation: s.b.networks[s.id].generation, line: &line})
+	}
+	s.do(t, func(c *catchUp) {
+		c.gone("wren", c.mark.At)
+		c.startHold()
+		repeat("", "saved", saved.MsgID)
+		repeat("", "unknown", "one")
+		repeat("wren", "deleted", "two")
+		c.narrow(nil, true)
+		if len(c.hold.entries) != 0 {
+			t.Errorf("%d lines are still held", len(c.hold.entries))
+		}
+		c.giveUp()
+	})
+	s.reads(t, "#lounge", "saved", "unknown")
+	if left := s.room(t, "wren"); len(left) > 0 {
 		t.Errorf("the deleted chat came back with %q", textsOf(left))
 	}
 }

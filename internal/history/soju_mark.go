@@ -119,13 +119,15 @@ type CopySearch struct {
 type Copy struct {
 	ID   domain.MessageID
 	Held int
+	// Unconfirmed is set when the message was saved without an answer.
+	Unconfirmed bool
 }
 
 func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, error) {
 	copies := &Copies{words: fingerprint{maphash.MakeSeed()}, whole: search.Whole}
 	from, to := wholeSecond(search.From)-clockDrift, search.To+clockDrift
 	for _, room := range search.Rooms {
-		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?!=0`, room, from, to, flagConversational)
+		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room, from, to, flagConversational|flagRefused, flagConversational)
 		if err != nil {
 			return nil, err
 		}
@@ -202,7 +204,7 @@ func (c *Copies) Take(draft Draft) (Copy, bool) {
 		return Copy{}, false
 	}
 	if at < c.saved {
-		return Copy{ID: c.lines[at].id, Held: -1}, true
+		return Copy{ID: c.lines[at].id, Held: -1, Unconfirmed: c.lines[at].unconfirmed}, true
 	}
 	return Copy{Held: at - c.saved}, true
 }
