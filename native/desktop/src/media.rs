@@ -560,21 +560,6 @@ impl Window {
     }
 }
 
-#[test]
-fn a_late_preview_after_hiding_does_not_block_undo() {
-    let mut window = Window::default();
-    let key = (3, "https://example.invalid/card".to_owned());
-    window.chat.channels.push(blabbrr_core::Channel {
-        id: 3,
-        ..Default::default()
-    });
-    window.save_card(key.clone(), Value::Null);
-    assert!(!window.media.cards.contains_key(&key));
-    window.chat.channels[0].previews_shown = true;
-    window.save_card(key.clone(), Value::Null);
-    assert!(window.media.cards.contains_key(&key));
-}
-
 /// A white picture of 40 by 20 that asks for a quarter turn.
 #[cfg(test)]
 pub(super) fn sideways() -> Vec<u8> {
@@ -595,4 +580,19 @@ pub(super) fn sideways() -> Vec<u8> {
 fn a_photo_from_a_phone_stands_upright() {
     let photo = UprightReader::new(&sideways()).unwrap().decode().unwrap();
     assert_eq!((photo.width(), photo.height()), (20, 40));
+}
+
+#[test]
+fn a_late_preview_after_hiding_does_not_block_undo() {
+    let mut window = Window::default();
+    let key = (3, "https://example.invalid/card".to_owned());
+    window.chat.channels.push(blabbrr_core::Channel {
+        id: 3,
+        ..Default::default()
+    });
+    window.save_card(key.clone(), Value::Null);
+    assert!(!window.media.cards.contains_key(&key));
+    window.chat.channels[0].previews_shown = true;
+    window.save_card(key.clone(), Value::Null);
+    assert!(window.media.cards.contains_key(&key));
 }
