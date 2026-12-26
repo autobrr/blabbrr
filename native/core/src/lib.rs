@@ -679,11 +679,11 @@ pub struct Changes {
 type Mirror = Box<dyn FnMut(&str)>;
 
 #[derive(Clone, Copy)]
-pub struct Script(&'static str);
+pub struct Script(&'static [u8]);
 
 impl Script {
-    pub const DESKTOP: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/client.js")));
-    pub const PHONE: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/phone.js")));
+    pub const DESKTOP: Self = Self(include_bytes!(concat!(env!("OUT_DIR"), "/client.qjs")));
+    pub const PHONE: Self = Self(include_bytes!(concat!(env!("OUT_DIR"), "/phone.qjs")));
 }
 
 #[derive(Clone)]
@@ -709,7 +709,10 @@ impl Model {
             ctx.globals()
                 .set("newTag", tag)
                 .map_err(|e| e.to_string())?;
-            ctx.eval::<(), _>(script.0)
+            // SAFETY: build.rs compiled the script with this version of QuickJS.
+            unsafe { rquickjs::Module::load(ctx.clone(), script.0) }
+                .and_then(rquickjs::Module::eval)
+                .and_then(|(_, evaluated)| evaluated.finish::<()>())
                 .catch(&ctx)
                 .map_err(|e| e.to_string())
         })?;
