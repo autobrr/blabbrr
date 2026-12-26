@@ -95,11 +95,13 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   const history = !job || (moving && !running) ? "" : progressOf(job)
   const fetching = moving && running && job.state !== "waiting"
   const said = failed && move.reason?.includes(history)
+  const bothFailed = failed && job?.state === "failed"
   return {
     network, name, detail: fetching ? history : moveDetail(move),
     notes: [move.reason ?? "", ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), moving || said ? "" : history, partial].filter(Boolean),
-    active: moving || (failed && running), failed, retry: failed ? "Try again" : "", moves: true,
-    get: failed && job?.state === "failed" ? oldMessages.get : "",
+    active: moving || (failed && running), failed, moves: true,
+    retry: bothFailed ? "Retry move" : failed ? "Try again" : "",
+    get: bothFailed ? oldMessages.get : "",
   }
 }
 

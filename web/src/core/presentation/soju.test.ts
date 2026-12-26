@@ -48,7 +48,7 @@ it("follows five moves where the third fails, and counts what really happened", 
   ])
   expect(rows[0]?.notes).toEqual(["Done, 12 messages added"])
   expect(rows[1]?.notes).toContain("#dock: You need an invite.")
-  expect(rows[2]).toMatchObject({ failed: true, moves: true, retry: "Try again", get: "Get old messages", notes: ["The IRC password was not accepted.", "Stopped."] })
+  expect(rows[2]).toMatchObject({ failed: true, moves: true, retry: "Retry move", get: "Get old messages", notes: ["The IRC password was not accepted.", "Stopped."] })
   expect(rows.map((row) => row.retry !== "")).toEqual([false, false, true, false, false])
   expect(summary).toBe("2 networks moved. 1 needs attention.")
   expect(hint).toContain("You can close this")
@@ -81,14 +81,14 @@ describe("old messages of a network whose move failed", () => {
 
   it("offers them again beside the move when both failed", () => {
     const row = shown({ state: "failed", reason: "This network is disconnected. Connect it and try again." })
-    expect(row).toMatchObject({ notes: [refused, "This network is disconnected. Connect it and try again."], retry: "Try again", moves: true, get: "Get old messages", hint: "" })
+    expect(row).toMatchObject({ notes: [refused, "This network is disconnected. Connect it and try again."], retry: "Retry move", moves: true, get: "Get old messages", hint: "" })
     expect(shown({ state: "unavailable", reason: "soju has none saved." })).toMatchObject({ notes: [refused, "soju has none saved."], get: "" })
   })
 
   it("gives the reason once when they are why the move failed", () => {
     const reason = "The connection to soju dropped. Progress is saved."
     const row = shown({ state: "failed", reason }, { reason: "The network did not move because its old messages did not all arrive. " + reason })
-    expect(row).toMatchObject({ notes: ["The network did not move because its old messages did not all arrive. " + reason], retry: "Try again", get: "Get old messages" })
+    expect(row).toMatchObject({ notes: ["The network did not move because its old messages did not all arrive. " + reason], retry: "Retry move", get: "Get old messages" })
   })
 
   it("offers nothing for them while the network moves or after it left soju", () => {

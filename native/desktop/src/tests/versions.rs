@@ -491,7 +491,7 @@ fn old_messages_have_their_own_retry_after_a_failed_move() {
     let elements = rt.elements();
     let name = |key, label| named_control(&elements, key, "button", &json!(label)).disabled;
     assert!(!name("old-messages-2", "Get old messages · Simnet"));
-    assert!(!name("retry-move-2", "Try again · Simnet"));
+    assert!(!name("retry-move-2", "Retry move · Simnet"));
     edit_click(rt, "old-messages-2");
     settled(rt);
     assert_eq!(server.requests("POST /api/soju/history ").len(), 1);

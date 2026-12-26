@@ -165,7 +165,7 @@ it("gets old messages again without retrying the move that failed too", async ()
   expect(services.session.bringOldMessages).toHaveBeenCalledExactlyOnceWith(5)
   expect(panel()?.querySelector(".soju-progress")).not.toBeNull()
   services.offers.list = [offer({ network: 5 })]
-  await press("Try again · Harbor")
+  await press("Retry move · Harbor")
   expect(input("soju-0-password").value).toBe("")
 })
 
