@@ -37,6 +37,7 @@ type command struct {
 	text   string
 	key    string
 	opens  bool
+	here   bool
 	action moderation.Action
 }
 
@@ -218,14 +219,15 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		}
 		return command{kind: commandJoin, target: names, key: key}, nil
 	case "part", "leave":
-		name, reason := buffer.Name, rest
+		name, reason, here := buffer.Name, rest, true
 		if domain.IsChannelName(rest) {
 			name, reason, _ = cutChannels(rest)
+			here = false
 		}
 		if !domain.IsChannelName(name) {
 			return command{}, fmt.Errorf("%w: write /part and the channel to leave", ErrInvalid)
 		}
-		return command{kind: commandPart, target: name, text: reason}, nil
+		return command{kind: commandPart, target: name, text: reason, here: here}, nil
 	case "kick", "k", "kickban", "kb":
 		nick, reason, _ := strings.Cut(rest, " ")
 		action := moderation.Action{Kind: moderation.Kick, Nick: nick, Reason: strings.TrimSpace(reason)}

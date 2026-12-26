@@ -63,7 +63,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		return Sent{Opened: opened}, err
 	case commandPart:
 		names := []string{parsed.target}
-		if parsed.target != buffer.Name {
+		if !parsed.here {
 			names = slices.DeleteFunc(strings.Split(parsed.target, ","), func(name string) bool { return name == "" })
 		}
 		return Sent{}, b.partChannels(ctx, buffer.Network, names, parsed.text, request.ConfirmAutobrr)

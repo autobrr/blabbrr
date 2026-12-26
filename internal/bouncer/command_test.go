@@ -38,8 +38,8 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/join #ops,,#help s3cret,,hunter2", server, command{kind: commandJoin, target: "#ops,,#help", key: "s3cret,,hunter2"}},
 		{"/part #ops, #help see you", server, command{kind: commandPart, target: "#ops,#help", text: "see you"}},
 		{"/part #ops, bye", server, command{kind: commandPart, target: "#ops", text: "bye"}},
-		{"/part", channel, command{kind: commandPart, target: "#lounge"}},
-		{"/part see you later", channel, command{kind: commandPart, target: "#lounge", text: "see you later"}},
+		{"/part", channel, command{kind: commandPart, target: "#lounge", here: true}},
+		{"/part see you later", channel, command{kind: commandPart, target: "#lounge", text: "see you later", here: true}},
 		{"/part #help bye", server, command{kind: commandPart, target: "#help", text: "bye"}},
 		{"/quote MODE silt +B", server, command{kind: commandQuote, text: "MODE silt +B"}},
 		{"/RAW WHOIS zeph", server, command{kind: commandQuote, text: "WHOIS zeph"}},
@@ -300,8 +300,19 @@ func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
 }
 
 func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
-	for _, granted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no grant", true: "read by autobrr"}[granted], func(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		inside, granted bool
+		text            string
+		parts           []string
+	}{
+		{"no grant", false, false, "/part #help, #ops", []string{"PART #help", "PART #ops"}},
+		{"read by autobrr", false, true, "/part #help, #ops", []string{"PART #help", "PART #ops"}},
+		{"from their room", true, false, "/part #ops,#help", []string{"PART #ops", "PART #help"}},
+		{"from their room, read by autobrr", true, true, "/part #ops,#help", []string{"PART #ops", "PART #help"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			granted := test.granted
 			var mu guard.Mutex
 			var wire []string
 			c := startChatOn(t, simnet.Options{Received: func(line string) {
@@ -321,7 +332,8 @@ func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
 			}
 			ctx := t.Context()
 			network := c.network(t)
-			if _, err := c.bouncer.joinChannel(ctx, network, "#ops,#help", "s3cret,hunter2", false); err != nil {
+			together, err := c.bouncer.joinChannel(ctx, network, "#ops,#help", "s3cret,hunter2", false)
+			if err != nil {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"#ops", "#help"} {
@@ -344,7 +356,10 @@ func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
 			saved := c.savedChannels(t)
 			sent()
 
-			request := SendRequest{Buffer: c.status, Text: "/part #help, #ops", ClientTag: "leave-both"}
+			request := SendRequest{Buffer: c.status, Text: test.text, ClientTag: "leave-both"}
+			if test.inside {
+				request.Buffer = together
+			}
 			_, err = c.bouncer.Send(ctx, request)
 			if warning, warned := errors.AsType[*history.AutobrrRevocationError](err); warned != granted {
 				t.Fatalf("leaving got %v", err)
@@ -361,8 +376,8 @@ func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := sent(), []string{"PART #help", "PART #ops"}; !slices.Equal(got, want) {
-				t.Errorf("sent %q, want %q", got, want)
+			if got := sent(); !slices.Equal(got, test.parts) {
+				t.Errorf("sent %q, want %q", got, test.parts)
 			}
 			if got, want := c.savedChannels(t), []string{"#lounge", "#kept", "#other"}; !slices.Equal(got, want) {
 				t.Errorf("saved %q, want %q", got, want)
@@ -373,8 +388,10 @@ func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
 			if got, want := networks[0].Config.Secrets.ChannelKeys, map[string]string{"#kept": "key1", "#other": "key2"}; !maps.Equal(got, want) {
 				t.Errorf("saved the keys %v, want %v", got, want)
 			}
-			if !c.bufferNamed(t, "#ops,#help").Closed {
-				t.Error("the room of both channels is still open")
+			for _, name := range []string{"#ops,#help", "#ops", "#help"} {
+				if !c.bufferNamed(t, name).Closed {
+					t.Errorf("%s is still open", name)
+				}
 			}
 
 			c.server.DropConnections()
