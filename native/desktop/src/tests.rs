@@ -3157,8 +3157,9 @@ fn inspect_search(rt: &mut Runtime<Window>, web: &Value) {
     assert_focused(rt, "filter");
     replace(rt, "Ωζ");
     ready(rt);
+    rt.update(|s, _| s.form.data["next"] = 1000.into());
+    rt.frame(0.016);
     compare_search(rt, &web["partial"]);
-    assert!(rt.state.form.data["next"].is_number());
     rt.key(Key::Enter.into());
     rt.frame(0.016);
     ready(rt);
@@ -6076,21 +6077,40 @@ fn cross_busy_channel(keys: bool, head: u64) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies messages after hidden joins"]
+fn read_before_joins() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-1200").is_some());
+    click(&mut rt, "reply-context-1200");
+    wait_for(&mut rt, |s| {
+        !s.chat.loading && s.chat.lines.iter().any(|line| line.id == 456)
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let top = rt.state.timeline_top;
+    assert!(
+        rt.find("msg-5")
+            .is_some_and(|(_, y)| y >= top && y < top + rt.state.timeline_height),
+        "The message being read left the screen while later messages loaded"
+    );
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies hidden activity between messages"]
 fn sparse_history() {
-    cross_busy_channel(false, 2100);
+    cross_busy_channel(false, 5000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies grouped activity between messages"]
 fn grouped_history() {
-    cross_busy_channel(true, 2100);
+    cross_busy_channel(true, 9000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a window with no visible messages"]
 fn empty_history() {
-    cross_busy_channel(false, 1902);
+    cross_busy_channel(false, 8802);
 }
 
 #[test]

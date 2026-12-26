@@ -1,6 +1,6 @@
-import type { Buffer, BufferId, MemberList, MembersChanged } from "@/protocol"
+import type { Buffer, BufferId, Member, MemberList, MembersChanged } from "@/protocol"
 
-import { ChannelNames, type NickIndex } from "../roster"
+import { byRankAndNick, ChannelNames, folded, type NickIndex } from "../roster"
 import type { Fetch } from "../timeline"
 import type { Api } from "../transport"
 import type { Cancel } from "./session"
@@ -10,8 +10,9 @@ export type Roster =
   | { readonly state: "ready"; readonly data: MemberList; readonly names: NickIndex }
 
 type PendingPage = { fetch: Fetch; departed: Set<string> }
-type Cached = { names: ChannelNames; data?: MemberList; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
+type Cached = { names: ChannelNames; data?: MemberList; moves?: Map<string, Member | undefined>; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
 
+export const keptRooms = 20
 const freshMs = 30_000
 const intervalMs = 1_000
 const maxDepartures = 128
@@ -33,7 +34,7 @@ export function createRoster(
 
   function remember(id: BufferId, entry: Cached) {
     cache.set(id, entry)
-    if (cache.size > 6) {
+    if (cache.size > keptRooms) {
       for (const oldest of cache.keys()) {
         if (oldest !== room) {
           cache.delete(oldest)
@@ -70,18 +71,50 @@ export function createRoster(
     void request.then(finish, () => finish())
   }
 
+  function track(entry: Cached, { added, removed, member }: MembersChanged) {
+    entry.moves ??= new Map()
+    if (removed) entry.moves.set(folded(removed), undefined)
+    if (added) entry.moves.set(folded(added), member)
+  }
+
+  function listed(entry: Cached | undefined) {
+    if (!entry?.data || !entry.moves) return entry?.data
+    const { data, moves } = entry
+    const arrivals = [...moves.values()].filter((member) => member !== undefined).sort(byRankAndNick)
+    const members: Member[] = []
+    let next = arrivals.shift()
+    for (const member of data.members) {
+      if (moves.has(folded(member.nick))) continue
+      while (next && byRankAndNick(next, member) < 0) {
+        members.push(next)
+        next = arrivals.shift()
+      }
+      members.push(member)
+    }
+    entry.data = { ...data, members: next ? [...members, next, ...arrivals] : members }
+    entry.moves = undefined
+    return entry.data
+  }
+
+  function refresh(id: BufferId) {
+    const entry = cache.get(id)
+    const data = listed(entry)
+    if (entry && data) publish({ state: "ready", data, names: entry.names })
+    else load(id)
+  }
+
   function schedule() {
     if (room === null || flight || cancel) return
     const delay = nextRefresh - now()
     if (delay > 0) {
       cancel = later(() => {
         cancel = undefined
-        if (room !== null) load(room)
+        if (room !== null) refresh(room)
         nextRefresh = now() + intervalMs
       }, delay)
     } else {
       nextRefresh = now() + intervalMs
-      load(room)
+      refresh(room)
     }
   }
 
@@ -102,7 +135,8 @@ export function createRoster(
     cancelRefresh()
     if (id === null) return { state: "none" }
     const cached = cache.get(id)
-    if (cached?.data && cached.expires > now()) return { state: "ready", data: cached.data, names: cached.names }
+    const data = cached && cached.expires > now() ? listed(cached) : undefined
+    if (cached && data) return { state: "ready", data, names: cached.names }
     load(id)
     return { state: "loading", names: cached?.names }
   }
@@ -140,9 +174,20 @@ export function createRoster(
       entry.names = names
       return room === id && current.state !== "ready" ? { ...current, names } : current
     },
-    changed(change: MembersChanged, current: Roster) {
+    changed(change: MembersChanged, current: Roster, own: boolean) {
       const { buffer } = change
       const entry = cache.get(buffer)
+      const described = change.added ? change.member : change.removed
+      const usable = buffer === room ? !flight : entry && entry.expires > now()
+      if (entry?.data && usable && described && !own) {
+        entry.names = entry.names.changed(change)
+        track(entry, change)
+        if (buffer === room) {
+          publish({ ...current, names: entry.names })
+          schedule()
+        }
+        return
+      }
       if (change.added || change.removed) {
         const names = (entry?.names ?? new ChannelNames()).changed(change)
         if (entry?.pages && change.removed) {

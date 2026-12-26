@@ -193,5 +193,5 @@ it("only describes a prefix that the channel will see", () => {
   for (const value of [undefined, "", "  "]) expect(replyExplanation(value)).toBeNull()
   const plan = replyExplanation("maple: ")
   expect(plan?.prefix).toBe("maple:")
-  expect([plan?.before, plan?.prefix, plan?.after].join("")).toBe("The channel sees maple: before your text.")
+  expect([plan?.before, plan?.prefix, plan?.after].join("")).toBe("Recipients see maple: before your text.")
 })

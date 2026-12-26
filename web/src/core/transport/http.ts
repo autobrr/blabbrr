@@ -151,6 +151,8 @@ export type NetworkEdit = {
   accountPassword?: string
   serverPassword?: string
   inviteCommands?: string[]
+  inviteBase?: string[]
+  inviteRevision?: string
   invites?: { id?: string; text?: string }[]
   inviteSecrets?: Record<string, string | null>
   website: string
