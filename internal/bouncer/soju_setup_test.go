@@ -276,6 +276,7 @@ func TestThePreviewSaysNothingToTheIRCServer(t *testing.T) {
 }
 
 func TestFiveNewNetworksMoveFromOneRequestAndSurviveAStop(t *testing.T) {
+	t.Parallel()
 	for _, soju := range [][2]string{{"v0.5.2", "fs"}, {"v0.8.2", "fs"}, {"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.11.1", "db"}} {
 		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
 			t.Parallel()

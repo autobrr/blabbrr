@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -291,11 +290,8 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 }
 
 func TestANetworkMovesOffSojuWithoutLosingAMessage(t *testing.T) {
+	t.Parallel()
 	for _, soju := range []struct{ version, store string }{{"v0.8.2", "db"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.5.2", "fs"}} {
-		// CI installs only the versions that native/with-soju.sh names.
-		if _, err := os.Stat(filepath.Join(os.Getenv("BLABBRR__SOJU"), soju.version)); soju.version == "v0.5.2" && err != nil { //nolint:gosec // G703: the folder that native/with-soju.sh makes
-			continue
-		}
 		for _, ids := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s %s message IDs %v", soju.version, soju.store, ids), func(t *testing.T) {
 				t.Parallel()

@@ -112,6 +112,7 @@ func stopPoints() []stopPoint {
 }
 
 func TestAStopBetweenAnyTwoStepsEndsOnOneSide(t *testing.T) {
+	t.Parallel()
 	stores := [][2]string{{"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}}
 	turn := 0
 	for _, how := range []os.Signal{syscall.SIGKILL, syscall.SIGTERM} {

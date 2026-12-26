@@ -322,6 +322,7 @@ func joinSecret(t *testing.T, rig *sojuRig) {
 }
 
 func TestAMoveThatMeetsTroubleEndsOnOneSide(t *testing.T) {
+	t.Parallel()
 	stores := []string{"db", "fs"}
 	for i, test := range moveCases() {
 		versions := test.versions
