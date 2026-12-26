@@ -10,7 +10,7 @@ import { controlsFor } from "../src/core/presentation/controls.ts"
 import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, savePreference } from "./browser.mjs"
+import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
@@ -503,8 +503,8 @@ async function recoverDrafts(url) {
     await visit("spruce")
     await field.fill("parked in spruce")
     await visit("maple")
+    await field.press(replyKey("Up"))
     await field.fill("unfinished reply")
-    await field.press("Alt+ArrowUp")
     const quote = page.locator(".reply-bar-quote").getByText("Quote", { exact: true })
     await quote.click()
     await advance(url)
@@ -804,7 +804,7 @@ async function draftCommands(url) {
     const draft = await field.inputValue()
     assert.equal(draft, "next message")
     await start("/join #coffee")
-    await field.press("Alt+ArrowUp")
+    await withMessageActions(page.locator('.row[data-row="m84"]'), row => row.getByRole("button", { name: /^Reply to/ }).click())
     await page.locator(".reply-bar").waitFor()
     await advance(url)
     await page.locator(".composer .send:enabled, .composer textarea:placeholder-shown").first().waitFor()
@@ -1982,8 +1982,8 @@ async function choiceKeys(url) {
   const phone = await openHistory(url, '.row[data-row="m84"]', "meridian", { hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
   try {
     const input = phone.page.locator(".composer textarea")
+    await input.press(replyKey("Up"))
     await input.fill("draft")
-    await input.press("Alt+ArrowUp")
     const reply = phone.page.locator(".reply-bar")
     await reply.waitFor()
     await input.blur()
@@ -2012,8 +2012,8 @@ async function choiceKeys(url) {
       assert.ok(await input.evaluate((node) => node.matches(":focus")), "Return to the draft after " + text)
       await page.keyboard.type(text)
     }
+    await input.press(replyKey("Up"))
     await input.fill("draft")
-    await input.press("Alt+ArrowUp")
     const reply = page.locator(".reply-bar")
     await page.keyboard.press("Shift+Tab")
     assert.ok(await reply.getByRole("button", { name: "Stop replying" }).evaluate((node) => node.matches(":focus")))
@@ -2121,7 +2121,7 @@ async function replyStyles(url) {
     const { browser, page } = await openHistory(url, '[data-row="m84"] .reply-context', theme)
     try {
       const field = page.locator(".composer textarea")
-      await field.press("Alt+ArrowUp")
+      await field.press(replyKey("Up"))
       await page.locator(".reply-bar-plan code").waitFor()
       const inline = page.locator('[data-row="m84"] .reply-context')
       const bar = page.locator(".reply-bar")
@@ -2182,7 +2182,7 @@ async function replyStyles(url) {
         views.push({ width, normal: normal[0], resting, hovering, hover: hover[0], press: press[0], composer, surface: surface[0], plan, editor, send, focus })
       }
       const plan = page.waitForResponse(response => new URL(response.url()).pathname === "/api/messages/83/reply-plan")
-      await field.press("Alt+ArrowUp")
+      await field.press(replyKey("Up"))
       await plan
       await bar.locator(".reply-bar-target strong").filter({ hasText: "maple" }).waitFor()
       await page.waitForFunction(() => !document.querySelector(".reply-bar-plan code"))
@@ -2202,11 +2202,11 @@ async function replyKeys(url) {
     const reply = page.locator(".reply-bar")
     const filter = page.getByRole("searchbox", { name: /Find someone/ })
     const text = "keep this draft"
+    await input.press(replyKey("Up"))
     await input.fill(text)
-    await input.press("Alt+ArrowUp")
     await reply.waitFor()
     await filter.fill("guest")
-    await filter.press("Alt+ArrowDown")
+    await filter.press(replyKey("Down"))
     assert.ok(await reply.isVisible())
     await filter.press("Escape")
     assert.ok(await reply.isVisible())
@@ -2223,9 +2223,10 @@ async function replyKeys(url) {
     assert.ok(await reply.isHidden())
     const draft = await input.inputValue()
     assert.equal(draft, text + " @gu")
-    await input.press("Alt+ArrowUp")
+    await input.fill("")
+    await input.press(replyKey("Up"))
     assert.ok(await reply.isVisible())
-    await input.press("Alt+ArrowDown")
+    await input.press(replyKey("Down"))
     assert.ok(await reply.isHidden())
     await input.fill("gue")
     const completions = []

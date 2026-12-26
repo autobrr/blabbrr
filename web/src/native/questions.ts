@@ -56,6 +56,7 @@ export const questions = {
   wheel: { origin: "String", dx: "f64", at: "f64" },
   quiet: { room: "Option<u64>" },
   unreadTarget: { backwards: "bool" },
+  conversationTarget: { collapsed: "Value", backwards: "bool" },
   jump: { query: "String", docking: "Value" },
   appendSearchFilter: { text: "String", example: "String" },
   appendMention: { text: "String", nick: "String" },

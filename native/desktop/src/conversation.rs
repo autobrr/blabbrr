@@ -215,6 +215,20 @@ impl Window {
             self.move_unread(ev.key == Key::Up, tx);
             return true;
         }
+        if (tx.text_focused() || tx.focused().is_none()) && self.conversation_key(ev, tx) {
+            return true;
+        }
+        if ev.key == Key::Escape
+            && ev.mods == rune::Mods::SHIFT
+            && self.travels()
+            && !self.following_sort.is_active()
+            && !self.quiet_sort.is_active()
+        {
+            if !tx.key_repeat() {
+                self.chat.mark_all_read();
+            }
+            return true;
+        }
         let history = if cfg!(target_os = "macos") {
             (
                 Key::Command('['),
@@ -268,24 +282,7 @@ impl Window {
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             _ if self.screen != Screen::None => return false,
             Key::PageUp | Key::PageDown if ev.mods.cmd => {
-                let rooms: Vec<_> = self
-                    .chat
-                    .channels
-                    .iter()
-                    .filter(|c| !c.closed && c.kind != "server")
-                    .map(|c| c.id)
-                    .collect();
-                if let Some(i) = rooms
-                    .iter()
-                    .position(|room| Some(*room) == self.chat.active)
-                {
-                    let next = if ev.key == Key::PageUp {
-                        i + rooms.len() - 1
-                    } else {
-                        i + 1
-                    };
-                    self.open(rooms[next % rooms.len()], tx);
-                }
+                self.step_conversation(ev.key == Key::PageUp, tx)
             }
             Key::PageUp | Key::PageDown => {
                 let older = ev.key == Key::PageUp;

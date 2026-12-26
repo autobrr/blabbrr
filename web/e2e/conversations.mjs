@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage, openSettings, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
+import { baseUrl, openPage, openSettings, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
@@ -287,6 +287,175 @@ async function operatorSignIn() {
   return { commands, who, kline, rejection, status }
 }
 
+async function navigationKeys() {
+  const composer = page.locator(".composer textarea")
+  const reply = page.locator(".reply-bar")
+  const title = () => page.locator(".stage-title h1").textContent()
+  const typingIn = name => page.waitForFunction(name => document.querySelector(".stage-title h1")?.textContent === name &&
+    document.activeElement?.matches(".composer textarea"), name)
+  const visit = async name => {
+    await page.locator(".sidebar .room", { hasText: name }).first().click()
+    await typingIn(name)
+  }
+  const step = async (key, name) => {
+    await page.keyboard.press(key)
+    await typingIn(name)
+  }
+  const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+
+  await visit("#lounge")
+  const folded = page.locator(".sidebar .network", { hasText: "#op-proof" })
+  await folded.locator(".network-fold").click()
+  await folded.locator('.tuck-row[data-tucked]', { hasText: "#op-proof" }).waitFor({ state: "attached" })
+  const names = await page.locator(".sidebar .tuck-row:not([data-tucked]) .room-name").allTextContents()
+  const start = names.indexOf("#lounge")
+  const order = [...names.slice(start), ...names.slice(0, start)]
+  assert.ok(order.length > 3 && !order.includes("#op-proof"), order.join(", "))
+  await composer.click()
+  await composer.fill("kept while stepping")
+  for (const name of [...order.slice(1), order[0]]) {
+    await step("Alt+ArrowDown", name)
+    assert.equal(await composer.inputValue(), name === order[0] ? "kept while stepping" : "")
+  }
+  await step("Alt+ArrowUp", order.at(-1))
+  await page.keyboard.type("typed after the key")
+  assert.equal(await composer.inputValue(), "typed after the key")
+  await composer.fill("")
+  await step("Alt+ArrowDown", order[0])
+
+  await page.keyboard.down("Alt")
+  for (let press = 0; press < 4; press++) await page.keyboard.down("ArrowDown")
+  await page.keyboard.up("ArrowDown")
+  await page.keyboard.up("Alt")
+  await typingIn(order[1])
+  await painted()
+  assert.equal(await title(), order[1], "Open one conversation for a held key")
+  await step("Alt+ArrowUp", order[0])
+
+  await options.click()
+  await entries.first().waitFor()
+  await page.keyboard.press("Alt+ArrowDown")
+  await painted()
+  assert.equal(await title(), order[0], "Stay in the room while a menu is open")
+  await page.keyboard.press("Escape")
+  await entries.first().waitFor({ state: "hidden" })
+  await options.focus()
+  await page.keyboard.press("Alt+ArrowUp")
+  await painted()
+  assert.equal(await title(), order[0], "Leave the key to the options button")
+  await page.keyboard.press("Control+k")
+  await palette.waitFor()
+  await page.keyboard.press("Alt+ArrowDown")
+  await painted()
+  assert.equal(await title(), order[0], "Stay in the room while a dialog is open")
+  await page.keyboard.press("Escape")
+  await palette.waitFor({ state: "hidden" })
+
+  await composer.fill("")
+  await composer.press(replyKey("Up"))
+  await reply.waitFor()
+  await composer.press(replyKey("Down"))
+  await reply.waitFor({ state: "hidden" })
+  await composer.fill("a filled box")
+  await composer.press(replyKey("Up"))
+  await painted()
+  assert.equal(await reply.isVisible(), process.platform !== "darwin")
+  await composer.press("Escape")
+  await reply.waitFor({ state: "hidden" })
+
+  const [unread, muted] = ["#help", "#announce"]
+  await page.locator(".sidebar .room[data-muted]", { hasText: muted }).waitFor()
+  const reads = []
+  const record = request => {
+    const [, id] = new URL(request.url()).pathname.match(/^\/api\/buffers\/(\d+)\/read$/) ?? []
+    if (id && request.postDataJSON().upTo) reads.push(Number(id))
+  }
+  const ids = {}
+  const marks = {}
+  for (const name of [unread, muted]) {
+    await visit(name)
+    ids[name] = await page.evaluate(() => Number(localStorage.getItem("snug.lastRoom")))
+    const last = page.locator('article.row[data-kind="message"][data-row^="m"]:not([data-self])').last()
+    await last.waitFor()
+    await painted()
+    const key = await last.getAttribute("data-row")
+    marks[name] = Number(key.slice(1))
+    const line = page.locator(`article.row[data-row="${key}"]`)
+    await withMessageActions(line, row => row.getByRole("button", { name: "More message actions" }).click())
+    const mark = page.getByRole("menuitem", { name: "Mark as unread", exact: true })
+    await mark.waitFor()
+    const marked = page.waitForResponse(response => response.url().endsWith("/read") && response.request().postDataJSON().from)
+    await mark.click()
+    assert.ok((await (await marked).json()).unread > 0)
+    await visit("#lounge")
+  }
+  const waiting = page.locator(".sidebar .room[data-unread]", { hasText: unread })
+  await waiting.waitFor()
+  await composer.fill("")
+  await composer.press(replyKey("Up"))
+  await reply.waitFor()
+  await composer.fill("kept reply")
+  page.on("request", record)
+  await page.keyboard.press("Control+k")
+  await palette.waitFor()
+  await page.keyboard.down("Shift")
+  await page.keyboard.down("Escape")
+  await palette.waitFor({ state: "hidden" })
+  await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await page.keyboard.up("Shift")
+  await painted()
+  assert.ok(await waiting.isVisible(), "Close only the dialog")
+  assert.ok(!reads.includes(ids[unread]))
+  await composer.focus()
+  const cleared = page.waitForResponse(response => response.url().endsWith(`/api/buffers/${ids[unread]}/read`) && response.request().postDataJSON().upTo)
+  await page.keyboard.press("Shift+Escape")
+  assert.ok((await (await cleared).json()).readUpTo >= marks[unread])
+  await painted()
+  page.off("request", record)
+  assert.ok(reads.includes(ids[unread]) && !reads.includes(ids[muted]), "Leave the muted conversation unread")
+  assert.ok(await reply.isVisible())
+  assert.equal(await composer.inputValue(), "kept reply")
+  await composer.press("Escape")
+  await composer.fill("")
+  await folded.locator(".network-fold").click()
+  return { order, unread, muted }
+}
+
+async function macKeys() {
+  const mac = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, {
+    prepare: async context => {
+      await prepare(context)
+      await context.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }))
+    },
+  })
+  try {
+    const { page } = mac
+    await page.locator(".sidebar .room", { hasText: "#lounge" }).first().click()
+    const composer = page.locator('textarea[aria-label="Message #lounge"]')
+    await composer.fill("first\nsecond")
+    await composer.press("Meta+ArrowUp")
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.equal(await page.locator(".reply-bar").count(), 0, "Leave the key to a filled message box")
+    await composer.fill("")
+    await composer.press("Meta+ArrowUp")
+    await page.locator(".reply-bar").waitFor()
+    await composer.press("Meta+ArrowDown")
+    await page.locator(".reply-bar").waitFor({ state: "hidden" })
+    await page.keyboard.press("Meta+/")
+    const rows = page.locator('[data-panel="shortcuts"] dl > div')
+    await rows.first().waitFor()
+    const listed = Object.fromEntries(await rows.evaluateAll(nodes => nodes.map(node => [node.querySelector("dt").textContent, node.querySelector("dd").textContent])))
+    assert.equal(listed["Previous or next conversation"], "Option ↑ or ↓")
+    assert.equal(listed["Previous or next unread"], "Option Shift ↑ or ↓")
+    assert.equal(listed["Go back or forward"], "⌘[ or ]")
+    assert.equal(listed["Choose a message to reply to"], "⌘↑ or ↓")
+    assert.equal(listed["Mark all as read"], "Shift Esc")
+  } finally {
+    await mac.browser.close()
+  }
+}
+
 try {
   await page.click(".room:has-text('#lounge')")
   const member = page.locator('.people-dock button[title="Mention CopperComet"]')
@@ -296,7 +465,8 @@ try {
   await measure("shortcuts", shortcuts)
   assert.ok(await shortcuts.locator("dl").evaluate(node => node.scrollHeight <= node.clientHeight), "Show the last shortcut at desktop size")
   conversations.shortcuts = await shortcuts.locator("dt").allTextContents()
-  assert.ok(conversations.shortcuts.includes("Next unread conversation") && conversations.shortcuts.includes("Recall sent text"))
+  assert.equal(conversations.shortcuts.length, 17)
+  assert.ok(conversations.shortcuts.includes("Previous or next unread") && conversations.shortcuts.includes("Recall sent text"))
   await page.keyboard.press("Escape")
   await shortcuts.waitFor({ state: "hidden" })
   const shiftedSlash = await page.evaluate(() => !window.dispatchEvent(new KeyboardEvent("keydown", {
@@ -544,6 +714,8 @@ try {
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   await touchMenus(link.href)
   conversations.operator = await operatorSignIn()
+  conversations.keys = await navigationKeys()
+  await macKeys()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   console.log(JSON.stringify({ conversations, dialogs }))
 } finally {

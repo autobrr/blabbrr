@@ -314,6 +314,14 @@ fn click(rt: &mut Runtime<Window>, key: &str) {
     rt.frame(0.016);
 }
 
+fn choose_reply(rt: &mut Runtime<Window>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: rune::Mods::CMD,
+    });
+    rt.frame(0.016);
+}
+
 fn settled(rt: &mut Runtime<Window>) {
     wait_for(rt, |s| s.form.busy.is_none());
     assert!(rt.state.form.error.is_empty(), "{}", rt.state.form.error);
@@ -1741,6 +1749,13 @@ fn replace_input(rt: &mut Runtime<Window>, key: &str, value: &str) {
     });
     rt.key(Key::Text(value.into()).into());
     rt.frame(0.016);
+}
+
+fn clear_composer(rt: &mut Runtime<Window>) {
+    replace_input(rt, "composer", "");
+    rt.key(Key::Backspace.into());
+    rt.frame(0.016);
+    assert!(rt.state.draft.text.is_empty());
 }
 
 fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
@@ -3308,14 +3323,8 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
 fn inspect_composer(rt: &mut Runtime<Window>, web: &Value) {
     compare_composer(rt, &web["blank"]);
     click(rt, "composer");
+    choose_reply(rt, Key::Up);
     rt.key(Key::Text("a reply".into()).into());
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: rune::Mods {
-            alt: true,
-            ..Default::default()
-        },
-    });
     wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
     assert!(!rt.state.prefix.is_empty());
     for view in at_widths(&web["views"], &[1280, 604, 603, 390]) {
@@ -3360,14 +3369,8 @@ fn inspect_pending(rt: &mut Runtime<Window>, web: &Value) {
             .is_some_and(|p| matches!(p.delivery, Delivery::Failed { .. }))
     };
     click(rt, "composer");
+    choose_reply(rt, Key::Up);
     rt.key(Key::Text("/me".into()).into());
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: rune::Mods {
-            alt: true,
-            ..Default::default()
-        },
-    });
     wait_for(rt, |s| s.reply.is_some() && s.plan_id.is_none());
     click(rt, "quote-option-2");
     let target = rt.state.reply.clone();
@@ -7909,13 +7912,7 @@ fn draft_commands() {
     wait_for(&mut rt, |s| !s.chat.running);
     assert_eq!(rt.state.draft.text, web["draft"]);
     start(&mut rt, "/join #coffee");
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: rune::Mods {
-            alt: true,
-            ..Default::default()
-        },
-    });
+    rt.update(|s, tx| s.start_reply(84, tx));
     rt.frame(0.016);
     assert!(rt.find("reply-bar").is_some());
     advance_fixture();
@@ -8471,14 +8468,9 @@ fn choice_keys() {
         rt.key(Key::Text(text.into()).into());
         rt.frame(0.016);
     };
-    replace_input(&mut rt, "composer", "draft");
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: rune::Mods {
-            alt: true,
-            ..Default::default()
-        },
-    });
+    clear_composer(&mut rt);
+    choose_reply(&mut rt, Key::Up);
+    rt.key(Key::Text("draft".into()).into());
     rt.frame(0.016);
     compare_controls(
         &rt,
@@ -8591,21 +8583,14 @@ fn reply_keys() {
     wait_until(&mut rt, |rt| {
         rt.find("msg-84").is_some() && rt.find("people-filter").is_some()
     });
-    let alt = |key| KeyEvent {
-        key,
-        mods: rune::Mods {
-            alt: true,
-            ..Default::default()
-        },
-    };
-    replace_input(&mut rt, "composer", "keep this draft");
-    rt.key(alt(Key::Up));
+    clear_composer(&mut rt);
+    choose_reply(&mut rt, Key::Up);
+    rt.key(Key::Text("keep this draft".into()).into());
     rt.frame(0.016);
     assert!(rt.find("reply-bar").is_some());
     replace_input(&mut rt, "people-filter", "guest");
     assert_focused(&rt, "people-filter");
-    rt.key(alt(Key::Down));
-    rt.frame(0.016);
+    choose_reply(&mut rt, Key::Down);
     assert!(rt.state.reply.is_some());
     rt.key(Key::Escape.into());
     rt.frame(0.016);
@@ -8630,11 +8615,10 @@ fn reply_keys() {
     rt.frame(0.016);
     assert!(rt.state.reply.is_none());
     assert_eq!(rt.state.draft.text, web["draft"]);
-    rt.key(alt(Key::Up));
-    rt.frame(0.016);
+    clear_composer(&mut rt);
+    choose_reply(&mut rt, Key::Up);
     assert!(rt.state.reply.is_some());
-    rt.key(alt(Key::Down));
-    rt.frame(0.016);
+    choose_reply(&mut rt, Key::Down);
     assert!(rt.state.reply.is_none());
     replace_input(&mut rt, "composer", "gue");
     let completions = web["completions"]

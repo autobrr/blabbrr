@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 
+import type { Collapsed } from "@/core/presentation"
 import type { NetworkId } from "@/protocol"
 
 import { stored } from "../kit"
@@ -27,3 +28,11 @@ export const sectionFolds = {
   direct: stored("snug.directClosed", (value) => value === true, false),
   following: stored("snug.networksClosed", (value) => value === true, false),
 }
+
+export const readCollapsed = (): Collapsed => ({
+  pinned: sectionFolds.pinned.read(),
+  direct: sectionFolds.direct.read(),
+  following: sectionFolds.following.read(),
+  muted: !mutedOpen.read(),
+  networks: folds.read(),
+})

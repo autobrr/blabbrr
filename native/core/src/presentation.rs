@@ -443,12 +443,24 @@ impl Palette {
     }
 }
 
+#[derive(serde::Serialize)]
+pub struct Collapsed {
+    pub pinned: bool,
+    pub direct: bool,
+    pub following: bool,
+    pub muted: bool,
+    pub networks: Vec<u64>,
+}
+
 impl Chat {
     pub fn quiet_panel(&self, room: Option<u64>) -> QuietPanel {
         self.query(json!({"kind":"quiet","room":room}))
     }
     pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
         self.query(json!({"kind":"unreadTarget","backwards":backwards}))
+    }
+    pub fn conversation_target(&self, collapsed: &Collapsed, backwards: bool) -> Option<u64> {
+        self.query(json!({"kind":"conversationTarget","collapsed":collapsed,"backwards":backwards}))
     }
     pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =

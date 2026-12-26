@@ -20,6 +20,7 @@ export function createDrafts(port: Port) {
   let caretMoved: ((caret: number) => void) | null = null
   let selection: { buffer: BufferId; text: string; range: Parameters<HTMLTextAreaElement["setSelectionRange"]> } | null = null
   let pendingFocus: HTMLTextAreaElement | null = null
+  let typing = false
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
@@ -95,8 +96,18 @@ export function createDrafts(port: Port) {
     return target === input.current ? target : null
   }
 
+  function keepTyping() {
+    typing = input.current !== null && input.current === document.activeElement
+  }
+
+  function takeTyping() {
+    const kept = typing
+    typing = false
+    return kept
+  }
+
   return {
-    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, input, takeFocus, restoreSelection,
+    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, input, takeFocus, keepTyping, takeTyping, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

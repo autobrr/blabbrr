@@ -62,6 +62,8 @@ import {
   networkControls,
   sidebarFor,
   unreadTarget,
+  conversationTarget,
+  type Collapsed,
   quietPanel,
   conversationForm,
   operatorPanel,
@@ -766,6 +768,7 @@ export type QueryInput =
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
   | { kind: "quiet"; room: number | null }
   | { kind: "unreadTarget"; backwards: boolean }
+  | { kind: "conversationTarget"; collapsed: Collapsed; backwards: boolean }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
@@ -919,6 +922,9 @@ export function answer(request: QueryInput) {
   if (request.kind === "unreadTarget") {
     const target = unreadTarget(networks, buffers, active, preferences.gatherMuted, request.backwards)
     return target && [target.room, target.after]
+  }
+  if (request.kind === "conversationTarget") {
+    return conversationTarget(networks, buffers, active, preferences.gatherMuted, request.collapsed, request.backwards)
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed

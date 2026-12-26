@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
@@ -236,8 +236,8 @@ async function measureMentions() {
 async function measurePending() {
   const input = page.locator(".composer textarea")
   const bar = page.locator(".reply-bar")
+  await input.press(replyKey("Up"))
   await input.fill("/me")
-  await input.press("Alt+ArrowUp")
   await bar.getByRole("radio", { name: "Name only" }).click()
   const answer = await bar.locator(".reply-bar-target").textContent()
   await page.locator(".composer .send").click()
@@ -314,8 +314,8 @@ async function measureComposer() {
   await field.fill("")
   const blank = await snapshot()
   assert(blank.disabled)
+  await field.press(replyKey("Up"))
   await field.fill("a reply")
-  await field.press("Alt+ArrowUp")
   await bar.locator(".reply-bar-plan code").waitFor({ timeout: 4000 })
   const views = []
   for (const width of [1280, 604, 603, 390]) {

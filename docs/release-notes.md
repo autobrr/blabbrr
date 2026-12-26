@@ -22,6 +22,12 @@ blabbrr now checks two sign-in passwords at a time and lets the others wait up t
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### Switch conversations from the keyboard
+
+In your browser and Rune, **Alt+↑** and **Alt+↓** now open the conversation above or below in the sidebar. To choose a message to reply to, use **Ctrl+↑** and **Ctrl+↓** instead. On Mac, switch with **Option** and choose a reply with **⌘** while the message box is empty.
+
+Press **Shift+Esc** to [mark all as read](chat.md#keyboard-shortcuts). It keeps your draft and leaves muted conversations and server messages alone.
+
 ### Names from a relay
 
 In a wide chat, a small icon now marks a name that comes through a relay, so “via” and the relay’s name no longer cut the name short. Point at the icon to see which relay it is.
