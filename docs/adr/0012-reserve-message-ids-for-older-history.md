@@ -94,7 +94,7 @@ Some messages can still show twice or stay in soju:
 - In text logs, a message to only the channel operators can show twice, because the log does not say who it was for.
 - Text logs hold no host names. A missed message from someone who is ignored by host shows if that person is in no channel with you when blabbrr comes back.
 - In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
-- When the network's clock goes back by more than a minute while blabbrr is away, messages from after the step stay in soju if their time is before the mark.
+- When the network's clock goes back by more than a minute while blabbrr is away, messages from after the step stay in soju if their time is before the mark. When it goes back while blabbrr is connected, the mark goes back with the next live message, so nothing is lost. The next catch-up then covers the repeated stretch of time. A chat that was deleted in that stretch can come back, and for a network that was added in it, messages from before it was added can show as new.
 - If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.
 - soju counts detached channels in its list of conversations and leaves them out. When more than 900 of them have something new, a missed conversation can stay off the list.
 - The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.

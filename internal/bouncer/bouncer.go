@@ -792,7 +792,7 @@ func (s networkSink) hidden(target, text string, at time.Time) {
 }
 
 func (s networkSink) Line(line ircconn.Line) {
-	s.catchUp.follow(&line)
+	s.catchUp.follow(&line, !line.Repeated)
 	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, line: &line})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped an incoming line after shutdown")

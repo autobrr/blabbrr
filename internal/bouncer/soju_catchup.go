@@ -43,8 +43,10 @@ type catchUp struct {
 	mark    history.SojuMark
 	marked  bool
 	written time.Time
-	// newest is the time of the newest message that is saved.
-	newest domain.UnixMilli
+	// newest is the time of the newest message that is saved, on the clock of
+	// the last live one. Once that clock went back, only live messages move it.
+	newest  domain.UnixMilli
+	stepped bool
 	// unbased is the sign-in whose first live message made the mark, before
 	// blabbrr had looked where the older messages end.
 	unbased      uint64
@@ -174,7 +176,7 @@ func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, re
 func (b *Bouncer) sent(network domain.NetworkID, line *ircconn.Line, kept bool) {
 	if running, err := b.running(network); err == nil && running.catchUp != nil {
 		running.catchUp.mixed = true
-		running.catchUp.saved(line, kept)
+		running.catchUp.saved(line, kept, true)
 	}
 }
 
@@ -236,7 +238,7 @@ func (c *catchUp) behind() {
 }
 
 // follow reports whether a line was saved, next to whoever else asks.
-func (c *catchUp) follow(line *ircconn.Line) {
+func (c *catchUp) follow(line *ircconn.Line, live bool) {
 	if c == nil {
 		return
 	}
@@ -245,11 +247,11 @@ func (c *catchUp) follow(line *ircconn.Line) {
 		if settled != nil {
 			settled(kept)
 		}
-		c.saved(&followed, kept)
+		c.saved(&followed, kept, live)
 	}
 }
 
-func (c *catchUp) saved(line *ircconn.Line, kept bool) {
+func (c *catchUp) saved(line *ircconn.Line, kept, live bool) {
 	switch {
 	case !c.history:
 		return
@@ -263,7 +265,10 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 		return
 	}
 	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
-	c.newest = max(c.newest, at)
+	if live && c.marked && at < c.newest-catchUpOverlap/2 {
+		c.stepBack(at)
+	}
+	c.reach(at, live)
 	switch {
 	case !c.marked:
 		c.mark.At, c.mark.Floor, c.marked, c.unbased = at, at, true, c.registration
@@ -275,6 +280,20 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 		if time.Since(c.written) >= markEvery {
 			c.write()
 		}
+	}
+}
+
+// stepBack follows the clock of the network when it goes back. What was
+// removed here at a later time no longer tells what is new.
+func (c *catchUp) stepBack(at domain.UnixMilli) {
+	c.stepped, c.newest, c.mark.At = true, at, min(c.mark.At, at)
+	maps.DeleteFunc(c.mark.Chats.Gone, func(_ string, until domain.UnixMilli) bool { return until > at })
+	c.write()
+}
+
+func (c *catchUp) reach(at domain.UnixMilli, live bool) {
+	if live || !c.stepped {
+		c.newest = max(c.newest, at)
 	}
 }
 
@@ -470,7 +489,9 @@ func (c *catchUp) begin(ctx context.Context, cancel context.CancelFunc) (plan ca
 		plan := catchUpPlan{registration: c.registration, session: running.session, marked: c.compares()}
 		plan.login = historyLogin(c.bouncer.configOf(running), c.bouncer.statusOf(running).Nick)
 		plan.since = c.mark.At - catchUpOverlap
-		plan.since = max(plan.since-plan.since%1000, c.mark.Floor)
+		if plan.since -= plan.since % 1000; c.mark.At >= c.mark.Floor {
+			plan.since = max(plan.since, c.mark.Floor)
+		}
 		if plan.since == c.mark.Floor {
 			plan.seen = maps.Clone(c.mark.Chats.Seen)
 		}
@@ -525,7 +546,9 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 }
 
 func (c *catchUp) caughtUp() {
-	c.mark.At = max(c.mark.At, c.newest)
+	if c.mark.At = max(c.mark.At, c.newest); c.stepped {
+		c.mark.At = c.newest
+	}
 	c.current = true
 	c.write()
 	close(c.done)
@@ -817,7 +840,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 	b, added := c.bouncer, 0
 	for _, next := range steps {
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
-		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
+		c.reach(ircconn.Trusted(at, time.Now()), false)
 		if next.held != nil {
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, blocked) {
 				c.drop(*next.held)
@@ -838,7 +861,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 			line = aside(line)
 		}
 		line.Settled, c.mixed = nil, true
-		c.follow(&line)
+		c.follow(&line, false)
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
 		added++
 	}

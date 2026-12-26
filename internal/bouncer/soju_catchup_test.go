@@ -997,7 +997,7 @@ func TestAFailedSaveEndsWhatLiveMessagesProve(t *testing.T) {
 	s.catchesUp(t)
 	at := time.Now().Truncate(time.Second)
 	for name, fail := range map[string]func(*catchUp, *ircconn.Line){
-		"a failed save": func(c *catchUp, line *ircconn.Line) { c.saved(line, false) },
+		"a failed save": func(c *catchUp, line *ircconn.Line) { c.saved(line, false, true) },
 		"your own":      func(_ *catchUp, line *ircconn.Line) { s.b.sent(s.id, line, true) },
 	} {
 		s.do(t, func(c *catchUp) {
@@ -1172,4 +1172,44 @@ func TestARepeatWithoutItsHostIsStillIgnored(t *testing.T) {
 	})
 	s.server.Say("zeph", "#lounge", "hello")
 	s.reads(t, "#lounge", "hello")
+}
+
+func TestWhatFollowsAStepBackOfTheClockIsFetched(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		for name, leave := range map[string]func(*awaySoju){
+			"drop":    func(s *awaySoju) { s.server.DropConnections() },
+			"restart": func(s *awaySoju) { s.stop(); s.start(t) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: archive.TextLogs}, nil)
+				back := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(-time.Hour), Nick: "zeph", Text: "old"})
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(time.Hour), Nick: "zeph", Text: "before the step"})
+				s.server.Keep("#lounge", simnet.Archived{At: back, Nick: "zeph", Text: "live"})
+				s.server.HoldArchive()
+				s.start(t)
+				s.signsIn(t)
+				s.server.ReleaseArchive()
+				s.catchesUp(t)
+				s.do(t, func(c *catchUp) {
+					line := loungeLine("before the step", back.Add(time.Hour))
+					c.follow(&line, true)
+					s.receives(line)
+				})
+				s.do(t, func(c *catchUp) {
+					line := loungeLine("live", back)
+					c.follow(&line, true)
+					s.receives(line)
+				})
+				s.reads(t, "#lounge", "before the step", "live")
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(time.Second), Nick: "zeph", Text: "missed"})
+				s.server.Keep("wren", simnet.Archived{At: back.Add(time.Second), Nick: "wren", Text: "missed too"})
+				leave(s)
+				s.signsIn(t)
+				s.catchesUp(t)
+				s.reads(t, "#lounge", "before the step", "live", "missed")
+				s.reads(t, "wren", "missed too")
+			})
+		}
+	})
 }
