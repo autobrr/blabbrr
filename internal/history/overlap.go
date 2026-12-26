@@ -134,8 +134,8 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 	}
 	notices := make(map[domain.BufferID][]domain.Message)
 	for after := reserved; len(people) > 0; {
-		page, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=(SELECT id FROM buffers WHERE network_id=? AND kind=?) AND m.id>? AND `+messageKind+`=? ORDER BY m.id LIMIT ?`,
-			network, string(domain.BufferServer), after, string(domain.KindNotice), comparedAtOnce)
+		page, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=(SELECT id FROM buffers WHERE network_id=? AND kind=?) AND m.id>? AND `+messageKind+`=? AND m.flags&?=0 ORDER BY m.id LIMIT ?`,
+			network, string(domain.BufferServer), after, string(domain.KindNotice), flagRefused, comparedAtOnce)
 		if err != nil {
 			return nil, err
 		}

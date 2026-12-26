@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -355,6 +356,18 @@ func TestOnTheWayBackToSojuOnlyItsLoginCanChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit := NetworkEdit{Address: saved.Address, Nick: saved.Nick, Account: saved.Account}
+	cannotRead := func(fields ...domain.SecretField) {
+		l.bouncer.mu.Lock()
+		defer l.bouncer.mu.Unlock()
+		l.bouncer.networks[l.network].config.Secrets.Unreadable = fields
+	}
+	cannotRead(domain.SecretServerPassword)
+	cleared := edit
+	cleared.ServerPassword = new("")
+	if _, err := l.bouncer.EditNetwork(ctx, l.network, cleared); !errors.Is(err, ErrInvalid) {
+		t.Errorf("the server password was cleared while soju has the network paused: %v", err)
+	}
+	cannotRead()
 	direct := edit
 	direct.Address, direct.Account = l.irc.Addr(), ""
 	if _, err := l.bouncer.EditNetwork(ctx, l.network, direct); !errors.Is(err, ErrInvalid) {
@@ -375,6 +388,37 @@ func TestOnTheWayBackToSojuOnlyItsLoginCanChange(t *testing.T) {
 	}
 	if took := time.Since(started); took > time.Second {
 		t.Errorf("the network was back %s after the new password", took)
+	}
+}
+
+func TestARestartOnTheWayBackKnowsThatSojuHasTheNetworkOn(t *testing.T) {
+	var broken atomic.Bool
+	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Refuses: func([]string) string {
+		if broken.Load() {
+			return "database is locked"
+		}
+		return ""
+	}}}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	l.reaches(t, domain.MoveConnecting)
+	broken.Store(true)
+	var saved history.MoveRecord
+	holds(t, "soju to have the network on again", func() (on bool) {
+		record, err := l.reader.SojuMove(t.Context(), l.network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved = record
+		return record.State == domain.MoveReturning && !record.Paused
+	})
+	l.soju.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	restarted := l.bouncer.newSojuMove(saved)
+	restarted.comeBack(ctx)
+	if strings.Contains(restarted.move.Reason, notBackYet) {
+		t.Errorf("the reason is %q", restarted.move.Reason)
 	}
 }
 
@@ -596,7 +640,10 @@ func TestTheSameWordsFromAnotherClientShow(t *testing.T) {
 			labels := make(chan string, 1)
 			options := simnet.Options{MessageReplies: func(target, label string) []string {
 				if target == "#lounge" {
-					labels <- label
+					select {
+					case labels <- label:
+					default:
+					}
 					return []string{}
 				}
 				lines := []string{":zeph!u@host PRIVMSG #lounge :answered"}

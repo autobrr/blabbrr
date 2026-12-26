@@ -136,7 +136,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		}
 	}
 	if search.Person != "" {
-		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=?`, search.Server, from, to, string(domain.KindNotice))
+		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused)
 		if err != nil {
 			return nil, err
 		}

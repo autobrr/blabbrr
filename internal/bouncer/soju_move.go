@@ -186,8 +186,6 @@ type sojuMove struct {
 	move    history.MoveRecord
 	plan    history.MovePlan
 	timing  MoveTiming
-	// resumed is set once soju has the network on again on the way back.
-	resumed bool
 }
 
 func (b *Bouncer) newSojuMove(move history.MoveRecord) *sojuMove {
@@ -325,7 +323,7 @@ func (w *sojuMove) giveUp(ctx context.Context, cause error) error {
 			if held {
 				move.State = domain.MoveReturning
 			}
-			move.Reason, move.Untrusted, move.Channels = reason, untrusted, rooms
+			move.Reason, move.Untrusted, move.Channels, move.Paused = reason, untrusted, rooms, move.Paused || move.Owed
 		})
 		if err != nil {
 			return struct{}{}, err
@@ -796,7 +794,7 @@ func (w *sojuMove) comeBack(ctx context.Context) {
 			return
 		}
 		w.log.Warn().Err(err).Msg("could not turn the network on again in soju yet")
-		if reason := cause + notBackYet + w.explain(err); !w.resumed && reason != w.move.Reason && w.move.State == domain.MoveReturning {
+		if reason := cause + notBackYet + w.explain(err); w.move.Paused && reason != w.move.Reason && w.move.State == domain.MoveReturning {
 			if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Reason = reason }); err != nil && ctx.Err() == nil {
 				w.log.Error().Err(err).Msg("could not save why the network is not back in soju yet")
 			}
@@ -830,7 +828,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	}
 	config := w.bouncer.configOf(running)
 	if _, _, soju := sojuBinding(config); !soju || sourceOf(config) != w.move.Source {
-		return !w.resumed, "Its connection to soju changed meanwhile. Check in soju whether the network is on.", nil
+		return w.move.Paused, "Its connection to soju changed meanwhile. Check in soju whether the network is on.", nil
 	}
 	control, err := ircconn.OpenSojuControl(ctx, w.bouncer.sojuLogin(running, sojuMoveClient))
 	if err != nil {
@@ -850,7 +848,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 			return false, "", err
 		}
 	}
-	if w.resumed = true; w.move.Paused {
+	if w.move.Paused {
 		if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Paused = false }); err != nil {
 			return false, "", err
 		}

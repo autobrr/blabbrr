@@ -545,11 +545,20 @@ func TestPrivateNoticesThatLiveChatKeptInTheServerBufferAreLeftOut(t *testing.T)
 	}
 	sent := notice(server.ID, 7000, "silt", "chanserv: again")
 	sent.Self = true
-	b.say(t, said(chat.ID, 5000, "silt", "op me"), notice(server.ID, 6000, "ChanServ", "done"), notice(server.ID, 6500, "zeph", "hello"), sent, said(chat.ID, 8000, "silt", "thanks"))
-	b.stage(t, chat.ID, "", "end", notice(0, 1000, "ChanServ", "welcome"), said(0, 5000, "silt", "op me"), notice(0, 6000, "ChanServ", "done"), notice(0, 7000, "silt", "again"), said(0, 8000, "silt", "thanks"))
+	turned := notice(server.ID, 4000, "silt", "chanserv: turned away")
+	turned.Self, turned.Unconfirmed = true, true
+	b.say(t, turned, said(chat.ID, 5000, "silt", "op me"), notice(server.ID, 6000, "ChanServ", "done"), notice(server.ID, 6500, "zeph", "hello"), sent, said(chat.ID, 8000, "silt", "thanks"))
+	kept, err := b.reader.Unconfirmed(t.Context(), turned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.Refuse(t.Context(), kept); err != nil {
+		t.Fatal(err)
+	}
+	b.stage(t, chat.ID, "", "end", notice(0, 1000, "ChanServ", "welcome"), notice(0, 4000, "silt", "turned away"), said(0, 5000, "silt", "op me"), notice(0, 6000, "ChanServ", "done"), notice(0, 7000, "silt", "again"), said(0, 8000, "silt", "thanks"))
 	b.settle(t)
 	b.place(t)
-	if got, want := b.texts(t, chat.ID), []string{"welcome", "op me", "thanks"}; !slices.Equal(got, want) {
+	if got, want := b.texts(t, chat.ID), []string{"welcome", "turned away", "op me", "thanks"}; !slices.Equal(got, want) {
 		t.Fatalf("the chat reads %q, want %q", got, want)
 	}
 }

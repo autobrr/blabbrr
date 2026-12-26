@@ -137,6 +137,27 @@ func TestEachSavedMessageStandsForOneFromSoju(t *testing.T) {
 	}
 }
 
+func TestARefusedNoticeStandsForNoneFromSoju(t *testing.T) {
+	r := openRooms(t)
+	mine := said(r.lounge, 1000, "silt", "oak: psst")
+	mine.Kind, mine.Self, mine.Unconfirmed = domain.KindNotice, true, true
+	refused := r.say(t, mine)[0]
+	from := said(0, 1000, "silt", "psst")
+	from.Kind = domain.KindNotice
+	for _, stands := range []bool{true, false} {
+		copies, err := r.reader.SojuCopies(t.Context(), CopySearch{Server: r.lounge, Person: "oak", From: from.Time, To: from.Time})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := copies.Take(from); found != stands {
+			t.Errorf("the notice stands for the one from soju: %v", found)
+		}
+		if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTheSavedOnesShowWhereTheOldOnesOfASecondEnd(t *testing.T) {
 	r := openRooms(t)
 	r.say(t, said(r.lounge, 1000, "ivy", "ok"), said(r.lounge, 1000, "ivy", "live"), said(r.lounge, 1000, "ivy", "ok"))

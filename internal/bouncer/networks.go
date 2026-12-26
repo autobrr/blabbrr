@@ -28,7 +28,9 @@ func reachedDifferently(before, after domain.NetworkConfig) bool {
 // changesOnlyItsLogin tells whether an edit changes nothing about the connection
 // but the password and the trusted certificate, which the way back to soju can need.
 func changesOnlyItsLogin(before, after domain.NetworkConfig) bool {
-	after.Pins, after.Secrets.AccountPassword, after.Secrets.Unreadable = before.Pins, before.Secrets.AccountPassword, before.Secrets.Unreadable
+	after.Pins = before.Pins
+	before.Secrets.Replace(domain.SecretAccountPassword, "")
+	after.Secrets.Replace(domain.SecretAccountPassword, "")
 	return !reachedDifferently(before, after)
 }
 
