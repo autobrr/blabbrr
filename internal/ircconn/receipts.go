@@ -23,7 +23,7 @@ type utterance struct {
 }
 
 func utteranceOf(message ircmsg.Message) utterance {
-	return utterance{command: message.Command, nick: message.Nick(), target: domain.Fold(message.Params[0]), text: message.Params[1], second: sentAt(message).Unix()}
+	return utterance{command: message.Command, nick: message.Nick(), target: message.Params[0], text: message.Params[1], second: sentAt(message).Unix()}
 }
 
 type delivered struct {
@@ -36,8 +36,8 @@ type delivered struct {
 }
 
 type heldBack struct {
-	receipts []delivered
-	since    int
+	said  []utterance
+	since int
 }
 
 type receipts struct {
@@ -76,34 +76,35 @@ func (r *receipts) expect(said utterance) {
 
 func (r *receipts) lost() {
 	for _, held := range r.held {
-		for _, receipt := range held.receipts {
-			r.expect(receipt.said)
+		for _, said := range held.said {
+			r.expect(said)
 		}
 	}
 	clear(r.held)
 	r.lines, r.said = nil, utterance{}
 }
 
-func (r *receipts) settle(receipt delivered, saved bool) []delivered {
+func (r *receipts) ready(receipt delivered, saved bool) bool {
 	held := r.held[receipt.chat]
 	switch {
 	case receipt.said == utterance{} && len(r.held) > 0:
-		return nil
+		return false
 	case !saved && held == nil:
 		r.held[receipt.chat] = &heldBack{}
-		return nil
+		return false
 	case !saved:
 		held.since = 0
-		return nil
+		return false
 	case held == nil:
-		return []delivered{receipt}
+		return true
 	}
-	held.receipts = append(held.receipts, receipt)
-	if held.since++; held.since < sojuRepeats {
-		return nil
+	if held.since++; held.since == sojuRepeats {
+		delete(r.held, receipt.chat)
+		return true
 	}
-	delete(r.held, receipt.chat)
-	return held.receipts
+	held.said = append(held.said, receipt.said)
+	held.said = held.said[max(0, len(held.said)-sojuRepeats):]
+	return false
 }
 
 func (s *Session) answerPings() {
@@ -132,9 +133,9 @@ func (s *Session) onPing(message ircmsg.Message) {
 }
 
 func (s *Session) chatOf(said utterance) string {
-	name := strings.TrimLeft(said.target, "~&@%+")
-	if domain.IsChannelName(name) || s.isSelf(said.nick) {
-		return name
+	name := strings.TrimLeft(said.target, "#&!+~@%")
+	if name != said.target || s.isSelf(said.nick) {
+		return domain.Fold(name)
 	}
 	return domain.Fold(said.nick)
 }
@@ -184,29 +185,16 @@ func (s *Session) confirm(receipt delivered, saved bool) {
 		close(receipt.heard)
 		return
 	}
-	ready := []delivered{receipt}
 	s.mu.Lock()
-	if s.currentLocked(receipt) {
-		ready = s.receipts.settle(receipt, saved)
-	} else if !saved {
-		ready = nil
+	current := s.registered && receipt.generation == s.generation
+	ready := current && s.receipts.ready(receipt, saved)
+	if !current && saved {
+		s.receipts.expect(receipt.said)
 	}
 	s.mu.Unlock()
-	for _, receipt := range ready {
-		s.mu.Lock()
-		current := s.currentLocked(receipt)
-		if !current {
-			s.receipts.expect(receipt.said)
-		}
-		s.mu.Unlock()
-		if current {
-			_ = s.conn.Send("PONG", receipt.token)
-		}
+	if ready {
+		_ = s.conn.Send("PONG", receipt.token)
 	}
-}
-
-func (s *Session) currentLocked(receipt delivered) bool {
-	return s.registered && receipt.generation == s.generation
 }
 
 func (s *Session) alreadyHeard(message ircmsg.Message) bool {
