@@ -110,6 +110,7 @@ func (b *Bouncer) StartMove(ctx context.Context, request MoveRequest) (domain.So
 		if b.moving.Load() {
 			return domain.SojuMove{}, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
 		}
+		plan.Known = channelNames(config.Channels)
 		move, err := b.store.QueueSojuMove(ctx, request.Network, sourceOf(config), plan)
 		if err != nil {
 			return domain.SojuMove{}, err
@@ -437,7 +438,44 @@ func (w *sojuMove) direct() (domain.NetworkConfig, error) {
 	return movedConfig(w.bouncer.configOf(running), w.plan.Config), nil
 }
 
-// check finds out whether the move can work, before anything changes.
+func channelNames(channels []domain.ChannelConfig) []string {
+	names := make([]string, 0, len(channels))
+	for _, channel := range channels {
+		names = append(names, channel.Name)
+	}
+	return names
+}
+
+// followChannels adds what the person joined and leaves out what they left
+// since the move was asked for.
+func (w *sojuMove) followChannels(config domain.NetworkConfig) (changed bool) {
+	plan, was := &w.plan.Config, w.plan.Known
+	for _, name := range was {
+		if slices.ContainsFunc(config.Channels, sameChannel(name)) {
+			continue
+		}
+		plan.Channels, changed = slices.DeleteFunc(slices.Clone(plan.Channels), sameChannel(name)), true
+		plan.Secrets.ChannelKeys = maps.Clone(plan.Secrets.ChannelKeys)
+		plan.Secrets.ForgetChannelKey(name)
+	}
+	for _, channel := range config.Channels {
+		if slices.ContainsFunc(was, func(name string) bool { return sameChannel(name)(channel) }) {
+			continue
+		}
+		changed = true
+		if slices.ContainsFunc(plan.Channels, sameChannel(channel.Name)) {
+			continue
+		}
+		plan.Channels = append(slices.Clone(plan.Channels), domain.ChannelConfig{Name: channel.Name})
+		plan.Secrets.ChannelKeys = maps.Clone(plan.Secrets.ChannelKeys)
+		plan.Secrets.Put(domain.ChannelKeyField(channel.Name), config.Secrets.ChannelKeys[channel.Name])
+	}
+	w.plan.Known = channelNames(config.Channels)
+	return changed
+}
+
+// check finds out whether the move can work, before anything changes. It
+// starts over when a channel was joined or left meanwhile.
 func (w *sojuMove) check(ctx context.Context) error {
 	var link ircconn.SojuLink
 	if err := w.insist(ctx, w.bouncer.sojuPatience(), sojuRetryFirst, sojuRetryLast, func() (err error) {
@@ -460,7 +498,7 @@ func (w *sojuMove) check(ctx context.Context) error {
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
 		running, err := w.unchanged()
-		if err != nil {
+		if err != nil || w.followChannels(w.bouncer.configOf(running)) {
 			return struct{}{}, err
 		}
 		err = w.save(ctx, &w.plan, func(move *history.MoveRecord) {
@@ -511,11 +549,10 @@ func (w *sojuMove) inspect(ctx context.Context) (ircconn.SojuLink, error) {
 			return ircconn.SojuLink{}, err
 		}
 	}
-	names := make([]string, 0, len(w.plan.Config.Channels))
-	for _, channel := range w.plan.Config.Channels {
-		names = append(names, channel.Name)
+	if _, err := perform(ctx, w.bouncer, func(context.Context) (bool, error) { return w.followChannels(w.bouncer.configOf(running)), nil }); err != nil {
+		return ircconn.SojuLink{}, err
 	}
-	modes, err := control.Modes(ctx, names)
+	modes, err := control.Modes(ctx, channelNames(w.plan.Config.Channels))
 	if err != nil {
 		return ircconn.SojuLink{}, err
 	}
@@ -726,7 +763,7 @@ func (w *sojuMove) tryDirect(ctx context.Context) (err error) {
 	}
 	saveCtx, cancelSave := context.WithCancelCause(ctx)
 	defer cancelSave(nil)
-	trial := newLenientTrial(config, cmp.Or(b.options.RefusedJoinWait, 30*time.Second), cancelSave)
+	trial := newLenientTrial(config, cmp.Or(b.options.RefusedJoinWait, 30*time.Second), cancelSave, func(line ircconn.Line) { w.receive(ctx, line) })
 	defer trial.stop()
 	b.mu.RLock()
 	away := b.upstreamAwayLocked(running)

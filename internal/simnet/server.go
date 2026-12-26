@@ -71,6 +71,9 @@ type Options struct {
 
 	// Receipts asks for a confirmation after each message, as soju does.
 	Receipts bool
+	// ReceiptsOf asks only the clients with this username. soju answers too
+	// slowly for a busy network.
+	ReceiptsOf string
 }
 
 type Upstream struct {
@@ -158,6 +161,7 @@ type client struct {
 	out        chan string
 	nick       string
 	user       bool
+	username   string
 	registered bool
 	shadow     bool
 	operator   bool
@@ -597,7 +601,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "USER":
 		c.user = true
 		if len(params) >= 4 {
-			c.realname = params[3]
+			c.username, c.realname = params[0], params[3]
 		}
 		s.registerLocked(c)
 	case "METADATA":
@@ -1382,7 +1386,7 @@ func (s *Server) rawLocked(c *client, line string) {
 		return
 	}
 	lines := []string{line}
-	if s.options.Receipts {
+	if s.options.Receipts || s.options.ReceiptsOf != "" && s.options.ReceiptsOf == c.username {
 		if token, asks := s.receipts.ask(line); asks {
 			lines = append(lines, "PING "+token)
 		}

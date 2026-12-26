@@ -21,6 +21,9 @@ import (
 
 const movePatience = 4 * time.Second
 
+// directUser is the username that only the direct connections of blabbrr have.
+const directUser = "direct"
+
 type sojuRig struct {
 	server   *simnet.Server
 	soju     *backlogtest.Soju
@@ -37,6 +40,7 @@ type sojuRig struct {
 
 func startRig(t *testing.T, version, store string, options simnet.Options, talk backlogtest.SojuTalk) *sojuRig {
 	t.Helper()
+	options.ReceiptsOf = directUser
 	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", options)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +90,7 @@ func (r *sojuReader) request(t *testing.T, network domain.NetworkID) MoveRequest
 	if !plan.Complete {
 		t.Fatalf("soju did not tell everything: %+v", plan)
 	}
-	request := MoveRequest{Network: network, Address: plan.Address, TLS: plan.TLS, Nick: plan.Nick, Username: plan.Username, Realname: plan.Realname, OldMessages: true}
+	request := MoveRequest{Network: network, Address: plan.Address, TLS: plan.TLS, Nick: plan.Nick, Username: directUser, Realname: plan.Realname, OldMessages: true}
 	for _, room := range plan.Channels {
 		if room.Join {
 			request.Channels = append(request.Channels, MoveChannel{Name: room.Name})
@@ -204,6 +208,10 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 			}
 		}
 	}
+	received := make(map[string]bool)
+	for _, line := range r.server.Received() {
+		received[line] = true
+	}
 	r.talk.mu.Lock()
 	first, last, missing := -1, -1, 0
 	once := make(map[string]int)
@@ -215,7 +223,9 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 			if missing++; first < 0 {
 				first = i
 			}
-			last = i
+			if last = i; received[line] {
+				t.Errorf("%q was received and lost", line)
+			}
 		} else if saved[line] > once[line] && !strings.HasSuffix(line, " ok") {
 			if twice++; twice > mostTwice {
 				t.Logf("%q shows as %q", line, places[line])

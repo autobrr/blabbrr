@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ import (
 // when somebody runs it by hand.
 const moreMoves = "BLABBRR__RANDOM_MOVES"
 
-const randomRoom, randomDetached = "#lounge", "#quiet"
+const randomRoom, randomDetached, randomDirect = "#lounge", "#quiet", "direct "
 
 type moveTrouble struct{ steps, jumps, breaks, restarts bool }
 
@@ -34,7 +35,7 @@ type randomSaid struct {
 	since time.Time
 }
 
-type randomCounts struct{ moves, moved, lines, lost, apart, doubled atomic.Int64 }
+type randomCounts struct{ moves, moved, lines, direct, lost, apart, doubled atomic.Int64 }
 
 // randomMove is one move while people talk, clocks step and connections break.
 type randomMove struct {
@@ -61,6 +62,8 @@ type randomMove struct {
 	early        bool
 	away         bool
 	alone        bool
+	// direct counts what people said on the direct connection, each with its own words.
+	direct, directBreaks int
 	// straggles is set while soju stores what it sends to nobody.
 	straggles, straggled atomic.Bool
 }
@@ -140,6 +143,57 @@ func (m *randomMove) straggle(random *rand.Rand) func(string, []string) {
 			speakWith(random, m.server.Straggle)
 		}
 		m.straggles.Store(false)
+		if random.IntN(2) == 0 {
+			m.server.HoldArchive()
+			time.AfterFunc(time.Duration(random.IntN(40))*time.Millisecond, m.server.ReleaseArchive)
+		}
+	}
+}
+
+// speakDirectly talks on the IRC server while the move can still turn back.
+func (m *randomMove) speakDirectly(breaks bool) {
+	if !slices.Contains(m.irc.Members(randomRoom), "silt") {
+		return
+	}
+	for range m.random.IntN(3) {
+		nick, target := "zeph", randomRoom
+		if m.chance(3) {
+			nick, target = "oak", "silt"
+		}
+		m.irc.Say(nick, target, randomDirect+strconv.Itoa(m.direct))
+		m.direct++
+	}
+	if breaks && m.directBreaks > 0 && m.chance(8) {
+		m.directBreaks--
+		m.irc.DropConnections()
+	}
+}
+
+// compareDirect checks what blabbrr received, which is what it answered the ping after.
+func (m *randomMove) compareDirect(t *testing.T, total *randomCounts) {
+	t.Helper()
+	received := m.irc.Confirmed()
+	if _, err := perform(t.Context(), m.b, func(context.Context) (struct{}, error) { return struct{}{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	saved := make(map[string]int)
+	for _, chat := range []string{randomRoom, "oak"} {
+		for _, message := range m.room(t, chat) {
+			if strings.HasPrefix(message.Text, randomDirect) {
+				saved[message.Text]++
+			}
+		}
+	}
+	for _, text := range received {
+		if total.direct.Add(1); saved[text] == 0 {
+			total.lost.Add(1)
+			t.Errorf("%q was received directly and lost", text)
+		}
+	}
+	for text, times := range saved {
+		if times > 1 {
+			t.Errorf("%q was received directly and shows %d times", text, times)
+		}
 	}
 }
 
@@ -265,6 +319,9 @@ func (m *randomMove) compare(t *testing.T, moved bool, total *randomCounts) {
 		}
 	}
 	for line, times := range saved {
+		if strings.HasPrefix(line.text, randomDirect) {
+			continue
+		}
 		more := times - m.kept[line]
 		switch {
 		case more <= 0 || m.kept[line] == 0 && line.chat == randomDetached:
@@ -279,7 +336,7 @@ func (m *randomMove) compare(t *testing.T, moved bool, total *randomCounts) {
 }
 
 func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *randomCounts) {
-	m := &randomMove{random: random, kept: make(map[randomLine]int), apart: make(map[randomLine]int), newest: make(map[string]domain.UnixMilli), early: true, breaks: 2}
+	m := &randomMove{random: random, kept: make(map[randomLine]int), apart: make(map[randomLine]int), newest: make(map[string]domain.UnixMilli), early: true, breaks: 2, directBreaks: 2}
 	m.old = m.chance(2)
 	followed := m.chance(2)
 	archive := &simnet.Archive{Live: true, TextLogs: m.chance(2), Kept: m.keeps}
@@ -293,7 +350,7 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 		m.detach()
 	}
 	var err error
-	if m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Registration: m.straggle(rand.New(rand.NewPCG(random.Uint64(), 0)))}); err != nil {
+	if m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Receipts: true, Registration: m.straggle(rand.New(rand.NewPCG(random.Uint64(), 0)))}); err != nil {
 		t.Fatal(err)
 	}
 	if m.chance(4) {
@@ -318,6 +375,7 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 	expired := time.After(3 * waitLimit)
 	for m.state(t).State.Active() {
 		m.stir(t, trouble)
+		m.speakDirectly(trouble.breaks)
 		select {
 		case <-expired:
 			t.Fatalf("the move is %+v", m.state(t))
@@ -338,6 +396,7 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 	}
 	total.moves.Add(1)
 	m.compare(t, ended.State == domain.MoveMoved, total)
+	m.compareDirect(t, total)
 	m.stop()
 }
 
@@ -364,7 +423,7 @@ func TestRandomMovesLoseNothing(t *testing.T) {
 					moveAtRandom(t, rand.New(rand.NewPCG(uint64(move), 413)), trouble, total)
 				})
 			}
-			t.Log(fmt.Sprint(total.moves.Load(), " moves, ", total.moved.Load(), " off soju, ", total.lines.Load(), " messages, ", total.lost.Load(), " lost, ", total.apart.Load(), " lost by their time, ", total.doubled.Load(), " twice"))
+			t.Log(fmt.Sprint(total.moves.Load(), " moves, ", total.moved.Load(), " off soju, ", total.lines.Load(), " messages, ", total.direct.Load(), " received directly, ", total.lost.Load(), " lost, ", total.apart.Load(), " lost by their time, ", total.doubled.Load(), " twice"))
 			if total.moved.Load() == 0 {
 				t.Error("no network moved")
 			}

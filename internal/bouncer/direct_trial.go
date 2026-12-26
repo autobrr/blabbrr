@@ -33,6 +33,8 @@ type directTrial struct {
 	released   chan struct{}
 	// refused is set for a trial that goes on without the channels that keep us out.
 	refused map[string]domain.MoveRoom
+	// save keeps a message at once, whatever becomes of the trial.
+	save    func(ircconn.Line)
 	overdue bool
 }
 
@@ -49,9 +51,9 @@ type lostTrialError string
 
 func (e lostTrialError) Error() string { return string(e) }
 
-func newLenientTrial(config domain.NetworkConfig, wait time.Duration, cancelSave context.CancelCauseFunc) *directTrial {
+func newLenientTrial(config domain.NetworkConfig, wait time.Duration, cancelSave context.CancelCauseFunc, save func(ircconn.Line)) *directTrial {
 	trial := newDirectTrial(config, wait, cancelSave)
-	trial.refused = make(map[string]domain.MoveRoom)
+	trial.refused, trial.save = make(map[string]domain.MoveRoom), save
 	return trial
 }
 
@@ -179,6 +181,10 @@ func (t *directTrial) Line(line ircconn.Line) {
 		live.Line(line)
 		return
 	}
+	if t.savesNow(line) {
+		t.save(line)
+		return
+	}
 	deliver := func(live networkSink) { live.Line(line) }
 	left := line.Left || line.Self && line.Kind == domain.KindPart
 	if left && !t.lenient() || line.Self && line.Kind == domain.KindNick {
@@ -206,6 +212,17 @@ func (t *directTrial) Line(line ircconn.Line) {
 		}
 		return true, nil
 	}, deliver)
+}
+
+// savesNow reports whether a line is a message from someone that came while
+// the network can still go back. Nobody else keeps a copy of it.
+func (t *directTrial) savesNow(line ircconn.Line) bool {
+	if !t.lenient() || !line.Kind.Conversational() || line.Target == "" && line.User == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.live == nil && t.ready.Phase != ""
 }
 
 var errNickHeld = fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)

@@ -546,6 +546,7 @@ func (c *catchUp) caughtUp() {
 
 // baseline finds where the messages end that soju had before blabbrr came.
 func (c *catchUp) baseline(ctx context.Context, old *ircconn.OldChats, plan catchUpPlan) error {
+	began := domain.UnixMilli(time.Now().UnixMilli())
 	edge, err := old.Edge(ctx)
 	if err != nil {
 		return err
@@ -558,7 +559,7 @@ func (c *catchUp) baseline(ctx context.Context, old *ircconn.OldChats, plan catc
 			return struct{}{}, errUnsaved
 		}
 		c.marked, c.unbased = true, 0
-		c.mark.Floor, c.mark.Chats.Seen, c.mark.Chats.First = edge.At, edge.Seen, nil
+		c.mark.Floor, c.mark.Chats.Seen, c.mark.Chats.First, c.mark.Chats.Began = edge.At, edge.Seen, nil, began
 		c.mark.At, c.newest = max(edge.At, c.newest), max(edge.At, c.newest)
 		c.caughtUp()
 		return struct{}{}, nil

@@ -26,6 +26,8 @@ type MovePlan struct {
 	Losing []string
 	// OldMessages is set when the move has to bring all old messages first.
 	OldMessages bool
+	// Known names the channels of the network when it was last compared with this plan.
+	Known []string
 }
 
 type MoveRecord struct {
@@ -40,6 +42,7 @@ type storedMove struct {
 	Config domain.NetworkConfig          `json:"config"`
 	Sealed map[domain.SecretField]string `json:"sealed,omitempty"`
 	Losing []string                      `json:"losing,omitempty"`
+	Known  []string                      `json:"known,omitempty"`
 
 	OldMessages bool `json:"oldMessages,omitzero"`
 }
@@ -60,7 +63,7 @@ func moveScope(network domain.NetworkID, field domain.SecretField) encryption.Sc
 }
 
 func sealMove(keys *encryption.Keyring, network domain.NetworkID, plan MovePlan) (string, error) {
-	stored := storedMove{Config: plan.Config, Losing: plan.Losing, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
+	stored := storedMove{Config: plan.Config, Losing: plan.Losing, Known: plan.Known, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
 	fields := plan.Config.Secrets.Fields()
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		sealed, err := keys.Seal(moveScope(network, field), fields[field])
@@ -140,7 +143,7 @@ func (s *Store) SojuMovePlan(ctx context.Context, network domain.NetworkID) (Mov
 	if err != nil {
 		return MovePlan{}, err
 	}
-	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, OldMessages: stored.OldMessages}
+	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, Known: stored.Known, OldMessages: stored.OldMessages}
 	for field, sealed := range stored.Sealed {
 		plain, err := s.keys.Open(moveScope(network, field), sealed)
 		if err != nil {

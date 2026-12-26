@@ -27,6 +27,8 @@ type SojuMark struct {
 }
 
 type MarkedChats struct {
+	// Began is when blabbrr first looked, on the clock of this computer.
+	Began domain.UnixMilli `json:"began,omitzero"`
 	// First names the chats that live chat had heard from when Floor was only
 	// the time of the first live message. What soju has before is old.
 	First []string `json:"first,omitempty"`
@@ -127,7 +129,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 	copies := &Copies{words: fingerprint{maphash.MakeSeed()}, whole: search.Whole}
 	from, to := wholeSecond(search.From)-clockDrift, search.To+clockDrift
 	for _, room := range search.Rooms {
-		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room, from, to, flagConversational|flagRefused, flagConversational)
+		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room, from, to, flagConversational|flagRefused|flagDirect, flagConversational)
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +138,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		}
 	}
 	if search.Person != "" {
-		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused)
+		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused|flagDirect)
 		if err != nil {
 			return nil, err
 		}

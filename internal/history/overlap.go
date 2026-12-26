@@ -135,7 +135,7 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 	notices := make(map[domain.BufferID][]domain.Message)
 	for after := reserved; len(people) > 0; {
 		page, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=(SELECT id FROM buffers WHERE network_id=? AND kind=?) AND m.id>? AND `+messageKind+`=? AND m.flags&?=0 ORDER BY m.id LIMIT ?`,
-			network, string(domain.BufferServer), after, string(domain.KindNotice), flagRefused, comparedAtOnce)
+			network, string(domain.BufferServer), after, string(domain.KindNotice), flagRefused|flagDirect, comparedAtOnce)
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +169,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	var replies []waitingReply
 	for after := reserved; ; {
 		saved, err := queryMessages(ctx, db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? = ? ORDER BY m.id LIMIT ?`,
-			room, after, flagConversational|flagRefused, flagConversational, comparedAtOnce)
+			room, after, flagConversational|flagRefused|flagDirect, flagConversational, comparedAtOnce)
 		if err != nil {
 			return overlap{}, err
 		}

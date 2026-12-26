@@ -207,28 +207,43 @@ func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name
 // message. Without one, the channel begins with the old messages, or where
 // blabbrr began if they were not added.
 func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixMilli, error) {
-	b := w.bouncer
 	running, err := w.unchanged()
 	if err != nil {
 		return 0, err
 	}
-	room, err := b.reader.BufferNamed(ctx, w.network, running.nameOf(ircconn.OldPage{Name: name}))
+	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, running.nameOf(ircconn.OldPage{Name: name}))
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return 0, err
 	}
 	if err == nil {
-		if heard, err := b.reader.LastHeard(ctx, room.ID); heard != 0 || err != nil {
+		if heard, err := w.bouncer.reader.LastHeard(ctx, room.ID); heard != 0 || err != nil {
 			return ircconn.Trusted(heard, time.Now()), err
 		}
 	}
-	job, err := b.reader.SojuJob(ctx, w.network)
+	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return 0, err
 	}
 	if job.State == domain.SojuDone || running.catchUp == nil {
 		return 0, nil
 	}
-	return running.catchUp.mark.Floor, nil
+	return cmp.Or(running.catchUp.mark.Chats.Began, running.catchUp.mark.Floor), nil
+}
+
+// receive saves a message from the direct connection before the next one is
+// read. It stays here, even if the network goes back to soju.
+func (w *sojuMove) receive(ctx context.Context, line ircconn.Line) {
+	_, err := finish(context.WithoutCancel(ctx), w.bouncer, func(context.Context) (struct{}, error) {
+		running, err := w.bouncer.running(w.network)
+		if err == nil {
+			w.bouncer.intake.receive(operation{network: w.network, generation: running.generation, line: &line, direct: w.plan.Config.Nick, released: true})
+			w.bouncer.intake.flush()
+		}
+		return struct{}{}, err
+	})
+	if err != nil {
+		w.log.Error().Err(err).Msg("could not take in a message from the direct connection")
+	}
 }
 
 // placeDetached adds a page without showing the channel, because the person

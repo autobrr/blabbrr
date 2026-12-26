@@ -22,6 +22,7 @@ const (
 	flagMentionRead
 	flagUnconfirmed
 	flagRefused
+	flagDirect
 )
 
 const (
@@ -49,12 +50,15 @@ type Draft struct {
 	Self        bool
 	Unconfirmed bool
 	Refused     bool
-	Highlight   bool
-	MsgID       string
-	ClientTag   string
-	Reply       ReplyTarget
-	Speaker     string
-	Cut         int
+	// Direct is set when a message came over a direct connection while the
+	// network was still on soju, which has no copy of it.
+	Direct    bool
+	Highlight bool
+	MsgID     string
+	ClientTag string
+	Reply     ReplyTarget
+	Speaker   string
+	Cut       int
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
@@ -626,6 +630,9 @@ func draftFlags(draft Draft) int {
 	}
 	if draft.Refused {
 		flags |= flagRefused
+	}
+	if draft.Direct {
+		flags |= flagDirect
 	}
 	if draft.Highlight {
 		flags |= flagHighlight

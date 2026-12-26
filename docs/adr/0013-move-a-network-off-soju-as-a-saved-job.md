@@ -25,6 +25,8 @@ It ends as moved or failed. One transaction saves the direct settings and moved 
 
 The login for the direct connection is encrypted in the job and is wiped when the job moves, fails or starts its way back. It is never returned, and a new attempt needs it again. Channel keys that soju shares are used without being shown.
 
+A channel that you join or leave while the move waits or checks counts for the move, too. A new one goes through the same checks, so a key or an invite that is missing stops the move before the pause. After that, joins and parts wait like messages do.
+
 One network moves at a time. A network on its way back does not hold up the next one, and does not wait for it either.
 
 While soju may be paused, the network cannot be edited, disconnected or removed. On its way back, only what soju can need to let blabbrr in again can change: the password and the trusted certificate, besides the name and the website. A change makes blabbrr try again at once. The network can also be removed then, which ends its waiting messages.
@@ -39,9 +41,11 @@ The check, the pause and the time after the pause each wait until every message 
 
 - **The connection did not break.** soju stores a message and sends it in one step, in the same order for every client. So everything that it stored before it answers a ping has arrived before that answer. blabbrr then waits until those lines are saved, too.
 - **The connection broke.** The catch-up of [ADR 0012](0012-reserve-message-ids-for-older-history.md) fetches what was missed. The move waits for it and runs no fetch of its own beside it.
-- **The channel is detached.** soju never sends its messages here, so the move fetches them. It starts a minute before the last message from someone else that is saved here. Without one, it starts at the beginning if the old messages were added, or else where blabbrr began. A detached channel that was not open here stays hidden. Its messages count as read and alert nobody.
+- **The channel is detached.** soju never sends its messages here, so the move fetches them. It starts a minute before the last message from someone else that came through soju and is saved here. Without one, it starts at the beginning if the old messages were added, or else a minute before blabbrr first looked at soju. A detached channel that was not open here stays hidden. Its messages count as read and alert nobody.
 
 The last look is needed because soju 0.8.2 and 0.11.1 close the connection to the IRC server shortly after they answer that a network is off. A message that arrives in between is stored and sent to nobody. The connection is certainly closed once the IRC server has given blabbrr the nick that soju used. Where one nick can have several connections, or the nick changes with the move, blabbrr relies on the time that signing in takes. blabbrr is in the channels by then, so this look costs no message. It compares what soju stored since a minute before the pause, and reads the detached channels, which are therefore no part of the pause either.
+
+The direct connection already receives messages while the move can still turn back. blabbrr saves each of them before it reads the next one, so a refusal, a lost connection or a stop does not lose it. soju has no copy of these messages. They carry a mark, so that no comparison with soju counts them and the place where a detached channel goes on stays the same. Joins, topics and member lists from the direct connection wait until the network has moved, so they can stand below the first messages.
 
 A move that fails makes the same comparison on the way back. The place from which it compares stays where it was at the pause, however long the network was off. What it finds then can stand below newer messages.
 
@@ -61,7 +65,7 @@ When a channel is detached right after blabbrr came back and before the catch-up
 
 Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012. A detached channel that was deleted here before the last restart comes back hidden, because only the running server remembers that.
 
-A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message and counts those of these limits apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
+A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message, also those that arrived directly before a move ended, and counts those of these limits apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
 
 soju before 0.10.0 forgets what it still owes each client when a network is updated over BouncerServ. The catch-up reads what soju stored and does not depend on that.
 

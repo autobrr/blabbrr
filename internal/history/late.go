@@ -51,12 +51,12 @@ func (r *Reader) Unconfirmed(ctx context.Context, draft Draft) (domain.MessageID
 	return id, nil
 }
 
-// LastHeard returns when the last message of someone else that is saved in a
-// conversation was sent, or 0.
+// LastHeard returns when the last message of someone else that came through
+// soju and is saved in a conversation was sent, or 0.
 func (r *Reader) LastHeard(ctx context.Context, room domain.BufferID) (domain.UnixMilli, error) {
 	var at domain.UnixMilli
 	if err := r.db.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND flags&?=? ORDER BY id DESC LIMIT 1),0)`,
-		room, flagConversational|flagSelf, flagConversational).Scan(&at); err != nil {
+		room, flagConversational|flagSelf|flagDirect, flagConversational).Scan(&at); err != nil {
 		return 0, fmt.Errorf("find the last message heard in conversation %d: %w", room, err)
 	}
 	return at, nil

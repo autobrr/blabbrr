@@ -27,7 +27,10 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
-	released   bool
+	// direct is your nick on the direct connection that a line came from while
+	// the network can still go back to soju.
+	direct   string
+	released bool
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -96,7 +99,8 @@ func (b *Bouncer) process(ctx context.Context) error {
 			var draft history.Draft
 			var err error
 			if !forgotten {
-				draft, err = b.draft(incoming, running, *op.line, 0, flush)
+				draft, err = b.draft(incoming, running, *op.line, op.direct, 0, flush)
+				draft.Direct = op.direct != ""
 			}
 			switch {
 			case forgotten:
@@ -248,7 +252,7 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 	if err != nil {
 		return domain.Message{}, err
 	}
-	draft, err := b.draft(ctx, running, line, replyTo, nil)
+	draft, err := b.draft(ctx, running, line, "", replyTo, nil)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -260,13 +264,13 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 	return stored[0], nil
 }
 
-func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line, replyTo domain.MessageID, flush func()) (history.Draft, error) {
+func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line, ownNick string, replyTo domain.MessageID, flush func()) (history.Draft, error) {
 	bufferID, name, kind, err := b.bufferFor(ctx, running, line.Target, flush)
 	if err != nil {
 		return history.Draft{}, err
 	}
 	b.mu.RLock()
-	ownNick := running.status.Nick
+	ownNick = cmp.Or(ownNick, running.status.Nick)
 	b.mu.RUnlock()
 	relayed := b.relayed(ctx, bufferID, name, line, flush)
 	said := line

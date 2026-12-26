@@ -60,6 +60,8 @@ type stopPoint struct {
 	soju, direct func(out bool, text string) bool
 	state        domain.SojuMoveState
 	fails        bool
+	// talks lets people talk on the direct connection before the stop.
+	talks bool
 }
 
 func carries(out bool, part string) func(bool, string) bool {
@@ -79,6 +81,15 @@ func once(match func(bool, string) bool) func(bool, string) bool {
 	}
 }
 
+// lastLook matches the first question about chats after soju was asked to pause.
+func lastLook() func(bool, string) bool {
+	paused := false
+	return func(out bool, text string) bool {
+		paused = paused || carries(true, "-enabled false")(out, text)
+		return paused && carries(true, "CHATHISTORY TARGETS")(out, text)
+	}
+}
+
 func stopPoints() []stopPoint {
 	return []stopPoint{
 		{name: "waiting is saved", state: domain.MoveWaiting},
@@ -89,6 +100,7 @@ func stopPoints() []stopPoint {
 		{name: "the direct connection opens", direct: once(carries(true, "NICK "))},
 		{name: "the direct connection joins", direct: carries(true, "JOIN ")},
 		{name: "the direct connection has joined", direct: carries(false, " 366 ")},
+		{name: "the last look has begun", soju: lastLook(), talks: true},
 		{name: "moved is saved", state: domain.MoveMoved},
 		{name: "returning is saved", state: domain.MoveReturning, fails: true},
 		{name: "soju did not get the resume yet", soju: carries(true, "-enabled true"), fails: true},
@@ -122,7 +134,7 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	reader.hearsLive(t, network)
 	waitForRoom(t, reader.chat, network, "zephyr")
 	request := reader.request(t, network)
-	request.Address, request.Username = direct.address, "direct"
+	request.Address = direct.address
 	rig.talk.sayEverywhere("blabbrr is here")
 	for _, name := range []string{"#lounge", "zephyr"} {
 		waitForLine(t, reader.chat, network, name, "blabbrr is here")
@@ -154,6 +166,9 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		return func(out bool, text string) bool {
 			if !match(out, text) {
 				return true
+			}
+			if point.talks {
+				rest(t.Context(), 300*time.Millisecond)
 			}
 			halt()
 			<-ended

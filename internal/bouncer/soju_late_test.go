@@ -19,6 +19,7 @@ type awayMove struct {
 	// signsIn runs when the direct connection begins.
 	signsIn func()
 	nick    string
+	old     bool
 }
 
 func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
@@ -32,7 +33,7 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 	s.options.Move, s.options.SojuPatience = MoveTiming{Retry: 20 * time.Millisecond, Patience: patience}, patience
 	m := &awayMove{awaySoju: s, nick: "silt"}
 	var err error
-	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Registration: func(command string, _ []string) {
+	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Receipts: true, Registration: func(command string, _ []string) {
 		if command == "USER" && m.signsIn != nil {
 			m.signsIn()
 		}
@@ -45,9 +46,12 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 	return m
 }
 
-func (m *awayMove) move(t *testing.T) {
+func (m *awayMove) move(t *testing.T, channels ...string) {
 	t.Helper()
-	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: m.nick, Channels: []MoveChannel{{Name: "#lounge"}}}
+	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: m.nick, Channels: []MoveChannel{{Name: "#lounge"}}, OldMessages: m.old}
+	for _, name := range channels {
+		request.Channels = append(request.Channels, MoveChannel{Name: name})
+	}
 	if _, err := m.b.StartMove(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
