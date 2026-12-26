@@ -14,6 +14,8 @@ If the network uses soju, [move it to blabbrr](irc.md#switch-from-soju-to-direct
      --autobrr-cert /path/to/cert.pem --autobrr-key /path/to/key.pem
    ```
 
+   When the certificate files are renewed, new connections use them without a restart.
+
 3. In a second terminal, grant access using the network and channel names saved in blabbrr. Use the same `--data-dir` as the server. Copy the password printed once by this command.
 
    ```sh

@@ -8,7 +8,9 @@ Choose your networks in **Import from soju** and decide whether to keep using so
 
 During a [move to blabbrr](irc.md#switch-from-soju-to-direct-irc), soju pauses one network at a time. Other devices using soju will see that network offline. Your soju account and messages stay there. If one network needs attention, you can retry it while the others continue.
 
-On older blabbrr servers, Rune still takes you through one network at a time.
+On older blabbrr servers, Rune still moves one network at a time.
+
+You can read channel messages from soju’s text logs. When the log leaves out who could read a message, blabbrr blocks **Reply** so you don’t accidentally quote it to the whole channel. You can still send a new message.
 
 ### Stay signed in on Rune and the phone clients
 

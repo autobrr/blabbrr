@@ -605,6 +605,9 @@ func plainScan(messages []domain.Message, query Query, scope domain.BufferID) []
 		for _, term := range query.Excluded {
 			keep = keep && !strings.Contains(text, strings.ToLower(term))
 		}
+		for _, words := range query.ExcludedWords {
+			keep = keep && !wholeWords(words).MatchString(message.Text)
+		}
 		if len(query.From) > 0 {
 			keep = keep && slices.Contains(query.From, domain.Fold(message.Nick))
 		}
@@ -661,6 +664,9 @@ func TestSearchAgreesWithAPlainScan(t *testing.T) {
 		}
 		if random.IntN(4) == 0 {
 			parts = append(parts, "-"+word())
+		}
+		if random.IntN(4) == 0 {
+			parts = append(parts, `-"`+word()+`"`)
 		}
 		if random.IntN(4) == 0 {
 			parts = append(parts, "from:Nick"+strconv.Itoa(random.IntN(4)))
@@ -738,6 +744,11 @@ func TestSearchFilters(t *testing.T) {
 		{"hardlinks after:2026-02-15", []domain.MessageID{stored[4].ID}},
 		{"hardlinks before:2026-02-15", []domain.MessageID{stored[3].ID, stored[1].ID, stored[0].ID}},
 		{"hardlinks -pool -filesystem", []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`hardlinks -"same pool" -"inside one"`, []domain.MessageID{stored[4].ID, stored[3].ID}},
+		{`hardlinks -"one file"`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[1].ID, stored[0].ID}},
+		{`hardlinks -"ONE filesystem"`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[1].ID}},
+		{`from:zeph -"one file" -pool`, []domain.MessageID{stored[4].ID, stored[0].ID}},
+		{`hardlinks -"" -"same`, []domain.MessageID{stored[4].ID, stored[3].ID, stored[0].ID}},
 		{`"one filesystem"`, []domain.MessageID{stored[0].ID}},
 		{`"one file"`, nil},
 	}
@@ -831,13 +842,13 @@ func TestAQuotedWordWithManyLookalikesStillFillsThePage(t *testing.T) {
 }
 
 func FuzzParseQuery(f *testing.F) {
-	for _, seed := range []string{"", "hardlinks", `"two words" from:zeph -not`, "in:#lounge", "after:3d before:2026-01-01", "has:link is:mention", "a_b 100%", `"unclosed`, "from:", "-", "::"} {
+	for _, seed := range []string{"", "hardlinks", `"two words" from:zeph -not`, "in:#lounge", "after:3d before:2026-01-01", "has:link is:mention", `word -"two words" -"`, "a_b 100%", `"unclosed`, "from:", "-", "::"} {
 		f.Add(seed)
 	}
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	f.Fuzz(func(t *testing.T, input string) {
 		query := ParseQuery(input, now)
-		for _, term := range slices.Concat(query.Terms, query.Words, query.Excluded, query.From, query.In) {
+		for _, term := range slices.Concat(query.Terms, query.Words, query.Excluded, query.ExcludedWords, query.From, query.In) {
 			if term == "" {
 				t.Fatalf("%q parsed to an empty word, which would match every line: %+v", input, query)
 			}
@@ -1153,4 +1164,71 @@ func TestBufferMetaTracksTheRoomAndEffectiveMute(t *testing.T) {
 		t.Fatalf("network mute returned %+v (%v)", muted, err)
 	}
 	check(true)
+}
+
+func TestUnreadCountsMatchTheLinesThemselves(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	random := rand.New(rand.NewPCG(5, 8))
+	apart := 0
+	for round := range 60 {
+		var drafts []Draft
+		for range 1 + random.IntN(12) {
+			draft := line([]domain.BufferID{r.lounge, r.help}[random.IntN(2)], round, "ivy", "hello")
+			switch random.IntN(6) {
+			case 0:
+				draft.Kind, draft.Text = domain.KindJoin, ""
+			case 1:
+				draft.Self = true
+			case 2, 3:
+				draft.Highlight = true
+			}
+			drafts = append(drafts, draft)
+		}
+		stored := r.say(t, drafts...)
+		picked := stored[random.IntN(len(stored))]
+		change := domain.ReadChange{UpTo: 1}
+		switch random.IntN(6) {
+		case 0:
+			change = domain.ReadChange{UpTo: picked.ID}
+		case 1:
+			change = domain.ReadChange{MentionsUpTo: picked.ID}
+		case 2, 3:
+			change = domain.ReadChange{Mentions: []domain.MessageID{picked.ID}, UpTo: 1}
+		}
+		if _, err := r.store.SetRead(ctx, picked.Buffer, change); err != nil {
+			t.Fatal(err)
+		}
+		rooms, err := r.reader.Buffers(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, room := range rooms {
+			messages, _, err := r.reader.Since(ctx, room.ReadUpTo, 2000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			for _, message := range messages {
+				if message.Buffer != room.ID || message.Self || !message.Kind.Conversational() {
+					continue
+				}
+				read, err := r.reader.MentionRead(ctx, message.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if read || (message.Highlight && message.ID <= room.MentionsUpTo) {
+					apart++
+					continue
+				}
+				want++
+			}
+			if room.Unread != want {
+				t.Fatalf("round %d: %s has %d unread, want %d", round, room.Name, room.Unread, want)
+			}
+		}
+	}
+	if apart == 0 {
+		t.Fatal("no mention was read apart from its room")
+	}
 }

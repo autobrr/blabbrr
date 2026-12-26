@@ -26,7 +26,7 @@ func (w *roomWriter) packSaved(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := packPlain(ctx, tx, req); err != nil {
+		if err := packPlain(ctx, tx, req, indexedRows); err != nil {
 			rollback(tx)
 			return err
 		}
@@ -38,6 +38,9 @@ func (w *roomWriter) packSaved(ctx context.Context) error {
 }
 
 func (b *Batch) packNewNetworks(ctx context.Context) error {
+	if len(b.networks) == 0 {
+		return nil
+	}
 	if err := b.Compression.validate(); err != nil {
 		return err
 	}
@@ -82,19 +85,19 @@ func (b *Batch) packNewNetworks(ctx context.Context) error {
 			var after domain.MessageID
 			req := SealRequest{Buffer: room, Cutoff: cutoff, Through: through, after: &after}
 			for after < through {
-				if err := packPlain(ctx, b.tx, req); err != nil {
+				if err := packPlain(ctx, b.tx, req, unindexedRows); err != nil {
 					return err
 				}
-				if err := b.Flush(ctx); err != nil {
+				if err := b.measure(ctx); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	return b.Flush(ctx)
+	return nil
 }
 
-func packPlain(ctx context.Context, tx *sql.Tx, req SealRequest) error {
+func packPlain(ctx context.Context, tx *sql.Tx, req SealRequest, rows blockRows) error {
 	for i := 0; i < 8; i++ {
 		source, err := readBlock(ctx, tx, req)
 		if err != nil {
@@ -113,7 +116,7 @@ func packPlain(ctx context.Context, tx *sql.Tx, req SealRequest) error {
 			return err
 		}
 		if block.storageSize() < block.raw {
-			if err := installBlock(ctx, tx, req.Buffer, source, block, true); err != nil {
+			if err := installBlock(ctx, tx, req.Buffer, source, block, rows); err != nil {
 				return err
 			}
 		}

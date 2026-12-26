@@ -99,6 +99,17 @@ check(
 )
 await openSettings(page, "interface")
 await page.getByRole("radio", { name: "Gathered at the end" }).click()
+await page.getByRole("radio", { name: "Larger", exact: true }).click()
+await page.setViewportSize({ width: 320, height: 640 })
+const overflow = () => page.locator(".settings-section[data-section='interface']").evaluate((section) => {
+  let element = section
+  while (!/auto|scroll/.test(getComputedStyle(element).overflowY)) {
+    element = element.parentElement
+  }
+  return element.scrollWidth - element.clientWidth
+})
+check(await until(async () => (await overflow()) === 0), "Interface fits a 320 pixel phone with the largest text", `${await overflow()}px over`)
+await page.setViewportSize({ width: 1280, height: 800 })
 await page.getByRole("radio", { name: "Default", exact: true }).click()
 check(await until(async () => (await size()) === before), "Default puts the text size back", `${await size()}px`)
 await dismissPanel(page, "settings")

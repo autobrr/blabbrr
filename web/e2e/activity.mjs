@@ -126,10 +126,11 @@ function replyHistory(fail = false) {
   }
 }
 
-function sparseHistory(channel, statusMessages, gap = 0, head = 2100) {
+function sparseHistory(channel, statusMessages, gap = 0, head = 9000) {
+  const quietUntil = head % 100 ? head - head % 100 : head - 200
   const lines = Array.from({ length: head }, (_, i) => {
     const id = i + 1
-    const activity = id > 200 && id <= 1900 && (!gap || id % gap !== 0)
+    const activity = id > 200 && id <= quietUntil && (!gap || id % gap !== 0)
     return {
       id, buffer: 3, nick: id % 7 ? "maple" : "elm", ts: today + id * 1000,
       kind: activity ? "join" : "message", text: activity ? "" : "Line " + id,
@@ -140,6 +141,7 @@ function sparseHistory(channel, statusMessages, gap = 0, head = 2100) {
     buffers: [{ ...channel.buffers[0], newest: head, readUpTo: head, unread: 0 }],
   }])
   const pages = []
+  let lastEnd = 0
   const respond = (path, res) => {
     if (path !== "/api/buffers/3/messages") return stream(path, res)
     const params = new URL(res.req.url, "http://127.0.0.1").searchParams
@@ -148,19 +150,20 @@ function sparseHistory(channel, statusMessages, gap = 0, head = 2100) {
     const start = params.has("after") ? Number(params.get("after")) : Math.max(0, end - limit)
     const messages = lines.slice(start, Math.min(end, start + limit))
     pages.push(start)
-    assert.ok(pages.length <= 48, "History kept requesting the same pages " + pages.join(","))
+    lastEnd = start + messages.length
+    assert.ok(pages.length <= 160, "History kept requesting the same pages " + pages.join(","))
     res.setHeader("Content-Type", "application/json")
     res.end(JSON.stringify({ head, messages, hasOlder: start > 0, hasNewer: start + messages.length < head }))
     return true
   }
   respond.verify = () => {
     assert.ok(Math.min(...pages) < 200, "Did not reach chat before activity")
-    assert.equal(pages.at(-1), head - 100, "Did not return to live chat")
+    assert.equal(lastEnd, head, "Did not return to live chat")
   }
   return respond
 }
 
-async function scrollSparseHistory(url, keys, head = 2100) {
+async function scrollSparseHistory(url, keys, head = 9000) {
   const { browser, page } = await openHistory(url, '[data-row="m' + head + '"]', "meridian", { viewport: { width: 1920, height: 990 } })
   try {
     const log = page.locator(".scroller")
@@ -186,6 +189,49 @@ async function scrollSparseHistory(url, keys, head = 2100) {
     }
     await page.locator(".pill-bottom").waitFor({ state: "detached", timeout: 3000 })
     return { keys, head }
+  } finally {
+    await browser.close()
+  }
+}
+
+function talkAfterJoins(channel) {
+  const head = 1200
+  const talk = id => id <= 30 || id > 455 || (id > 350 && id <= 354) || (id > 50 && id <= 350 && id % 50 >= 10 && id % 50 <= 45 && id % 5 === 0)
+  const lines = Array.from({ length: head }, (_, i) => {
+    const id = i + 1
+    return { id, buffer: 3, nick: id % 7 ? "maple" : "elm", ts: today + id * 1000, kind: talk(id) ? "message" : "join", text: talk(id) ? "Line " + id : "" }
+  })
+  lines[head - 1].reply = { to: 5, nick: "elm", snippet: "Line 5", certainty: "explicit" }
+  const stream = controlledStream([{
+    ...channel, head, preferences: { revision: 1, statusMessages: "hidden" },
+    buffers: [{ ...channel.buffers[0], newest: head, readUpTo: head, unread: 0 }],
+  }])
+  return (path, res) => {
+    if (path !== "/api/buffers/3/messages") return stream(path, res)
+    const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+    const limit = Number(params.get("limit"))
+    const around = params.has("around") && Number(params.get("around"))
+    const start = around ? Math.max(0, around - limit / 2) : params.has("after") ? Number(params.get("after")) : Math.max(0, Number(params.get("before") ?? head + 1) - 1 - limit)
+    const end = around ? around + limit / 2 : params.has("before") ? Number(params.get("before")) - 1 : start + limit
+    const messages = lines.slice(start, end)
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify({ head, messages, hasOlder: start > 0, hasNewer: start + messages.length < head }))
+    return true
+  }
+}
+
+async function readBeforeJoins(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m1200"]')
+  try {
+    await page.locator('[data-row="m1200"] .reply-context').click()
+    await page.locator('[data-row="m456"]').waitFor({ state: "attached" })
+    const shown = await page.locator(".scroller").evaluate(async box => {
+      for (let i = 0; i < 10; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+      const area = box.getBoundingClientRect()
+      const rect = box.querySelector('[data-row="m5"]')?.getBoundingClientRect()
+      return !!rect && rect.top >= area.top && rect.bottom <= area.bottom
+    })
+    assert(shown, "The message being read left the screen while later messages loaded")
   } finally {
     await browser.close()
   }
@@ -1001,7 +1047,11 @@ async function messagePreviews(url) {
     const previous = page.locator('[data-row="m83"] .link-preview-card')
     assert.deepEqual(await previous.evaluateAll(nodes => nodes.map(node => node.href)), [journal])
     const log = page.locator(".scroller")
-    await log.evaluate(node => { node.scrollTop = -240 })
+    await log.evaluate(node => {
+      node.addEventListener("scroll", () => { node.dataset.scrolled = "true" }, { once: true })
+      node.scrollTop = -240
+    })
+    await page.locator(".scroller[data-scrolled]").waitFor()
     const anchor = page.locator('[data-row="m70"]')
     const before = await anchor.evaluate(node => node.getBoundingClientRect().top)
     await page.request.post(url + "/advance")
@@ -2145,6 +2195,101 @@ async function replyStyles(url) {
   return results
 }
 
+function blockedReplyStream(channel) {
+  const stream = controlledStream([channel])
+  const sent = []
+  const respond = (path, res) => {
+    assert.notEqual(path, "/api/messages/83/reply-plan", "Asked how to quote a blocked reply")
+    if (path !== "/api/buffers/3/messages" || res.req.method !== "POST") return stream(path, res)
+    let body = ""
+    res.req.on("data", (chunk) => { body += chunk })
+    res.req.on("end", () => {
+      const { text, replyTo, clientTag } = JSON.parse(body)
+      sent.push([text, replyTo ?? null])
+      const line = { ...messages[83], id: head + sent.length, nick: "fox", text, clientTag, self: true }
+      stream.emit("message", line)
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ messages: [line] }))
+    })
+    return true
+  }
+  respond.verify = () => assert.deepEqual(sent, [["a new message", null], ["an ordinary reply", 84]])
+  return respond
+}
+
+async function blockedReplies(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  const views = []
+  let reason
+  try {
+    const field = page.locator(".composer textarea")
+    const blocked = page.locator(".reply-bar").getByRole("alert")
+    const send = page.locator(".composer .send")
+    const target = page.locator(".reply-bar-target span")
+    await field.fill("a new message")
+    await page.locator('[data-row="m83"]').hover()
+    await page.locator('[data-row="m83"]').getByRole("button", { name: "Reply to maple" }).click()
+    await blocked.waitFor()
+    reason = await blocked.innerText()
+    assert.equal((await page.locator(".reply-bar-target").innerText()).replace(/\s+/g, " "), "Message from maple Line 83")
+    assert.equal(await target.innerText(), "Line 83")
+    assert.equal(await page.locator(".reply-bar").getByRole("radio").count(), 0)
+    assert.ok(await send.isDisabled())
+    await page.locator(".composer textarea:focus").waitFor()
+    await field.press("Enter")
+    await page.locator(".room", { hasText: "spruce" }).first().click()
+    await page.locator('textarea[aria-label="Message spruce"]').waitFor()
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    await page.locator(".room", { hasText: "#test" }).first().click()
+    await blocked.waitFor()
+    assert.equal(await field.inputValue(), "a new message")
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      views.push(await page.locator(".reply-bar").evaluate((bar) => {
+        const height = (node) => node.getBoundingClientRect().height
+        const text = bar.querySelector('[role="alert"]')
+        const { left, right } = text.getBoundingClientRect()
+        if (left < 0 || right > innerWidth || text.scrollWidth > text.clientWidth) throw new Error("The explanation is clipped")
+        return { width: innerWidth, bar: height(bar), blocked: height(text) }
+      }))
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await field.press("Escape")
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    assert.equal(await field.inputValue(), "a new message")
+    await field.press("Enter")
+    await page.locator('[data-row="m85"]').waitFor()
+    await field.fill("an ordinary reply")
+    for (const [key, line] of [["Up", 84], ["Up", 83], ["Up", 82], ["Down", 83], ["Down", 84]]) {
+      await field.press("Alt+Arrow" + key)
+      await target.filter({ hasText: "Line " + line }).waitFor()
+      assert.equal(await blocked.count(), line === 83 ? 1 : 0)
+      assert.equal(await send.isDisabled(), line === 83)
+    }
+    await field.press("Enter")
+    await page.locator('[data-row="m86"]').waitFor()
+  } finally {
+    await browser.close()
+  }
+  const phone = await openHistory(url, '[data-row="m84"]', "meridian", { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })
+  try {
+    const field = phone.page.locator(".composer textarea")
+    await field.fill("typed on a phone")
+    await phone.page.locator('[data-row="m83"]').getByRole("button", { name: "Reply to maple" }).tap()
+    assert.equal(await phone.page.locator(".reply-bar").getByRole("alert").innerText(), reason)
+    assert.ok(await phone.page.locator(".composer .send").isDisabled())
+    await phone.page.getByRole("button", { name: "Stop replying" }).tap()
+    assert.equal(await phone.page.locator(".reply-bar").count(), 0)
+    assert.equal(await field.inputValue(), "typed on a phone")
+    assert.ok(await phone.page.locator(".composer .send").isEnabled())
+  } finally {
+    await phone.browser.close()
+  }
+  return { reason, views }
+}
+
 async function replyKeys(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -2630,7 +2775,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", uploads: "uploads", storage: "storage", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
+      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
@@ -5167,6 +5312,7 @@ try {
   }
   await run("reply_styles", replyStyles, [north], longReply)
   await run("reply_keys", replyKeys, [channel])
+  await run("blocked_replies", blockedReplies, () => blockedReplyStream(channel), messages.map(line => line.id === 83 ? { ...line, audienceUnknown: true } : line))
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
   await run("recover_drafts", recoverDrafts, expiringSession)
@@ -5215,9 +5361,10 @@ try {
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
   await run("past_hidden_joins", pastHiddenJoins, () => hiddenJoins(channel))
-  await run("sparse_history", url => scrollSparseHistory(url, false), () => sparseHistory(channel, "hidden", 24))
+  await run("read_before_joins", readBeforeJoins, () => talkAfterJoins(channel))
+  await run("sparse_history", url => scrollSparseHistory(url, false, 5000), () => sparseHistory(channel, "hidden", 24, 5000))
   await run("grouped_history", url => scrollSparseHistory(url, true), () => sparseHistory(channel, "grouped"))
-  await run("empty_history", url => scrollSparseHistory(url, false, 1902), () => sparseHistory(channel, "hidden", 0, 1902))
+  await run("empty_history", url => scrollSparseHistory(url, false, 8802), () => sparseHistory(channel, "hidden", 0, 8802))
   for (const test of ["paging_from_history_notice", "paging_from_reply"]) {
     failure = replyHistory()
     await checkNative("blabbrr-desktop", "tests::" + test, {

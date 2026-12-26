@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest"
 
-import { buffer, networkPhases, type Message } from "@/protocol"
+import { buffer, message, networkPhases, type Message } from "@/protocol"
 
 import { composerPanel, createComposer, draftReply, replyBar, replyExplanation } from "./composer"
 
@@ -91,7 +91,39 @@ it("keeps the message being answered without quoting its own reply prefix", () =
   const reply = { to: 3, nick: "River", snippet: "Ready?", certainty: "explicit" } as const
   expect(draftReply({ ...line, reply })).toEqual(answer)
   expect(draftReply({ ...line, reply: { ...reply, body: "yes" } })).toEqual({ ...answer, snippet: "yes" })
-  expect(replyBar.choices.map((choice) => choice.mode)).toEqual(["auto", "always", "never"])
+  expect(replyBar(draftReply(line)).target).toBe("Replying to")
+  expect(replyBar(null).choices.map((choice) => choice.mode)).toEqual(["auto", "always", "never"])
+})
+
+it("holds the draft while the chosen message cannot be answered", async () => {
+  const line = message.parse({ id: 4, buffer: 1, ts: 1, kind: "message", nick: "Lake", text: "ops only", audienceUnknown: true })
+  const replyTo = draftReply(line)
+  const chat = buffer.parse({ ...room, id: 1, network: 1, readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const send = vi.fn(() => true)
+  const command = vi.fn(() => Promise.resolve(true))
+  const clear = vi.fn()
+  const composer = createComposer({ send, command, setConnected: vi.fn() })
+  for (const text of ["", "hello", "/me waves", "/join #lounge"]) {
+    expect(composerPanel(room, ready, text, false, undefined, replyTo)).toMatchObject({
+      kind: "write", disabled: true,
+      blocked: "You can’t reply because soju didn’t save who could read this message. Close this bar to send a new message.",
+    })
+    await composer.submit(chat, null, { text, quote: "always", replyTo }, clear)
+  }
+  expect(send).not.toHaveBeenCalled()
+  expect(command).not.toHaveBeenCalled()
+  expect(clear).not.toHaveBeenCalled()
+
+  expect(replyBar(replyTo).target).toBe("Message from")
+  const answerable = draftReply({ ...line, audienceUnknown: undefined })
+  for (const reply of [null, answerable, draftReply({ ...line, audienceUnknown: false })]) {
+    expect(composerPanel(room, ready, "hello", false, undefined, reply)).toMatchObject({ blocked: null, disabled: false })
+  }
+  for (const draft of [{ text: "hello", quote: "auto" }, { text: "hello", quote: "auto", replyTo: answerable }] as const) {
+    await composer.submit(chat, null, draft, clear)
+    expect(send).toHaveBeenLastCalledWith(chat.id, draft)
+  }
+  expect(clear).toHaveBeenCalledTimes(2)
 })
 
 it("allows one command per conversation and applies its result only to the submitted draft", async () => {
@@ -193,5 +225,5 @@ it("only describes a prefix that the channel will see", () => {
   for (const value of [undefined, "", "  "]) expect(replyExplanation(value)).toBeNull()
   const plan = replyExplanation("maple: ")
   expect(plan?.prefix).toBe("maple:")
-  expect([plan?.before, plan?.prefix, plan?.after].join("")).toBe("The channel sees maple: before your text.")
+  expect([plan?.before, plan?.prefix, plan?.after].join("")).toBe("Recipients see maple: before your text.")
 })

@@ -159,7 +159,7 @@ impl Window {
                     .description(layout::JUMP_PLACEHOLDER)
                     .font(TextStyle::new(input, 400.).lh(1.25 * rem))
                     .h(2.25 * rem - 1.)
-                    .py(0.),
+                    .py((rem - 1.) * 0.5),
             )
             .border_sides(BOTTOM_DIVIDER, edge());
         let palette = self.jump_list(width);

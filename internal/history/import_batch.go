@@ -190,7 +190,7 @@ func (w *roomWriter) pack(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if compressed.storageSize() < compressed.raw {
-			if err := installBlock(ctx, tx, w.id, source, compressed, false); err != nil {
+			if err := installBlock(ctx, tx, w.id, source, compressed, collectedRows); err != nil {
 				return err
 			}
 		}
@@ -198,10 +198,7 @@ func (w *roomWriter) pack(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func (j *copyJob) prepareCompression(ctx context.Context) error {
-	if err := indexBlocks(ctx, j.db); err != nil {
-		return err
-	}
+func (j *copyJob) collectCompressed(ctx context.Context) error {
 	if _, err := j.db.ExecContext(ctx, "CREATE TEMP TABLE compact_rows (id INTEGER PRIMARY KEY, block INTEGER NOT NULL)"); err != nil {
 		return err
 	}

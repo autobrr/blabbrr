@@ -42,19 +42,20 @@ var fastTiming = ircconn.Timing{
 }
 
 var testLimits = limits{
-	connections:  16,
-	accepts:      rate.Inf,
-	acceptBurst:  16,
-	signIns:      rate.Inf,
-	signInBurst:  16,
-	registration: 5 * time.Second,
-	idle:         time.Minute,
-	queue:        1024,
-	write:        5 * time.Second,
-	commands:     rate.Inf,
-	commandBurst: 64,
-	recheck:      time.Minute,
-	backlog:      50,
+	connections:   16,
+	accepts:       rate.Inf,
+	acceptBurst:   16,
+	signIns:       rate.Inf,
+	signInBurst:   16,
+	registration:  5 * time.Second,
+	idle:          time.Minute,
+	queue:         1 << 16,
+	attachedQueue: 1 << 20,
+	write:         5 * time.Second,
+	commands:      rate.Inf,
+	commandBurst:  64,
+	recheck:       time.Minute,
+	backlog:       50,
 }
 
 // world is one blabbrr user with one network on the simulator, and the IRC
@@ -84,6 +85,11 @@ func startWorld(t *testing.T, limits limits) *world {
 
 func startWorldOn(t *testing.T, limits limits, options simnet.Options) *world {
 	t.Helper()
+	return startWorldTimed(t, limits, options, fastTiming)
+}
+
+func startWorldTimed(t *testing.T, limits limits, options simnet.Options, timing ircconn.Timing) *world {
+	t.Helper()
 	ctx := t.Context()
 	options.Channels = []simnet.ChannelOptions{{Name: "#lounge", Topic: "keep it \x02friendly\x02", TopicBy: "zeph"}}
 	network, err := simnet.Listen(ctx, "127.0.0.1:0", options)
@@ -101,7 +107,7 @@ func startWorldOn(t *testing.T, limits limits, options simnet.Options) *world {
 		}
 	})
 	events := hub.New()
-	w := &world{network: network, chat: bouncer.New(store, events, zerolog.Nop(), bouncer.Options{Timing: fastTiming}), events: events.Subscribe(4096), store: store, hub: events}
+	w := &world{network: network, chat: bouncer.New(store, events, zerolog.Nop(), bouncer.Options{Timing: timing}), events: events.Subscribe(4096), store: store, hub: events}
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {

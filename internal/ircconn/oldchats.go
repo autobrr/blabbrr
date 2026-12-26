@@ -407,7 +407,9 @@ func (p *OldPage) name(message ircmsg.Message) {
 	}
 	spelled := message.Nick()
 	if domain.IsChannelName(p.Name) {
-		spelled = message.Params[0]
+		if spelled = message.Params[0]; PartOf(spelled, p.Name) {
+			spelled = spelled[strings.IndexByte(spelled, '#'):]
+		}
 	}
 	if SameChat(spelled, p.Name) {
 		p.Name = spelled
@@ -415,11 +417,12 @@ func (p *OldPage) name(message ircmsg.Message) {
 }
 
 func (o *OldChats) line(chat string, old oldLine) (Line, bool) {
-	line, readable := archivedLine(old.message, cmp.Or(o.nick, o.conn.CurrentNick()))
+	line, readable := archivedLine(old.message, chat, cmp.Or(o.nick, o.conn.CurrentNick()))
 	if !readable || !line.Kind.Conversational() {
 		return Line{}, false
 	}
 	line.Target, line.Time = chat, time.UnixMilli(int64(old.at))
+	line.AudienceUnknown = line.WithoutTarget(chat, line.Time)
 	if !domain.IsChannelName(chat) {
 		line.Self = line.Self || !SameChat(line.Nick, chat)
 	}

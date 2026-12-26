@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
+import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers, type Support } from "../transport"
@@ -41,7 +41,7 @@ type Rig = {
   runTimers: () => void
 }
 
-function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"]): Rig {
+function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {}, now = () => 42, prepare?: SessionOptions["prepareUpload"], device: SessionOptions["uploadDevice"] = { site: "https://chat.example/", approval: () => true }, image?: SessionOptions["image"], build?: SessionOptions["build"], last: Pick<SessionOptions, "preferred" | "signedIn"> = {}): Rig {
   let handlers: StreamHandlers | null = null
   const sends: Rig["sends"] = []
   const reads: Rig["reads"] = []
@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "soju-history": true, "soju-move": true, "soju-setup": true }),
+    support: () => ({ "search-zone": true, "soju-history": true, "soju-move": true, "soju-setup": true }),
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -119,7 +119,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
   }
   let tags = 0
   const session = createSession({
-    api, prepareUpload: prepare, uploadDevice: device, image, build,
+    api, prepareUpload: prepare, uploadDevice: device, image, build, ...last,
     openStream: (given) => {
       handlers = given
       return {
@@ -551,6 +551,105 @@ describe("channel members", () => {
     })
     return { ...built, reads, current: () => built.session.getState().roster }
   }
+
+  it("follows people who come and go without reading the list again", async () => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const listed: MemberList = { ...roster("ash"), members: [{ nick: "ash", role: "op", host: "tree" }, { nick: "fern" }], may: ["kick"] }
+    reads[0]?.resolve(listed)
+    await flush()
+    emit({ type: "members", buffer: 1, added: "Birch", member: { nick: "Birch", host: "bark", account: "birch" } })
+    expect(current().data?.members).toHaveLength(3)
+    emit({ type: "members", buffer: 1, removed: "Fern" })
+    emit({ type: "members", buffer: 1, removed: "ash", added: "Ash_", member: { nick: "Ash_", role: "op", host: "tree" } })
+    runTimers()
+    const present = [{ nick: "Ash_", role: "op", host: "tree" }, { nick: "Birch", host: "bark", account: "birch" }]
+    expect(current()).toMatchObject({ state: "ready", data: { members: present, may: ["kick"] } })
+    expect(current().names?.get("birch")).toBe("Birch")
+    expect(current().names?.get("fern")).toBeUndefined()
+    session.open(2)
+    emit({ type: "members", buffer: 1, removed: "Birch" })
+    session.open(1)
+    expect(current().data?.members).toEqual([{ nick: "Ash_", role: "op", host: "tree" }])
+    runTimers()
+    await flush()
+    expect(reads.map((read) => read.id)).toEqual([1, 2])
+  })
+
+  it("keeps the order of a fresh list when people join and change nick", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    const nicks = () => current().data?.members.map(({ nick }) => nick)
+    reads[0]?.resolve({ ...roster(""), members: [{ nick: "alto", role: "voice" }, { nick: "alex" }, { nick: "zed" }] })
+    await flush()
+    emit({ type: "members", buffer: 1, added: "alan", member: { nick: "alan" } })
+    expect(nicks()).toEqual(["alto", "alan", "alex", "zed"])
+    emit({ type: "members", buffer: 1, added: "Alvin", member: { nick: "Alvin", role: "op" } })
+    emit({ type: "members", buffer: 1, removed: "alto", added: "Alba", member: { nick: "Alba", role: "voice" } })
+    emit({ type: "members", buffer: 1, removed: "alan", added: "Zoe", member: { nick: "Zoe" } })
+    runTimers()
+    expect(nicks()).toEqual(["Alvin", "Alba", "alex", "zed", "Zoe"])
+    expect(reads).toHaveLength(1)
+  })
+
+  it("rebuilds the list once a second while half of a large channel splits off and returns", async () => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const everyone: Member[] = Array.from({ length: 3000 }, (_, n) => ({ nick: `Guest${String(n).padStart(4, "0")}`, host: `host${n}`, ...(n < 30 && { role: "voice" as const }) }))
+    const leavers = everyone.filter((_, n) => n % 2 === 0)
+    for (const read of [1, 2]) {
+      session.open(read)
+      reads[read - 1]?.resolve({ ...roster(""), members: everyone })
+      await flush()
+    }
+    session.open(1)
+    const lists = new Set([current().data])
+    const both = (change: object) => {
+      for (const buffer of [1, 2]) emit({ type: "members", buffer, ...change })
+      lists.add(current().data)
+    }
+    for (const { nick } of leavers) both({ removed: nick })
+    expect(lists.size).toBe(2)
+    expect(current().names?.get("guest1498")).toBeUndefined()
+    runTimers()
+    expect(current().data?.members).toEqual(everyone.filter((_, n) => n % 2 === 1))
+    for (const member of leavers.toReversed()) both({ added: member.nick, member })
+    expect(lists.size).toBe(3)
+    expect(current().names?.get("guest1498")).toBe("Guest1498")
+    runTimers()
+    for (const room of [1, 2]) {
+      session.open(room)
+      expect(current().data?.members).toEqual(everyone)
+    }
+    expect(reads.map((read) => read.id)).toEqual([1, 2])
+  })
+
+  it("loads the list when someone’s role changes among people who come and go", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    emit({ type: "members", buffer: 1, added: "Birch", member: { nick: "Birch" } })
+    emit({ type: "members", buffer: 1, added: "Fern", member: { nick: "Fern" } })
+    emit({ type: "members", buffer: 1 })
+    expect(reads).toHaveLength(1)
+    runTimers()
+    expect(reads).toHaveLength(2)
+    const voiced: MemberList = { ...roster("ash"), members: [{ nick: "ash" }, { nick: "Birch" }, { nick: "Fern", role: "voice" }] }
+    reads[1]?.resolve(voiced)
+    await flush()
+    expect(current().data).toEqual(voiced)
+    runTimers()
+    expect(reads).toHaveLength(2)
+  })
+
+  it.each([
+    ["an older server leaves out who joined", { added: "Birch" }],
+    ["you are removed", { removed: "silt" }],
+    ["someone’s role changes", {}],
+  ])("reads the list again when %s", async (_, change) => {
+    const { emit, reads, flush } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    emit({ type: "members", buffer: 1, ...change })
+    expect(reads).toHaveLength(2)
+  })
 
   it.each(["reading", "scheduled"])("refreshes a confirmed role immediately while another update is %s", async (phase) => {
     const { session, emit, reads, flush, current, runTimers } = await watching()
@@ -1062,6 +1161,12 @@ describe("session", () => {
     expect(built.session.getState().buffers.find((entry) => entry.id === 1)?.unread).toBe(0)
   })
 
+  it("keeps the indentation of every line in a longer draft", async () => {
+    const built = await started([message(1)])
+    built.session.send(1, { text: " \n    if ready:\n        go()\n", quote: "auto" })
+    expect(built.sends[0]?.body.text).toBe("    if ready:\n        go()")
+  })
+
   it("sends nothing for a blank draft", async () => {
     const built = await started([])
     built.session.send(1, { text: "   ", quote: "auto" })
@@ -1295,7 +1400,7 @@ describe("session", () => {
   })
 
   it("only loads one page per step as a history window grows and then slides", async () => {
-    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1, { kind: "join" }))
+    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1))
     const requests: unknown[] = []
     let fail = false
     const built = rig(log, {
@@ -4369,6 +4474,92 @@ describe("uploads", () => {
   })
 })
 
+describe("the last open room", () => {
+  async function restarted(rooms: Buffer[], head: number, ask: (room: number, read: number) => Promise<Page>, preferred = 2) {
+    const asked: number[] = []
+    const built = rig([], { page: (room) => ask(room, asked.push(room)) }, undefined, undefined, undefined, undefined, undefined, { preferred })
+    built.session.start()
+    await built.flush()
+    const early = [...asked]
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: rooms, head, preferences: defaultPreferences } })
+    await built.flush()
+    return { ...built, asked, early }
+  }
+  const page = (...ids: number[]): Page => ({ messages: ids.map((id) => message(id, { buffer: 2 })), hasOlder: false, hasNewer: false, head: ids.at(-1) ?? 0 })
+
+  it("is read while the stream opens, and only once", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 5, () => Promise.resolve(page(4, 5)))
+    expect(built.early).toEqual([2])
+    expect(built.asked).toEqual([2])
+    expect(shown(built, 2)).toEqual([4, 5])
+    built.emit({ type: "message", message: message(6, { buffer: 2 }) })
+    expect(shown(built, 2)).toEqual([4, 5, 6])
+  })
+
+  it("gets the lines that arrived between the page and the stream", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 6, (_, read) => Promise.resolve(read === 1 ? page(4, 5) : page(6)))
+    expect(built.asked).toEqual([2, 2])
+    expect(shown(built, 2)).toEqual([4, 5, 6])
+  })
+
+  it("is asked for again when the early read fails", async () => {
+    const built = await restarted([buffer(1), buffer(2)], 5, (_, read) => read === 1 ? Promise.reject(new ApiError("offline", "Gone.")) : Promise.resolve(page(4, 5)))
+    expect(built.asked).toEqual([2, 2])
+    expect(shown(built, 2)).toEqual([4, 5])
+  })
+
+  it.each([
+    { statusMessages: "grouped", fails: false }, { statusMessages: "hidden", fails: false }, { statusMessages: "hidden", fails: true },
+  ] as const)("loads back to the messages from before a netsplit with joins $statusMessages and a failed early read $fails", async ({ statusMessages, fails }) => {
+    const log = Array.from({ length: 2020 }, (_, i) => message(i + 1, { buffer: 2, kind: i < 20 ? "message" : i < 1020 ? "quit" : "join" }))
+    const asked: unknown[] = []
+    const built = rig([], {
+      page: (room, cursor, limit) => {
+        asked.push({ room, ...cursor, limit })
+        if (fails && asked.length === 1) return Promise.reject(new ApiError("offline", "Gone."))
+        const end = "before" in cursor ? cursor.before - 1 : log.length
+        const start = Math.max(end - limit, 0)
+        return Promise.resolve({ messages: log.slice(start, end), hasOlder: start > 0, hasNewer: end < log.length, head: log.length })
+      },
+    }, undefined, undefined, undefined, undefined, undefined, { preferred: 2 })
+    const latest = { room: 2, latest: true, limit: 100 }
+    built.session.start()
+    await built.flush()
+    expect(asked).toEqual([latest])
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2, { newest: 2020, readUpTo: 2020 })], head: 2020, preferences: { ...defaultPreferences, statusMessages } } })
+    await built.flush()
+    const opened = fails ? [latest, latest] : [latest]
+    expect(asked).toEqual(opened)
+    built.session.near(2, "older", true)
+    for (let turn = 0; turn < 10; turn++) await built.flush()
+    expect(asked).toEqual([...opened, ...[1921, 1521, 1121, 721, 321].map((before) => ({ room: 2, before, limit: 400 }))])
+    expect(shown(built, 2)).toEqual(log.map((line) => line.id))
+    expect(built.session.getState().timelines.get(2)?.edge.kind).toBe("attached")
+  })
+
+  it("gives way to another room when it is gone", async () => {
+    const built = await restarted([buffer(1)], 5, (room) => room === 2 ? Promise.reject(new ApiError("rejected", "Not found.", 404)) : Promise.resolve({ ...page(), head: 5 }))
+    expect(built.session.getState()).toMatchObject({ active: 1, notice: null })
+    expect(built.asked).toEqual([2, 1])
+  })
+
+  it("is not read for another account", async () => {
+    let username = "silt"
+    const asked: number[] = []
+    const built = rig([], { me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)), signIn: () => Promise.resolve({ username, uploadLimit }), page: (room) => { asked.push(room); return Promise.resolve(page(5)) } }, undefined, undefined, undefined, undefined, undefined, { preferred: 2 })
+    built.session.start()
+    await built.flush()
+    await built.session.signIn({ username, password: "hunter22", rememberMe: true })
+    expect(asked).toEqual([2])
+    await built.session.signOut()
+    username = "reed"
+    await built.session.signIn({ username, password: "hunter22", rememberMe: true })
+    expect(asked).toEqual([2])
+  })
+})
+
 describe("retained history", () => {
   it("keeps a tapped protected mention when newer messages expire before its page arrives", async () => {
     const { session, emit, flush, log } = await started([message(5, { buffer: 2, highlight: true }), message(6, { buffer: 2 }), message(7, { buffer: 2 })])
@@ -4646,7 +4837,7 @@ describe("the version check of a native client", () => {
   const olderServer: Compared = { ...inStep, version: "1.0.0" }
   const unauthorized = () => new ApiError("unauthorized", "Sign in again.", 401)
 
-  function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build) {
+  function checked(accounts: Partial<SessionOptions["api"]> = {}, log: Message[] = [], made: SessionOptions["build"] | null = build, last?: Pick<SessionOptions, "signedIn">) {
     const versions: Deferred<Compared>[] = []
     const lists: (readonly string[] | null | "waiting")[] = []
     const built = rig(log, {
@@ -4657,7 +4848,7 @@ describe("the version check of a native client", () => {
       },
       awaitSupport: () => { lists.push("waiting") },
       ...accounts,
-    }, undefined, undefined, undefined, undefined, made ?? undefined)
+    }, undefined, undefined, undefined, undefined, made ?? undefined, last)
     const answer = async (server: Compared | Error) => {
       const request = versions.shift()
       if (server instanceof Error) request!.reject(server)
@@ -4689,6 +4880,31 @@ describe("the version check of a native client", () => {
     built.link("reconnecting")
     expect(built.hold()).toBeUndefined()
     expect(built.lists).toEqual([null])
+  })
+
+  it("asks for the version without waiting for the account after a saved sign-in", async () => {
+    const account = Promise.withResolvers<Awaited<ReturnType<SessionOptions["api"]["me"]>>>()
+    const built = checked({ me: () => account.promise }, [], build, { signedIn: true })
+    built.session.start()
+    expect(built.versions).toHaveLength(1)
+    await built.answer(inStep)
+    expect(built.session.getState().auth).toBe("checking")
+    account.resolve({ username: "silt", uploadLimit, localHosting: hosting })
+    await built.flush()
+    expect(built.session.getState()).toMatchObject({ auth: "open", support: { pins: true } })
+    expect(built.versions).toHaveLength(0)
+  })
+
+  it("asks again after signing in when the saved sign-in is refused", async () => {
+    const built = checked({ me: () => Promise.reject(new ApiError("unauthorized", "Sign in.", 401)) }, [], build, { signedIn: true })
+    built.session.start()
+    await built.answer(new ApiError("unauthorized", "Sign in.", 401))
+    expect(built.session.getState().auth).toBe("locked")
+    const signingIn = built.session.signIn({ username: "silt", password: "hunter22", rememberMe: true })
+    await built.flush()
+    await built.answer(inStep)
+    await signingIn
+    expect(built.session.getState()).toMatchObject({ auth: "open", notice: null })
   })
 
   it("opens chat only after a restored session is in step", async () => {

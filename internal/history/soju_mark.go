@@ -10,6 +10,7 @@ import (
 	"hash/maphash"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -129,12 +130,16 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 	copies := &Copies{words: fingerprint{maphash.MakeSeed()}, whole: search.Whole}
 	from, to := wholeSecond(search.From)-clockDrift, search.To+clockDrift
 	for _, room := range search.Rooms {
+		channel, err := foldedName(ctx, r.db, room)
+		if err != nil {
+			return nil, err
+		}
 		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room, from, to, flagConversational|flagRefused|flagDirect, flagConversational)
 		if err != nil {
 			return nil, err
 		}
 		for _, m := range saved {
-			copies.lines = append(copies.lines, asLive(copies.words, m))
+			copies.lines = append(copies.lines, asLive(copies.words, m, channel))
 		}
 	}
 	if search.Person != "" {
@@ -144,7 +149,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		}
 		for _, m := range notices {
 			if domain.Fold(noticeWith(&m)) == domain.Fold(search.Person) {
-				copies.lines = append(copies.lines, asLive(copies.words, m))
+				copies.lines = append(copies.lines, asLive(copies.words, m, ""))
 			}
 		}
 	}
@@ -165,7 +170,12 @@ func (c *Copies) Hold(draft Draft) {
 }
 
 func (c *Copies) sighting(draft Draft) sighting {
-	return sighting{at: draft.Time, said: c.words.of(wording{kind: draft.Kind, nick: domain.Fold(draft.Nick), text: draft.Text}), msgid: c.words.ofID(draft.MsgID)}
+	words := wording{kind: draft.Kind, nick: domain.Fold(draft.Nick), text: draft.Text}
+	seen := sighting{at: draft.Time, said: c.words.of(words), msgid: c.words.ofID(draft.MsgID), unaddressed: draft.Unaddressed()}
+	if at := strings.IndexByte(draft.Origin.Aside, '#'); at > 0 {
+		seen.unlabeled = c.words.withoutLabel(words, domain.Fold(draft.Origin.Aside[at:]))
+	}
+	return seen
 }
 
 // Older counts the messages from a time that soju has before the ones that are
@@ -191,7 +201,7 @@ func (c *Copies) Older(drafts []Draft, at domain.UnixMilli, seen int) int {
 	}
 	for start := range starts {
 		same := 0
-		for same < min(len(here), len(there)-start) && here[same].said == there[start+same].said {
+		for same < min(len(here), len(there)-start) && here[same].sameWords(there[start+same]) {
 			same++
 		}
 		if same > longest && same >= seen-start {

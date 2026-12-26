@@ -110,6 +110,24 @@ it("names the first network with a problem, also when a later one needs a certif
   expect(document.activeElement).toBe(input("soju-1-account"))
 })
 
+it("keeps the move pending while the reader checks the connection details", async () => {
+  services.offers.list = [offer({})]
+  await login()
+  await press("Move to blabbrr")
+  await type("soju-0-password", "disposable")
+  await press("Move 1 network")
+  const details = panel()?.querySelector("details")
+  if (!details) throw new Error("no connection details")
+  await settled(() => { details.open = true })
+  expect(details.open).toBe(true)
+  expect(input("soju-0-password").disabled).toBe(true)
+  await press("Use another soju login")
+  expect(input("soju-0-password").value).toBe("disposable")
+  await settled(() => { services.answer.reject(new Error("The server cannot be reached.")) })
+  expect(input("soju-0-password").disabled).toBe(false)
+  expect(panel()?.querySelector(".form-error")?.textContent).toBe("The server cannot be reached.")
+})
+
 it("keeps a retry that fails after Back away from the progress and from the next try", async () => {
   services.offers.list = [offer({ network: 5 })]
   services.state.networks = [harbor]

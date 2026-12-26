@@ -354,7 +354,7 @@ func TryLogin(ctx context.Context, config Config) error {
 	conn := &ircevent.Connection{
 		Server:        config.Address,
 		Nick:          trialNick(config.Nick),
-		User:          cmp.Or(config.Username, config.Nick),
+		User:          cmp.Or(config.Username, usernameFor(config.Nick)),
 		RealName:      cmp.Or(config.Realname, config.Nick),
 		Password:      config.ServerPassword,
 		Timeout:       timeout,
@@ -376,7 +376,12 @@ func TryLogin(ctx context.Context, config Config) error {
 			farewell.CompareAndSwap(nil, &m.Params[len(m.Params)-1])
 		}
 	}
-	var password atomic.Bool
+	var password, answered atomic.Bool
+	conn.AddRawCallback(func(_ string, _ ircmsg.Message, err error) {
+		if err == nil {
+			answered.Store(true)
+		}
+	})
 	conn.AddCallback("ERROR", said)
 	conn.AddCallback(ircevent.ERR_YOUREBANNEDCREEP, said)
 	conn.AddCallback(ircevent.ERR_PASSWDMISMATCH, func(ircmsg.Message) { password.Store(true) })
@@ -393,8 +398,10 @@ func TryLogin(ctx context.Context, config Config) error {
 		return fmt.Errorf("%w: %s", ErrTurnedAway, *farewell.Load())
 	case errors.Is(err, ErrNotABouncer):
 		return ErrNoSASL
+	case errors.Is(err, ErrNotTLS):
+		return errPlainPort
 	}
-	return err
+	return explainMismatch(err, config.TLS, answered.Load())
 }
 
 func trialNick(nick string) string {

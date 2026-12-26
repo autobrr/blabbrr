@@ -53,7 +53,7 @@ export function SojuImport({ state, onChange, onDone }: Props) {
       onChange({ ...state, work: { kind: "failed", reason: reason instanceof Error ? reason.message : "Check the connection and try again." } })
     }
   }
-  const pick = (draft: sojuSetup.Draft) => onChange({ login, work: idle, step: { kind: "picker", draft } })
+  const pick = (draft: sojuSetup.Draft) => onChange({ login, work: working ? work : idle, step: { kind: "picker", draft } })
 
   const getOldMessages = (network: NetworkId) => run(async () => {
     await session.submitForm(session.bringOldMessages(network))

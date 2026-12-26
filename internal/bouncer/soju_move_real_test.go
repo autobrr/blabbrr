@@ -34,8 +34,53 @@ type sojuRig struct {
 	echoes   bool
 	// keepsNothing is set for a soju without a message store.
 	keepsNothing bool
-	mu           guard.Mutex
-	heard        []simnet.Heard
+	// between is set when blabbrr was interrupted twice.
+	between connected
+	mu      guard.Mutex
+	heard   []simnet.Heard
+}
+
+// connected is the talk that blabbrr heard on a direct connection between two
+// interruptions, from the line after it joined to the last one it confirmed.
+type connected struct{ joined, last int }
+
+// checkGaps allows missing lines only next to an interruption.
+func (c connected) checkGaps(t *testing.T, missing []int) {
+	t.Helper()
+	if len(missing) == 0 {
+		return
+	}
+	near := func(lines []int, from, to int) {
+		t.Helper()
+		if len(lines) > 0 && to-from >= 2*len(lines)+20 {
+			t.Errorf("%d messages are missing between %d and %d, not only the ones said while nobody was connected", len(lines), from, to)
+		}
+	}
+	if c.last <= c.joined {
+		near(missing, missing[0], missing[len(missing)-1])
+		return
+	}
+	joined, _ := slices.BinarySearch(missing, c.joined)
+	stopped, _ := slices.BinarySearch(missing, c.last+1)
+	if heard := missing[joined:stopped]; len(heard) > 0 {
+		t.Errorf("the messages %v are missing, and blabbrr was connected from %d to %d", heard, c.joined, c.last)
+	}
+	near(missing[:joined], missing[0], c.joined)
+	near(missing[stopped:], c.last, missing[len(missing)-1])
+}
+
+// heardSince must run between two interruptions, before blabbrr connects again.
+func (r *sojuRig) heardSince(joined int) connected {
+	received := r.server.Received()
+	r.talk.mu.Lock()
+	defer r.talk.mu.Unlock()
+	heard := connected{joined: joined}
+	for i, line := range r.talk.said[joined:] {
+		if !strings.HasSuffix(line, " ok") && slices.Contains(received, line) {
+			heard.last = joined + i
+		}
+	}
+	return heard
 }
 
 func startRig(t *testing.T, version, store string, options simnet.Options, talk backlogtest.SojuTalk) *sojuRig {
@@ -213,17 +258,14 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 		received[line] = true
 	}
 	r.talk.mu.Lock()
-	first, last, missing := -1, -1, 0
+	var missing []int
 	once := make(map[string]int)
 	for _, line := range r.talk.said {
 		once[line]++
 	}
 	for i, line := range r.talk.said {
 		if saved[line] == 0 {
-			if missing++; first < 0 {
-				first = i
-			}
-			if last = i; received[line] {
+			if missing = append(missing, i); received[line] {
 				t.Errorf("%q was received and lost", line)
 			}
 		} else if saved[line] > once[line] && !strings.HasSuffix(line, " ok") {
@@ -233,9 +275,7 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 		}
 	}
 	r.talk.mu.Unlock()
-	if missing > 0 && last-first >= 2*missing+20 {
-		t.Errorf("%d messages are missing between %d and %d, not only the ones said while nobody was connected", missing, first, last)
-	}
+	r.between.checkGaps(t, missing)
 	for _, message := range own {
 		if times := r.timesHeard(message.text); times != 1 {
 			t.Errorf("the IRC server heard %q %d times", message.text, times)
@@ -247,7 +287,7 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 	if twice > mostTwice {
 		t.Errorf("%d messages show twice, and at most %d may", twice, mostTwice)
 	}
-	t.Logf("%d messages, %d said while nobody was connected, %d twice", len(r.talk.said), missing, twice)
+	t.Logf("%d messages, %d said while nobody was connected, %d twice", len(r.talk.said), len(missing), twice)
 }
 
 func TestANetworkMovesOffSojuWithoutLosingAMessage(t *testing.T) {

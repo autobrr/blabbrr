@@ -15,6 +15,10 @@ const nothing: readonly NickHit[] = []
 
 const emptyIndex = new Map<string, string>()
 
+type Changes = ReadonlyMap<string, string | undefined>
+const noChanges: Changes = new Map()
+const mostRecent = 64
+
 export const noNicks: NickFinder = () => nothing
 
 export function transcriptNames(room: Pick<Buffer, "kind" | "name"> | null | undefined, names: NickIndex | undefined): NickIndex {
@@ -23,12 +27,14 @@ export function transcriptNames(room: Pick<Buffer, "kind" | "name"> | null | und
 
 export class ChannelNames implements NickIndex {
   private readonly known: ReadonlyMap<string, string>
-  private readonly changes: ReadonlyMap<string, string | undefined>
+  private readonly changes: Changes
+  private readonly recent: Changes
   readonly complete: boolean
 
-  constructor(known: ReadonlyMap<string, string> = emptyIndex, changes: ReadonlyMap<string, string | undefined> = new Map(), complete = false) {
+  constructor(known: ReadonlyMap<string, string> = emptyIndex, changes = noChanges, complete = false, recent = noChanges) {
     this.known = known
     this.changes = changes
+    this.recent = recent
     this.complete = complete
   }
 
@@ -42,6 +48,7 @@ export class ChannelNames implements NickIndex {
   }
 
   get(key: string) {
+    if (this.recent.has(key)) return this.recent.get(key)
     return this.changes.has(key) ? this.changes.get(key) : this.known.get(key)
   }
 
@@ -50,18 +57,24 @@ export class ChannelNames implements NickIndex {
     for (const nick of departed) page.delete(folded(nick))
     const known = new Map(this.known)
     for (const [key, name] of page) known.set(key, name)
-    return new ChannelNames(known, this.changes)
+    return new ChannelNames(known, this.settled(this.recent))
   }
 
   changed({ added, removed }: MembersChanged) {
+    const recent = new Map(this.recent)
+    if (removed) recent.set(folded(removed), undefined)
+    if (added && added.length >= shortest) recent.set(folded(added), added)
+    if (recent.size <= mostRecent) return new ChannelNames(this.known, this.changes, this.complete, recent)
+    return new ChannelNames(this.known, this.settled(recent), this.complete)
+  }
+
+  private settled(recent: Changes): Changes {
     const changes = new Map(this.changes)
-    if (removed) {
-      const key = folded(removed)
-      if (this.known.has(key)) changes.set(key, undefined)
-      else changes.delete(key)
+    for (const [key, nick] of recent) {
+      if (nick === undefined && !this.known.has(key)) changes.delete(key)
+      else changes.set(key, nick)
     }
-    if (added && added.length >= shortest) changes.set(folded(added), added)
-    return new ChannelNames(this.known, changes, this.complete)
+    return changes
   }
 }
 

@@ -223,6 +223,8 @@ export async function play({ root, irc, version }) {
     assert(await ended(id) > 400, "The old messages did not arrive")
     const workshop = await until(() => state().buffers.find((buffer) => buffer.network === id && buffer.name === "#workshop"), "the channel from soju")
     assert.equal(workshop.unread, 0)
+    const page = await api.page(workshop.id, { latest: true }, 50)
+    assert(page.messages.some((line) => line.audienceUnknown), "The client lost the warning on channel messages from soju text logs")
     const [lantern] = await api.sojuNetworks(login)
     assert.equal(lantern.history, "available")
     await session.bringOldMessages(id)
@@ -331,6 +333,13 @@ export async function play({ root, irc, version }) {
 
     const { hits } = await api.search("needle", room().id, null)
     assert.deepEqual(hits.map((hit) => hit.id), [sent.id], "Search did not find the sent line")
+    if (state().support["search-zone"]) {
+      const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"]
+      const day = new Intl.DateTimeFormat("sv-SE", { timeZone: ahead }).format(sent.ts)
+      const foundIn = async (zone) => (await api.search(`needle after:${day} before:${day}`, room().id, null, undefined, zone)).hits.map((hit) => hit.id)
+      assert.deepEqual(await foundIn(ahead), [sent.id], "Search did not find the sent line on its day in " + ahead)
+      assert.deepEqual(await foundIn(behind), [], "Search ignored the time zone " + behind)
+    }
 
     const emoticons = !state().preferences.emoticons
     session.changePreferences({ emoticons })

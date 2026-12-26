@@ -256,7 +256,7 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 	}
 	name := running.nameOf(page.OldPage)
 	folded := domain.Fold(name)
-	if _, deleted := running.deleted[folded]; deleted || running.catchUp == nil {
+	if running.leaving[folded].deleted || running.catchUp == nil {
 		return true, nil
 	}
 	var room domain.Buffer

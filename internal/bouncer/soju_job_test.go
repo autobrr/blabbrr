@@ -60,17 +60,24 @@ func (c chat) importOld(t *testing.T, login SojuLogin, names ...string) []domain
 
 func (c chat) waitForJob(t *testing.T, network domain.NetworkID, state domain.SojuState) domain.SojuJob {
 	t.Helper()
-	event := c.waitFor(t, "old messages to be "+string(state), func(event domain.Event) bool {
-		if appended, ok := event.(domain.MessageAppended); ok && appended.Message.Kind.Conversational() {
-			t.Errorf("an old message was announced as new: %+v", appended.Message)
+	// Each batch yields to live chat. Bound the time without progress.
+	var job domain.SojuJob
+	for {
+		event := c.waitFor(t, "old messages to be "+string(state), func(event domain.Event) bool {
+			if appended, ok := event.(domain.MessageAppended); ok && appended.Message.Kind.Conversational() {
+				t.Errorf("an old message was announced as new: %+v", appended.Message)
+			}
+			changed, ok := event.(domain.SojuJobChanged)
+			return ok && changed.Job.Network == network && changed.Job != job
+		})
+		job = event.(domain.SojuJobChanged).Job
+		if job.State == state {
+			return job
 		}
-		changed, ok := event.(domain.SojuJobChanged)
-		if ok && changed.Job.Network == network && !changed.Job.Active() && changed.Job.State != state {
-			t.Fatalf("the job ended as %+v, want %s", changed.Job, state)
+		if !job.Active() {
+			t.Fatalf("the job ended as %+v, want %s", job, state)
 		}
-		return ok && changed.Job.Network == network && changed.Job.State == state
-	})
-	return event.(domain.SojuJobChanged).Job
+	}
 }
 
 func (c chat) room(t *testing.T, network domain.NetworkID, name string) domain.Buffer {

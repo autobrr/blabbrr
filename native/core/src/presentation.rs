@@ -266,6 +266,7 @@ pub enum ComposerBody {
         placeholder: String,
         hint: String,
         reply: Option<Box<ReplyBar>>,
+        blocked: Option<String>,
         attach: Option<AttachControl>,
     },
 }
@@ -313,24 +314,32 @@ pub struct QuoteChoice {
 pub(super) struct CachedComposer {
     text: String,
     prefix: Option<String>,
+    reply: Option<PendingReply>,
     panel: ComposerPanel,
 }
 
 impl Chat {
-    pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
+    pub fn composer(
+        &self,
+        text: &str,
+        reply: Option<(&PendingReply, &str)>,
+    ) -> Option<ComposerPanel> {
+        let (reply, prefix) = reply.unzip();
         let mut cache = self.composer_cache.borrow_mut();
         if let Some(prior) = cache.as_ref()
             && prior.text == text
             && prior.prefix.as_deref() == prefix
+            && prior.reply.as_ref() == reply
         {
             return Some(prior.panel.clone());
         }
         let panel = self.query::<Option<ComposerPanel>>(
-            json!({"kind":"composer","text":text,"prefix":prefix}),
+            json!({"kind":"composer","text":text,"prefix":prefix,"reply":reply}),
         )?;
         *cache = Some(CachedComposer {
             text: text.into(),
             prefix: prefix.map(String::from),
+            reply: reply.cloned(),
             panel: panel.clone(),
         });
         Some(panel)

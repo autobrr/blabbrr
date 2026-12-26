@@ -16,7 +16,8 @@ You can close the screen and keep chatting. The server imports one network at a 
 
 Imported messages go above newer ones in each chat. They count as read, send no alerts, are never passed to autobrr, keep their mentions and can be searched. Private chats with a message from the last 30 days appear in the sidebar. Older private chats and channels you left or detached in soju stay out of the sidebar and can be found with **Search**.
 
-- blabbrr reads from soju over IRC, so it does not matter whether soju saves messages in a database or in text logs. A soju that keeps messages in memory only has none to give, and the screen says so.
+- blabbrr can read both databases and text logs through soju. If soju keeps messages only in memory, the screen tells you there’s no history to bring over.
+- soju’s text logs leave out who could read a channel message. A line meant for operators can look like one sent to everyone. You can read these lines, but blabbrr blocks **Reply** to avoid quoting them to the whole channel. Close the reply bar to send a new message. Private chats still work as usual.
 - soju never stores NickServ messages, so they cannot be imported.
 - A few messages from around the time of the import can appear twice, mostly with the text logs of soju before 0.6.0. Nothing is removed from soju.
 - Networks added before blabbrr had this feature, or brought in with an offline importer, cannot pull old messages while blabbrr runs, and the list says so. For those, use [`blabbrr import-soju`](migration.md#copy-saved-history-from-soju) offline; it reads a SQLite backup only.
@@ -55,6 +56,8 @@ IRC clients such as irssi, WeeChat, HexChat or Halloy can share your chat with t
 ./blabbrr serve --irc-listen 0.0.0.0:6697 \
   --irc-cert /path/to/cert.pem --irc-key /path/to/key.pem
 ```
+
+When the certificate files are renewed, new connections use them without a restart.
 
 In the client, connect to that address with TLS and sign in with SASL PLAIN, or with a server password where SASL is missing. Use your blabbrr username and either your password or an IRC token from `./blabbrr irc-token create --name DEVICE`. An IRC token keeps working after a password change and can be revoked on its own.
 

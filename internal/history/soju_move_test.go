@@ -127,6 +127,54 @@ func TestARefusedMessageWaitsForNoAnswer(t *testing.T) {
 	}
 }
 
+func TestAMoveFollowsEveryChannelThatYouLeaveTogetherOrNone(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	saved := network(t, r.store, "testnet")
+	if _, err := r.store.QueueSojuMoves(ctx, SojuMoveRequest{Network: saved.ID, Source: "source", Plan: movePlan()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.JoinedBeforeMove(ctx, saved.ID, "#new"); err != nil {
+		t.Fatal(err)
+	}
+	last, _, err := r.store.EnsureBuffer(ctx, saved.ID, "#last", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	followed := func() []ChannelChange {
+		t.Helper()
+		plan, err := r.store.SojuMovePlan(ctx, saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Since
+	}
+	leaving := []string{"#lounge", "#deleted", "#last"}
+	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER stop_last BEFORE UPDATE OF closed ON buffers
+		WHEN NEW.name = '#last' BEGIN SELECT RAISE(ABORT, 'disk error fixture'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.LeaveChannels(ctx, saved, leaving, ""); err == nil {
+		t.Fatal("leaving succeeded despite the failed write")
+	}
+	if got := followed(); !slices.Equal(got, []ChannelChange{{Name: "#new"}}) {
+		t.Fatalf("a failed leave changed the move to %+v", got)
+	}
+	if room, err := r.reader.Buffer(ctx, r.lounge); err != nil || room.Closed {
+		t.Fatalf("a failed leave closed the first channel: %v", err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, "DROP TRIGGER stop_last"); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := r.store.LeaveChannels(ctx, saved, leaving, "")
+	if err != nil || len(closed) != 2 || closed[0].ID != r.lounge || closed[1].ID != last.ID {
+		t.Fatalf("leaving closed %+v: %v", closed, err)
+	}
+	if got := followed(); !slices.Equal(got, []ChannelChange{{Name: "#new"}, {Name: "#lounge", Left: true}, {Name: "#deleted", Left: true}, {Name: "#last", Left: true}}) {
+		t.Fatalf("the move follows %+v", got)
+	}
+}
+
 func TestNewNetworksTheirOldMessagesAndMovesAreSavedTogetherOrNotAtAll(t *testing.T) {
 	ctx, store := t.Context(), openStore(t, filepath.Join(t.TempDir(), "snug.db"), Options{})
 	t.Cleanup(func() { closeStore(t, store) })
