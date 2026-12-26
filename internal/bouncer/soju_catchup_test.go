@@ -1210,7 +1210,89 @@ func TestWhatFollowsAStepBackOfTheClockIsFetched(t *testing.T) {
 				s.catchesUp(t)
 				s.reads(t, "#lounge", "before the step", "live", "missed")
 				s.reads(t, "wren", "missed too")
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(3 * time.Second), Nick: "zeph", Text: "missed again"})
+				leave(s)
+				s.signsIn(t)
+				s.catchesUp(t)
+				s.reads(t, "#lounge", "before the step", "live", "missed", "missed again")
 			})
 		}
 	})
+}
+
+func (s *awaySoju) hears(t *testing.T, line ircconn.Line) {
+	t.Helper()
+	s.do(t, func(c *catchUp) {
+		c.follow(&line, true)
+		s.receives(line)
+	})
+}
+
+func TestAReplayWithOldTimesBringsNothingBack(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		now := time.Now().Truncate(time.Second)
+		s.server.Keep("oak", simnet.Archived{At: now.Add(-2 * time.Hour), Nick: "oak", Text: "before blabbrr"})
+		s.server.Keep("#lounge", simnet.Archived{At: now.Add(-time.Hour), Nick: "zeph", Text: "before blabbrr"})
+		s.start(t)
+		s.catchesUp(t)
+		s.server.Say("wren", "silt", "deleted")
+		s.reads(t, "wren", "deleted")
+		if err := s.b.DeleteConversation(t.Context(), s.buffer(t, "wren").ID); err != nil {
+			t.Fatal(err)
+		}
+		s.server.Keep("#lounge", simnet.Archived{At: now.Add(-3 * time.Hour), Nick: "zeph", Text: "replayed"})
+		s.hears(t, loungeLine("replayed", now.Add(-3*time.Hour)))
+		s.reads(t, "#lounge", "replayed")
+		s.server.DropConnections()
+		s.server.Say("zeph", "#lounge", "missed")
+		s.signsIn(t)
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "replayed", "missed")
+		for _, name := range []string{"wren", "oak"} {
+			if got := s.room(t, name); len(got) > 0 {
+				t.Errorf("%s shows %q", name, textsOf(got))
+			}
+		}
+	})
+}
+
+func TestADeletedChatHearsFromAClockThatWentBack(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("wren", "silt", "deleted")
+	s.reads(t, "wren", "deleted")
+	if err := s.b.DeleteConversation(t.Context(), s.buffer(t, "wren").ID); err != nil {
+		t.Fatal(err)
+	}
+	back := time.Now().Add(-10 * time.Minute)
+	s.server.Keep("#lounge", simnet.Archived{At: back, Nick: "zeph", Text: "live"})
+	s.hears(t, loungeLine("live", back))
+	s.reads(t, "#lounge", "live")
+	s.stop()
+	s.server.Keep("wren", simnet.Archived{At: back.Add(time.Second), Nick: "wren", Text: "missed"})
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "wren", "missed")
+}
+
+func TestAClockThatGoesBackDuringTheFirstLookIsFollowed(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	back := time.Now().Add(-10 * time.Minute)
+	s.server.HoldArchive()
+	s.start(t)
+	s.signsIn(t)
+	s.server.Say("zeph", "#lounge", "one")
+	s.reads(t, "#lounge", "one")
+	s.server.Keep("#lounge", simnet.Archived{At: back, Nick: "zeph", Text: "two"})
+	s.hears(t, loungeLine("two", back))
+	s.reads(t, "#lounge", "one", "two")
+	s.server.ReleaseArchive()
+	s.catchesUp(t)
+	s.server.DropConnections()
+	s.server.Keep("#lounge", simnet.Archived{At: back.Add(time.Second), Nick: "zeph", Text: "missed"})
+	s.signsIn(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "one", "two", "missed")
 }

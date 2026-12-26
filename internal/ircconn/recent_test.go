@@ -135,3 +135,20 @@ func seesTheNewestChat(t *testing.T, at time.Time) {
 		t.Errorf("the edge is %+v, %v, want %d", edge, err, at.UnixMilli())
 	}
 }
+
+func TestAPageOfDetachedChannelsHidesNoNewerChat(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{
+		"#old":    {{At: at.Add(-time.Hour), Nick: "zeph", Text: "old"}},
+		"#lounge": {{At: at, Nick: "zeph", Text: "the newest"}},
+	}}
+	for i := range 999 {
+		name := fmt.Sprint("#room", i)
+		archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i-1010) * time.Second), Nick: "zeph", Text: "old"}}
+		archive.Detached = append(archive.Detached, name)
+	}
+	edge, err := openOldChatsOn(t, upstreamWith(archive)).Edge(t.Context())
+	if err != nil || edge.At != domain.UnixMilli(at.UnixMilli()) {
+		t.Errorf("the edge is %+v, %v, want %d", edge, err, at.UnixMilli())
+	}
+}

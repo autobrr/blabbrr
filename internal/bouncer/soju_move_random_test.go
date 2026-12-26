@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
@@ -42,14 +44,16 @@ type randomMove struct {
 	kept map[randomLine]int
 	// apart counts the messages that soju stamped more than a minute before
 	// the last ones that blabbrr has, and that no live connection brought.
-	apart   map[randomLine]int
-	newest  map[string]domain.UnixMilli
-	mark    domain.UnixMilli
-	missed  domain.UnixMilli
-	stepped bool
-	early   bool
-	away    bool
-	alone   bool
+	apart  map[randomLine]int
+	newest map[string]domain.UnixMilli
+	mark   domain.UnixMilli
+	missed domain.UnixMilli
+	// turned has the last live message on a clock that went back. After a break
+	// it can be the one from before or one from after it.
+	turned []history.TurnedClock
+	early  bool
+	away   bool
+	alone  bool
 	// straggles is set while soju stores what it sends to nobody.
 	straggles atomic.Bool
 }
@@ -65,32 +69,37 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	line, alone := randomLine{chat, said.Nick, said.Text}, m.alone && chat == randomDetached
 	m.kept[line]++
 	at := ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now())
+	now := history.TurnedClock{At: at, Heard: domain.UnixMilli(time.Now().UnixMilli())}
 	switch {
 	case alone:
 		if at < m.newest[chat]-60_000 {
 			m.apart[line]++
 		}
-	case m.straggles.Load():
-		if at < m.mark-60_000 {
+	case m.straggles.Load(), m.away:
+		if m.unseen(now) {
 			m.apart[line]++
 		}
-	case m.away:
-		if at < m.mark-60_000 {
-			m.apart[line]++
+		if m.away {
+			m.missed, m.turned = max(m.missed, at), append(m.turned, now)
 		}
-		m.missed = max(m.missed, at)
-	case at < m.mark-30_000:
-		m.mark, m.stepped = at, true
 	default:
-		m.mark = max(m.mark, at)
+		m.mark, m.turned = max(m.mark, at), []history.TurnedClock{now}
 	}
 	m.newest[chat] = max(m.newest[chat], at)
+}
+
+// unseen reports whether soju stamped a message with a time that the catch-up
+// does not look at.
+func (m *randomMove) unseen(said history.TurnedClock) bool {
+	return said.At < m.mark-60_000 && (len(m.turned) == 0 || slices.ContainsFunc(m.turned, func(last history.TurnedClock) bool {
+		return last.At >= m.mark-30_000 || said.At < last.At-60_000 || said.At > last.At+said.Heard-last.Heard+60_000
+	}))
 }
 
 func (m *randomMove) setAway(away bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.away && !away && !m.stepped {
+	if m.away && !away {
 		m.mark = max(m.mark, m.missed)
 	}
 	m.away, m.missed = away, 0
