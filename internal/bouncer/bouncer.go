@@ -33,7 +33,7 @@ var (
 const (
 	disconnectedDetail = "disconnected"
 	operationQueue     = 1024
-	subscriberQueue    = 512
+	subscriberQueue    = 4096
 	sendTimeout        = 20 * time.Second
 	addressedReplyAge  = 6 * time.Hour
 	maxClientTagLength = 64

@@ -263,6 +263,34 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	}
 }
 
+func TestNetsplitDoesNotDisconnectABusyClient(t *testing.T) {
+	const members = 747
+	chat, sink, _ := queuedChat(t, operationQueue)
+	_, client, err := chat.Watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for _, kind := range []domain.MessageKind{domain.KindQuit, domain.KindJoin} {
+		for i := range members {
+			nick := "member" + strconv.Itoa(i)
+			sink.Line(ircconn.Line{Target: "#lounge", Nick: nick, Kind: kind, Time: time.Now()})
+			sink.Members("#lounge", domain.NickChange{})
+		}
+	}
+	if _, err := perform(t.Context(), chat, chat.reader.Head); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.Lagged():
+		t.Fatalf("the client was disconnected with %d events waiting", len(client.Events()))
+	default:
+	}
+	if got := len(client.Events()); got != 4*members {
+		t.Fatalf("the client has %d events waiting, want %d", got, 4*members)
+	}
+}
+
 func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
 	b, sink, stop := queuedChat(t, operationQueue)
 	entered, release := make(chan struct{}), make(chan struct{})
