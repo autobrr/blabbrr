@@ -709,6 +709,10 @@ impl Model {
             ctx.globals()
                 .set("canParseUrl", parse)
                 .map_err(|e| e.to_string())?;
+            let zone = Function::new(ctx.clone(), dates::time_zone).map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("timeZone", zone)
+                .map_err(|e| e.to_string())?;
             let format_date =
                 Function::new(ctx.clone(), dates::format_date).map_err(|e| e.to_string())?;
             ctx.globals()

@@ -890,7 +890,15 @@ mod tests {
                 "retry":"Try again","checking":false,"signOut":"Sign out","problem":null,
             })
         );
-        assert_eq!(update["view"]["support"], json!({}));
+        let listed: Value =
+            serde_json::from_str(include_str!("../../../internal/compat/compat.json")).unwrap();
+        let unsupported: serde_json::Map<_, _> = listed["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|feature| (feature.as_str().unwrap().to_owned(), json!(false)))
+            .collect();
+        assert_eq!(update["view"]["support"], Value::Object(unsupported));
 
         current.store(true, std::sync::atomic::Ordering::Relaxed);
         client.send(json!({"op":"recheck"}));

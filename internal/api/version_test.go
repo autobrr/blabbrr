@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -77,7 +78,17 @@ func TestOnlySignedInClientsLearnTheServerVersion(t *testing.T) {
 	if err := json.Unmarshal([]byte(reply), &got); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]any{"version": version, "minimumClientVersion": minimum, "features": []any{}}; !reflect.DeepEqual(got, want) {
+	file, err := os.ReadFile("../compat/compat.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Features []any `json:"features"`
+	}
+	if err := json.Unmarshal(file, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"version": version, "minimumClientVersion": minimum, "features": listed.Features}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the version said %s, want %v", reply, want)
 	}
 }

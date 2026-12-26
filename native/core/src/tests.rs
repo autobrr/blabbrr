@@ -1150,6 +1150,32 @@ fn warming_a_second_room_loads_history_once_without_selecting_it() {
 }
 
 #[test]
+fn a_search_names_the_time_zone_of_this_computer() {
+    for (features, zone, sent) in [
+        (json!(["search-zone"]), "Asia/Tokyo", true),
+        (json!(["search-zone"]), "", false),
+        (json!([]), "Asia/Tokyo", false),
+    ] {
+        let mut chat = comparing();
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            let clock = Function::new(ctx.clone(), move || zone).unwrap();
+            ctx.globals().set("timeZone", clock).unwrap();
+        });
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = features;
+        chat.response(version, server);
+        chat.frame("snapshot", snapshot(6));
+        chat.request(8, Call::Search("after:2026-07-04".into(), None, None, 0));
+        assert!(asks_for(&chat, "/search?q=after"));
+        assert_eq!(asks_for(&chat, "&zone="), sent);
+        if sent {
+            assert!(asks_for(&chat, "&zone=Asia%2FTokyo"));
+        }
+    }
+}
+
+#[test]
 fn search_tracks_mentions_while_the_same_results_stay_open() {
     let mut chat = connected();
     chat.open(1);
