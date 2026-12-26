@@ -464,11 +464,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback(ircevent.RPL_ENDOFMOTD, s.onMotdEnd)
 	conn.AddCallback(ircevent.ERR_NOMOTD, s.onNoMotd)
 	conn.AddConnectCallback(s.onRegistered)
-	for _, numeric := range []string{
-		ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN,
-		ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
-		ircevent.ERR_BADCHANNELKEY, ircevent.ERR_NEEDREGGEDNICK, "405", "476",
-	} {
+	for _, numeric := range append([]string{ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN}, joinRefusals...) {
 		conn.AddCallback(numeric, s.onTargetError)
 	}
 	return conn
@@ -1098,11 +1094,22 @@ func (s *Session) onMode(message ircmsg.Message) {
 
 var joinRefusals = []string{
 	ircevent.ERR_TOOMANYCHANNELS, ircevent.ERR_CHANNELISFULL, ircevent.ERR_INVITEONLYCHAN, ircevent.ERR_BANNEDFROMCHAN,
-	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK,
+	ircevent.ERR_BADCHANNELKEY, ircevent.ERR_BADCHANMASK, ircevent.ERR_NEEDREGGEDNICK, ircevent.ERR_UNAVAILRESOURCE,
+	// A forward, a name the server does not allow, too many joins, a reserved
+	// name, a channel for TLS and a channel for operators. Servers differ in
+	// the names of these.
+	linkedChannel, "479", "480", "485", "489", "520",
 }
+
+// linkedChannel says that the server joins another channel instead.
+const linkedChannel = "470"
 
 func (s *Session) onTargetError(message ircmsg.Message) {
 	if len(message.Params) < 3 {
+		return
+	}
+	// A nick may be unavailable too, and Rename reads that answer.
+	if message.Command == ircevent.ERR_UNAVAILRESOURCE && !domain.IsChannelName(message.Params[1]) {
 		return
 	}
 	retried := s.noteJoinRefusal(message)
@@ -1110,7 +1117,11 @@ func (s *Session) onTargetError(message ircmsg.Message) {
 		return
 	}
 	unsure := s.refusedAt(message.Params[1])
-	line := errorLine(message.Params[1], message.Params[len(message.Params)-1])
+	text := message.Params[len(message.Params)-1]
+	if message.Command == linkedChannel && len(message.Params) > 3 {
+		text += " (" + message.Params[2] + ")"
+	}
+	line := errorLine(message.Params[1], text)
 	line.InviteOnly = message.Command == ircevent.ERR_INVITEONLYCHAN
 	if !retried {
 		s.sink.Line(line)

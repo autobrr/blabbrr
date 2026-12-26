@@ -921,6 +921,36 @@ func TestSessionHidesOnlyTheRefusalOfItsOwnRetry(t *testing.T) {
 	}
 }
 
+func TestEveryRefusedJoinSaysWhy(t *testing.T) {
+	for _, refusal := range []struct{ answer, want string }{
+		{"437 tester #announce :Nick/channel is temporarily unavailable", "Nick/channel is temporarily unavailable"},
+		{"470 tester #announce ##announce :Forwarding to another channel", "Forwarding to another channel (##announce)"},
+		{"479 tester #announce :Illegal channel name", "Illegal channel name"},
+		{"480 tester #announce :Cannot join channel (+j) - throttle exceeded, try again later", "Cannot join channel (+j) - throttle exceeded, try again later"},
+		{"485 tester #announce :Cannot join channel (reserved)", "Cannot join channel (reserved)"},
+		{"489 tester #announce :Cannot join channel; SSL users only (+z)", "Cannot join channel; SSL users only (+z)"},
+		{"520 tester #announce :Cannot join channel (+O)", "Cannot join channel (+O)"},
+	} {
+		code, _, _ := strings.Cut(refusal.answer, " ")
+		t.Run(code, func(t *testing.T) {
+			_, sink := refusingSession(t, func(line string, _ int) string {
+				if strings.HasPrefix(line, "JOIN #announce") {
+					return ":server " + refusal.answer + "\r\n" + marker("answered")
+				}
+				return pong(line)
+			})
+			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			if !slices.ContainsFunc(sink.lines, func(line ircconn.Line) bool {
+				return line.Kind == domain.KindError && line.Target == "#announce" && line.Text == refusal.want
+			}) {
+				t.Errorf("the channel does not say %q", refusal.want)
+			}
+		})
+	}
+}
+
 func TestSessionShowsARefusalOnceTheRetryNoLongerWaits(t *testing.T) {
 	for _, test := range []struct {
 		name     string
