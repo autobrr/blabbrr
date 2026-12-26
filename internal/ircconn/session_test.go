@@ -394,6 +394,31 @@ func TestSessionRoutesChannelTalkQueriesAndActions(t *testing.T) {
 	}
 }
 
+func TestAMessageToTheOpsStaysInTheirChannel(t *testing.T) {
+	server := startNetwork(t, simnet.Options{})
+	server.Join("zeph", "#chat")
+	server.Mode("ChanServ", "#chat", "+o", "zeph")
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+
+	server.Say("zeph", "@#chat", "who \x02invited\x02 them?")
+	server.Say("zeph", "+#chat", "\x01ACTION waves\x01")
+	server.Notice("zeph", "@#chat", "zeph gave op to mira")
+	inChannel := func(kind domain.MessageKind, sentTo, text string) func([]ircconn.Line, []ircconn.Status) bool {
+		return hasLine(func(line ircconn.Line) bool {
+			return line.Kind == kind && line.Target == "#chat" && line.Aside == sentTo && line.Role == domain.RoleOp && line.Text == text
+		})
+	}
+	sink.waitFor(t, "the message to the ops", inChannel(domain.KindMessage, "@#chat", "@#chat: who invited them?"))
+	sink.waitFor(t, "the action to the voiced", inChannel(domain.KindAction, "+#chat", "+#chat: waves"))
+	sink.waitFor(t, "the notice to the ops", inChannel(domain.KindNotice, "@#chat", "@#chat: zeph gave op to mira"))
+
+	sent, err := session.Say(t.Context(), "@#chat", "no idea", ircconn.SayOptions{})
+	if err != nil || len(sent) != 1 || sent[0].Target != "#chat" || sent[0].Text != "@#chat: no idea" {
+		t.Fatalf("the answer to the ops = %+v, %v", sent, err)
+	}
+}
+
 func TestSayReportsOfflineBeforeTheFirstConnect(t *testing.T) {
 	sink := newRecorder()
 	session := ircconn.Start(t.Context(), ircconn.Config{Address: "127.0.0.1:1", Nick: "silt", Timing: fastTiming}, sink)

@@ -465,8 +465,8 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
-	if domain.IsChannelName(target) {
-		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
+	if name := channelOf(target); domain.IsChannelName(name) {
+		if ch := s.channelLocked(name); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
 		}
 		return
@@ -475,6 +475,10 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 		s.rawLocked(recipient, stamp.line(recipient, nick, command, target, text))
 	}
 }
+
+// channelOf cuts the rank off a target such as @#chan. Everyone in the
+// channel then hears the message, as if they all held that rank.
+func channelOf(target string) string { return strings.TrimLeft(target, roleSymbols) }
 
 func (s *Server) Members(channelName string) []string {
 	s.mu.Lock()
@@ -936,7 +940,7 @@ func (s *Server) registerLocked(c *client) {
 	if len(s.options.Withdraws) > 0 && c.caps["cap-notify"] && !s.options.SilentDel {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
-	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "STATUSMSG="+roleSymbols, "WHOX", "are supported by this server")
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
@@ -1117,8 +1121,8 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 		answers = append(answers, stamp.message(c, c.nick, command, target, text))
 	}
 	switch {
-	case domain.IsChannelName(target):
-		ch := s.channelLocked(target)
+	case domain.IsChannelName(channelOf(target)):
+		ch := s.channelLocked(channelOf(target))
 		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
 			return refusal("404", "Cannot send to channel")
 		}

@@ -98,7 +98,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandNotice:
 		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{Notice: true}, request.ClientTag, 0, withoutSecrets)
 		sent := Sent{Messages: messages}
-		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !domain.IsChannelName(parsed.target) {
+		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !domain.IsChannelName(parsed.target) && !strings.Contains(parsed.target, "#") {
 			sent.Note = "The notice is in the server buffer."
 		}
 		return sent, err
@@ -120,8 +120,12 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandSay, commandAction:
 	}
 	options := ircconn.SayOptions{Action: parsed.kind == commandAction}
-	text := parsed.text
+	text, recipient := parsed.text, buffer.Name
 	if request.ReplyTo != 0 {
+		session, err := b.sessionOf(buffer.Network)
+		if err != nil {
+			return Sent{}, err
+		}
 		target, err := b.reader.Message(ctx, request.ReplyTo)
 		if err != nil {
 			return Sent{}, err
@@ -129,16 +133,18 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		if target.Buffer != buffer.ID {
 			return Sent{}, fmt.Errorf("%w: the reply target is in another buffer", ErrInvalid)
 		}
-		plan, err := b.planReply(ctx, target, request.Quote)
+		said, audience := answered(target, buffer.Name, session.Ranks())
+		recipient, options.Ranked = audience, audience != buffer.Name
+		plan, err := b.planReply(ctx, target, said, request.Quote)
 		if err != nil {
 			return Sent{}, err
 		}
-		text = replies.Compose(replies.Target{Nick: target.Nick, Text: target.Text}, plan.Quoted, text)
+		text = replies.Compose(said, plan.Quoted, text)
 		if options.ReplyMsgID, err = b.reader.MsgID(ctx, target.ID); err != nil {
 			return Sent{}, err
 		}
 	}
-	messages, err := b.say(ctx, buffer.Network, buffer.Name, text, options, request.ClientTag, request.ReplyTo, func(text string) string { return text })
+	messages, err := b.say(ctx, buffer.Network, recipient, text, options, request.ClientTag, request.ReplyTo, func(text string) string { return text })
 	return Sent{Messages: messages}, err
 }
 
@@ -162,6 +168,8 @@ func (b *Bouncer) offline(err error) error {
 	switch {
 	case errors.Is(err, ircconn.ErrOffline):
 		return ErrOffline
+	case errors.Is(err, ircconn.ErrRank):
+		return fmt.Errorf("%w: the message you answer went to part of the channel, and the network no longer takes messages to that part, so your reply was not sent", ErrInvalid)
 	case errors.Is(err, ircconn.ErrEmpty):
 		return fmt.Errorf("%w: a raw line is one line of text", ErrInvalid)
 	}

@@ -723,7 +723,11 @@ func quotedCandidate(ctx context.Context, tx *sql.Tx, draft Draft) (*domain.Repl
 		if newest == nil {
 			newest = &candidate
 		}
-		if strings.HasPrefix(candidate.text, draft.Reply.QuotePrefix) {
+		said := candidate.text
+		if draft.Origin.Aside != "" {
+			said = strings.TrimPrefix(said, draft.Origin.Aside+": ")
+		}
+		if strings.HasPrefix(said, draft.Reply.QuotePrefix) {
 			return candidate.reply(domain.ReplyQuoted), rows.Err()
 		}
 	}

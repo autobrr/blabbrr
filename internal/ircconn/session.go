@@ -27,6 +27,7 @@ var (
 	ErrOffline = errors.New("ircconn: network is not connected")
 	ErrEmpty   = errors.New("ircconn: nothing to send")
 	ErrTooLong = errors.New("ircconn: message needs too many lines")
+	ErrRank    = errors.New("ircconn: the server does not take messages to this rank")
 )
 
 const (
@@ -152,8 +153,8 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
-	// Aside is the nick a line the person sent went to when the line is
-	// kept in the server buffer instead, as "nick: text".
+	// Aside is where a line went when it is kept somewhere else, as
+	// "nick: text" in the server buffer or "@#chan: text" in the channel.
 	Aside string
 }
 
@@ -277,6 +278,7 @@ func (s *Session) waitForStop() {
 type SayOptions struct {
 	Action     bool
 	Notice     bool
+	Ranked     bool
 	ReplyMsgID string
 	Sent       func(Line) error
 }
@@ -290,6 +292,9 @@ func (s *Session) online() bool {
 func (s *Session) Say(ctx context.Context, target, text string, options SayOptions) ([]Line, error) {
 	if !s.online() {
 		return nil, ErrOffline
+	}
+	if options.Ranked && !s.ranked(target) {
+		return nil, ErrRank
 	}
 	action := options.Action
 	limit := s.conn.MaxMessageLength(target)
@@ -330,8 +335,10 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if !got.answered {
 			patience = 0
 		}
-		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
+		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Time: time.Now(), Self: true}
 		line.Text, line.Style = Styled(piece)
+		line = s.toRank(line, target)
+		line.Role = s.roster.Role(line.Target, line.Nick)
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {
 				line = confirmed
@@ -924,7 +931,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
-		if s.config.Live && !line.Self && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
+		if s.config.Live && !line.Self && line.Aside == "" && line.Kind == domain.KindMessage && domain.IsChannelName(line.Target) && !message.HasTag("batch") && !strings.Contains(message.Params[1], ctcpDelimiter) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
@@ -944,8 +951,32 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
 	}
+	line = s.toRank(line, message.Params[0])
 	line.Role = s.roster.Role(line.Target, line.Nick)
 	return line, true
+}
+
+// toRank puts a line sent to part of a channel, such as @#chan for its ops,
+// in that channel. The text then starts with the target it was sent to.
+func (s *Session) toRank(line Line, target string) Line {
+	if !s.ranked(target) {
+		return line
+	}
+	prefix := target + ": "
+	if line.Style != nil {
+		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
+	}
+	line.Target, line.Aside, line.Text = target[strings.IndexByte(target, '#'):], target, prefix+line.Text
+	return line
+}
+
+func (s *Session) Ranks() string {
+	return cmp.Or(s.conn.ISupport()["STATUSMSG"], "@")
+}
+
+func (s *Session) ranked(target string) bool {
+	at := strings.IndexByte(target, '#')
+	return at > 0 && strings.Trim(target[:at], s.Ranks()) == ""
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
@@ -956,6 +987,9 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	line.Text, line.Style = Styled(line.Text)
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
+	}
+	line = s.toRank(line, message.Params[0])
+	if line.Target != "" {
 		line.Role = s.roster.Role(line.Target, line.Nick)
 	}
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {

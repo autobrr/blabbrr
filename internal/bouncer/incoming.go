@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -277,8 +278,14 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 	relayed := b.relayed(ctx, bufferID, name, line, flush)
 	said := line
 	said.Text = line.Text[relayed.Cut:]
+	if line.Aside != "" {
+		said.Text = strings.TrimPrefix(said.Text, line.Aside+": ")
+	}
 	reply := replyTarget(said, kind, replyTo)
-	if reply.Lead > 0 {
+	switch {
+	case line.Aside != "":
+		reply.Lead = 0
+	case reply.Lead > 0:
 		reply.Lead += relayed.Cut
 	}
 	return history.Draft{
