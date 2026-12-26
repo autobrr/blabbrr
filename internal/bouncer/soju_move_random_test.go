@@ -52,6 +52,8 @@ type randomMove struct {
 	apart  map[randomLine]int
 	newest map[string]domain.UnixMilli
 	mark   domain.UnixMilli
+	// began is where blabbrr starts to read when nobody wants the old messages.
+	began  domain.UnixMilli
 	missed domain.UnixMilli
 	// said has what a broken connection may not have brought, and hidden what
 	// was missed in a channel that then detached before the catch-up came.
@@ -60,7 +62,7 @@ type randomMove struct {
 	away         bool
 	alone        bool
 	// straggles is set while soju stores what it sends to nobody.
-	straggles atomic.Bool
+	straggles, straggled atomic.Bool
 }
 
 func (m *randomMove) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
@@ -69,6 +71,7 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.early && !m.old {
+		m.began = max(m.began, ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now()))
 		return
 	}
 	line, alone := randomLine{chat, said.Nick, said.Text}, m.alone && chat == randomDetached
@@ -76,11 +79,11 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	at := ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now())
 	switch {
 	case alone:
-		if at < m.newest[chat]-60_000 {
+		if at < max(m.began, m.newest[chat])-60_000 {
 			m.apart[line]++
 		}
 	case m.straggles.Load(), m.away:
-		if at < m.mark-60_000 {
+		if at < max(m.mark, m.missed)-60_000 {
 			m.apart[line]++
 		}
 		if m.away {
@@ -103,7 +106,7 @@ func (m *randomMove) setAway(away bool) {
 	defer m.mu.Unlock()
 	switch {
 	case m.away && !away:
-		m.mark = max(m.mark, m.missed)
+		m.mark, m.missed = max(m.mark, m.missed), 0
 		if !m.alone {
 			m.hidden = nil
 		}
@@ -114,7 +117,7 @@ func (m *randomMove) setAway(away bool) {
 			}
 		}
 	}
-	m.away, m.missed, m.said = away, 0, nil
+	m.away, m.said = away, nil
 }
 
 func (m *randomMove) detach() {
@@ -129,7 +132,7 @@ func (m *randomMove) speak() { speakWith(m.random, m.server.Say) }
 // straggle makes soju store messages after it said that the network is off.
 func (m *randomMove) straggle(random *rand.Rand) func(string, []string) {
 	return func(command string, _ []string) {
-		if command != "USER" {
+		if command != "USER" || !m.server.Paused("sim") || !m.straggled.CompareAndSwap(false, true) {
 			return
 		}
 		m.straggles.Store(true)

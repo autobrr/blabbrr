@@ -53,7 +53,7 @@ The wait shows how many messages it has read, and it ends:
 
 Before the pause this changes nothing in soju. After it, the network goes back. If the wait fails on the way back, the reason says that messages can be missing here and are still in soju.
 
-This cannot find a message that never arrived live and that soju stamped more than a minute earlier than the newest one here. That takes a clock that goes back, as [ADR 0012](0012-reserve-message-ids-for-older-history.md) describes. In a detached channel, only the messages of that channel count. So a move after such a step can leave a missed message in soju. A move never deletes soju's history, so it can still be read there.
+This cannot find a message that never arrived live and that soju stamped more than a minute earlier than the newest one here. That takes a clock that goes back, as [ADR 0012](0012-reserve-message-ids-for-older-history.md) describes. In a detached channel, only the messages of that channel count, or the moment blabbrr began if it has none of them. So a move after such a step can leave a missed message in soju. A move never deletes soju's history, so it can still be read there.
 
 soju can also store a message without sending it when another client changes the network over BouncerServ while blabbrr is connected. blabbrr does not notice that. The last look finds such a message only if it is from the last minute before the pause, or in a detached channel.
 
