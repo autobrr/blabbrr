@@ -501,7 +501,7 @@ func topicOf(buffer domain.BufferID) string {
 
 func describe(message domain.Message, buffer domain.Buffer) Note {
 	title := message.Nick + " in " + buffer.Name
-	if buffer.Kind == domain.BufferQuery {
+	if buffer.Kind == domain.BufferQuery || message.Origin.Command == "INVITE" {
 		title = message.Nick
 	}
 	body := message.Text
