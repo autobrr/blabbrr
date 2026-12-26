@@ -514,9 +514,12 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 	config := b.configOf(running)
 	config.Channels = slices.Clone(config.Channels)
 	leaving := make([]string, 0, len(names))
-	for _, name := range names {
+	leaves := func(name string) bool {
 		folded := domain.Fold(name)
-		if slices.ContainsFunc(leaving, func(other string) bool { return domain.Fold(other) == folded }) {
+		return slices.ContainsFunc(leaving, func(other string) bool { return domain.Fold(other) == folded })
+	}
+	for _, name := range names {
+		if leaves(name) {
 			continue
 		}
 		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
@@ -533,7 +536,21 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 		config.Secrets.ForgetChannelKey(name)
 		leaving = append(leaving, name)
 	}
-	closed, err := b.store.LeaveChannels(ctx, domain.Network{ID: id, Config: config}, leaving, confirmed)
+	var savedTogether []string
+	for _, channel := range config.Channels {
+		if !strings.Contains(channel.Name, ",") {
+			continue
+		}
+		list, _, _ := cutChannels(channel.Name)
+		if !slices.ContainsFunc(strings.Split(list, ","), func(name string) bool { return !leaves(name) }) {
+			savedTogether = append(savedTogether, channel.Name)
+		}
+	}
+	for _, name := range savedTogether {
+		config.Channels = slices.DeleteFunc(config.Channels, sameChannel(name))
+		config.Secrets.ForgetChannelKey(name)
+	}
+	closed, err := b.store.LeaveChannels(ctx, domain.Network{ID: id, Config: config}, slices.Concat(leaving, savedTogether), confirmed)
 	if err != nil {
 		return err
 	}
@@ -542,6 +559,9 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 		running.live.leave(name)
 	}
 	if session, err := b.sessionOf(id); err == nil {
+		for _, name := range savedTogether {
+			session.Forget(name)
+		}
 		for _, name := range leaving {
 			if !session.Part(name, reason) {
 				continue

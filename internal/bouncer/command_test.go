@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -295,6 +296,107 @@ func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
 				t.Errorf("sent PART for %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestLeavingChannelsAnOlderServerSavedTogetherKeepsThemGone(t *testing.T) {
+	for _, granted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no grant", true: "read by autobrr"}[granted], func(t *testing.T) {
+			var mu guard.Mutex
+			var wire []string
+			c := startChatOn(t, simnet.Options{Received: func(line string) {
+				if words := strings.Fields(line); len(words) > 1 && (words[0] == "JOIN" || words[0] == "PART") {
+					mu.Lock()
+					defer mu.Unlock()
+					wire = append(wire, words[0]+" "+words[1])
+				}
+			}})
+			sent := func() []string {
+				c.command(t, c.status, "/whois reader")
+				mu.Lock()
+				defer mu.Unlock()
+				lines := wire
+				wire = nil
+				return lines
+			}
+			ctx := t.Context()
+			network := c.network(t)
+			if _, err := c.bouncer.joinChannel(ctx, network, "#ops,#help", "s3cret,hunter2", false); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"#ops", "#help"} {
+				eventually(t, "joining "+name, func() bool { return slices.Contains(c.server.Members(name), "reader") })
+			}
+			c.command(t, c.status, "/join #kept,#other key1,key2")
+			if granted {
+				c.command(t, c.status, "/join #ops s3cret")
+			}
+			networks, err := c.bouncer.store.Networks(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if granted {
+				grant := history.AutobrrGrant{Network: network, Channels: []string{"#ops"}}
+				if err := c.bouncer.store.GrantAutobrr(ctx, grant, [32]byte{1}, networks[0].Config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved := c.savedChannels(t)
+			sent()
+
+			request := SendRequest{Buffer: c.status, Text: "/part #help, #ops", ClientTag: "leave-both"}
+			_, err = c.bouncer.Send(ctx, request)
+			if warning, warned := errors.AsType[*history.AutobrrRevocationError](err); warned != granted {
+				t.Fatalf("leaving got %v", err)
+			} else if warned {
+				if got := c.savedChannels(t); !slices.Equal(got, saved) {
+					t.Errorf("the warning left %q saved, want %q", got, saved)
+				}
+				if got := sent(); len(got) != 0 {
+					t.Errorf("the warning sent %q", got)
+				}
+				request.ConfirmAutobrr = warning.Revision
+				_, err = c.bouncer.Send(ctx, request)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := sent(), []string{"PART #help", "PART #ops"}; !slices.Equal(got, want) {
+				t.Errorf("sent %q, want %q", got, want)
+			}
+			if got, want := c.savedChannels(t), []string{"#lounge", "#kept", "#other"}; !slices.Equal(got, want) {
+				t.Errorf("saved %q, want %q", got, want)
+			}
+			if networks, err = c.bouncer.store.Networks(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := networks[0].Config.Secrets.ChannelKeys, map[string]string{"#kept": "key1", "#other": "key2"}; !maps.Equal(got, want) {
+				t.Errorf("saved the keys %v, want %v", got, want)
+			}
+			if !c.bufferNamed(t, "#ops,#help").Closed {
+				t.Error("the room of both channels is still open")
+			}
+
+			c.server.DropConnections()
+			for _, name := range []string{"#lounge", "#kept", "#other"} {
+				eventually(t, "the reconnect to "+name, func() bool { return slices.Contains(c.server.Members(name), "reader") })
+			}
+			if got, want := slices.Sorted(slices.Values(sent())), []string{"JOIN #kept", "JOIN #lounge", "JOIN #other"}; !slices.Equal(got, want) {
+				t.Errorf("reconnecting sent %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLeavingOneChannelOfASavedPairKeepsThePair(t *testing.T) {
+	c := startChat(t)
+	if _, err := c.bouncer.joinChannel(t.Context(), c.network(t), "#ops,#help", "", false); err != nil {
+		t.Fatal(err)
+	}
+	saved := c.savedChannels(t)
+	c.command(t, c.status, "/part #ops")
+	if got := c.savedChannels(t); !slices.Equal(got, saved) {
+		t.Errorf("saved %q after leaving one of them, want %q", got, saved)
 	}
 }
 
