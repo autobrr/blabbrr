@@ -897,7 +897,7 @@ func (s *Server) registerLocked(c *client) {
 	if len(s.options.Withdraws) > 0 && c.caps["cap-notify"] && !s.options.SilentDel {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
-	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "MONITOR=100", "WHOX", "are supported by this server")
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return

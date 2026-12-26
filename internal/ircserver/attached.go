@@ -182,13 +182,16 @@ func (a *attached) welcome(reg registration) {
 }
 
 // ownISupport replaces the history and network tokens of the upstream
-// server with blabbrr's, since blabbrr answers those requests itself.
+// server with blabbrr's, since blabbrr answers those requests itself. It
+// leaves out MONITOR and WATCH: an answer to a command reaches the client,
+// but word that someone came or left later does not. Without them a client
+// asks with ISON.
 func ownISupport(upstream []string, netID string) []string {
 	tokens := make([]string, 0, len(upstream)+3)
 	for _, token := range upstream {
 		name, _, _ := strings.Cut(strings.TrimPrefix(token, "-"), "=")
 		switch strings.ToUpper(name) {
-		case "CHATHISTORY", "MSGREFTYPES", "BOUNCER_NETID":
+		case "CHATHISTORY", "MSGREFTYPES", "BOUNCER_NETID", "MONITOR", "WATCH":
 			continue
 		}
 		tokens = append(tokens, token)

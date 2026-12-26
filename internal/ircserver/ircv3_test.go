@@ -109,6 +109,26 @@ func tagOf(message ircmsg.Message, name string) string {
 	return value
 }
 
+// A client keeps its buddy list with MONITOR when the server offers it, and
+// asks with ISON when it does not. Only the second one works through blabbrr.
+func TestABuddyListAsksWithISON(t *testing.T) {
+	w := startWorld(t, testLimits)
+	w.network.Hold("zeph")
+	client := w.dial(t, "hexchat")
+	welcome := client.signInSASL("silt", w.token)
+	if !has(welcome, "005", func(message ircmsg.Message) bool { return slices.Contains(message.Params, "WHOX") }) {
+		t.Fatalf("the welcome lacks what the network supports: %s", render(welcome))
+	}
+	if has(welcome, "005", func(message ircmsg.Message) bool { return slices.Contains(message.Params, "MONITOR=100") }) {
+		t.Fatalf("the welcome offers MONITOR: %s", render(welcome))
+	}
+	client.sync("ready")
+	client.send("ISON zeph nobody")
+	if online := client.expectCommand("303"); last(online) != "zeph" {
+		t.Fatalf("ISON answered %s", render([]ircmsg.Message{online}))
+	}
+}
+
 func TestChatHistoryReadsLiveAndSealedLinesAlike(t *testing.T) {
 	w := startWorld(t, testLimits)
 	ctx := t.Context()
