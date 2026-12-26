@@ -95,7 +95,7 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 	}})
 	wire := listenBetween(t, soju.Address)
 	follower := follow(t, soju.Address)
-	talk := &liveTalk{server: server, follower: follower}
+	talk := &liveTalk{server: server, follower: follower, okOncePerLogSecond: store == "fs" && trouble.lose == "live"}
 	stopTalking := talk.start(t)
 	talk.sayEverywhere("before blabbrr")
 
@@ -152,6 +152,10 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 	stopSending()
 	stopTalking()
 	rest(t.Context(), talkPace)
+	if trouble.lose == "live" {
+		reader.hearsLive(t, network)
+		reader.catchesUp(t, network)
+	}
 	talk.sayEverywhere("the end")
 	follower.send("PRIVMSG elm :the end")
 	for _, name := range []string{"#lounge", "zephyr", "elm"} {
@@ -541,20 +545,25 @@ func (w *sojuWire) drop(history bool) {
 }
 
 type liveTalk struct {
-	server   *simnet.Server
-	follower *sojuFollower
-	mu       guard.Mutex
-	said     []string
+	server             *simnet.Server
+	follower           *sojuFollower
+	okOncePerLogSecond bool
+	mu                 guard.Mutex
+	said               []string
 }
 
 func (l *liveTalk) start(t *testing.T) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
+	okEvery := 3
+	if l.okOncePerLogSecond {
+		okEvery = int(1200 * time.Millisecond / talkPace)
+	}
 	var talking sync.WaitGroup
 	talking.Go(func() {
 		// soju may repeat two messages from the same millisecond in either order.
 		for i := 0; rest(ctx, talkPace); i++ {
 			text := "live " + strconv.Itoa(i)
-			if i%3 == 0 {
+			if i%okEvery == 0 {
 				text = "ok"
 			}
 			l.say("zeph", "#lounge", text)

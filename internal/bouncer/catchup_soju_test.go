@@ -52,7 +52,7 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 				soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{})
 				wire := listenBetween(t, soju.Address)
 				follower := follow(t, soju.Address)
-				talk := &liveTalk{server: server, follower: follower}
+				talk := &liveTalk{server: server, follower: follower, okOncePerLogSecond: store == "fs"}
 				talk.sayEverywhere("before blabbrr")
 				talk.say("elm", "silt", "before blabbrr")
 				if !rest(t.Context(), sojuCalms) {
