@@ -169,10 +169,13 @@ function statusLine(message: Message): string {
       return `${message.nick} is now ${message.text}`
     case "mode":
       return `${message.nick} set ${message.text}`
-    case "kick":
-      return `${message.nick} kicked ${message.text}`
+    case "kick": {
+      const [victim = "", ...reason] = message.text.split(" ")
+      return `${message.nick} kicked ${victim}${reason.length === 0 ? "" : ` (${reason.join(" ")})`}`
+    }
     case "topic":
-      return message.nick === "" ? message.text : `${message.nick} changed the topic to: ${message.text}`
+      if (message.nick === "") return message.text
+      return message.text === "" ? `${message.nick} removed the topic` : `${message.nick} changed the topic to: ${message.text}`
     case "error":
       return message.text
     case "message":

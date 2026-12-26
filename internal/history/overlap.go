@@ -9,6 +9,7 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -34,6 +35,12 @@ type wording struct {
 type sighting struct {
 	at          domain.UnixMilli
 	said, msgid uint64
+	unlabeled   uint64
+	unaddressed bool
+}
+
+func (live sighting) sameWords(fetched sighting) bool {
+	return live.said == fetched.said || fetched.unaddressed && live.unlabeled == fetched.said
 }
 
 type liveLine struct {
@@ -165,6 +172,10 @@ func noticeWith(m *domain.Message) string {
 
 func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved domain.MessageID, notices []domain.Message) (overlap, error) {
 	words := fingerprint{maphash.MakeSeed()}
+	channel, err := foldedName(ctx, db, room)
+	if err != nil {
+		return overlap{}, err
+	}
 	var live []liveLine
 	var replies []waitingReply
 	for after := reserved; ; {
@@ -177,14 +188,14 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 			if m.Reply == nil && m.Origin.ReplyTo != "" && len(live) < comparedAtOnce {
 				replies = append(replies, waitingReply{msgid: m.Origin.ReplyTo, id: m.ID})
 			}
-			live, after = append(live, asLive(words, m)), m.ID
+			live, after = append(live, asLive(words, m, channel)), m.ID
 		}
 		if len(saved) < comparedAtOnce {
 			break
 		}
 	}
 	for _, m := range notices {
-		live = append(live, asLive(words, m))
+		live = append(live, asLive(words, m, ""))
 	}
 	slices.SortStableFunc(live, inOrderOfArrival)
 	if len(live) == 0 {
@@ -200,9 +211,10 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 }
 
 // asLive puts a message that the server answered late where the answer arrived.
-func asLive(words fingerprint, m domain.Message) liveLine {
+func asLive(words fingerprint, m domain.Message, channel string) liveLine {
+	said := wordingOf(m)
 	return liveLine{
-		sighting: sighting{at: heardAt(m), said: words.of(wordingOf(m)), msgid: words.ofID(m.MsgID)},
+		sighting: sighting{at: heardAt(m), said: words.of(said), msgid: words.ofID(m.MsgID), unlabeled: words.withoutLabel(said, channel)},
 		id:       max(m.ID, m.Echoed.After), late: m.Echoed.After != 0, unconfirmed: m.Unconfirmed,
 	}
 }
@@ -217,6 +229,14 @@ func inOrderOfArrival(a, b liveLine) int {
 	return -1
 }
 
+func foldedName(ctx context.Context, db queryer, room domain.BufferID) (string, error) {
+	var name string
+	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT folded FROM buffers WHERE id=?),'')`, room).Scan(&name); err != nil {
+		return "", fmt.Errorf("read the name of conversation %d: %w", room, err)
+	}
+	return name, nil
+}
+
 func wordingOf(m domain.Message) wording {
 	if m.Via != "" {
 		return wording{kind: m.Kind, nick: domain.Fold(m.Via), text: m.Origin.Lead + m.Text}
@@ -225,6 +245,24 @@ func wordingOf(m domain.Message) wording {
 }
 
 func (f fingerprint) of(words wording) uint64 { return maphash.Comparable(f.seed, words) }
+
+func (f fingerprint) withoutLabel(words wording, channel string) uint64 {
+	target, text, labeled := strings.Cut(words.text, ": ")
+	at := strings.IndexByte(target, '#')
+	if !labeled || at < 1 || domain.Fold(target[at:]) != channel || strings.ContainsFunc(target[:at], notARank) {
+		return 0
+	}
+	words.text = text
+	return f.of(words)
+}
+
+func notARank(symbol rune) bool {
+	return unicode.IsLetter(symbol) || unicode.IsDigit(symbol) || unicode.IsSpace(symbol)
+}
+
+func (d Draft) Unaddressed() bool { return unaddressed(d.Time, d.Origin.User) && d.Origin.Aside == "" }
+
+func unaddressed(at domain.UnixMilli, user string) bool { return user == "" && at%1000 == 0 }
 
 func (f fingerprint) ofID(msgid string) uint64 {
 	if msgid == "" {
@@ -235,7 +273,7 @@ func (f fingerprint) ofID(msgid string) uint64 {
 
 func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, words fingerprint) iter.Seq2[fetchedLine, error] {
 	return func(yield func(fetchedLine, error) bool) {
-		rows, err := db.QueryContext(ctx, `SELECT id,ts,sort_ts,live_head,kind,nick,text,coalesce(msgid,'') FROM backfill_lines
+		rows, err := db.QueryContext(ctx, `SELECT id,ts,sort_ts,live_head,kind,nick,text,coalesce(msgid,''),coalesce(userhost,'') FROM backfill_lines
  WHERE buffer_id=? ORDER BY id DESC`, room)
 		if err != nil {
 			yield(fetchedLine{}, fmt.Errorf("read the fetched messages: %w", err))
@@ -245,10 +283,10 @@ func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, word
 		for rows.Next() {
 			var line fetchedLine
 			var said wording
-			var msgid string
-			err := rows.Scan(&line.id, &line.at, &line.newest, &line.liveHead, &said.kind, &said.nick, &said.text, &msgid)
+			var msgid, user string
+			err := rows.Scan(&line.id, &line.at, &line.newest, &line.liveHead, &said.kind, &said.nick, &said.text, &msgid, &user)
 			said.nick = domain.Fold(said.nick)
-			line.said, line.msgid = words.of(said), words.ofID(msgid)
+			line.said, line.msgid, line.unaddressed = words.of(said), words.ofID(msgid), unaddressed(line.at, user)
 			if !yield(line, err) || err != nil {
 				return
 			}
@@ -269,6 +307,9 @@ func newLiveChat(lines []liveLine, fetchedMilliseconds bool) *liveChat {
 		chat.byTime[i] = i
 		if lines[i].unconfirmed {
 			chat.unconfirmed[lines[i].said] = append(chat.unconfirmed[lines[i].said], i)
+			if words := lines[i].unlabeled; words != 0 {
+				chat.unconfirmed[words] = append(chat.unconfirmed[words], i)
+			}
 			continue
 		}
 		newest = max(newest, lines[i].at)
@@ -346,7 +387,7 @@ func (c *liveChat) excuse(line fetchedLine) bool {
 func (c *liveChat) unanswered(line fetchedLine) int {
 	for _, i := range slices.Backward(c.unconfirmed[line.said]) {
 		live := &c.lines[i]
-		if !live.taken && live.id <= line.liveHead && max(live.at-line.at, line.at-live.at) <= clockDrift {
+		if !live.taken && live.sameWords(line.sighting) && live.id <= line.liveHead && max(live.at-line.at, line.at-live.at) <= clockDrift {
 			return i
 		}
 	}
@@ -411,7 +452,7 @@ func (c *liveChat) provesCopy(i int, line fetchedLine) bool {
 
 func (c *liveChat) equals(i int, line fetchedLine) bool {
 	live := c.lines[i]
-	return !live.taken && !live.unconfirmed && live.id <= line.liveHead && live.said == line.said && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds)
+	return !live.taken && !live.unconfirmed && live.id <= line.liveHead && live.sameWords(line.sighting) && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds)
 }
 
 func (c *liveChat) wentBack(at, newest domain.UnixMilli) bool {

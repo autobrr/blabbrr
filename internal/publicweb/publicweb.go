@@ -1,6 +1,7 @@
 package publicweb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,10 @@ type Ask struct {
 	AcceptLanguage string
 	Limit          int64
 	Follow         func(*url.URL) error
+	// Skim returns what reads the part of an answer that matters, by content
+	// type. The download ends once that returns. Without it, or for nil, Get
+	// reads the whole answer.
+	Skim func(contentType string) func(io.Reader)
 }
 
 type Answer struct {
@@ -101,11 +106,23 @@ func (c *Client) Get(ctx context.Context, ask Ask) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	defer drain(response)
 	if response.StatusCode >= http.StatusBadRequest {
+		drain(response)
 		return Answer{}, fmt.Errorf("%s answered %d", ask.URL, response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, ask.Limit+1))
+	var skim func(io.Reader)
+	if ask.Skim != nil {
+		skim = ask.Skim(response.Header.Get("Content-Type"))
+	}
+	content := io.LimitReader(response.Body, ask.Limit+1)
+	var body []byte
+	if skim == nil {
+		defer drain(response)
+		body, err = io.ReadAll(content)
+	} else {
+		defer response.Body.Close()
+		body, err = skimmed(content, skim)
+	}
 	if err != nil {
 		return Answer{}, fmt.Errorf("read %s: %w", ask.URL, err)
 	}
@@ -114,6 +131,28 @@ func (c *Client) Get(ctx context.Context, ask Ask) (Answer, error) {
 		body = body[:ask.Limit]
 	}
 	return Answer{URL: response.Request.URL, Type: response.Header.Get("Content-Type"), Body: body, Cut: cut}, nil
+}
+
+// skimmed returns what skim read of content.
+func skimmed(content io.Reader, skim func(io.Reader)) ([]byte, error) {
+	var body bytes.Buffer
+	watched := &watchedReader{Reader: content}
+	skim(io.TeeReader(watched, &body))
+	return body.Bytes(), watched.err
+}
+
+// watchedReader keeps the error that ended a read early.
+type watchedReader struct {
+	io.Reader
+	err error
+}
+
+func (r *watchedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
 }
 
 func drain(response *http.Response) {

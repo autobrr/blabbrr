@@ -117,7 +117,7 @@ func (s *Store) Seal(ctx context.Context, request SealRequest) (SealResult, erro
 	}
 	result := SealResult{Next: source.through, skipped: source.skipped || request.after != nil}
 	if block.storageSize() < block.raw {
-		if err := installBlock(ctx, tx, request.Buffer, current, block, true); err != nil {
+		if err := installBlock(ctx, tx, request.Buffer, current, block, indexedRows); err != nil {
 			return SealResult{}, err
 		}
 		result.Records = len(source.lines)
@@ -213,7 +213,18 @@ func (s *blockSource) appendLine(room domain.BufferID, line blockLine, ts domain
 	return true
 }
 
-func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source blockSource, block compressedBlock, removeIndex bool) error {
+// blockRows is where the messages of a new block stand.
+type blockRows int
+
+const (
+	// collectedRows are pointed at their block later, all at once.
+	collectedRows blockRows = iota
+	indexedRows
+	// unindexedRows have not reached the search index.
+	unindexedRows
+)
+
+func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source blockSource, block compressedBlock, rows blockRows) error {
 	ids := make([]domain.MessageID, len(source.lines))
 	for i, line := range source.lines {
 		ids[i] = line.id
@@ -240,14 +251,16 @@ func installBlock(ctx context.Context, tx *sql.Tx, room domain.BufferID, source 
 		return fmt.Errorf("store block counts: %w", err)
 	}
 	const members = ` WHERE id IN (SELECT value FROM json_each(?)) AND block_id IS NULL`
-	if !removeIndex {
+	if rows == collectedRows {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO compact_rows SELECT value,? FROM json_each(?)`, id, string(encoded)); err != nil {
 			return fmt.Errorf("collect compressed message identifiers: %w", err)
 		}
 		return nil
 	}
-	if err := removePostings(ctx, tx, first, last, members, string(encoded)); err != nil {
-		return err
+	if rows == indexedRows {
+		if err := removePostings(ctx, tx, first, last, members, string(encoded)); err != nil {
+			return err
+		}
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE message_log SET block_id=?,text=NULL,style=NULL,
  original_bytes=length(CAST(text AS BLOB))+coalesce(length(CAST(style AS BLOB)),0)`+members, id, string(encoded))

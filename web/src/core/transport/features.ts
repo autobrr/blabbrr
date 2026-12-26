@@ -1,6 +1,7 @@
 export type Needs = Readonly<Record<string, readonly string[]>>
 
 export const featureNeeds = {
+  "search-zone": ["search.4"],
   "soju-history": ["importSoju.2", "bringOldMessages"],
   "soju-move": ["planMove", "startMove"],
 } as const satisfies Needs

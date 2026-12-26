@@ -581,7 +581,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       <DeleteConversation room={panel?.kind === "delete" ? panel.buffer : null} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
       <Settings
-        open={panel?.kind === "settings"}
+        open={panel?.kind === "settings" && !autobrr}
         section={panel?.kind === "settings" ? panel.section : null}
         onClose={close}
         onJump={jump}

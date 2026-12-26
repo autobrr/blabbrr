@@ -65,6 +65,11 @@ func TestAMoveLeavesOutAChannelOfSojuThatYouLeftWhileItWaited(t *testing.T) {
 			types(t, m.b, m.id, "#lounge", "/join #side")
 			types(t, m.b, m.id, "#side", "/part #side")
 		}, []string{"#lounge", "#quiet"}},
+		"two left at once": {func(t *testing.T, m *awayMove) { types(t, m.b, m.id, "#lounge", "/part #side,#quiet") }, []string{"#lounge"}},
+		"two left at once and one joined again": {func(t *testing.T, m *awayMove) {
+			types(t, m.b, m.id, "#lounge", "/part #side,#quiet")
+			types(t, m.b, m.id, "#lounge", "/join #quiet")
+		}, []string{"#lounge", "#quiet"}},
 		"nothing left": {func(*testing.T, *awayMove) {}, []string{"#lounge", "#quiet", "#side"}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -148,6 +148,70 @@ func TestWithoutLabelsARefusalStaysInTheConversation(t *testing.T) {
 	}
 }
 
+func TestWithoutLabelsARefusedPrivateMessageSaysSoBelowIt(t *testing.T) {
+	for _, kind := range []network{echoOnly, plain, withdrawn} {
+		t.Run(kind.name, func(t *testing.T) {
+			_, session, sink := chatting(t, kind, simnet.Options{}, time.Minute)
+			atSend := -1
+			sent, err := session.Say(t.Context(), "nobody", "are you there", ircconn.SayOptions{Sent: func(ircconn.Line) func() (func(ircconn.Line), error) {
+				sink.mu.Lock()
+				defer sink.mu.Unlock()
+				atSend = len(sink.lines)
+				return func() (func(ircconn.Line), error) { return nil, nil }
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if known := kind.name != plain.name; len(sent) != 1 || sent[0].Refused != known || sent[0].Unconfirmed == known {
+				t.Errorf("the refused message was saved as %+v", sent)
+			}
+			lines := sink.settled(t, session)
+			index := slices.IndexFunc(lines, func(line ircconn.Line) bool { return line.Kind == domain.KindError })
+			if index < 0 || lines[index].Target != "nobody" || lines[index].Text != "No such nick/channel" {
+				t.Fatalf("the private chat never said that nobody is there: %+v", lines)
+			}
+			if kind.name == echoOnly.name && index < atSend {
+				t.Fatal("the refusal came before the message it is about")
+			}
+		})
+	}
+}
+
+func TestEveryRefusedPrivateMessageSaysWhy(t *testing.T) {
+	for answer, want := range map[string]string{
+		"439 tester ivy :Message target change too fast. Please wait 5 seconds.":      "Message target change too fast. Please wait 5 seconds.",
+		"486 tester ivy :You must log in with services to message this user":          "You must log in with services to message this user",
+		"494 tester ivy :cannot answer you while you are +g":                          "cannot answer you while you are +g",
+		"531 tester ivy :You are not permitted to send private messages to this user": "You are not permitted to send private messages to this user",
+		"707 tester ivy :Targets changing too fast, message dropped":                  "Targets changing too fast, message dropped",
+		"716 tester ivy :is in +g mode (server-side ignore.)":                         "ivy is in +g mode (server-side ignore.)",
+	} {
+		t.Run(answer[:3], func(t *testing.T) {
+			session, sink := refusingSession(t, func(line string, _ int) string {
+				switch {
+				case strings.HasPrefix(line, "PRIVMSG ivy "):
+					return ":server " + answer + "\r\n" + marker("answered")
+				case strings.HasPrefix(line, "JOIN "):
+					return ":tester!u@host JOIN #announce\r\n"
+				}
+				return pong(line)
+			})
+			sink.waitFor(t, "join", hasLine(func(line ircconn.Line) bool { return line.Kind == domain.KindJoin && line.Self }))
+			if _, err := session.Say(t.Context(), "ivy", "hello", ircconn.SayOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			if !slices.ContainsFunc(sink.lines, func(line ircconn.Line) bool {
+				return line.Kind == domain.KindError && line.Target == "ivy" && line.Text == want
+			}) {
+				t.Errorf("the private chat does not say %q", want)
+			}
+		})
+	}
+}
+
 func TestAnAnswerThatComesLateDoesNotShowTheMessageTwice(t *testing.T) {
 	for _, kind := range []network{modern, echoOnly} {
 		t.Run(kind.name, func(t *testing.T) {
@@ -977,8 +1041,14 @@ func TestAMessageKeepsItsNickAndRoleWhenTheConnectionDropsBeforeTheAnswer(t *tes
 	var sending sync.WaitGroup
 	for i := range waiting {
 		sending.Go(func() {
-			lines, err := session.Say(t.Context(), "#chat", fmt.Sprintf("message %d", i), ircconn.SayOptions{})
-			if err != nil || len(lines) != 1 || lines[0].Nick != "silt" || lines[0].Role != "op" || !lines[0].Unconfirmed {
+			target, label, aside := "#chat", "", ""
+			if i%2 == 1 {
+				target, label, aside = "@#chat", "@#chat: ", "@#chat"
+			}
+			text := fmt.Sprintf("message %d", i)
+			lines, err := session.Say(t.Context(), target, text, ircconn.SayOptions{Ranked: aside != ""})
+			if err != nil || len(lines) != 1 || lines[0].Nick != "silt" || lines[0].Role != "op" || !lines[0].Unconfirmed ||
+				lines[0].Target != "#chat" || lines[0].Aside != aside || lines[0].Text != label+text {
 				t.Errorf("a message was saved as %+v: %v", lines, err)
 			}
 		})

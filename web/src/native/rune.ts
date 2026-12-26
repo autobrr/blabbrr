@@ -131,6 +131,7 @@ import { roomChanges } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
+declare function timeZone(): string
 declare function uploadApproval(key: string, version: string, save: boolean): boolean
 declare function newTag(): string
 
@@ -256,7 +257,7 @@ export function configure(chosen: Edition) {
 }
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -347,7 +348,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         let reads = 0
         const result = await searchPage(before, cursor => {
           reads++
-          return api.search(text, scope, cursor)
+          return api.search(text, scope, cursor, undefined, timeZone())
         }, () => session.getState().buffers, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
@@ -367,7 +368,10 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         }
       },
       linkPreview: async (id, url) => {
-        const preview = await api.linkPreview(id, url)
+        const preview = await api.linkPreview(id, url).catch((error: unknown) => {
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null
+          throw error
+        })
         if (!preview) return null
         const state = session.getState()
         const room = state.buffers.find((buffer) => buffer.id === id)
@@ -406,8 +410,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   }
 }
 
-export function frames(id: number, type: string, batch: string[]) {
-  for (const data of batch) {
+export function frames(id: number, batch: [type: string, data: string][]) {
+  for (const [type, data] of batch) {
     if (id !== streamId) return
     listeners.get(type)?.({ type, data })
   }
@@ -433,7 +437,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       session = createSession({
-        api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
+        api, newTag, build: event.build, preferred: event.preferred, signedIn: event.signedIn, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
           return new Promise((resolve, reject) => {
@@ -732,7 +736,7 @@ export type QueryInput =
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; prefix: string | null }
+  | { kind: "composer"; text: string; prefix: string | null; reply?: PendingReply | null }
   | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
@@ -963,10 +967,10 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode }, request.reply)
     return {
       ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
-      reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },
+      reply: request.prefix === null ? null : { ...replyBar(request.reply), plan: replyExplanation(request.prefix) },
     }
   }
   if (request.kind === "people" || request.kind === "moderation") {

@@ -51,6 +51,7 @@ export const message = z.object({
   bookmarked: z.boolean().optional(),
   clientTag: z.string().optional(),
   reply: reply.optional(),
+  audienceUnknown: z.boolean().optional(),
   style: z.array(span).optional().catch(undefined),
   role: role.optional(),
   via: z.string().optional(),
@@ -263,7 +264,9 @@ export const linkPreview = z.object({
       height: z.number().int().positive(),
       type: z.string().min(1).optional().catch(undefined),
       bytes: z.number().int().positive().optional().catch(undefined),
+      sideways: z.boolean().catch(false),
     })
+    .transform(({ sideways, ...picture }) => sideways ? { ...picture, width: picture.height, height: picture.width } : picture)
     .optional()
     .catch(undefined),
 })
@@ -374,7 +377,7 @@ export const channelSettings = z.object({
   may,
 })
 export const moderated = z.object({ confirmed: z.boolean(), note: z.string().optional().catch(undefined) })
-export const membersChanged = z.object({ buffer: id, added: z.string().optional(), removed: z.string().optional() })
+export const membersChanged = z.object({ buffer: id, added: z.string().optional(), removed: z.string().optional(), member: member.optional().catch(undefined) })
 export const messagesRevised = z.object({ buffer: id, messages: z.array(message) })
 export const mentionWords = z.object({ words: z.array(z.string()) })
 export const mentionPreview = z.object({

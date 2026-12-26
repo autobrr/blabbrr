@@ -133,14 +133,18 @@ func parseRef(ref string) (bouncer.HistoryBound, bool) {
 		return bouncer.HistoryBound{Time: at, Timed: true}, true
 	case "msgid":
 		bound := bouncer.HistoryBound{MsgID: value}
-		if number, ok := strings.CutPrefix(value, msgidPrefix); ok {
-			if id, err := strconv.ParseInt(number, 10, 64); err == nil && id > 0 {
-				bound.Message = domain.MessageID(id)
-			}
-		}
+		bound.Message = madeUp(value)
 		return bound, true
 	}
 	return bouncer.HistoryBound{}, false
+}
+
+func madeUp(msgid string) domain.MessageID {
+	number, ok := strings.CutPrefix(msgid, msgidPrefix)
+	if id, err := strconv.ParseInt(number, 10, 64); ok && err == nil && id > 0 {
+		return domain.MessageID(id)
+	}
+	return 0
 }
 
 func parseTime(value string) (domain.UnixMilli, error) {
