@@ -385,6 +385,11 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"an invitation, then one nobody typed", []string{"INVITE mira #other"}, []string{"341 tester mira #other", "341 tester mira #other"}, []string{"mira #other"}},
 		{"invitations waiting for you", []string{"INVITE"}, []string{"336 tester #vault", "337 tester :End of INVITE list", "336 tester #vault", "341 tester mira #other"}, []string{"#vault", "End of INVITE list"}},
 		{"an address, then one nobody asked for", []string{"USERHOST mira"}, []string{"302 tester :mira=+m@host", "302 tester :mira=+m@host"}, []string{"mira=+m@host"}},
+		{"a knock among replies to nothing typed", []string{"KNOCK #attic"}, []string{"396 tester new.host :is now your displayed host", "324 tester #attic +ik dummy-channel-key", "710 tester #other zeph!z@host :has asked for an invite.", "711 tester #attic :Your KNOCK has been delivered.", "711 tester #attic :Your KNOCK has been delivered.", "305 tester :You are no longer marked as away"}, []string{"#attic Your KNOCK has been delivered."}},
+		{"a knock too soon", []string{"KNOCK #attic"}, []string{"712 tester #attic :Too many KNOCKs (user).", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Too many KNOCKs (user)."}},
+		{"a knock on an open channel", []string{"KNOCK #attic"}, []string{"713 tester #attic :Channel is open.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Channel is open."}},
+		{"a knock where knocks are off", []string{"KNOCK #attic"}, []string{"715 tester :KNOCKs are disabled.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"KNOCKs are disabled."}},
+		{"a refused knock", []string{"KNOCK #attic"}, []string{"480 tester #attic :Cannot knock on channel", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Cannot knock on channel"}},
 		{"no such help", []string{"HELP attic"}, []string{"524 tester attic :Help not found", "705 tester attic :Stray"}, []string{"attic Help not found"}},
 		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, nil},
 	} {

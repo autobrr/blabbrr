@@ -32,7 +32,12 @@ type rawRequest struct {
 var lastReplies = map[string]string{
 	"WHO": ircevent.RPL_ENDOFWHO, "NAMES": ircevent.RPL_ENDOFNAMES, "WHOIS": ircevent.RPL_ENDOFWHOIS,
 	"WHOWAS": ircevent.RPL_ENDOFWHOWAS, "LUSERS": "266", "HELP": "706",
-	"INVITE": ircevent.RPL_INVITING, "USERHOST": ircevent.RPL_USERHOST,
+	"INVITE": ircevent.RPL_INVITING, "USERHOST": ircevent.RPL_USERHOST, "KNOCK": "711",
+}
+
+var typedShapes = map[string]replyShape{
+	"HELP":  {codes: []string{"704", "705", "706"}},
+	"KNOCK": {codes: []string{"711", "712", "713", "714", "715"}},
 }
 
 var lastListReplies = map[string]string{
@@ -94,8 +99,8 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	}
 	replies := newRelay(message, nil)
 	replies.labeled, replies.fence = false, "blabbrr-"+rand.Text()
-	if message.Command == "HELP" {
-		replies.shape, replies.known = replyShape{codes: []string{"704", "705", "706"}}, true
+	if shape, ok := typedShapes[message.Command]; ok {
+		replies.shape, replies.known = shape, true
 	}
 	if s.conn.Send("PING", replies.fence) != nil {
 		return
@@ -125,7 +130,7 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	}
 	owner := &s.asked[index]
 	owner.fenced = owner.fenced || message.Command == "PONG"
-	owner.complete = owner.complete || message.Command == owner.last || message.Command == "263" || refuses(message)
+	owner.complete = owner.complete || message.Command == owner.last || mine && owner.replies.command == "KNOCK" || message.Command == "263" || refuses(message)
 	if owner.fenced && (owner.complete || owner.last == "") {
 		s.asked = slices.Delete(s.asked, index, index+1)
 	}
