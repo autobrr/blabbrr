@@ -119,17 +119,13 @@ impl Window {
         let quiet = settings_button("quiet-mode", layout::QUIET_TITLE, false, rem)
             .w_full()
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx));
-        stack()
-            .gap(0.)
-            .child(words)
-            .child(device)
-            .child(
-                stack()
-                    .padding(rem)
-                    .pt(rem + 1.)
-                    .border_sides(TOP_DIVIDER, edge())
-                    .child(quiet),
-            )
+        stack().gap(0.).child(words).child(device).child(
+            stack()
+                .padding(rem)
+                .pt(rem + 1.)
+                .border_sides(TOP_DIVIDER, edge())
+                .child(quiet),
+        )
     }
 
     fn ping_input(&self, alerts: &AlertsPanel) -> El {
