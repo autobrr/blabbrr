@@ -194,8 +194,8 @@ func (s *Session) Missed(line Line) (Line, bool) {
 
 // commands reports whether a line is one that blabbrr sends when it signs in.
 func (s *Session) commands(line Line) bool {
-	sends := func(target, text string) bool {
-		return domain.Fold(target) == domain.Fold(line.Target) && Plain(text) == line.Text
+	sends := func(targets, text string) bool {
+		return Plain(text) == line.Text && slices.ContainsFunc(strings.Split(targets, ","), func(target string) bool { return domain.Fold(target) == domain.Fold(line.Target) })
 	}
 	for _, command := range s.config.InviteCommands {
 		if bot, text, _ := strings.Cut(strings.TrimSpace(command), " "); sends(bot, text) {

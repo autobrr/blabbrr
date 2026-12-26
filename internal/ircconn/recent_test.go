@@ -102,3 +102,14 @@ func TestHeardDoesNotWaitForSaves(t *testing.T) {
 		t.Errorf("another connection was heard: %v", err)
 	}
 }
+
+func TestMissedInviteCommandsStayHiddenFromEveryRecipient(t *testing.T) {
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: "127.0.0.1:1", Nick: "silt", InviteCommands: []string{"Drone,zeph enter #vip silt irckey123"}, Timing: fastTiming}, newRecorder())
+	t.Cleanup(session.Stop)
+	for target, shown := range map[string]bool{"drone": false, "zeph": false, "wren": true} {
+		line := ircconn.Line{Kind: domain.KindMessage, Self: true, Nick: "silt", User: "silt@sim", Target: target, Text: "enter #vip silt irckey123"}
+		if _, got := session.Missed(line); got != shown {
+			t.Errorf("the message to %s is shown: %v", target, got)
+		}
+	}
+}
