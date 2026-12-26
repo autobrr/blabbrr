@@ -37,7 +37,7 @@ This asks a few things of the fetch:
 
 Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's, or if blabbrr never got them back from the server.
 
-soju lets ten messages through to the network at once and then one every two seconds, and signing in uses the same allowance. A message that waits longer than five seconds for that is saved with blabbrr's time and shows twice. In text logs, your own message and one that arrives within the same few milliseconds can be stored in the other order, and then the messages before them that arrived both ways show twice. The same happens with soju before 0.6.0, whose text logs have whole seconds while its live messages have milliseconds.
+soju lets ten messages through to the network at once and then one every two seconds, and signing in uses the same allowance. A message that waits longer than five seconds for that is saved with blabbrr's time and shows twice. Your own message and one that arrives within the same few milliseconds can be stored in the other order. In text logs, and on networks without message IDs, the messages before them that arrived both ways then show twice. The same happens with soju before 0.6.0, whose text logs have whole seconds while its live messages have milliseconds.
 
 Three rare cases can lose a message. All of them need the same person to write the same text twice at the same time, which means the same second in text logs and the same millisecond otherwise:
 
@@ -57,7 +57,7 @@ Networks from before this change, and those that an offline importer creates, ha
 
 Each network that brings its older messages has one saved job: waiting, fetching, adding, and then done, failed or unavailable. The worker takes one network at a time. The pages, the place in each conversation and the state are in the user's database, so a restart continues with the next page and ends with the same result.
 
-The fetch uses a second connection with its own client name. Asking for `draft/chathistory` on the live connection would make soju stop replaying what that connection missed. The job reads the network's own encrypted login each time it connects and keeps no copy.
+The fetch uses a second connection with its own client name. Asking for `draft/chathistory` on the live connection would make soju stop replaying what that connection missed. soju's replay has a gap of its own, with or without this job: it skips a conversation that another client already used and in which blabbrr has received nothing live yet. A message that arrives there while blabbrr is disconnected stays in soju, unless the job fetches it later. The job reads the network's own encrypted login each time it connects and keeps no copy.
 
 A lost connection is tried again for five minutes. After that the job fails with a reason and keeps what it fetched, so Try again continues there. A soju that keeps messages in memory answers that it does not know the command, and that ends the job as unavailable. One conversation that soju cannot read fails the whole network, because the messages of a network are placed together. The reason names it.
 

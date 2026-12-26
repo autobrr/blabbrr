@@ -33,6 +33,7 @@ const (
 	sojuWaits = 30 * time.Second
 	// soju lets ten messages through to the network at once and one every two seconds after that, and it just used most of them to sign in.
 	sojuCalms = 14 * time.Second
+	talkPace  = 20 * time.Millisecond
 )
 
 type spoken = backlogtest.SojuLine
@@ -109,17 +110,31 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		t.Fatal(err)
 	}
 	network := imported[0].ID
+	// After a lost connection, soju repeats only the chats in which blabbrr confirmed a live message. The confirmation is there after the second answer.
+	reader.hearsLive(t, network)
+	follower.send("PRIVMSG elm :blabbrr is here")
+	waitForLine(t, reader.chat, network, "elm", "blabbrr is here")
+	reader.hearsLive(t, network)
+	reader.hearsLive(t, network)
 	var sent atomic.Int64
 	quiet := func() (resume func()) { return func() {} }
-	if store == "fs" {
-		// A message that crosses one of your own can be saved before it, and text logs have nothing but the order to tell them apart.
+	if store == "fs" || len(upstream.Lacks) > 0 {
+		// soju can save a message that crosses one of your own in the other order, and then only message IDs in a database tell them apart.
 		quiet = func() func() {
 			talk.mu.Lock()
 			rest(t.Context(), 50*time.Millisecond)
 			return talk.mu.Unlock
 		}
 	}
-	go reader.send(reader.running, network, &sent, quiet)
+	send := func(reader *sojuReader) (stop func()) {
+		ended := make(chan struct{})
+		var sending sync.WaitGroup
+		sending.Go(func() { reader.send(t, ended, network, &sent, quiet, trouble == sojuTrouble{name: "undisturbed"}) })
+		stop = sync.OnceFunc(func() { close(ended); sending.Wait() })
+		t.Cleanup(stop)
+		return stop
+	}
+	stopSending := send(reader)
 	for news, restarts := 0, 1; ; {
 		reader.news(t)
 		if reader.done() {
@@ -131,15 +146,32 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		}
 		if trouble.stop && news > restarts {
 			news, restarts = 0, restarts+1
-			reader.stop()
+			talk.pause(t.Context(), func(last string) {
+				// A line that arrives just as blabbrr stops can be confirmed to soju without being saved, with or without the job.
+				waitForLine(t, reader.chat, network, "#lounge", last)
+				waitForLine(t, reader.chat, network, "zephyr", last)
+				reader.stop()
+			})
+			stopSending()
 			reader = startReader(t, path)
-			go reader.send(reader.running, network, &sent, quiet)
+			job, err := reader.chat.reader.SojuJob(t.Context(), network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reader.state = job.State; reader.done() {
+				break
+			}
+			stopSending = send(reader)
 		}
 	}
+	stopSending()
 	stopTalking()
+	rest(t.Context(), talkPace)
 	talk.sayEverywhere("the end")
-	waitForLine(t, reader.chat, network, "#lounge", "the end")
-	waitForLine(t, reader.chat, network, "zephyr", "the end")
+	follower.send("PRIVMSG elm :the end")
+	for _, name := range []string{"#lounge", "zephyr", "elm"} {
+		waitForLine(t, reader.chat, network, name, "the end")
+	}
 	if sent.Load() == 0 {
 		t.Error("nothing was sent from blabbrr during the import")
 	}
@@ -338,6 +370,25 @@ func startReader(t *testing.T, path string) *sojuReader {
 
 func (r *sojuReader) done() bool { return r.state == domain.SojuDone }
 
+func (r *sojuReader) hearsLive(t *testing.T, network domain.NetworkID) {
+	t.Helper()
+	expired := time.After(sojuWaits)
+	for tick := time.Tick(20 * time.Millisecond); ; {
+		session, err := r.chat.sessionOf(network)
+		if err == nil {
+			err = session.CaughtUp(t.Context(), session.Generation())
+		}
+		if err == nil {
+			return
+		}
+		select {
+		case <-tick:
+		case <-expired:
+			t.Fatalf("the live connection never answered: %v", err)
+		}
+	}
+}
+
 func (r *sojuReader) news(t *testing.T) {
 	t.Helper()
 	for expired := time.After(2 * sojuWaits); ; {
@@ -363,13 +414,15 @@ func (r *sojuReader) news(t *testing.T) {
 	}
 }
 
-func (r *sojuReader) send(ctx context.Context, network domain.NetworkID, sent *atomic.Int64, quiet func() (resume func())) {
+func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.NetworkID, sent *atomic.Int64, quiet func() (resume func()), undisturbed bool) {
 	for {
 		pace := 300 * time.Millisecond
 		if sent.Load() >= 3 {
 			pace = 4 * time.Second
 		}
-		if !rest(ctx, pace) {
+		select {
+		case <-time.After(pace):
+		case <-ended:
 			return
 		}
 		i := sent.Load()
@@ -380,12 +433,17 @@ func (r *sojuReader) send(ctx context.Context, network domain.NetworkID, sent *a
 		if i%4 == 3 {
 			text = "ok"
 		}
-		if room, err := r.chat.reader.BufferNamed(ctx, network, name); err == nil {
-			resume := quiet()
-			if _, err := r.chat.Send(ctx, SendRequest{Buffer: room.ID, Text: text, ClientTag: rand.Text()}); err == nil {
-				sent.Add(1)
-			}
-			resume()
+		room, err := r.chat.reader.BufferNamed(r.running, network, name)
+		if err != nil {
+			continue
+		}
+		resume := quiet()
+		_, err = r.chat.Send(r.running, SendRequest{Buffer: room.ID, Text: text, ClientTag: rand.Text()})
+		resume()
+		if err == nil {
+			sent.Add(1)
+		} else if undisturbed {
+			t.Errorf("sending %q to %s failed: %v", text, name, err)
 		}
 	}
 }
@@ -472,13 +530,8 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var talking sync.WaitGroup
 	talking.Go(func() {
-		tick := time.Tick(20 * time.Millisecond)
-		for i := 0; ; i++ {
-			select {
-			case <-tick:
-			case <-ctx.Done():
-				return
-			}
+		// soju may repeat two messages from the same millisecond in either order.
+		for i := 0; rest(ctx, talkPace); i++ {
 			text := "live " + strconv.Itoa(i)
 			if i%3 == 0 {
 				text = "ok"
@@ -497,6 +550,16 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	return stop
 }
 
+func (l *liveTalk) pause(ctx context.Context, during func(last string)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rest(ctx, talkPace)
+	last := "pause after " + strconv.Itoa(len(l.said))
+	l.sayLocked("zeph", "#lounge", last)
+	l.sayLocked("zephyr", "silt", last)
+	during(last)
+}
+
 func (l *liveTalk) sayEverywhere(text string) {
 	l.say("zeph", "#lounge", text)
 	l.say("zephyr", "silt", text)
@@ -505,6 +568,10 @@ func (l *liveTalk) sayEverywhere(text string) {
 func (l *liveTalk) say(nick, target, text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sayLocked(nick, target, text)
+}
+
+func (l *liveTalk) sayLocked(nick, target, text string) {
 	l.server.Say(nick, target, text)
 	l.said = append(l.said, nick+" "+text)
 }
