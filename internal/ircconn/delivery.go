@@ -258,11 +258,11 @@ func (s *Session) noteRecipient(target string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.wroteTo, func(_ string, at time.Time) bool { return time.Since(at) > echoMemory })
-	if s.wroteTo == nil {
-		s.wroteTo = make(map[string]time.Time)
+	maps.DeleteFunc(s.lastMessaged, func(_ string, at time.Time) bool { return time.Since(at) > echoMemory })
+	if s.lastMessaged == nil {
+		s.lastMessaged = make(map[string]time.Time)
 	}
-	s.wroteTo[domain.Fold(target)] = time.Now()
+	s.lastMessaged[domain.Fold(target)] = time.Now()
 }
 
 // complain shows a refusal in the private chat when we just wrote there. It
@@ -270,9 +270,9 @@ func (s *Session) noteRecipient(target string) {
 // echo, and returns the messages left in doubt.
 func (s *Session) complain(target string, line Line, unsure []*awaited) []*awaited {
 	s.mu.Lock()
-	wrote, private := s.wroteTo[domain.Fold(target)]
+	at, private := s.lastMessaged[domain.Fold(target)]
 	s.mu.Unlock()
-	if private && time.Since(wrote) < echoMemory {
+	if private && time.Since(at) < echoMemory {
 		line.Target, line.Text = target, strings.TrimPrefix(line.Text, target+": ")
 	}
 	if len(unsure) > 0 && s.answer(unsure[0], receipt{complaint: &line}) {

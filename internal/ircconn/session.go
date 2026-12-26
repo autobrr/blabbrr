@@ -191,7 +191,7 @@ type Session struct {
 	channels      []Channel
 	refused       []string
 	retrying      []string
-	wroteTo       map[string]time.Time
+	lastMessaged  map[string]time.Time
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
