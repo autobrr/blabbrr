@@ -123,11 +123,13 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	waitForRoom(t, reader.chat, network, "zephyr")
 	request := reader.request(t, network)
 	request.Address, request.Username = direct.address, "direct"
-	rig.talk.pause(t.Context(), func(last string) {
-		waitForLine(t, reader.chat, network, "#lounge", last)
-		waitForLine(t, reader.chat, network, "zephyr", last)
-		reader.stop()
-	})
+	rig.talk.sayEverywhere("blabbrr is here")
+	for _, name := range []string{"#lounge", "zephyr"} {
+		waitForLine(t, reader.chat, network, name, "blabbrr is here")
+	}
+	rest(t.Context(), 50*time.Millisecond)
+	reader.hearsLive(t, network)
+	reader.stop()
 
 	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMoveInAProcess$", "-test.v") //nolint:gosec // G204: this test binary
 	child.Env = append(os.Environ(), childDatabase+"="+path)

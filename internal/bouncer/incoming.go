@@ -16,10 +16,13 @@ const (
 	burstLimit   = 64
 	drainTimeout = 5 * time.Second
 	burstDelay   = 12 * time.Millisecond
+	sojuGoodbye  = 2 * time.Second
 )
 
 type operation struct {
 	run        func(context.Context)
+	refuse     func()
+	finish     bool
 	network    domain.NetworkID
 	generation uint64
 	update     func(context.Context, *network)
@@ -41,17 +44,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 	defer stop()
 	var pending []history.Draft
 	var outbound []delivery
+	var lines []*ircconn.Line
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
 	var due <-chan time.Time
 	var last time.Time
 	flush := func() {
-		if len(pending) == 0 {
-			return
+		if len(pending) > 0 {
+			due = nil
+			b.storeIncoming(incoming, pending, lines, outbound)
 		}
-		due = nil
-		b.storeIncoming(incoming, pending, outbound)
+		clear(lines)
+		lines = lines[:0]
 		clear(outbound)
 		outbound = outbound[:0]
 		clear(pending)
@@ -60,8 +65,13 @@ func (b *Bouncer) process(ctx context.Context) error {
 	receive := func(op operation) {
 		if op.run != nil {
 			flush()
-			if ctx.Err() == nil {
+			switch {
+			case ctx.Err() == nil:
 				op.run(ctx)
+			case op.finish:
+				op.run(incoming)
+			case op.refuse != nil:
+				op.refuse()
 			}
 			return
 		}
@@ -86,19 +96,24 @@ func (b *Bouncer) process(ctx context.Context) error {
 			}
 			switch {
 			case forgotten:
+				op.line.Settle(true)
 			case err != nil:
+				op.line.Settle(false)
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
 			case op.line.Echoed && b.confirmSaved(incoming, draft):
+				op.line.Settle(true)
 				running.live.prepare(op.line).finish(nil)
 			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
 				// IRC clients still need the line to keep up with the
 				// channel. The stored lines before it go out first.
 				flush()
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
+				op.line.Settle(true)
 			default:
 				pending = append(pending, draft)
+				lines = append(lines, op.line)
 				if b.options.Autobrr {
 					outbound = append(outbound, running.live.prepare(op.line))
 				}
@@ -117,6 +132,16 @@ func (b *Bouncer) process(ctx context.Context) error {
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+		case <-due:
+			flush()
+		case op := <-b.ops:
+			receive(op)
+		}
+	}
+	for heard := b.hearSojuOut(incoming); heard != nil; {
+		select {
+		case <-heard:
+			heard = nil
 		case <-due:
 			flush()
 		case op := <-b.ops:
@@ -153,19 +178,22 @@ func (b *Bouncer) confirmSaved(ctx context.Context, draft history.Draft) bool {
 	return err == nil
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {
+func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, lines []*ircconn.Line, outbound []delivery) {
 	started := time.Now()
 	_, err := b.appendLines(ctx, drafts)
 	longest(time.Since(started), &b.ingestStats.longestWrite)
 	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
 		for i := range drafts {
-			var line []delivery
+			var event []delivery
 			if len(outbound) > 0 {
-				line = outbound[i : i+1]
+				event = outbound[i : i+1]
 			}
-			b.storeIncoming(ctx, drafts[i:i+1], line)
+			b.storeIncoming(ctx, drafts[i:i+1], lines[i:i+1], event)
 		}
 		return
+	}
+	for _, line := range lines {
+		line.Settle(err == nil)
 	}
 	for _, event := range outbound {
 		event.finish(err)

@@ -110,11 +110,14 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		t.Fatal(err)
 	}
 	network := imported[0].ID
-	// After a lost connection, soju repeats only the chats in which blabbrr confirmed a live message. The confirmation is there after the second answer.
+	// After a lost connection, soju repeats only the chats in which blabbrr confirmed a live message.
 	reader.hearsLive(t, network)
 	follower.send("PRIVMSG elm :blabbrr is here")
-	waitForLine(t, reader.chat, network, "elm", "blabbrr is here")
-	reader.hearsLive(t, network)
+	talk.sayEverywhere("blabbrr is here")
+	for _, name := range []string{"#lounge", "zephyr", "elm"} {
+		waitForLine(t, reader.chat, network, name, "blabbrr is here")
+	}
+	rest(t.Context(), 50*time.Millisecond)
 	reader.hearsLive(t, network)
 	var sent atomic.Int64
 	quiet := func() (resume func()) { return func() {} }
@@ -146,12 +149,7 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		}
 		if trouble.stop && news > restarts {
 			news, restarts = 0, restarts+1
-			talk.pause(t.Context(), func(last string) {
-				// A line that arrives just as blabbrr stops can be confirmed to soju without being saved, with or without the job.
-				waitForLine(t, reader.chat, network, "#lounge", last)
-				waitForLine(t, reader.chat, network, "zephyr", last)
-				reader.stop()
-			})
+			reader.stop()
 			stopSending()
 			reader = startReader(t, path)
 			job, err := reader.chat.reader.SojuJob(t.Context(), network)
@@ -586,16 +584,6 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	return stop
 }
 
-func (l *liveTalk) pause(ctx context.Context, during func(last string)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	rest(ctx, talkPace)
-	last := "pause after " + strconv.Itoa(len(l.said))
-	l.sayLocked("zeph", "#lounge", last)
-	l.sayLocked("zephyr", "silt", last)
-	during(last)
-}
-
 func (l *liveTalk) sayEverywhere(text string) {
 	l.say("zeph", "#lounge", text)
 	l.say("zephyr", "silt", text)
@@ -604,10 +592,6 @@ func (l *liveTalk) sayEverywhere(text string) {
 func (l *liveTalk) say(nick, target, text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.sayLocked(nick, target, text)
-}
-
-func (l *liveTalk) sayLocked(nick, target, text string) {
 	l.server.Say(nick, target, text)
 	l.said = append(l.said, nick+" "+text)
 }

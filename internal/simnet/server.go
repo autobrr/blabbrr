@@ -68,6 +68,9 @@ type Options struct {
 
 	// MessageReplies replaces normal delivery when it returns a non-nil script.
 	MessageReplies func(target, label string) []string
+
+	// Receipts asks for a confirmation after each message, as soju does.
+	Receipts bool
 }
 
 type Upstream struct {
@@ -124,6 +127,7 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
+	receipts     receipts
 }
 
 type channel struct {
@@ -692,7 +696,9 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.bouncerLocked(c, params)
 	case "CHATHISTORY":
 		s.chatHistoryLocked(c, params)
-	case "QUIT", "PONG", "BATCH", "TAGMSG":
+	case "PONG":
+		s.receipts.answer(lastParam(params))
+	case "QUIT", "BATCH", "TAGMSG":
 	default:
 		if c.registered {
 			s.numericLocked(c, "421", message.Command, "Unknown command")
@@ -743,6 +749,12 @@ func (s *Server) Offer(names ...string) {
 			s.sendLocked(c, "", "CAP", c.nick, "NEW", strings.Join(names, " "))
 		}
 	}
+}
+
+func (s *Server) Withdraw(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Lacks = slices.Concat(s.options.Lacks, names)
 }
 
 func (s *Server) offeredLocked() []string {
@@ -1335,10 +1347,18 @@ func (s *Server) rawLocked(c *client, line string) {
 		*c.capture = append(*c.capture, line)
 		return
 	}
-	select {
-	case c.out <- line:
-	default:
-		_ = c.conn.Close()
+	lines := []string{line}
+	if s.options.Receipts {
+		if token, asks := s.receipts.ask(line); asks {
+			lines = append(lines, "PING "+token)
+		}
+	}
+	for _, line := range lines {
+		select {
+		case c.out <- line:
+		default:
+			_ = c.conn.Close()
+		}
 	}
 }
 

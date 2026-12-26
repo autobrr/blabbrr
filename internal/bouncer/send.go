@@ -189,7 +189,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		}
 		tag := lineTag(clientTag, len(stored))
 		var message domain.Message
-		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+		message, storeErr = finish(ctx, b, func(ctx context.Context) (domain.Message, error) {
 			return b.ingest(ctx, id, line, tag, replyTo)
 		})
 		if storeErr != nil {
