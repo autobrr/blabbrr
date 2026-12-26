@@ -226,13 +226,13 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 		t.Run(each.name, func(t *testing.T) {
 			var held strings.Builder
 			holding, fences := false, 0
-			reached := make(chan struct{}, 1)
+			reached := make(chan struct{})
 			numeric := func(code, rest string) string { return ":server " + code + " tester " + rest + "\r\n" }
 			session, sink := refusingSession(t, func(line string, _ int) string {
 				verb, rest, _ := strings.Cut(line, " ")
 				if verb == each.heldFrom && !holding && fences == 0 {
 					holding = true
-					reached <- struct{}{}
+					close(reached)
 				}
 				switch {
 				case verb == "JOIN":
