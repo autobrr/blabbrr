@@ -303,9 +303,10 @@ func (o *OldChats) unnamed(rooms []BouncerChannel, listed []OldChat) []OldChat {
 	}
 	var left []OldChat
 	for _, room := range rooms {
-		if !names[fold(room.Name)] && !(files && names[fold(inFileName.Replace(room.Name))]) {
-			left = append(left, OldChat{Name: room.Name})
+		if names[fold(room.Name)] || files && names[fold(inFileName.Replace(room.Name))] {
+			continue
 		}
+		left = append(left, OldChat{Name: room.Name})
 	}
 	return left
 }
