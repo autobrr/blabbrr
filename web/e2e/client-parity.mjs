@@ -1610,6 +1610,7 @@ try {
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
             read: lab(".sidebar", "--room-read"), unread: lab(".sidebar", "--room-unread"),
             detail: lab(".sidebar", "--room-detail"),
+            danger: lab(".sidebar", "--danger-ink"),
             activeText: lab('.room[aria-current="page"] .room-name'),
             choiceRadius: radius("[cmdk-item][aria-selected=true]"),
             roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),

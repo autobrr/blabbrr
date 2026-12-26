@@ -715,6 +715,7 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             ("read", sidebar_colors().read),
             ("unread", sidebar_colors().unread),
             ("detail", sidebar_colors().detail),
+            ("danger", danger_ink()),
             ("active", get(&room).fill),
             (
                 "activeText",
