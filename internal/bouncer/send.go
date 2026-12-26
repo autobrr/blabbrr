@@ -61,12 +61,10 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		opened, err := b.joinChannels(ctx, buffer.Network, parsed.target, parsed.key, request.Follow)
 		return Sent{Opened: opened}, err
 	case commandPart:
-		for name := range strings.SplitSeq(parsed.target, ",") {
-			if err := b.partChannel(ctx, buffer.Network, name, parsed.text, request.ConfirmAutobrr); err != nil {
-				return Sent{}, err
-			}
+		if parsed.target == buffer.Name {
+			return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text, request.ConfirmAutobrr)
 		}
-		return Sent{}, nil
+		return Sent{}, b.partChannels(ctx, buffer.Network, parsed.target, parsed.text, request.ConfirmAutobrr)
 	case commandModerate:
 		moderated, err := b.moderate(ctx, buffer.Network, parsed.target, parsed.action)
 		return Sent{Note: moderated.Note}, err

@@ -72,7 +72,8 @@ var secretVerbs = []string{"identify", "register", "ghost", "recover", "release"
 
 // cutChannels splits a comma-separated list of channels from the text after
 // it and gives each channel its prefix. The list goes on after a comma and a
-// space when another channel follows.
+// space when another channel follows. An empty place before the last channel
+// stays, so each key still goes to its own channel.
 func cutChannels(text string) (names, rest string) {
 	names, rest, _ = strings.Cut(text, " ")
 	rest = strings.TrimSpace(rest)
@@ -80,15 +81,11 @@ func cutChannels(text string) (names, rest string) {
 		next, after, _ := strings.Cut(rest, " ")
 		names, rest = names+next, strings.TrimSpace(after)
 	}
-	var channels []string
-	for name := range strings.SplitSeq(names, ",") {
-		if name == "" {
-			continue
+	channels := strings.Split(strings.TrimRight(names, ","), ",")
+	for i, name := range channels {
+		if name != "" && !domain.IsChannelName(name) {
+			channels[i] = "#" + name
 		}
-		if !domain.IsChannelName(name) {
-			name = "#" + name
-		}
-		channels = append(channels, name)
 	}
 	return strings.Join(channels, ","), rest
 }

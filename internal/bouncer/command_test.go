@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -28,6 +29,7 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/join beyondhd s3cret", server, command{kind: commandJoin, target: "#beyondhd", key: "s3cret"}},
 		{"/join #ops,#help s3cret,hunter2", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret,hunter2"}},
 		{"/join #ops, #help s3cret", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret"}},
+		{"/join #ops,,#help s3cret,,hunter2", server, command{kind: commandJoin, target: "#ops,,#help", key: "s3cret,,hunter2"}},
 		{"/part #ops, #help see you", server, command{kind: commandPart, target: "#ops,#help", text: "see you"}},
 		{"/part #ops, bye", server, command{kind: commandPart, target: "#ops", text: "bye"}},
 		{"/part", channel, command{kind: commandPart, target: "#lounge"}},
@@ -141,7 +143,7 @@ func TestAPasswordSentToABotIsNotKeptInTheHistory(t *testing.T) {
 func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
 	c := startChat(t)
 	before := c.savedChannels(t)
-	joined := c.command(t, c.status, "/join #ops,help s3cret,hunter2")
+	joined := c.command(t, c.status, "/join #ops,,help s3cret,,hunter2")
 	ops, help := c.bufferNamed(t, "#ops"), c.bufferNamed(t, "#help")
 	if joined.Opened != ops.ID {
 		t.Errorf("opened room %d, want #ops (%d)", joined.Opened, ops.ID)
@@ -165,5 +167,53 @@ func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
 		if left := c.bufferNamed(t, room.Name); !left.Closed {
 			t.Errorf("%s is still open", room.Name)
 		}
+	}
+}
+
+func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
+	for _, list := range []string{"#ops,#help", "#help,#ops"} {
+		t.Run(list, func(t *testing.T) {
+			c := startChat(t)
+			before := c.savedChannels(t)
+			c.command(t, c.status, "/join #ops,#help")
+			networks, err := c.bouncer.store.Networks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant := history.AutobrrGrant{Network: networks[0].ID, Channels: []string{"#ops"}}
+			if err := c.bouncer.store.GrantAutobrr(t.Context(), grant, [32]byte{1}, networks[0].Config); err != nil {
+				t.Fatal(err)
+			}
+			request := SendRequest{Buffer: c.status, Text: "/part " + list, ClientTag: "leave-both"}
+			_, err = c.bouncer.Send(t.Context(), request)
+			warning, ok := errors.AsType[*history.AutobrrRevocationError](err)
+			if !ok {
+				t.Fatalf("leaving a channel autobrr reads got %v, want a warning", err)
+			}
+			request.ConfirmAutobrr = warning.Revision
+			if _, err := c.bouncer.Send(t.Context(), request); err != nil {
+				t.Fatalf("leaving after confirming: %v", err)
+			}
+			if got := c.savedChannels(t); !slices.Equal(got, before) {
+				t.Errorf("saved %q after leaving both, want %q", got, before)
+			}
+		})
+	}
+}
+
+func TestLeavingARoomNamedAfterTwoChannelsClosesThatRoom(t *testing.T) {
+	c := startChat(t)
+	before := c.savedChannels(t)
+	network := c.bufferNamed(t, "#lounge").Network
+	id, err := c.bouncer.joinChannel(t.Context(), network, "#ops,#help", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.command(t, id, "/part")
+	if got := c.savedChannels(t); !slices.Equal(got, before) {
+		t.Errorf("saved %q after leaving the room, want %q", got, before)
+	}
+	if !c.bufferNamed(t, "#ops,#help").Closed {
+		t.Error("the room is still open")
 	}
 }

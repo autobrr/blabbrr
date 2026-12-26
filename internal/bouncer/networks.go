@@ -397,6 +397,9 @@ func (b *Bouncer) joinChannels(ctx context.Context, id domain.NetworkID, list, k
 	for _, name := range names {
 		var key string
 		key, keys, _ = strings.Cut(keys, ",")
+		if name == "" {
+			continue
+		}
 		room, err := b.joinChannel(ctx, id, name, key, false)
 		if err != nil {
 			return first, err
@@ -489,6 +492,28 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		}
 		return buffer.ID, nil
 	})
+}
+
+// partChannels leaves each channel in a comma-separated list. The confirmation
+// counts only for the channel whose leaving ends autobrr access.
+func (b *Bouncer) partChannels(ctx context.Context, id domain.NetworkID, list, reason string, confirmed history.AutobrrRevision) error {
+	names := strings.Split(list, ",")
+	if len(names) == 1 {
+		return b.partChannel(ctx, id, list, reason, confirmed)
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		err := b.partChannel(ctx, id, name, reason, "")
+		if _, revokes := errors.AsType[*history.AutobrrRevocationError](err); revokes && confirmed != "" {
+			err = b.partChannel(ctx, id, name, reason, confirmed)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, reason string, confirmed history.AutobrrRevision) error {
