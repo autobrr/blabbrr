@@ -272,6 +272,18 @@ describe("timeline window", () => {
     expect(newestId(timeline)).toBe(log.length)
   })
 
+  it("stays at the latest line when much talk precedes a few joins", () => {
+    const log = history(1100).map((line) => (line.id > 400 && (line.id <= 500 || line.id % 50 >= 8) ? { ...line, kind: "join" as const } : line))
+    let timeline = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    for (let [older] = due(timeline); older !== undefined; [older] = due(timeline)) {
+      timeline = run(timeline, { type: "requested", slot: "older" }, {
+        type: "page", fetch: older, page: pageFor(log, older.cursor, log.length, pageLimit(timeline, older)),
+      })
+      expect(newestId(timeline)).toBe(log.length)
+    }
+    expect(messagesOf(timeline)[0]?.id).toBeLessThanOrEqual(401)
+  })
+
   it("keeps no more talk than before behind many joins and drops the oldest first", () => {
     const joins = history(40_000).map((line) => ({ ...line, kind: "join" as const }))
     let timeline = settle(run(opened(joins, joins.length), { type: "near", edge: "older", near: true }), joins, joins.length)

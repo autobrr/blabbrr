@@ -143,9 +143,10 @@ export function wouldTrim({ chunks }: Timeline) {
 }
 
 export function pageLimit(timeline: Timeline | undefined, { slot }: Fetch): number {
-  const chunks = timeline?.chunks ?? []
-  const edge = slot === "older" ? chunks[0] : slot === "newer" ? chunks.at(-1) : undefined
-  return edge !== undefined && windowShare(edge) === smallestShare ? limits.longPage : limits.page
+  if (timeline === undefined || slot === "window") return limits.page
+  const edge = slot === "older" ? timeline.chunks[0] : timeline.chunks.at(-1)
+  const fits = windowUsed(timeline.chunks) + limits.longPage / limits.chunk <= limits.chunks || wouldTrim(timeline)
+  return fits && edge !== undefined && windowShare(edge) === smallestShare ? limits.longPage : limits.page
 }
 
 export function due(timeline: Timeline, direction?: "older" | "newer"): Fetch[] {
