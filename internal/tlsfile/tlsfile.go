@@ -30,8 +30,9 @@ type certificate struct {
 
 	mu   guard.Mutex
 	pair *tls.Certificate
-	// seen is what the files looked like when they were last read.
-	seen [2]version
+	// seen is what the files looked like when they last worked, and refused
+	// when they last did not.
+	seen, refused [2]version
 }
 
 type version struct {
@@ -55,15 +56,18 @@ func (c *certificate) current(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	if now == c.seen {
 		return c.pair, nil
 	}
-	c.seen = now
-	// The two files change one after the other. A connection in between finds
-	// a pair that does not match, and the next change is read again.
+	// The two files change one after the other, and their permissions may
+	// follow later. Each connection tries again until the pair works.
 	pair, err := tls.LoadX509KeyPair(c.cert, c.key)
 	if err != nil {
+		if now == c.refused {
+			return c.pair, nil
+		}
+		c.refused = now
 		c.log.Warn().Err(err).Str("cert", c.cert).Msg("could not read the renewed TLS certificate, so the previous one stays in use")
 		return c.pair, nil
 	}
-	c.pair = &pair
+	c.seen, c.pair = now, &pair
 	c.log.Info().Str("cert", c.cert).Msg("using the renewed TLS certificate")
 	return c.pair, nil
 }

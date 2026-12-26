@@ -88,6 +88,15 @@ func TestARenewedCertificateIsServedWithoutARestart(t *testing.T) {
 	write(t, cert, fresh.cert)
 	expect("before the key changed", old)
 	write(t, key, fresh.key)
+	if err := os.Chmod(key, 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		expect("while the key cannot be read", old)
+	}
+	if err := os.Chmod(key, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	expect("after the renewal", fresh)
 	if err := os.Remove(cert); err != nil {
 		t.Fatal(err)
