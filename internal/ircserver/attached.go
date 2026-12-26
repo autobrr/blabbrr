@@ -1020,6 +1020,7 @@ func (a *attached) speak(message ircmsg.Message, out *response) {
 	}
 	text := params[1]
 	speech := bouncer.Speech{Text: text, Notice: message.Command == "NOTICE", ReplyTo: replyTag(message)}
+	speech.ReplyLine = madeUp(speech.ReplyTo)
 	if body, ok := strings.CutPrefix(text, "\x01ACTION "); ok && !speech.Notice {
 		speech.Action, speech.Text = true, strings.TrimSuffix(body, "\x01")
 	}

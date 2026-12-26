@@ -28,6 +28,8 @@ const (
 	quotedReplyLookback = 200
 )
 
+const flagAudienceUnknown = 1 << 9
+
 type ReplyTarget struct {
 	ID          domain.MessageID
 	MsgID       string
@@ -56,6 +58,8 @@ type Draft struct {
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
+
+	AudienceUnknown bool
 }
 
 func (d Draft) origin() domain.Origin {
@@ -460,6 +464,8 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		Role:      draft.Role,
 		MsgID:     draft.MsgID,
 		Origin:    draft.origin(),
+
+		AudienceUnknown: draft.AudienceUnknown,
 	}.Relayed(speaker, cut), nil
 }
 
@@ -635,6 +641,9 @@ func draftFlags(draft Draft) int {
 		if strings.Contains(draft.Text, "https://") || strings.Contains(draft.Text, "http://") {
 			flags |= flagLink
 		}
+	}
+	if draft.AudienceUnknown {
+		flags |= flagAudienceUnknown
 	}
 	return flags
 }

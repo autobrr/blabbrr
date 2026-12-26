@@ -22,6 +22,8 @@ import (
 	"github.com/s0up4200/blabbrr/internal/replies"
 )
 
+const audienceUnknown = "You can’t reply because soju didn’t save who could read this message. You can still write a new message."
+
 var (
 	ErrInvalid     = errors.New("bouncer: invalid request")
 	ErrNotSendable = errors.New("bouncer: this buffer does not take messages")
@@ -29,6 +31,8 @@ var (
 	ErrStopped     = errors.New("bouncer: stopped")
 	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
 	ErrRefused     = errors.New("bouncer: the server refused the message")
+
+	ErrAudienceUnknown = fmt.Errorf("%w: %s", ErrInvalid, audienceUnknown)
 )
 
 const (
@@ -413,6 +417,9 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 	message, err := b.reader.Message(ctx, target)
 	if err != nil {
 		return ReplyPlan{}, err
+	}
+	if message.AudienceUnknown {
+		return ReplyPlan{}, ErrAudienceUnknown
 	}
 	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
 	if err != nil {

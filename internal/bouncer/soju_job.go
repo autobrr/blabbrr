@@ -556,6 +556,10 @@ func (b *Bouncer) oldDraft(buffer domain.BufferID, kind domain.BufferKind, line 
 	if !line.Self && line.Kind == domain.KindMessage {
 		relayed, _ = b.relays[relayKey{buffer: buffer, nick: domain.Fold(line.Nick)}].shape.Read(line.Text)
 	}
+	heard := line.Said()
+	if relayed.Cut > 0 {
+		heard = line.Text[relayed.Cut:]
+	}
 	addressed := kind == domain.BufferQuery && line.Kind != domain.KindNotice
 	return history.Draft{
 		Buffer:    buffer,
@@ -567,9 +571,11 @@ func (b *Bouncer) oldDraft(buffer domain.BufferID, kind domain.BufferKind, line 
 		Role:      line.Role,
 		Self:      line.Self,
 		MsgID:     line.MsgID,
-		Highlight: !line.Self && (addressed || b.pings(line.Text[relayed.Cut:], ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Highlight: !line.Self && (addressed || b.pings(heard, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
 		Origin:    domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo},
+
+		AudienceUnknown: line.AudienceUnknown,
 	}
 }

@@ -2295,9 +2295,7 @@
   .reply-bar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "icon main close"
-      ". quote quote";
+    grid-template-areas: "icon main close";
     align-items: center;
     column-gap: 0.6rem;
     row-gap: 0.35rem;
@@ -2320,7 +2318,7 @@
   }
 
   .reply-bar-quote {
-    grid-area: quote;
+    grid-area: 2 / 2 / auto / -1;
     justify-self: start;
   }
 
@@ -2341,9 +2339,13 @@
       display: inline;
     }
 
-    .reply-bar {
+    .reply-bar:has(.reply-bar-quote) {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
       grid-template-areas: "icon main quote close";
+    }
+
+    .reply-bar-quote {
+      grid-area: quote;
     }
   }
 
@@ -2377,6 +2379,10 @@
     white-space: nowrap;
     font-size: 0.75rem;
     color: var(--quiet-ink);
+  }
+
+  .reply-bar-blocked {
+    font-size: 0.8125rem;
   }
 
   .reply-bar-plan code {

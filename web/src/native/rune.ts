@@ -736,7 +736,7 @@ export type QueryInput =
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; prefix: string | null }
+  | { kind: "composer"; text: string; prefix: string | null; reply?: PendingReply | null }
   | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
@@ -967,10 +967,10 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode }, request.reply)
     return {
       ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
-      reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },
+      reply: request.prefix === null ? null : { ...replyBar(request.reply), plan: replyExplanation(request.prefix) },
     }
   }
   if (request.kind === "people" || request.kind === "moderation") {

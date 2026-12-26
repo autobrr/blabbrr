@@ -2195,6 +2195,101 @@ async function replyStyles(url) {
   return results
 }
 
+function blockedReplyStream(channel) {
+  const stream = controlledStream([channel])
+  const sent = []
+  const respond = (path, res) => {
+    assert.notEqual(path, "/api/messages/83/reply-plan", "Asked how to quote a blocked reply")
+    if (path !== "/api/buffers/3/messages" || res.req.method !== "POST") return stream(path, res)
+    let body = ""
+    res.req.on("data", (chunk) => { body += chunk })
+    res.req.on("end", () => {
+      const { text, replyTo, clientTag } = JSON.parse(body)
+      sent.push([text, replyTo ?? null])
+      const line = { ...messages[83], id: head + sent.length, nick: "fox", text, clientTag, self: true }
+      stream.emit("message", line)
+      res.setHeader("Content-Type", "application/json")
+      res.end(JSON.stringify({ messages: [line] }))
+    })
+    return true
+  }
+  respond.verify = () => assert.deepEqual(sent, [["a new message", null], ["an ordinary reply", 84]])
+  return respond
+}
+
+async function blockedReplies(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m84"]')
+  const views = []
+  let reason
+  try {
+    const field = page.locator(".composer textarea")
+    const blocked = page.locator(".reply-bar").getByRole("alert")
+    const send = page.locator(".composer .send")
+    const target = page.locator(".reply-bar-target span")
+    await field.fill("a new message")
+    await page.locator('[data-row="m83"]').hover()
+    await page.locator('[data-row="m83"]').getByRole("button", { name: "Reply to maple" }).click()
+    await blocked.waitFor()
+    reason = await blocked.innerText()
+    assert.equal((await page.locator(".reply-bar-target").innerText()).replace(/\s+/g, " "), "Message from maple Line 83")
+    assert.equal(await target.innerText(), "Line 83")
+    assert.equal(await page.locator(".reply-bar").getByRole("radio").count(), 0)
+    assert.ok(await send.isDisabled())
+    await page.locator(".composer textarea:focus").waitFor()
+    await field.press("Enter")
+    await page.locator(".room", { hasText: "spruce" }).first().click()
+    await page.locator('textarea[aria-label="Message spruce"]').waitFor()
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    await page.locator(".room", { hasText: "#test" }).first().click()
+    await blocked.waitFor()
+    assert.equal(await field.inputValue(), "a new message")
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.locator(width === 320 ? ".panes" : ".app[data-wide]").waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      views.push(await page.locator(".reply-bar").evaluate((bar) => {
+        const height = (node) => node.getBoundingClientRect().height
+        const text = bar.querySelector('[role="alert"]')
+        const { left, right } = text.getBoundingClientRect()
+        if (left < 0 || right > innerWidth || text.scrollWidth > text.clientWidth) throw new Error("The explanation is clipped")
+        return { width: innerWidth, bar: height(bar), blocked: height(text) }
+      }))
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await field.press("Escape")
+    assert.equal(await page.locator(".reply-bar").count(), 0)
+    assert.equal(await field.inputValue(), "a new message")
+    await field.press("Enter")
+    await page.locator('[data-row="m85"]').waitFor()
+    await field.fill("an ordinary reply")
+    for (const [key, line] of [["Up", 84], ["Up", 83], ["Up", 82], ["Down", 83], ["Down", 84]]) {
+      await field.press("Alt+Arrow" + key)
+      await target.filter({ hasText: "Line " + line }).waitFor()
+      assert.equal(await blocked.count(), line === 83 ? 1 : 0)
+      assert.equal(await send.isDisabled(), line === 83)
+    }
+    await field.press("Enter")
+    await page.locator('[data-row="m86"]').waitFor()
+  } finally {
+    await browser.close()
+  }
+  const phone = await openHistory(url, '[data-row="m84"]', "meridian", { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })
+  try {
+    const field = phone.page.locator(".composer textarea")
+    await field.fill("typed on a phone")
+    await phone.page.locator('[data-row="m83"]').getByRole("button", { name: "Reply to maple" }).tap()
+    assert.equal(await phone.page.locator(".reply-bar").getByRole("alert").innerText(), reason)
+    assert.ok(await phone.page.locator(".composer .send").isDisabled())
+    await phone.page.getByRole("button", { name: "Stop replying" }).tap()
+    assert.equal(await phone.page.locator(".reply-bar").count(), 0)
+    assert.equal(await field.inputValue(), "typed on a phone")
+    assert.ok(await phone.page.locator(".composer .send").isEnabled())
+  } finally {
+    await phone.browser.close()
+  }
+  return { reason, views }
+}
+
 async function replyKeys(url) {
   const { browser, page } = await openHistory(url, ".composer textarea")
   try {
@@ -5216,6 +5311,7 @@ try {
   }
   await run("reply_styles", replyStyles, [north], longReply)
   await run("reply_keys", replyKeys, [channel])
+  await run("blocked_replies", blockedReplies, () => blockedReplyStream(channel), messages.map(line => line.id === 83 ? { ...line, audienceUnknown: true } : line))
   roster = [{ nick: "ash", host: "chat.example.test" }]
   may = ["ban"]
   await run("recover_drafts", recoverDrafts, expiringSession)

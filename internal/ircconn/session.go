@@ -162,6 +162,8 @@ type Line struct {
 	// Aside is where a line went when it is kept somewhere else, as
 	// "nick: text" in the server buffer or "@#chan: text" in the channel.
 	Aside string
+
+	AudienceUnknown bool
 }
 
 type Status struct {
@@ -230,6 +232,7 @@ type Session struct {
 	readers       []*reader
 	wroteTo       map[string]*correspondent
 	caps          map[string]bool
+	soju          bool
 	awaited       []*awaited
 	unsaved       unsaved
 	inquiries     []*inquiry
@@ -483,6 +486,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 				return nil, err
 			}
 			s.caps = make(map[string]bool)
+			s.soju = false
 			s.transport = transport
 			return gateCapabilities(transport, s.conn.RequestCaps), nil
 		},
@@ -495,6 +499,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	}
 	conn.DialContext = s.pace.dial(ctx, s.timing, conn.DialContext)
 	conn.AddCallback("CAP", s.onCapabilities)
+	conn.AddCallback(ircevent.RPL_MYINFO, s.onSoftware)
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
 	conn.AddRawCallback(s.noteAnswer)
@@ -1025,6 +1030,18 @@ func (s *Session) isSelf(nick string) bool {
 	return mapping.Fold(nick) == mapping.Fold(s.conn.CurrentNick())
 }
 
+func (s *Session) onSoftware(message ircmsg.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.soju = len(message.Params) > 2 && message.Params[2] == "soju"
+}
+
+func (s *Session) sojuLostAudience(message ircmsg.Message, line Line) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.soju && message.HasTag("batch") && line.WithoutTarget(line.Target, line.Time)
+}
+
 func (s *Session) onPrivmsg(message ircmsg.Message) {
 	received := time.Now()
 	if s.claim(message) || s.ignores(message.Source) {
@@ -1035,6 +1052,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
+		line.AudienceUnknown = s.sojuLostAudience(message, line)
 		s.sink.Line(line)
 	}
 }
@@ -1062,11 +1080,8 @@ func (s *Session) toRank(line Line, target string) Line {
 	if !s.ranked(target) {
 		return line
 	}
-	prefix := target + ": "
-	if line.Style != nil {
-		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
-	}
-	line.Target, line.Aside, line.Text = target[strings.IndexByte(target, '#'):], target, prefix+line.Text
+	line.Target = target[strings.IndexByte(target, '#'):]
+	line.label(target)
 	return line
 }
 
@@ -1095,6 +1110,7 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}
+	line.AudienceUnknown = s.sojuLostAudience(message, line)
 	s.sink.Line(line)
 }
 

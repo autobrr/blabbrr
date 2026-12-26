@@ -32,6 +32,7 @@ type Archive struct {
 type Archived struct {
 	At      time.Time
 	Nick    string
+	Target  string
 	Command string
 	Text    string
 	MsgID   string
@@ -86,10 +87,17 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 			tags["msgid"] = line.MsgID
 		}
 		to := params[1]
+		if !archive.TextLogs {
+			to = cmp.Or(line.Target, to)
+		}
 		if domain.Fold(line.Nick) == domain.Fold(to) {
 			to = c.nick
 		}
-		message := ircmsg.MakeMessage(tags, line.Nick+"!sim@sim", cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
+		source := line.Nick
+		if !archive.TextLogs {
+			source += "!sim@sim"
+		}
+		message := ircmsg.MakeMessage(tags, source, cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
 		if raw, err := message.Line(); err == nil {
 			s.rawLocked(c, strings.TrimRight(raw, "\r\n"))
 		}

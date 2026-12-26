@@ -431,6 +431,7 @@ func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, er
 	message.Unconfirmed = flags&flagUnconfirmed != 0
 	message.Highlight = flags&flagHighlight != 0
 	message.Bookmarked = flags&flagBookmark != 0
+	message.AudienceUnknown = flags&flagAudienceUnknown != 0
 	if replyTo != 0 {
 		message.Reply = &domain.Reply{
 			To: replyTo, Unavailable: replyMissing, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),

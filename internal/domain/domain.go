@@ -112,6 +112,8 @@ type Message struct {
 	MsgID       string      `json:"-"`
 	Unconfirmed bool        `json:"-"`
 	Origin      Origin      `json:"-"`
+
+	AudienceUnknown bool `json:"audienceUnknown,omitzero"`
 }
 
 // Origin is the IRC framing of a stored line. The chat view does not show

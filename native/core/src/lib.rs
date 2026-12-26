@@ -275,6 +275,8 @@ pub struct PendingReply {
     pub to: u64,
     pub nick: String,
     pub snippet: String,
+    #[serde(default, rename = "audienceUnknown")]
+    pub audience_unknown: bool,
 }
 
 #[derive(Deserialize, Debug)]

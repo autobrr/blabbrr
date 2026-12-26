@@ -379,6 +379,38 @@ func (s *Server) SayTagged(nick, target, text string, tags map[string]string) {
 	s.deliver(nick, "PRIVMSG", target, text, tags)
 }
 
+// Bare is a message without the host of its author, as the text logs of soju
+// keep it. Replayed sends it as history.
+type Bare struct {
+	Source, Command, Target, Text string
+	At                            time.Time
+	Replayed                      bool
+}
+
+func (s *Server) SayBare(said Bare) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tags := map[string]string{"time": said.At.UTC().Format("2006-01-02T15:04:05.000Z")}
+	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+	if said.Replayed {
+		tags["batch"] = batch
+	}
+	message := ircmsg.MakeMessage(tags, said.Source, cmp.Or(said.Command, "PRIVMSG"), said.Target, said.Text)
+	line, err := message.Line()
+	if err != nil {
+		return
+	}
+	for c := range s.clients {
+		if said.Replayed {
+			s.taggedLocked(c, nil, "BATCH", "+"+batch, "chathistory", said.Target)
+		}
+		s.rawLocked(c, strings.TrimRight(line, "\r\n"))
+		if said.Replayed {
+			s.taggedLocked(c, nil, "BATCH", "-"+batch)
+		}
+	}
+}
+
 func (s *Server) Notice(nick, target, text string) {
 	s.deliver(nick, "NOTICE", target, text, nil)
 }
@@ -946,6 +978,9 @@ func (s *Server) registerLocked(c *client) {
 	}
 	c.registered = true
 	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
+	if len(s.options.Upstreams) > 0 {
+		s.sendLocked(c, "", "004", c.nick, serverName, "soju", "aiwroO", "OovaimnqpsrtklbeI")
+	}
 	for _, name := range s.options.Withdraws {
 		delete(c.caps, name)
 	}

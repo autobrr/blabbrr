@@ -57,6 +57,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if err != nil {
 		return Sent{}, err
 	}
+	if request.ReplyTo != 0 && (parsed.kind == commandSay || parsed.kind == commandAction) {
+		if target, err := b.reader.Message(ctx, request.ReplyTo); err == nil && target.AudienceUnknown {
+			return Sent{}, ErrAudienceUnknown
+		}
+	}
 	switch parsed.kind {
 	case commandOpenQuery:
 		opened, err := b.openQuery(ctx, buffer.Network, parsed.target)

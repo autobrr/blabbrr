@@ -51,6 +51,7 @@ export const message = z.object({
   bookmarked: z.boolean().optional(),
   clientTag: z.string().optional(),
   reply: reply.optional(),
+  audienceUnknown: z.boolean().optional(),
   style: z.array(span).optional().catch(undefined),
   role: role.optional(),
   via: z.string().optional(),

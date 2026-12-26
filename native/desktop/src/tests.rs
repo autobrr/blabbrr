@@ -3292,7 +3292,10 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
         .chat
         .composer(
             &rt.state.draft.text,
-            rt.state.reply.as_ref().map(|_| rt.state.prefix.as_str()),
+            rt.state
+                .reply
+                .as_ref()
+                .map(|target| (target, rt.state.prefix.as_str())),
         )
         .unwrap();
     let blabbrr_core::ComposerBody::Write { placeholder, .. } = panel.body else {
@@ -9985,6 +9988,85 @@ fn reply_styles() {
             .iter()
             .any(|e| e.key.as_deref() == Some("reply-plan") && e.text.as_deref() == Some(""))
     );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a message with an unknown audience"]
+fn blocked_replies() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let node = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    let press = |rt: &mut Runtime<Window>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+    };
+    replace_input(&mut rt, "composer", "a new message");
+    let (x, y) = rt.find("body-83").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    click(&mut rt, "fast-reply-83");
+    assert_focused(&rt, "composer");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    click(&mut rt, "room-4");
+    assert!(node(&rt, "reply-bar").is_none());
+    click(&mut rt, "room-3");
+    for view in at_widths(&web["views"], &[1280, 320]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let blocked = node(&rt, "reply-blocked").unwrap();
+        assert_eq!(blocked.text.as_deref(), web["reason"].as_str());
+        assert_eq!(blocked.role, "alert");
+        assert!(blocked.rect[0] >= 0. && blocked.rect[0] + blocked.rect[2] <= width);
+        for (key, height) in [("reply-blocked", "blocked"), ("reply-bar", "bar")] {
+            let actual = node(&rt, key).unwrap().rect[3];
+            let expected = view[height].as_f64().unwrap() as f32;
+            assert!(
+                (actual - expected).abs() <= 2.,
+                "{key} height at {width}, Rune {actual}, Chromium {expected}"
+            );
+        }
+        assert!(node(&rt, "quote-options").is_none());
+        assert!(node(&rt, "send").unwrap().disabled);
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    click(&mut rt, "composer");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(node(&rt, "reply-bar").is_none());
+    assert_eq!(rt.state.draft.text, "a new message");
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("msg-85").is_some());
+    replace_input(&mut rt, "composer", "an ordinary reply");
+    for (key, id) in [
+        (Key::Up, 84),
+        (Key::Up, 83),
+        (Key::Up, 82),
+        (Key::Down, 83),
+        (Key::Down, 84),
+    ] {
+        press(&mut rt, key);
+        assert_eq!(rt.state.reply.as_ref().map(|r| r.to), Some(id));
+        assert_eq!(node(&rt, "reply-blocked").is_some(), id == 83);
+        assert_eq!(node(&rt, "send").unwrap().disabled, id == 83);
+    }
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("msg-86").is_some());
 }
 
 #[test]

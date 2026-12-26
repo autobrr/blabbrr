@@ -223,6 +223,8 @@ export async function play({ root, irc, version }) {
     assert(await ended(id) > 400, "The old messages did not arrive")
     const workshop = await until(() => state().buffers.find((buffer) => buffer.network === id && buffer.name === "#workshop"), "the channel from soju")
     assert.equal(workshop.unread, 0)
+    const page = await api.page(workshop.id, { latest: true }, 50)
+    assert(page.messages.some((line) => line.audienceUnknown), "The client lost the warning on channel messages from soju text logs")
     const [lantern] = await api.sojuNetworks(login)
     assert.equal(lantern.history, "available")
     await session.bringOldMessages(id)
