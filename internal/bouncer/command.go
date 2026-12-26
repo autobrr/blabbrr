@@ -259,6 +259,9 @@ func validVerb(verb string) bool {
 
 func modeCommand(buffer domain.Buffer, rest string) (command, error) {
 	words := strings.Fields(rest)
+	if len(words) > 1 && !strings.ContainsAny(words[0][:1], "+-") && !domain.IsChannelName(words[0]) {
+		return command{kind: commandQuote, text: "MODE " + strings.Join(words, " ")}, nil
+	}
 	channel := buffer.Name
 	if len(words) > 0 && !strings.HasPrefix(words[0], "+") && domain.IsChannelName(words[0]) {
 		channel, words = words[0], words[1:]
