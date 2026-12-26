@@ -45,10 +45,10 @@ import {
 import type { PrepareImage } from "../media"
 import { autobrrAccess } from "./autobrr"
 import { createUploads } from "./uploads"
-import { createRoster, type Roster } from "./roster"
+import { createRoster, keptRooms, type Roster } from "./roster"
 
 const bannerGraceMs = 1500
-const keptTimelines = 6
+const refreshedRooms = 6
 const maxPreloads = 2
 const unreadCap = 1000
 const readDelayMs = 400
@@ -796,6 +796,16 @@ export function createSession(options: SessionOptions): Session {
     ensure(buffer, true)
   }
 
+  const retain = (count: number, timelines = new Map(state.timelines), opened = state.active) => {
+    const droppable = recency.filter((id) => id !== opened && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
+    for (const stale of droppable.slice(0, Math.max(timelines.size - count, 0))) {
+      timelines.delete(stale)
+      roster.forget(stale)
+    }
+    recency = recency.filter((id) => timelines.has(id))
+    patch({ timelines })
+  }
+
   const ensure = (buffer: BufferId, preload = false) => {
     recency = [buffer, ...recency.filter((id) => id !== buffer)]
     if (state.timelines.has(buffer)) {
@@ -808,13 +818,7 @@ export function createSession(options: SessionOptions): Session {
     parked.delete(buffer)
     if (preload) preloads.set(timeline.load, 0)
     timelines.set(buffer, timeline)
-    const droppable = recency.filter((id) => id !== buffer && id !== state.active && timelines.get(id)?.pending.length === 0).reverse()
-    for (const stale of droppable.slice(0, Math.max(timelines.size - keptTimelines, 0))) {
-      timelines.delete(stale)
-      roster.forget(stale)
-    }
-    recency = recency.filter((id) => timelines.has(id))
-    patch({ timelines })
+    retain(keptRooms, timelines, buffer)
     pump(buffer)
   }
 
@@ -1067,6 +1071,7 @@ export function createSession(options: SessionOptions): Session {
 
   const applyGap = (head: MessageId) => {
     floor = head
+    retain(refreshedRooms)
     for (const [buffer, timeline] of state.timelines) {
       dispatch(buffer, { type: "gap", head })
       if (timeline.following) {
