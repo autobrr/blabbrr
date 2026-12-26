@@ -941,6 +941,7 @@ func (s *Server) registerLocked(c *client) {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
 	}
+	s.sendLocked(c, "", "005", c.nick, "MONITOR=100", "are supported by this server")
 	s.motdLocked(c)
 }
 
