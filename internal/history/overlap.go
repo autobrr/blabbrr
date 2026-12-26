@@ -182,12 +182,13 @@ func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, word
 	}
 }
 
-func newLiveChat(lines []liveLine, milliseconds bool) *liveChat {
-	chat := &liveChat{lines: lines, byTime: make([]int, len(lines)), msgids: make(map[uint64][]int), milliseconds: milliseconds, next: len(lines)}
+func newLiveChat(lines []liveLine, fetchedMilliseconds bool) *liveChat {
+	chat := &liveChat{lines: lines, byTime: make([]int, len(lines)), msgids: make(map[uint64][]int), milliseconds: fetchedMilliseconds, next: len(lines)}
 	var newest domain.UnixMilli
 	for i := range lines {
 		newest = max(newest, lines[i].at)
 		lines[i].newest = newest
+		chat.milliseconds = chat.milliseconds || lines[i].at%1000 != 0
 		chat.byTime[i] = i
 		if id := lines[i].msgid; id != 0 {
 			chat.msgids[id] = append(chat.msgids[id], i)
@@ -270,7 +271,7 @@ func (c *liveChat) takeInOrder(line fetchedLine) bool {
 
 func (c *liveChat) provesCopy(i int, line fetchedLine) bool {
 	live := c.lines[i]
-	return !live.taken && live.id <= line.liveHead && live.said == line.said && (live.msgid == 0 || line.msgid == 0) && !c.wentBack(live.at, live.newest)
+	return !live.taken && live.id <= line.liveHead && live.said == line.said && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds) && !c.wentBack(live.at, live.newest)
 }
 
 func (c *liveChat) wentBack(at, newest domain.UnixMilli) bool {

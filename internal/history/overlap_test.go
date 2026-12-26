@@ -15,10 +15,17 @@ func said(buffer domain.BufferID, ms int, nick, text string) Draft {
 }
 
 func wholeSeconds(lines []Draft) []Draft {
+	out := wholeSecondTimes(lines)
+	for i := range out {
+		out[i].MsgID = ""
+	}
+	return out
+}
+
+func wholeSecondTimes(lines []Draft) []Draft {
 	out := slices.Clone(lines)
 	for i := range out {
 		out[i].Time -= out[i].Time % 1000
-		out[i].MsgID = ""
 	}
 	return out
 }
@@ -51,13 +58,13 @@ func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 				b := openReserved(t)
 				room := b.open(t, b.network, "#room")
 				talk := numbered(room, slices.Clone(test.talk)...)
+				if coarse {
+					talk = wholeSeconds(talk)
+				}
 				if live := talk[test.live:]; len(live) > 0 {
 					b.say(t, live...)
 				}
 				old := talk
-				if coarse {
-					old = wholeSeconds(talk)
-				}
 				b.stage(t, room, "", "end", old...)
 				b.settle(t)
 				late := said(room, 60_000, "zeph", "after the fetch")
@@ -72,12 +79,8 @@ func TestOldMessagesStopWhereSavedOnesStart(t *testing.T) {
 					t.Fatalf("the chat has %d lines, want %d: %q", len(page.Messages), len(want), textsOf(page.Messages))
 				}
 				for i, m := range page.Messages {
-					at := want[i].Time
-					if coarse && i < test.live {
-						at -= at % 1000
-					}
-					if m.Text != want[i].Text || m.Nick != want[i].Nick || m.Time != at {
-						t.Fatalf("line %d is %s %q at %d, want %s %q at %d", i, m.Nick, m.Text, m.Time, want[i].Nick, want[i].Text, at)
+					if m.Text != want[i].Text || m.Nick != want[i].Nick || m.Time != want[i].Time {
+						t.Fatalf("line %d is %s %q at %d, want %s %q at %d", i, m.Nick, m.Text, m.Time, want[i].Nick, want[i].Text, want[i].Time)
 					}
 				}
 				state, err := b.reader.Backfill(t.Context(), b.network)
@@ -108,8 +111,9 @@ func TestAFetchThatEndsInTheSecondThatLiveChatStartedKeepsEveryLine(t *testing.T
 			for i, text := range test.texts {
 				talk = append(talk, said(room, i, "ivy", text))
 			}
+			talk = wholeSeconds(talk)
 			b.say(t, talk[test.firstLive:test.fetched]...)
-			b.stage(t, room, "", "end", wholeSeconds(talk[:test.fetched])...)
+			b.stage(t, room, "", "end", talk[:test.fetched]...)
 			b.say(t, talk[test.fetched:]...)
 			b.settle(t)
 			b.place(t)
@@ -155,6 +159,7 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 	}
 	for name, test := range map[string]struct {
 		live, old, later []Draft
+		milliseconds     bool
 		want             []string
 	}{
 		"a notice before live chat": {
@@ -269,6 +274,27 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 			old:  []Draft{line(midnight-2000, "ok"), line(midnight+5000, "x")},
 			want: []string{"ok", "x", "ok", "x"},
 		},
+		"the old messages end in whole seconds by chance": {
+			live:         []Draft{line(10_500, "ok")},
+			old:          []Draft{line(10_000, "ok")},
+			milliseconds: true,
+			want:         []string{"ok", "ok"},
+		},
+		"an old message with a message ID equals a live one without": {
+			live: []Draft{line(5001, "ok")},
+			old:  []Draft{marked(5001, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"an old message without a message ID equals a live one with": {
+			live: []Draft{marked(5001, "ok")},
+			old:  []Draft{line(5001, "ok")},
+			want: []string{"ok", "ok"},
+		},
+		"the older of two equal messages has the message ID in whole seconds": {
+			live: []Draft{marked(5000, "ok")},
+			old:  []Draft{marked(5000, "ok"), line(5000, "ok")},
+			want: []string{"ok", "ok"},
+		},
 		"messages that arrived in another order": {
 			live: []Draft{line(3020, "b"), line(3010, "a"), line(3030, "c")},
 			old:  []Draft{line(1010, "before"), line(3010, "a"), line(3020, "b"), line(3030, "c")},
@@ -303,6 +329,9 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := openReserved(t)
 			room := b.open(t, b.network, "#room")
+			if !test.milliseconds && !slices.ContainsFunc(test.old, func(d Draft) bool { return d.Time%1000 != 0 }) {
+				test.live, test.later = wholeSecondTimes(test.live), wholeSecondTimes(test.later)
+			}
 			b.say(t, numbered(room, test.live...)...)
 			b.stage(t, room, "", "end", numbered(room, test.old...)...)
 			b.say(t, numbered(room, test.later...)...)
