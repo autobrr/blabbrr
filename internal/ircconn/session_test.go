@@ -355,6 +355,32 @@ func TestSessionJoinsAChannelWhileRunningAndKeepsItAfterAReconnect(t *testing.T)
 	sink.waitFor(t, "join of #later again after the reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 2 })
 }
 
+func TestAChannelAlreadyJoinedIsNotJoinedAgain(t *testing.T) {
+	var asked atomic.Int32
+	server := startNetwork(t, simnet.Options{Received: func(line string) {
+		if strings.EqualFold(line, "JOIN #chat") {
+			asked.Add(1)
+		}
+	}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}}})
+	count := func(lines []ircconn.Line, kind domain.MessageKind) int {
+		return len(slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return line.Kind != kind || !line.Self || line.Target != "#chat" }))
+	}
+	sink.waitFor(t, "the first join", func(lines []ircconn.Line, _ []ircconn.Status) bool { return count(lines, domain.KindJoin) == 1 })
+	session.Join(ircconn.Channel{Name: "#Chat"})
+	session.Join(ircconn.Channel{Name: "#chat"})
+
+	// A join right after leaving goes out before the network confirms the part.
+	session.Part("#chat", "")
+	session.Join(ircconn.Channel{Name: "#chat"})
+	sink.waitFor(t, "leaving and joining again", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return count(lines, domain.KindPart) == 1 && count(lines, domain.KindJoin) == 2
+	})
+	if got := asked.Load(); got != 2 {
+		t.Fatalf("sent JOIN #chat %d times, want once on connect and once after leaving", got)
+	}
+}
+
 func TestSessionLeavesAChannelAndDoesNotRejoinItAfterAReconnect(t *testing.T) {
 	server := startNetwork(t, simnet.Options{})
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}, {Name: "#stay"}}})
