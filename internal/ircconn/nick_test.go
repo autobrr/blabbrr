@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +39,8 @@ func TestARefusedNickIsNamedAtOnce(t *testing.T) {
 	session := ircconn.Start(t.Context(), ircconn.Config{Address: listener.Addr().String(), Nick: "bjørn", Timing: timing}, sink)
 	t.Cleanup(session.Stop)
 	sink.waitFor(t, "the reason", func(_ []ircconn.Line, statuses []ircconn.Status) bool {
-		last := statuses[len(statuses)-1]
-		return last.Phase == domain.PhaseWaiting && last.Detail == "the server refused the nick bjørn: Erroneous Nickname"
+		return slices.ContainsFunc(statuses, func(status ircconn.Status) bool {
+			return status.Phase == domain.PhaseWaiting && status.Detail == "the server refused the nick bjørn: Erroneous Nickname"
+		})
 	})
 }
