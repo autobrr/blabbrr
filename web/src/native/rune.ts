@@ -393,6 +393,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
+      excludeMentions: (buffer, excluded) => session.excludeMentions(buffer, excluded),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
     } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
@@ -877,11 +878,12 @@ export function answer(request: QueryInput) {
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
-  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
+  const { active, timelines, buffers, networks, preferences, roster, support } = session.getState()
+  const mentionControls = support["mention-controls"]
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
-    return section ? networkMenu(section, request.folded) : []
+    return section ? networkMenu(section, request.folded, mentionControls) : []
   }
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
@@ -907,7 +909,7 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
     const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
+    return roomMenu(room, network, preferences, { ...roomMoves(room, peers, peers.indexOf(room)), mentionControls })
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {

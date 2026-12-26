@@ -67,6 +67,27 @@ describe("sidebarFor", () => {
     expect(back("all", channel.id, [channel])).toBeNull()
   })
 
+  it("counts network notices as mentions and an excluded DM as ordinary unread on a phone", () => {
+    const hit = buffer.parse({ id: 1, network: 1, name: "#chat", kind: "channel", readUpTo: 0, newest: 9, unread: 8, mentions: 6 })
+    const excluded = { ...hit, id: 2, name: "fern", kind: "query" as const, unread: 3, mentions: 0, mentionsExcluded: true }
+    const dm = { ...excluded, id: 3, unread: 2, mentions: 2, mentionsExcluded: false }
+    const server = { ...hit, id: 4, name: "*", kind: "server" as const, unread: 20, mentions: 3 }
+    const overview = (rooms: (typeof hit)[], mode: "all" | "mentions" = "all", active: number | null = null, muted = false) =>
+      sidebarFor([network(1, muted)], rooms, active, false, mode).overview
+    for (const mode of ["all", "mentions"] as const) {
+      const { counts, unread } = overview([hit, excluded, server], mode)
+      expect(counts).toMatchObject({ mentions: 9, backBadge: { count: 9, personal: true } })
+      expect(unread).toEqual([1, 2])
+      expect(overview([hit, excluded, dm, server], mode).counts.directTab).toEqual({ count: 2, personal: true })
+    }
+    expect(overview([excluded]).counts).toMatchObject({ direct: 3, mentions: 0, directTab: { count: 3, personal: false }, backBadge: { count: 3, personal: false } })
+    expect(overview([excluded], "mentions").counts).toMatchObject({ direct: 0, directTab: null, backBadge: null })
+    expect(overview([server], "all", server.id).counts).toMatchObject({ mentions: 3, elsewhere: 0, backBadge: null })
+    expect(overview([{ ...server, mentions: 0 }]).counts).toMatchObject({ mentions: 0, elsewhere: 0, backBadge: null })
+    expect(overview([{ ...server, muted: true }]).counts).toMatchObject({ mentions: 0, backBadge: null })
+    expect(overview([server], "all", null, true).counts).toMatchObject({ mentions: 0, backBadge: null })
+  })
+
   it("counts unread messages outside the open chat once, even for pinned DMs and mentions", () => {
     const room = buffer.parse({ id: 1, network: 1, name: "#here", kind: "channel", readUpTo: 0, newest: 30, unread: 12, mentions: 1 })
     const rooms = [
@@ -77,7 +98,7 @@ describe("sidebarFor", () => {
     ]
     const overview = (active: number, gather: boolean) => sidebarFor([network(1), network(2, true)], rooms, active, gather).overview
     for (const gather of [false, true]) {
-      expect(overview(1, gather).counts).toMatchObject({ elsewhere: 26, direct: 2, mentions: 4 })
+      expect(overview(1, gather).counts).toMatchObject({ elsewhere: 26, direct: 2, mentions: 5 })
       expect(overview(1, gather).unread).toEqual([1, 2, 3, 4, 5])
       expect(overview(5, gather).counts.elsewhere).toBe(36)
     }
@@ -185,6 +206,18 @@ describe("placed", () => {
 })
 
 describe("networkMenu", () => {
+  it("shows whether network notices are included when the server supports the choice and sends it", () => {
+    const offered = (mentionsExcluded: boolean | null | undefined, mentionControls: boolean) => {
+      const rooms = mentionsExcluded === null ? [] : [buffer.parse({ id: 9, network: 1, name: "*", kind: "server", readUpTo: 0, newest: 0, unread: 0, mentions: 0, mentionsExcluded })]
+      const [section] = sidebarFor([network(1)], rooms, null, false).following
+      return networkMenu(section!, false, mentionControls).flat().filter((item) => item.command === "notices").map(({ label, checked }) => [label, checked])
+    }
+    const label = "Include network notices in Mentions"
+    expect(offered(true, true)).toEqual([[label, false]])
+    expect(offered(false, true)).toEqual([[label, true]])
+    expect([offered(true, false), offered(undefined, true), offered(null, true)]).toEqual([[], [], []])
+  })
+
   it("only offers moves to a neighbor in the same group", () => {
     const networks = [network(1, true), network(2), network(3, true), network(4)]
     for (const gather of [false, true]) {

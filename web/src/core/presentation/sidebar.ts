@@ -20,7 +20,7 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
   return { label: `${buffer.muted ? "Unmute" : "Mute"} ${buffer.name}`, target: { buffer: buffer.id }, muted: !buffer.muted }
 }
 
-export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "settings" | "leave" | "close" | "delete"
+export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "exclude" | "include" | "settings" | "leave" | "close" | "delete"
 
 export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: number) {
   const neighbor = (offset: number) => {
@@ -30,7 +30,11 @@ export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: numbe
   return { up: neighbor(-1), down: neighbor(1) }
 }
 
-export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down }: Partial<ReturnType<typeof roomMoves>> = {}) {
+function choosesMentions(buffer: Buffer | undefined, supported: boolean): buffer is Buffer {
+  return supported && buffer?.mentionsExcluded !== undefined
+}
+
+export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down, mentionControls = false }: Partial<ReturnType<typeof roomMoves>> & { readonly mentionControls?: boolean } = {}) {
   const mute = roomMute(buffer, network)
   const shown = previewsShown(preferences, buffer)
   const preview = {
@@ -45,6 +49,7 @@ export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pi
       ...(behind(buffer) ? [item("read", "Mark as read")] : []),
       item(mute.muted ? "mute" : "unmute", mute.label),
       ...(mute.muted && buffer.kind !== "server" ? [item("pause", "Mute for…")] : []),
+      ...(buffer.kind === "query" && choosesMentions(buffer, mentionControls) ? [buffer.mentionsExcluded ? item("include", "Include in Mentions") : item("exclude", "Exclude from Mentions")] : []),
       ...(buffer.kind === "server" || buffer.previews === "unknown" ? [] : [shown ? item("hide", "Hide link previews") : item("show", "Show link previews")]),
     ],
     buffer.kind === "server" || buffer.closed ? [] : [
@@ -139,6 +144,11 @@ function groupActivity(mode: BadgeMode) {
   }
 }
 
+function phoneBadge(personal: number, total: number) {
+  const count = personal || total
+  return count > 0 ? { count, personal: personal > 0 } : null
+}
+
 export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly Buffer[], active: BufferId | null, gather: boolean, mode: BadgeMode = "all") {
   const { following, quiet } = groupNetworks(networks, gather)
   const byNetwork = new Map<NetworkId, Buffer[]>()
@@ -154,7 +164,8 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   const dms = groupActivity(mode)
   const inNetworks = groupActivity(mode)
   const counts = { elsewhere: 0, direct: 0, mentions: 0 }
-  let personal = 0
+  let personalElsewhere = 0
+  let personalDirect = 0
   const unread: BufferId[] = []
   const channelPins: SidebarEntry[] = []
   const directPins: SidebarEntry[] = []
@@ -172,11 +183,15 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
           const group = buffer.pinned ? pins : kind === "query" ? dms : inNetworks
           group.add(buffer)
           unread.push(buffer.id)
+          const personal = kind === "query" && !buffer.mentionsExcluded ? messages : buffer.mentions
           if (buffer.id !== active) {
             counts.elsewhere += messages
-            personal += kind === "query" ? messages : buffer.mentions
+            personalElsewhere += personal
           }
-          if (kind === "query") counts.direct += messages
+          if (kind === "query") {
+            counts.direct += messages
+            personalDirect += personal
+          }
           counts.mentions += buffer.mentions
         }
         const visibleWhenFolded = buffer.id === active || pending
@@ -192,7 +207,11 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
       })
     }
     const activity = server && roomActivity(server, network, mode)
-    if (server && activity?.waiting) inNetworks.add(server)
+    if (server && activity?.waiting) {
+      inNetworks.add(server)
+      counts.mentions += server.mentions
+      if (server.id !== active) personalElsewhere += server.mentions
+    }
     return {
       network, trust: network.phase === "waiting" && network.untrusted ? trustLabel : undefined,
       detail: network.phase === "waiting" ? network.detail : undefined,
@@ -205,11 +224,11 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
   }
   const visible = following.map(section)
   const muted = quiet.map(section)
-  const count = personal || counts.elsewhere
-  const backBadge = count > 0 ? { count, personal: personal > 0 } : null
+  const backBadge = phoneBadge(personalElsewhere, counts.elsewhere)
+  const directTab = phoneBadge(personalDirect, counts.direct)
   return {
     pinned, direct, following: visible, quiet: muted,
-    overview: { counts: { ...counts, backBadge }, unread, channelPins, directPins, directRooms },
+    overview: { counts: { ...counts, backBadge, directTab }, unread, channelPins, directPins, directRooms },
     unreadGroups: { pinned: pins.waiting, direct: dms.waiting, following: inNetworks.waiting },
     pinnedBadge: pins.badge, directBadge: dms.badge, networksBadge: inNetworks.badge,
   }
@@ -273,8 +292,8 @@ export function initialOf(name: string): string {
   return (letter ?? "?").toLocaleUpperCase()
 }
 
-const networkItem = <C extends NetworkCommand>(command: C, label: string) => ({
-  command, label, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
+const networkItem = <C extends NetworkCommand>(command: C, label: string, checked?: boolean) => ({
+  command, label, checked, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
 })
 
 export function networkControls(network: NetworkStatus) {
@@ -299,9 +318,9 @@ export function networkControls(network: NetworkStatus) {
   }
 }
 
-export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
+export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "notices" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
 
-export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean) {
+export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean, mentionControls = false) {
   const controls = networkControls(network)
   return [
     [
@@ -309,6 +328,7 @@ export function networkMenu({ network, server, unread, up, down }: NetworkSectio
       folded ? networkItem("expand", "Expand channels") : networkItem("collapse", "Collapse channels"),
       ...(unread.length ? [networkItem("read", "Mark all as read")] : []),
       network.muted ? networkItem("unmute", `Unmute ${network.name}`) : networkItem("mute", `Mute ${network.name}`),
+      ...(choosesMentions(server, mentionControls) ? [networkItem("notices", "Include network notices in Mentions", !server.mentionsExcluded)] : []),
     ],
     [
       ...(up === undefined ? [] : [networkItem("up", "Move up")]),

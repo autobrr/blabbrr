@@ -581,7 +581,7 @@ const north = {
   ...snapshot,
   buffers: [
     { ...snapshot.buffers[0], readUpTo: head, unread: 0 },
-    { ...snapshot.buffers[0], id: 4, name: "spruce" },
+    { ...snapshot.buffers[0], id: 4, name: "spruce", mentionsExcluded: false },
   ],
 }
 const bothNetworks = {
@@ -590,7 +590,7 @@ const bothNetworks = {
   buffers: [...north.buffers,
     { ...snapshot.buffers[0], id: 5, network: 2, name: "cedar" },
     { ...snapshot.buffers[0], id: 6, network: 2, name: "elm", muted: true },
-    { ...snapshot.buffers[0], id: 7, network: 2, name: "South", kind: "server", readUpTo: 0, newest: 0, unread: 0 },
+    { ...snapshot.buffers[0], id: 7, network: 2, name: "South", kind: "server", mentionsExcluded: true, readUpTo: 0, newest: 0, unread: 0 },
   ],
 }
 
@@ -1582,7 +1582,7 @@ async function directNames(url) {
   }
 }
 
-const directRoom = { ...north.buffers[0], id: 4, name: "spruce" }
+const directRoom = { ...north.buffers[0], id: 4, name: "spruce", mentionsExcluded: false }
 function badgeStream() {
   const line = { ...messages.at(-1), buffer: 4, id: head + 1, nick: "spruce" }
   const alert = { ...line, id: head + 2, highlight: true }
@@ -1711,7 +1711,7 @@ async function unreadBadges(url) {
     }
     await room.click({ button: "right" })
     await page.getByRole("menuitem", { name: "Mute spruce", exact: true }).waitFor()
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Show link previews", "Pin conversation", "Move up", "Close private chat", "Delete conversation and history…"])
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Mute spruce", "Mute for…", "Exclude from Mentions", "Show link previews", "Pin conversation", "Move up", "Close private chat", "Delete conversation and history…"])
     return { styles, actions }
   } finally {
     await browser.close()
@@ -3345,7 +3345,7 @@ async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
     const row = (name) => page.locator(".sidebar .network-row", { hasText: name })
-    const entries = page.getByRole("menuitem")
+    const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
     const menu = async (name) => {
       await row(name).click({ button: "right" })
       await entries.first().waitFor()
@@ -3696,6 +3696,7 @@ function serveActivity(req, res) {
       custom: { id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true, fields: [], announce: [] },
     }))
     case "/api/mention-words": return res.end('{"words":[]}')
+    case "/api/version": return res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls"] }))
     default: res.writeHead(404); res.end("{}")
   }
 }

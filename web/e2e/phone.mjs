@@ -1,5 +1,5 @@
-import { demoNick, dismissPanel, openPage, openSettings } from "./browser.mjs"
-import { visitLounge } from "./visitor.mjs"
+import { demoNick, dismissPanel, openPage, openSettings, writeHeaders } from "./browser.mjs"
+import { ircVisitor, visitLounge } from "./visitor.mjs"
 
 const shots = process.argv[2] ?? null
 const { browser, context, page, problems } = await openPage({ width: 390, height: 844 }, { hasTouch: true, isMobile: true })
@@ -146,6 +146,49 @@ try {
   check(await destinations.getByRole("tab", { name: "DMs" }).getAttribute("aria-description") === "2 unread", "DMs show their unread total")
   await shot("overview-dms")
   check((await overview.locator(".network-head").count()) === 0, "DMs have their own list")
+  const numbers = () => page.evaluate(() => {
+    const read = (parent) => {
+      const badge = parent?.querySelector(".phone-number")
+      return badge ? badge.textContent + (badge.hasAttribute("data-personal") ? " red" : " gray") : "none"
+    }
+    const tab = (name) => read([...document.querySelectorAll(".overview-dock [role='tab']")].find((node) => node.textContent.endsWith(name)))
+    return { dms: tab("DMs"), mentions: tab("Mentions"), menu: read(document.querySelector(".phone-menu")) }
+  })
+  const showsNumbers = async (wanted, label) => {
+    const deadline = Date.now() + 5000
+    let shown = await numbers()
+    while (JSON.stringify(shown) !== JSON.stringify(wanted) && Date.now() < deadline) {
+      await page.waitForTimeout(50)
+      shown = await numbers()
+    }
+    check(JSON.stringify(shown) === JSON.stringify(wanted), label, JSON.stringify(shown))
+  }
+  const exclude = (kind, excluded) => page.evaluate(async ([kind, excluded, headers]) => {
+    const { buffers } = await new Promise((resolve) => {
+      const source = new EventSource("api/events")
+      source.addEventListener("snapshot", (event) => {
+        source.close()
+        resolve(JSON.parse(event.data))
+      })
+    })
+    const { id } = buffers.find((room) => room.kind === kind && (kind === "server" || room.name === "Willow"))
+    const response = await fetch(`api/buffers/${id}/mentions`, { method: "PUT", headers, body: JSON.stringify({ excluded }) })
+    if (!response.ok) throw new Error("The choice answered " + response.status)
+  }, [kind, excluded, writeHeaders])
+  const ferry = ircVisitor("FerryLane")
+  await ferry.ready
+  ferry.send(`NOTICE ${nick} :${nick}, the ferry is late`)
+  await showsNumbers({ dms: "2 red", mentions: "2 red", menu: "2 red" }, "a private chat is red on the DMs tab, Mentions and the menu")
+  await exclude("query", true)
+  await showsNumbers({ dms: "2 gray", mentions: "none", menu: "2 gray" }, "a private chat outside Mentions keeps a gray total")
+  await shot("overview-excluded")
+  await exclude("server", false)
+  await showsNumbers({ dms: "2 gray", mentions: "1 red", menu: "1 red" }, "an included network notice counts on Mentions and the menu")
+  await shot("overview-notices")
+  await exclude("server", true)
+  await exclude("query", false)
+  await showsNumbers({ dms: "2 red", mentions: "2 red", menu: "2 red" }, "both choices can be undone")
+  ferry.close()
   await chooseDestination("Mentions")
   await overview.getByRole("searchbox", { name: "Search mentions" }).waitFor()
   await overview.locator(".hit", { hasText: "Willow checking in" }).first().waitFor()

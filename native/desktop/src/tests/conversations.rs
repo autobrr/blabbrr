@@ -9,6 +9,36 @@ fn compare_widths(rt: &mut Runtime<Window>, web: &Value, name: &str) {
     }
 }
 
+fn choose_mentions(rt: &mut Runtime<Window>, query: u64) {
+    use blabbrr_core::{NetworkCommand, RoomCommand};
+    let offers = |s: &Window, wanted: RoomCommand| {
+        let menu = s.chat.room_menu(query).unwrap();
+        menu.groups.iter().flatten().any(|i| i.command == wanted)
+    };
+    for (action, next) in [
+        ("Exclude", RoomCommand::Include),
+        ("Include", RoomCommand::Exclude),
+    ] {
+        room_menu(rt, query);
+        click(rt, &format!("room-action-{action}"));
+        wait_for(rt, |s| offers(s, next));
+    }
+    let network = rt.state.chat.channel().unwrap().network;
+    let included = |s: &Window| {
+        let menu = s.chat.network_menu(network, false);
+        let mut items = menu.into_iter().flatten();
+        items
+            .find(|i| i.command == NetworkCommand::Notices)
+            .and_then(|i| i.checked)
+    };
+    assert_eq!(included(&rt.state), Some(false));
+    for wanted in [true, false] {
+        click(rt, &format!("manage-{network}-trigger"));
+        click(rt, "network-action-Notices");
+        wait_for(rt, |s| included(s) == Some(wanted));
+    }
+}
+
 #[test]
 #[ignore = "web/e2e/conversations.mjs opens chats and measures the conversation controls"]
 fn everyday_chat() {
@@ -142,6 +172,7 @@ fn everyday_chat() {
             && s.chat.lines.iter().any(|m| m.text == "Hello from Rune")
     });
     let query = rt.state.chat.active.unwrap();
+    choose_mentions(rt, query);
     room_menu(rt, query);
     click(rt, "room-action-Close");
     wait_for(rt, |s| {

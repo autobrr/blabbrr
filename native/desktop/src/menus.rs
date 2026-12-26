@@ -81,13 +81,15 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
         for item in group {
             let command = item.command;
             let run = run.clone();
-            menu = menu.item(
-                MenuItem::new(item.label)
-                    .key(format!("{name}-action-{command:?}"))
-                    .icon(icon(command))
-                    .danger(item.destructive)
-                    .on_select_tx(move |s: &mut Window, tx| run(s, command, tx)),
-            );
+            let mut entry = MenuItem::new(item.label)
+                .key(format!("{name}-action-{command:?}"))
+                .icon(icon(command))
+                .danger(item.destructive)
+                .on_select_tx(move |s: &mut Window, tx| run(s, command, tx));
+            if let Some(checked) = item.checked {
+                entry = entry.checked(checked);
+            }
+            menu = menu.item(entry);
         }
     }
     menu

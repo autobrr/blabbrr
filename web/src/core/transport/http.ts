@@ -215,6 +215,7 @@ export type Api = {
   readonly markUnread: (buffer: BufferId, from: MessageId) => Promise<ReadState>
   readonly muteFor: (buffer: BufferId, minutes: number) => Promise<Buffer | null>
   readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer | null>
+  readonly excludeMentions: (buffer: BufferId, excluded: boolean) => Promise<Buffer | null>
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer | null>
   readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview | null>
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
@@ -541,6 +542,7 @@ export function createApi(options: ApiOptions = {}): Api {
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted } }),
+    excludeMentions: (buffer, excluded) => request("PUT", `/api/buffers/${buffer}/mentions`, listedBuffer, { body: { excluded } }),
     choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, listedBuffer, { body: { previews: choice ?? "" } }),
     linkPreview: previewLookup(exchange),
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),

@@ -4378,9 +4378,9 @@ fn inspect_client(rt: &mut Runtime<Window>) {
         Some(f64::from(control(rt, &trigger).opacity)),
         web["networks"]["openOpacity"].as_f64()
     );
-    let [left, top, w, h] = control(rt, &trigger).rect;
-    let [mx, my, mw, _] = control(rt, &format!("manage-{network}-menu")).rect;
-    for (key, actual) in [("right", left + w - mx - mw), ("gap", my - top - h)] {
+    let [left, top, _, h] = control(rt, &trigger).rect;
+    let [mx, my, _, _] = control(rt, &format!("manage-{network}-menu")).rect;
+    for (key, actual) in [("left", mx - left), ("gap", my - top - h)] {
         let expected = web["networks"][key].as_f64().unwrap() as f32;
         assert!(
             (actual - expected).abs() <= 1.,
@@ -8325,7 +8325,7 @@ fn search_cleanup() {
             s.chat
                 .channels
                 .iter()
-                .any(|room| room.history_version == version)
+                .any(|room| room.history_version == 2 * version)
         });
         assert!(rt.state.form.busy.is_none());
         rt.frame(f64::from(layout::SEARCHREFRESHMS) / 1000.);

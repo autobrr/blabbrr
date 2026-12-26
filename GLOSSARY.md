@@ -150,6 +150,18 @@ An ordered list of commands that blabbrr runs on each new IRC connection for one
 
 A private message to a bot, written as the bot’s nick followed by the message.
 
+**Network notice**
+
+A notice shown in the network window, whether a person, a service or the server sent it. Personal invitations are a separate kind of message in that window.
+
+**Personal invitation**
+
+An invitation addressed to you that blabbrr did not request automatically.
+
+**Excluded private chat**
+
+A private conversation you have left out of Mentions. Its messages remain searchable and count as ordinary unread activity.
+
 **Push relay**
 
 The service the project runs to forward encrypted alerts from a self-hosted blabbrr server to Apple's and Google's push services. It cannot read an alert.

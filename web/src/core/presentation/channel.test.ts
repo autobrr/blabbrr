@@ -128,6 +128,15 @@ describe("roomMenu", () => {
     }
   })
 
+  it("offers the mention choice of a private chat only when the server supports it and sends it", () => {
+    const offered = (kind: "query" | "channel" | "server", mentionsExcluded: boolean | undefined, mentionControls: boolean) =>
+      roomMenu({ ...chat, kind, mentionsExcluded }, network, { linkPreviews: true }, { mentionControls }).groups.flat()
+        .filter((entry) => entry.command === "exclude" || entry.command === "include").map((entry) => [entry.command, entry.label])
+    expect(offered("query", false, true)).toEqual([["exclude", "Exclude from Mentions"]])
+    expect(offered("query", true, true)).toEqual([["include", "Include in Mentions"]])
+    expect([offered("query", true, false), offered("query", undefined, true), offered("channel", false, true), offered("server", true, true)]).toEqual([[], [], [], []])
+  })
+
   it("ends the menu of a channel or private chat with a destructive delete that opens a dialog", () => {
     for (const [kind, closed, last] of [["channel", false, ["leave", "delete"]], ["channel", true, ["leave", "delete"]], ["query", false, ["close", "delete"]], ["query", true, ["delete"]]] as const) {
       const group = roomMenu({ ...chat, kind, closed }, network, { linkPreviews: true }).groups.at(-1) ?? []

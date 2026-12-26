@@ -41,6 +41,10 @@ impl Window {
                 self.version += 1;
                 self.load_media();
             }
+            RoomCommand::Exclude | RoomCommand::Include => self.fetch(
+                Call::ExcludeMentions(id, command == RoomCommand::Exclude),
+                Self::finish,
+            ),
             RoomCommand::Settings => self.show(Screen::Modes(id), tx),
             RoomCommand::Close => {
                 self.chat.command(id, "/close");

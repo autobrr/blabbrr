@@ -62,6 +62,12 @@ The macOS disk image is now signed with an Apple Developer ID and notarized. It 
 
 The disk image now opens with a picture that shows where to drag blabbrr to install it.
 
+### Choose which notices and private chats count as mentions
+
+After a server update, sign-in notices and other network notices leave **Mentions**. You can still read them in the network window and find them in **Everywhere**. Personal invitations stay in **Mentions**.
+
+Use the network menu to [include matching notices](chat.md#choose-what-appears-in-mentions) on that network. You can also exclude a private chat from **Mentions** and keep its unread count. Both choices apply to your history and sync across devices.
+
 ### Mentions you have read
 
 A mention is now marked as read once you see it, for example when you open it from **Mentions** or a notification. Before, it stayed unread until you scrolled to the bottom of the conversation. Other messages in the conversation stay unread.

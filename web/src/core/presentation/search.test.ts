@@ -2,13 +2,20 @@ import { describe, expect, it, vi } from "vitest"
 
 import { buffer, type SearchResult } from "@/protocol"
 
-import { appendSearchFilter, searchPage, searchTips, searchPanel, searchPlan, type SearchStatus } from "./search"
+import { appendSearchFilter, searchPage, searchTips, searchPanel, searchPlan, searchRevision, type SearchStatus } from "./search"
 
 const page: SearchStatus = { count: 0, empty: false, more: false, loadingMore: false, failed: false, query: null }
 
 const room = buffer.parse({ id: 4, network: 1, name: "#garden", kind: "channel", readUpTo: 2, newest: 9, unread: 5, mentions: 3 })
 
 describe("history and mentions", () => {
+  it("searches again after a history change or when the server stops leaving a room out of Mentions", () => {
+    const revision = (historyVersion: number | undefined, mentionsExcluded: boolean | undefined) => searchRevision({ ...room, historyVersion, mentionsExcluded })
+    expect(new Set([revision(1, true), revision(1, false), revision(2, true), revision(2, false)]).size).toBe(4)
+    expect(revision(1, undefined)).toBe(revision(1, false))
+    expect(revision(undefined, undefined)).toBe(revision(0, false))
+  })
+
   it("marks only highlighted results past both read positions in rooms counted by the badge", () => {
     const rooms = [{ ...room, mentionsUpTo: 5 }, { ...room, id: 6, muted: true }, { ...room, id: 7, readUpTo: 8 }]
     const hits = [9, 8, 7, 6, 5, 4].map(id => ({ id, buffer: id === 6 ? 6 : id === 7 ? 7 : 4, highlight: id !== 8 }))

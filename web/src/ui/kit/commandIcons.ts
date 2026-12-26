@@ -7,7 +7,7 @@ export function relayIcon(enable: boolean) {
 }
 
 export const networkIcons: Record<NetworkCommand, LucideIcon> = {
-  join: Hash, chat: MessageSquare, server: SquareTerminal, expand: ChevronsUpDown, collapse: ChevronsDownUp, read: CheckCheck, mute: BellOff, unmute: Bell,
+  join: Hash, chat: MessageSquare, server: SquareTerminal, expand: ChevronsUpDown, collapse: ChevronsDownUp, read: CheckCheck, mute: BellOff, unmute: Bell, notices: AtSign,
   up: ArrowUp, down: ArrowDown, edit: Pencil, connect: Plug, disconnect: Unplug, remove: Trash2,
 }
 
@@ -23,5 +23,5 @@ export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, mes
 
 export const roomIcons: Record<RoomCommand, LucideIcon> = {
   pause: Clock, pin: Pin, unpin: PinOff, up: ArrowUp, down: ArrowDown,
-  read: CheckCheck, mute: BellOff, unmute: Bell, show: Eye, hide: EyeOff, settings: SlidersHorizontal, leave: LogOut, close: X, delete: Trash2,
+  read: CheckCheck, mute: BellOff, unmute: Bell, show: Eye, hide: EyeOff, exclude: AtSign, include: AtSign, settings: SlidersHorizontal, leave: LogOut, close: X, delete: Trash2,
 }

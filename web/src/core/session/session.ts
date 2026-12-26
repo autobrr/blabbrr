@@ -155,6 +155,7 @@ export type SessionOptions = {
     | "muteBuffer"
     | "muteFor"
     | "choosePreviews"
+    | "excludeMentions"
     | "setRelay"
     | "moderate"
     | "muteNetwork"
@@ -252,6 +253,7 @@ export type Session = {
   readonly pause: (buffer: BufferId | null, minutes: number) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
+  readonly excludeMentions: (buffer: BufferId, excluded: boolean) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
@@ -282,7 +284,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false },
+  support: { "search-zone": false, "mention-controls": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -761,6 +763,7 @@ export function createSession(options: SessionOptions): Session {
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
     if (openChannel(buffer)) roster.requestPage(buffer, fetch)
+    const choices = bufferOf(buffer)?.mentionsVersion
     const read = () => api.page(buffer, fetch.cursor, pageLimit(state.timelines.get(buffer), fetch))
     const asked = early?.buffer === buffer && "latest" in fetch.cursor ? early.page.catch(read) : read()
     early = undefined
@@ -768,6 +771,7 @@ export function createSession(options: SessionOptions): Session {
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
         dispatch(buffer, { type: "page", fetch, page: current })
+        if (bufferOf(buffer)?.mentionsVersion !== choices) void refreshMentions(buffer)
       },
       (error: unknown) => {
         if (state.timelines.get(buffer)?.load !== fetch.load) return
@@ -1020,11 +1024,46 @@ export function createSession(options: SessionOptions): Session {
     return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
   }
 
+  const refreshMentions = async (id: BufferId) => {
+    const timeline = state.timelines.get(id)
+    if (timeline?.status !== "ready") return
+    const connection = stream
+    const choices = bufferOf(id)?.mentionsVersion
+    const refused = requestFailure()
+    try {
+      for (const lines of [messagesOf(timeline), timeline.edge.kind === "detached" ? timeline.edge.tail : []]) {
+        const first = lines[0]?.id
+        const last = lines.at(-1)?.id
+        if (first === undefined || last === undefined) continue
+        let after = first - 1
+        while (after < last) {
+          const { messages, hasNewer } = await api.page(id, { after }, limits.longPage)
+          if (stream !== connection || bufferOf(id)?.mentionsVersion !== choices) return
+          dispatch(id, { type: "revised", messages: messages.map(withBookmark) })
+          after = hasNewer ? messages.at(-1)?.id ?? last : last
+        }
+      }
+    } catch (error) {
+      if (stream !== connection || bufferOf(id)?.mentionsVersion !== choices || refused(error)) return
+      dispatch(id, { type: "expired", head: countedUpTo, through: countedUpTo })
+    }
+  }
+
   const refreshHistory = (was: Buffer | undefined, next: Buffer, head: MessageId) => {
-    if (!was || (next.historyVersion ?? 0) <= (was.historyVersion ?? 0)) return
+    const changes = (next.historyVersion ?? 0) - (was?.historyVersion ?? 0)
+    if (!was || changes < 0) return
+    const choices = (next.mentionsVersion ?? 0) - (was.mentionsVersion ?? 0)
+    if (changes === 0) {
+      if (!was.mentionsExcluded !== !next.mentionsExcluded) void refreshMentions(next.id)
+      return
+    }
+    if (choices === changes) {
+      void refreshMentions(next.id)
+      return
+    }
     const { notification } = state
     const mention = notification?.opening && notification.buffer === next.id ? notification.message : undefined
-    dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head, mention })
+    dispatch(next.id, { type: "expired", head, through: (choices ? undefined : next.removedThrough) ?? next.expiredThrough ?? head, mention })
   }
 
   const applyBuffer = (buffer: Buffer) => {
@@ -1926,6 +1965,14 @@ export function createSession(options: SessionOptions): Session {
           })
         },
       )
+    },
+    excludeMentions(buffer, excluded) {
+      if (!bufferOf(buffer)) return
+      const connection = stream
+      const refused = requestFailure()
+      api.excludeMentions(buffer, excluded).then(checkRoom(buffer)).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Mentions did not change. Check the connection and try again." })
+      })
     },
     choosePreviews(buffer, choice) {
       const known = bufferOf(buffer)

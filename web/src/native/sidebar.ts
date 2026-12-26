@@ -1,4 +1,4 @@
-import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomActivity, roomMenu, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
+import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
 import type { Buffer, NetworkId, NetworkStatus } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
@@ -43,7 +43,7 @@ function channel(state: State, room: Buffer) {
   const { id, network, name, kind, newest, readUpTo, unread, mentions, pinned, closed, previews } = room
   const owner = state.networks.find(entry => entry.id === network)
   return {
-    id, network, name, kind, newest, historyVersion: room.historyVersion, readUpTo, unread, mentions, pinned, closed, previews,
+    id, network, name, kind, newest, historyVersion: searchRevision(room), readUpTo, unread, mentions, pinned, closed, previews,
     ...roomActivity(room, owner, state.preferences.unreadBadges), behind: behind(room), previewsShown: canLoadPreviews(state, room),
     swipes: swipes(state, room, owner),
   }

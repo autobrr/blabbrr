@@ -11,7 +11,7 @@ import { TooltipProvider } from "../primitives"
 import { PhoneMenu, Sidebar, SidebarProvider } from "./index"
 
 const network: NetworkStatus = { id: 1, name: "North", phase: "ready", muted: false, nick: "birch", revision: 1 }
-const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, active: 1 }
+const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, support: { "mention-controls": true }, active: 1 }
 
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Kit>(),
@@ -79,6 +79,23 @@ it.each([false, true])("keeps unread emphasis with only mention counts, phone %s
   expect(host.querySelectorAll(".room .badge")).toHaveLength(1)
   expect(host.querySelector(".room .badge-mention")?.textContent).toBe("2")
   expect(host.querySelector(".room[data-unread]")?.getAttribute("aria-description")).toBe("Unread")
+})
+
+it("keeps an excluded DM gray and counts network notices on the phone tabs", () => {
+  const { host, render } = sidebar(true)
+  const room: Buffer = { id: 2, kind: "query", network: 1, name: "River", closed: false, muted: false, newest: 9, readUpTo: 0, unread: 3, mentions: 0, mentionsExcluded: true }
+  const badges = () => Object.fromEntries([...host.querySelectorAll('[role="tab"]')].map((tab) => {
+    const badge = tab.querySelector(".phone-number")
+    return [tab.textContent.replace(/^\d+/, ""), badge && [badge.textContent, badge.hasAttribute("data-personal"), tab.getAttribute("aria-description")]]
+  }))
+  state.buffers = [room]
+  render()
+  expect(badges()).toEqual({ Channels: null, DMs: ["3", false, "3 unread"], Mentions: null, History: null })
+  expect(host.querySelector(".phone-menu .phone-number")?.hasAttribute("data-personal")).toBe(false)
+  state.buffers = [room, { ...room, id: 3, name: "Fern", unread: 1, mentions: 1, mentionsExcluded: false }, { ...room, id: 4, name: "North", kind: "server", mentions: 3, mentionsExcluded: false }]
+  render()
+  expect(badges()).toEqual({ Channels: null, DMs: ["1", true, "1 unread"], Mentions: ["4", true, "4 unread"], History: null })
+  expect(host.querySelector(".phone-menu .phone-number")?.textContent).toBe("4")
 })
 
 it("makes only DMs and mentions red on the phone menu and respects the badge setting", () => {

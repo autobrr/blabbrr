@@ -182,6 +182,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/buffers/{buffer}/messages", server.scoped((*Server).send))
 				bounded.Put("/buffers/{buffer}/read", server.scoped((*Server).markRead))
 				bounded.Put("/buffers/{buffer}/muted", server.scoped((*Server).muteBuffer))
+				bounded.Put("/buffers/{buffer}/mentions", server.scoped((*Server).excludeMentions))
 				bounded.Put("/buffers/{buffer}/order", server.scoped((*Server).orderBuffers))
 				bounded.Put("/buffers/{buffer}/relays", server.scoped((*Server).setRelay))
 				bounded.Put("/buffers/{buffer}/previews", server.scoped((*Server).choosePreviews))
@@ -391,6 +392,25 @@ func (s *Server) muteBuffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, err := s.chat.MuteBuffer(r.Context(), buffer, body.Muted, body.Minutes)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, changed)
+}
+
+func (s *Server) excludeMentions(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		Excluded bool `json:"excluded"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	changed, err := s.chat.ExcludeMentions(r.Context(), buffer, body.Excluded)
 	if err != nil {
 		s.fail(w, err)
 		return
