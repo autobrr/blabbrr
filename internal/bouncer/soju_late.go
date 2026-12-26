@@ -73,27 +73,25 @@ func (w *sojuMove) collect(ctx context.Context, patience time.Duration) error {
 // doubt keeps the place of the last look at soju, however much arrives live
 // after it. While soju turns a network off, it can store a message and send it
 // to nobody.
-func (w *sojuMove) doubt(ctx context.Context) (*catchUp, error) {
-	return perform(ctx, w.bouncer, func(context.Context) (*catchUp, error) {
-		running, err := w.bouncer.running(w.network)
-		if err != nil || running.catchUp == nil {
-			return nil, err
-		}
-		running.catchUp.behind()
-		return running.catchUp, nil
-	})
-}
+func (w *sojuMove) doubt(ctx context.Context) error { return w.tellCatchUp(ctx, (*catchUp).behind) }
 
 // lookAgain compares what is here since that place with what soju has.
 func (w *sojuMove) lookAgain(ctx context.Context, patience time.Duration) error {
-	c, err := w.doubt(ctx)
-	if err != nil {
+	if err := w.tellCatchUp(ctx, (*catchUp).again); err != nil {
 		return err
 	}
-	if c != nil {
-		c.start()
-	}
 	return w.collect(ctx, patience)
+}
+
+func (w *sojuMove) tellCatchUp(ctx context.Context, tell func(*catchUp)) error {
+	_, err := perform(ctx, w.bouncer, func(context.Context) (struct{}, error) {
+		running, err := w.bouncer.running(w.network)
+		if err == nil && running.catchUp != nil {
+			tell(running.catchUp)
+		}
+		return struct{}{}, err
+	})
+	return err
 }
 
 func (w *sojuMove) standing(ctx context.Context) (standing, error) {

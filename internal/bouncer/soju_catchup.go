@@ -241,6 +241,13 @@ func (c *catchUp) behind() {
 	}
 }
 
+// again starts a new look at soju. One that already runs counts no more.
+func (c *catchUp) again() {
+	c.broken = true
+	c.behind()
+	c.start()
+}
+
 // follow reports whether a line was saved, next to whoever else asks.
 func (c *catchUp) follow(line *ircconn.Line) {
 	if c == nil {
@@ -260,10 +267,9 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	case !c.history:
 		return
 	case !kept:
-		c.broken, c.mixed = true, true
+		c.mixed = true
 		c.lost(line)
-		c.behind()
-		c.start()
+		c.again()
 		return
 	case !line.Kind.Conversational() || line.Unconfirmed || line.Refused:
 		return

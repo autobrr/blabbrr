@@ -668,7 +668,7 @@ func (w *sojuMove) fetch(ctx context.Context) error {
 	if err := w.collect(ctx, w.timing.Patience); err != nil {
 		return err
 	}
-	if _, err := w.doubt(ctx); err != nil {
+	if err := w.doubt(ctx); err != nil {
 		return err
 	}
 	return w.advance(ctx, domain.MoveConnecting)

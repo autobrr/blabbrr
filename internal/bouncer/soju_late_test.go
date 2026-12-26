@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,6 +167,38 @@ func TestTheWayBackBringsWhatSojuStoredAfterItSaidThatTheNetworkIsOff(t *testing
 		t.Fatalf("the move ended as %+v", ended)
 	}
 	m.reads(t, "#lounge", "before", "somebody turned it on again", "late")
+}
+
+func TestTheLastLookStartsOverWhenOneAlreadyRuns(t *testing.T) {
+	listed := make(chan struct{})
+	var paused atomic.Bool
+	list := sync.OnceFunc(func() { close(listed) })
+	m := startAway(t, &simnet.Archive{Asked: func(request []string) {
+		if paused.Load() && request[0] == "TARGETS" {
+			list()
+		}
+	}}, waitLimit)
+	m.server.Say("zeph", "#lounge", "before")
+	m.reads(t, "#lounge", "before")
+	begin := sync.OnceFunc(func() {
+		paused.Store(true)
+		m.server.DropConnections()
+		select {
+		case <-listed:
+		case <-time.After(waitLimit):
+			t.Error("the catch-up did not begin")
+		}
+		m.server.HoldArchive()
+		m.server.Straggle("wren", "silt", "hello")
+		time.AfterFunc(300*time.Millisecond, m.server.ReleaseArchive)
+	})
+	m.signsIn = func() {
+		if m.server.Paused("sim") {
+			begin()
+		}
+	}
+	m.moves(t)
+	m.reads(t, "wren", "hello")
 }
 
 func TestAFailedMoveOfAPausedNetworkCanBeTriedAgain(t *testing.T) {

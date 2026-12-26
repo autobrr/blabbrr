@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -55,9 +56,9 @@ type randomMove struct {
 	// said has what a broken connection may not have brought, and hidden what
 	// was missed in a channel that then detached before the catch-up came.
 	said, hidden []randomSaid
-	early  bool
-	away   bool
-	alone  bool
+	early        bool
+	away         bool
+	alone        bool
 	// straggles is set while soju stores what it sends to nobody.
 	straggles atomic.Bool
 }
@@ -327,6 +328,10 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 		t.Errorf("the move ended as %+v, and soju is paused", ended)
 	} else {
 		m.catchesUp(t)
+		m.server.Say("zeph", randomRoom, "the end")
+		holds(t, "everything that was said to arrive", func() bool {
+			return slices.Contains(textsOf(m.room(t, randomRoom)), "the end")
+		})
 	}
 	total.moves.Add(1)
 	m.compare(t, ended.State == domain.MoveMoved, total)
