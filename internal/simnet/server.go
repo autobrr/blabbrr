@@ -894,7 +894,6 @@ func (s *Server) registerLocked(c *client) {
 	for _, name := range s.options.Withdraws {
 		delete(c.caps, name)
 	}
-	s.sendLocked(c, "", "005", c.nick, "MONITOR=100", "are supported by this server")
 	if len(s.options.Withdraws) > 0 && c.caps["cap-notify"] && !s.options.SilentDel {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
@@ -903,6 +902,7 @@ func (s *Server) registerLocked(c *client) {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
 	}
+	s.sendLocked(c, "", "005", c.nick, "MONITOR=100", "are supported by this server")
 	s.motdLocked(c)
 }
 
