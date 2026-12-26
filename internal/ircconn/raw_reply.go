@@ -1,6 +1,7 @@
 package ircconn
 
 import (
+	"crypto/rand"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ var answeredElsewhere = map[string]bool{
 }
 
 // A rawRequest is a raw line the person sent, whose replies they want to read.
+// The answer to a PING sent right after the line ends it, or the time does.
 type rawRequest struct {
 	replies *relay
 	until   time.Time
@@ -30,14 +32,18 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 		return
 	}
 	replies := newRelay(message, nil)
-	replies.labeled = false
+	replies.labeled, replies.fence = false, "blabbrr-"+rand.Text()
+	if s.conn.Send("PING", replies.fence) != nil {
+		return
+	}
 	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait)})
 }
 
 // askedFor reports whether a numeric answers a raw line the person sent a
-// moment ago. A long answer keeps the request open.
+// moment ago, and drops the request once its answer is complete.
 func (s *Session) askedFor(message ircmsg.Message) bool {
-	if !numeric(message) || message.Command < "200" || slices.Contains(replyShapes["MOTD"].codes, message.Command) {
+	elsewhere := slices.Contains(replyShapes["MOTD"].codes, message.Command) || slices.Contains(replyShapes["LIST"].codes, message.Command)
+	if message.Command != "PONG" && (!numeric(message) || message.Command < "200" || elsewhere) {
 		return false
 	}
 	now := time.Now()
@@ -47,9 +53,12 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 		if now.After(each.until) || !each.replies.known && stateNumerics[message.Command] {
 			continue
 		}
-		if mine, _ := each.replies.takes(message); mine {
-			s.asked[index].until = now.Add(rawReplyWait)
-			return true
+		mine, last := each.replies.takes(message)
+		if last {
+			s.asked = slices.Delete(s.asked, index, index+1)
+		}
+		if mine || last {
+			return mine
 		}
 	}
 	return false

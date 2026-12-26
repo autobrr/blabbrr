@@ -130,6 +130,14 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 		}
 	}
 	settleWithNickServ(t, session, sink, 1)
+	// A later join sends names of its own.
+	if err := session.Quote(t.Context(), "PART #lounge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Quote(t.Context(), "JOIN #lounge"); err != nil {
+		t.Fatal(err)
+	}
+	settleWithNickServ(t, session, sink, 2)
 	var got []string
 	for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "sim.blabbrr.test" }) {
 		if line.Kind != domain.KindNotice || !line.Quiet || line.Target != "" {
