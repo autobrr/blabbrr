@@ -38,14 +38,12 @@ type Archived struct {
 }
 
 func (s *Server) chatHistoryLocked(c *client, params []string) {
-	_, bound, _ := strings.Cut(c.account, "/")
-	bound, _, _ = strings.Cut(bound, "@")
-	at := slices.IndexFunc(s.options.Upstreams, func(u Upstream) bool { return strings.EqualFold(u.Name, bound) && u.Archive != nil })
-	if at < 0 || !c.registered || len(params) < 4 {
+	bound, _ := s.boundLocked(c)
+	archive := bound.Archive
+	if archive == nil || !c.registered || len(params) < 4 {
 		s.numericLocked(c, "421", "CHATHISTORY", "Unknown command")
 		return
 	}
-	archive := s.options.Upstreams[at].Archive
 	if archive.Asked != nil {
 		archive.Asked(params)
 	}

@@ -81,6 +81,11 @@ type Upstream struct {
 	Nick     string
 	State    string
 	Archive  *Archive
+	Account  string
+	// Modes holds the modes that soju remembers of a channel, such as "+k sesame".
+	Modes map[string]string
+	// RefusesPause and RefusesResume are the errors that BouncerServ answers with.
+	RefusesPause, RefusesResume string
 }
 
 type Heard struct {
@@ -106,6 +111,8 @@ type Server struct {
 	away     map[string]string
 	// hosts holds the user@host a host change gave a nick.
 	hosts map[string]string
+	// paused holds the networks that BouncerServ disabled.
+	paused map[string]bool
 	// realnames holds the real names of people who are not connected.
 	realnames map[string]string
 	heard     func(Heard)
@@ -172,6 +179,7 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 		accounts:  make(map[string]string),
 		away:      make(map[string]string),
 		hosts:     make(map[string]string),
+		paused:    make(map[string]bool),
 		realnames: make(map[string]string),
 	}
 	for _, opts := range options.Channels {
@@ -596,13 +604,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "PRIVMSG", "NOTICE":
 		if c.registered && len(params) > 1 {
 			if len(s.options.Upstreams) > 0 && message.Command == "PRIVMSG" && params[0] == "BouncerServ" {
-				for _, upstream := range s.options.Upstreams {
-					if params[1] == "channel status -network "+strconv.Quote(upstream.Name) {
-						for _, line := range upstream.Channels {
-							s.sendLocked(c, "BouncerServ", "PRIVMSG", c.nick, line)
-						}
-					}
-				}
+				s.serviceLocked(c, params[1])
 				return Heard{}, nil
 			}
 			return s.privmsgLocked(c, message)
@@ -675,7 +677,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			s.topicLocked(c, params)
 		}
 	case "MODE":
-		if c.registered && len(params) > 0 {
+		if c.registered && len(params) > 0 && !s.cachedModesLocked(c, params) {
 			s.modeLocked(c, params)
 		}
 	case "KICK":

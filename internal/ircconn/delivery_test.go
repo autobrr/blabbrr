@@ -167,6 +167,34 @@ func TestAnAnswerThatComesLateDoesNotShowTheMessageTwice(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatComesLateConfirmsTheMessage(t *testing.T) {
+	for _, kind := range []network{modern, echoOnly} {
+		t.Run(kind.name, func(t *testing.T) {
+			server, session, _ := chatting(t, kind, simnet.Options{}, 30*time.Millisecond)
+			server.HoldAnswers()
+			late := make(chan ircconn.Line, 2)
+			options := ircconn.SayOptions{Sent: func(line ircconn.Line) (func(ircconn.Line), error) {
+				if !line.Unconfirmed {
+					t.Errorf("the line counts as confirmed: %+v", line)
+				}
+				return func(echo ircconn.Line) { late <- echo }, nil
+			}}
+			if _, err := session.Say(t.Context(), "#chat", "one", options); err != nil {
+				t.Fatal(err)
+			}
+			server.ReleaseAnswers()
+			select {
+			case echo := <-late:
+				if echo.Text != "one" || echo.MsgID == "" || echo.Unconfirmed {
+					t.Errorf("the late answer is %+v", echo)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the late answer never confirmed the message")
+			}
+		})
+	}
+}
+
 func TestALateRefusalStillReachesTheConversation(t *testing.T) {
 	server, session, sink := chatting(t, modern, simnet.Options{}, 30*time.Millisecond)
 	server.HoldAnswers()
