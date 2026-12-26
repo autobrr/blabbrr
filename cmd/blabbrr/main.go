@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -71,7 +72,6 @@ func execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := rootCommand().ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "blabbrr:", err)
 		return 1
 	}
 	return 0
@@ -91,6 +91,7 @@ func rootCommand() *cobra.Command {
 	}
 
 	root := &cobra.Command{Use: "blabbrr", Short: "An always-on IRC client for the browser and the phone", Version: version, SilenceUsage: true}
+	root.SetErrPrefix("blabbrr:")
 	root.PersistentFlags().String("listen", "127.0.0.1:7478", "address the web client is served on")
 	root.PersistentFlags().String("data-dir", "data", "folder for auth.db and each user's history under users/")
 	root.PersistentFlags().String("user", "", "user whose data a command reads or changes; may be left out when the server has one user")
@@ -345,7 +346,6 @@ func run(ctx context.Context, config settings, extra hooks) error {
 	parts := api.Parts{Tenants: registry, ExternalUploads: true, UploadLimit: limit, OIDC: provider, Accounts: accounts, Logins: controlStore.Logins(), Web: dist, Log: log, Stopping: groupCtx.Done()}
 	server := &http.Server{
 		DisableGeneralOptionsHandler: config.UploadsURL != "",
-		Addr:                         config.Listen,
 		Handler:                      api.New(parts, api.Config{Base: base, Public: public, SecureCookies: config.SecureCookies, Version: version}),
 		ReadHeaderTimeout:            10 * time.Second,
 		MaxHeaderBytes:               64 << 10,
@@ -376,8 +376,12 @@ func run(ctx context.Context, config settings, extra hooks) error {
 		return nil
 	})
 	group.Go(func() error {
+		listener, err := (&net.ListenConfig{}).Listen(groupCtx, "tcp", config.Listen)
+		if err != nil {
+			return err
+		}
 		log.Info().Str("address", address).Msg("web client ready")
-		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 		return nil
