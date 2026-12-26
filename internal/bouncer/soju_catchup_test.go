@@ -740,7 +740,7 @@ func TestMissedChatsAfterAThousandFromOneMomentArrive(t *testing.T) {
 	s.catchesUp(t)
 	s.stop()
 	for i := range 1000 {
-		s.server.Keep(fmt.Sprint("friend", i), simnet.Archived{At: moment, Nick: "zeph", Text: "old"})
+		s.server.Keep(fmt.Sprint("friend", i), simnet.Archived{At: moment, Nick: "zeph", Command: "TOPIC", Text: "no message"})
 	}
 	s.server.Say("zeph", "#lounge", "missed")
 	s.start(t)
