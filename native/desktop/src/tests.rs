@@ -1479,6 +1479,32 @@ fn edit_click(rt: &mut Runtime<Window>, key: &str) {
     click(rt, key);
 }
 
+fn assert_ping_text_is_level(rt: &mut Runtime<Window>, field: [f32; 4], button: [f32; 4]) {
+    let (w, h, pixels) = rt
+        .capture_subtree_pixels("ping-form")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let form = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+    let center = |[x, _, width, _]: [f32; 4]| {
+        let from = (x - field[0]) as u32 + 6;
+        let background = form[(from, h / 2)];
+        let mut rows = (6..h - 6).filter(|&y| {
+            (from..from + width as u32 - 12).any(|x| {
+                let pixel = form[(x, y)];
+                (0..3).any(|i| pixel[i].abs_diff(background[i]) > 32)
+            })
+        });
+        let top = rows.next().unwrap();
+        (top + rows.next_back().unwrap()) as f32 / 2.
+    };
+    let (text, label) = (center(field), center(button));
+    assert!(
+        (text - label).abs() <= 2.5,
+        "word field text center {text}, Add center {label}"
+    );
+}
+
 fn compare_tracker_field(rt: &mut Runtime<Window>, web: &Value, state: &str, width: f32) {
     let png: Vec<u8> = serde_json::from_value(web[state].clone()).unwrap();
     let browser = image::load_from_memory(&png).unwrap().into_rgba8();
@@ -2318,6 +2344,10 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                     get("ping-self-0").text.as_deref(),
                     Some(rt.state.chat.networks[0].nick.as_str())
                 );
+                let quiet = get("quiet-mode").rect;
+                let form = get("ping-form").rect;
+                assert_eq!([quiet[0], quiet[2]], [form[0], form[2]]);
+                assert_ping_text_is_level(rt, get("ping-input").rect, get("ping-add").rect);
                 click(rt, "ping-input");
                 rt.key(Key::Text("a".into()).into());
                 rt.frame(0.016);
