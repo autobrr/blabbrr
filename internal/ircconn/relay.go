@@ -100,6 +100,7 @@ type relay struct {
 	// token is the WHOX query token. A 354 reply with the token field names
 	// the request by it alone.
 	token    string
+	unnamed  bool
 	pong     string
 	fence    string
 	labeled  bool
@@ -207,6 +208,7 @@ func newRelay(message ircmsg.Message, reply func(Answer)) *relay {
 		}
 		pending.subjects = append(pending.subjects, domain.Fold(param))
 	}
+	pending.unnamed = message.Command == "WHO" && len(message.Params) > 1 && strings.Contains(message.Params[1], "%") && pending.token == ""
 	if message.Command == "PING" && len(message.Params) > 0 {
 		pending.pong = message.Params[len(message.Params)-1]
 	}
