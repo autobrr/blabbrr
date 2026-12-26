@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -73,18 +75,63 @@ func TestShortSearchMakesProgressThroughEmptyWindows(t *testing.T) {
 }
 
 func TestAShortSearchReachesOldMessagesInOneCall(t *testing.T) {
-	r := openRooms(t)
-	first := r.say(t, line(r.lounge, 0, "ivy", "gg"))[0]
-	fillSearchHistory(t, r.store, r.lounge, "ivy", "the quick brown fox")
-	result, err := r.reader.SearchBack(t.Context(), SearchRequest{Text: "gg", Limit: 4})
-	if err != nil || !slices.Equal(ids(result.Hits), []domain.MessageID{first.ID}) {
-		t.Fatalf("found %v and more from %d, want %d: %v", ids(result.Hits), result.Next, first.ID, err)
+	synctest.Test(t, func(t *testing.T) {
+		r := openRooms(t)
+		first := r.say(t, line(r.lounge, 0, "ivy", "gg"))[0]
+		fillSearchHistory(t, r.store, r.lounge, "ivy", "the quick brown fox")
+		request := SearchRequest{Text: "gg", Limit: 4}
+		stretch, err := r.reader.Search(t.Context(), request)
+		if err != nil || len(stretch.Hits) != 0 || stretch.Next == 0 {
+			t.Fatalf("one stretch found %v and more from %d, want only more: %v", ids(stretch.Hits), stretch.Next, err)
+		}
+		holdReader(t, r.store, 500*time.Millisecond)
+		result, err := r.reader.SearchBack(t.Context(), request)
+		if err != nil || !slices.Equal(ids(result.Hits), []domain.MessageID{first.ID}) {
+			t.Fatalf("found %v and more from %d, want %d: %v", ids(result.Hits), result.Next, first.ID, err)
+		}
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := r.reader.SearchBack(canceled, request); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel returned %v", err)
+		}
+	})
+}
+
+func TestAShortSearchGoesOnFromWhereItsTimeRanOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := openRooms(t)
+		first := r.say(t, line(r.lounge, 0, "ivy", "gg"))[0]
+		fillSearchHistory(t, r.store, r.lounge, "ivy", "the quick brown fox")
+		request := SearchRequest{Text: "gg", Limit: 4}
+		stretch, err := r.reader.Search(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		holdReader(t, r.store, 500*time.Millisecond+time.Nanosecond)
+		result, err := r.reader.SearchBack(t.Context(), request)
+		if err != nil || len(result.Hits) != 0 || result.Next == 0 || result.Next != stretch.Next {
+			t.Fatalf("out of time with %v and more from %d, want only more from %d: %v", ids(result.Hits), result.Next, stretch.Next, err)
+		}
+		request.Before = result.Next
+		result, err = r.reader.SearchBack(t.Context(), request)
+		if err != nil || !slices.Equal(ids(result.Hits), []domain.MessageID{first.ID}) || result.Next != 0 {
+			t.Fatalf("went on to %v and more from %d, want %d: %v", ids(result.Hits), result.Next, first.ID, err)
+		}
+	})
+}
+
+func holdReader(t *testing.T, store *Store, hold time.Duration) {
+	t.Helper()
+	store.reader.SetMaxOpenConns(1)
+	busy, err := store.reader.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := r.reader.SearchBack(canceled, SearchRequest{Text: "gg"}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel returned %v", err)
-	}
+	time.AfterFunc(hold, func() {
+		if err := busy.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestSearchInAnUnknownRoomEndsAtOnce(t *testing.T) {
