@@ -102,6 +102,11 @@ type Config struct {
 	OnSupport       func(Support)
 	OnMissedEcho    func()
 	Receipts        bool
+	// OnRegistered hears about every sign-in before the first line that follows
+	// it, and whether the server hands out older messages.
+	OnRegistered func(generation uint64, history bool)
+	// OnHidden hears when the server received something that live chat hides.
+	OnHidden func(target string, at time.Time)
 }
 
 type Support struct {
@@ -137,6 +142,7 @@ type Line struct {
 	Time        time.Time
 	Self        bool
 	Unconfirmed bool
+	Repeated    bool
 	Quiet       bool
 	MsgID       string
 	ReplyTo     string
@@ -150,6 +156,7 @@ type Line struct {
 	// Command is the IRC command the line arrived as.
 	Command string
 	Settled func(saved bool)
+	Queued  func()
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer instead, as "nick: text".
 	Aside string
@@ -358,6 +365,7 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 		}
 	}
 	if options.Sent != nil {
+		line.Queued = own.enter
 		if err := options.Sent(line); err != nil {
 			kept = false
 			return Line{}, false, err
@@ -606,6 +614,9 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 	away := s.away
 	s.mu.Unlock()
+	if s.config.OnRegistered != nil {
+		s.config.OnRegistered(generation, s.conn.ISupport()["CHATHISTORY"] != "")
+	}
 	s.membersChanged(s.roster.Reset(), domain.NickChange{})
 	if away != "" {
 		_ = s.conn.Send("AWAY", away)

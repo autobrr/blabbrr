@@ -158,6 +158,7 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 			start := time.Now()
 			buffer, removed, err := b.store.PruneStep(ctx, batch, start)
 			if err == nil && removed != 0 {
+				b.pruned(ctx, buffer)
 				b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 			}
 			return time.Since(start), err

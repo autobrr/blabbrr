@@ -355,6 +355,7 @@ func (b *Bouncer) RemoveNetwork(ctx context.Context, id domain.NetworkID) error 
 		if err != nil {
 			return struct{}{}, err
 		}
+		running.catchUp.giveUp()
 		if err := b.store.DeleteNetwork(ctx, id); err != nil {
 			return struct{}{}, err
 		}

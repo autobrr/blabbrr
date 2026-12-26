@@ -1,0 +1,93 @@
+package ircconn_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+func upstreamWith(archive *simnet.Archive) simnet.Options {
+	return simnet.Options{Upstreams: []simnet.Upstream{{Name: "sim", Nick: "silt", State: "connected", Archive: archive}}}
+}
+
+func TestTheEdgeCountsWhatSojuHadFromTheLastMoment(t *testing.T) {
+	last := time.Now().Add(-time.Hour).Truncate(time.Second)
+	crowd := make([]simnet.Archived, 0, 150)
+	for i := range 150 {
+		crowd = append(crowd, simnet.Archived{At: last, Nick: "zeph", Text: fmt.Sprint("line ", i)})
+	}
+	for _, texts := range []bool{false, true} {
+		t.Run(fmt.Sprint("text logs ", texts), func(t *testing.T) {
+			chats := openOldChatsOn(t, upstreamWith(&simnet.Archive{TextLogs: texts, Chats: map[string][]simnet.Archived{
+				"#crowd": crowd,
+				"oak":    {{At: last.Add(-time.Minute), Nick: "oak", Text: "a"}, {At: last, Nick: "oak", Text: "b"}, {At: last, Nick: "oak", Text: "\x01VERSION\x01"}},
+				"elm":    {{At: last.Add(-time.Second), Nick: "elm", Text: "a"}},
+			}}))
+			edge, err := chats.Edge(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if edge.At != domain.UnixMilli(last.UnixMilli()) || !maps.Equal(edge.Seen, map[string]int{"#crowd": 150, "oak": 1}) {
+				t.Errorf("the edge is %+v", edge)
+			}
+		})
+	}
+	empty, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{})).Edge(t.Context())
+	if err != nil || empty.At != 0 || len(empty.Seen) != 0 {
+		t.Errorf("an empty soju ends at %+v, %v", empty, err)
+	}
+}
+
+func TestSojuNamesWhoIsBlockedThere(t *testing.T) {
+	blocked, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{Live: true, Blocked: []string{"Rook"}})).Blocked(t.Context())
+	if err != nil || !maps.Equal(blocked, map[string]bool{"rook": true}) {
+		t.Errorf("blocked are %v, %v", blocked, err)
+	}
+	if blocked, err = openOldChatsOn(t, upstreamWith(&simnet.Archive{Live: true})).Blocked(t.Context()); err != nil || len(blocked) > 0 {
+		t.Errorf("a soju without a block list names %v, %v", blocked, err)
+	}
+}
+
+func TestHeardDoesNotWaitForSaves(t *testing.T) {
+	_, session, _, _ := throughSoju(t)
+	saving, saved := make(chan ircconn.Line, 1), make(chan struct{})
+	sent := make(chan error, 1)
+	go func() {
+		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(line ircconn.Line) error {
+			select {
+			case saving <- line:
+			default:
+			}
+			<-saved
+			return nil
+		}})
+		select {
+		case sent <- err:
+		case <-t.Context().Done():
+		}
+	}()
+	line := <-saving
+	early, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := session.Heard(early, session.Generation()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a message on its way to the queue was not waited for: %v", err)
+	}
+	line.Queued()
+	if err := session.Heard(t.Context(), session.Generation()); err != nil {
+		t.Fatal(err)
+	}
+	close(saved)
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Heard(t.Context(), 0); !errors.Is(err, ircconn.ErrOffline) {
+		t.Errorf("another connection was heard: %v", err)
+	}
+}

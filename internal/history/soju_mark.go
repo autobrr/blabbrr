@@ -1,0 +1,196 @@
+package history
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"hash/maphash"
+	"math"
+	"slices"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+)
+
+// SojuMark says how far a network is certainly caught up with soju. Every
+// message that soju stored up to At is saved, except for those before Floor,
+// from before blabbrr knew the network.
+type SojuMark struct {
+	Source string
+	At     domain.UnixMilli
+	Floor  domain.UnixMilli
+	// Saved is when the mark was written, on the clock of this computer.
+	Saved domain.UnixMilli
+	Chats MarkedChats
+}
+
+type MarkedChats struct {
+	// First names the chats that live chat had heard from when Floor was only
+	// the time of the first live message. What soju has before is old.
+	First []string `json:"first,omitempty"`
+	// Seen counts the messages of each chat from the very time of Floor that soju
+	// had when blabbrr first looked.
+	Seen map[string]int `json:"seen,omitempty"`
+	// Gone has the time up to which messages of a chat were deleted here.
+	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
+	// Hidden has the times of own messages that live chat hides.
+	Hidden map[string][]domain.UnixMilli `json:"hidden,omitempty"`
+}
+
+func (r *Reader) SojuMark(ctx context.Context, network domain.NetworkID) (SojuMark, error) {
+	var mark SojuMark
+	var chats string
+	err := r.db.QueryRowContext(ctx, `SELECT source,at,floor,saved_at,chats FROM soju_marks WHERE network_id=?`, network).
+		Scan(&mark.Source, &mark.At, &mark.Floor, &mark.Saved, &chats)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SojuMark{}, ErrNotFound
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(chats), &mark.Chats)
+	}
+	if err != nil {
+		return SojuMark{}, fmt.Errorf("read how far network %d is caught up: %w", network, err)
+	}
+	return mark, nil
+}
+
+func (s *Store) SaveSojuMark(ctx context.Context, network domain.NetworkID, mark SojuMark) error {
+	chats, err := json.Marshal(mark.Chats)
+	if err != nil {
+		return fmt.Errorf("encode how far network %d is caught up: %w", network, err)
+	}
+	if _, err := s.writer.ExecContext(ctx, `INSERT INTO soju_marks(network_id,source,at,floor,saved_at,chats) SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM networks WHERE id=?1)
+ ON CONFLICT(network_id) DO UPDATE SET source=excluded.source,at=excluded.at,floor=excluded.floor,saved_at=excluded.saved_at,chats=excluded.chats`,
+		network, mark.Source, mark.At, mark.Floor, mark.Saved, string(chats)); err != nil {
+		return fmt.Errorf("save how far network %d is caught up: %w", network, err)
+	}
+	return nil
+}
+
+func (s *Store) ForgetSojuMark(ctx context.Context, network domain.NetworkID) error {
+	if _, err := s.writer.ExecContext(ctx, `DELETE FROM soju_marks WHERE network_id=?`, network); err != nil {
+		return fmt.Errorf("forget how far network %d is caught up: %w", network, err)
+	}
+	return nil
+}
+
+// OldestSaid returns when the oldest message of a conversation was sent, or 0.
+func (r *Reader) OldestSaid(ctx context.Context, room domain.BufferID) (domain.UnixMilli, error) {
+	var at domain.UnixMilli
+	if err := r.db.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND flags&?!=0 ORDER BY ts LIMIT 1),0)`, room, flagConversational).Scan(&at); err != nil {
+		return 0, fmt.Errorf("find the oldest message of conversation %d: %w", room, err)
+	}
+	return at, nil
+}
+
+// Copies tells which messages from soju are already here. Each message here
+// stands for one from soju.
+type Copies struct {
+	words fingerprint
+	lines []liveLine
+	chat  *liveChat
+	saved int
+	whole bool
+}
+
+type CopySearch struct {
+	Rooms []domain.BufferID
+	// Server and Person add the private notices that live chat keeps in the
+	// server conversation.
+	Server domain.BufferID
+	Person string
+	From   domain.UnixMilli
+	To     domain.UnixMilli
+	// Whole is set when soju has only whole seconds.
+	Whole bool
+}
+
+// Copy is a message that is already here. Held counts the ones that were
+// added with Hold, and is -1 for one that is saved as ID.
+type Copy struct {
+	ID   domain.MessageID
+	Held int
+}
+
+func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, error) {
+	copies := &Copies{words: fingerprint{maphash.MakeSeed()}, whole: search.Whole}
+	from, to := wholeSecond(search.From)-clockDrift, search.To+clockDrift
+	for _, room := range search.Rooms {
+		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?!=0`, room, from, to, flagConversational)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range saved {
+			copies.lines = append(copies.lines, asLive(copies.words, m))
+		}
+	}
+	if search.Person != "" {
+		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=?`, search.Server, from, to, string(domain.KindNotice))
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range notices {
+			if domain.Fold(noticeWith(&m)) == domain.Fold(search.Person) {
+				copies.lines = append(copies.lines, asLive(copies.words, m))
+			}
+		}
+	}
+	slices.SortFunc(copies.lines, func(a, b liveLine) int { return cmp.Compare(a.id, b.id) })
+	copies.saved = len(copies.lines)
+	return copies, nil
+}
+
+// Hold adds a message that is here and not saved yet.
+func (c *Copies) Hold(draft Draft) {
+	c.lines = append(c.lines, liveLine{sighting: c.sighting(draft), id: math.MaxInt64, unconfirmed: draft.Unconfirmed})
+}
+
+func (c *Copies) sighting(draft Draft) sighting {
+	return sighting{at: draft.Time, said: c.words.of(wording{kind: draft.Kind, nick: domain.Fold(draft.Nick), text: draft.Text}), msgid: c.words.ofID(draft.MsgID)}
+}
+
+// Older counts the messages from a time that soju has before the ones that are
+// saved from then on. Without one of those, all of them are older.
+func (c *Copies) Older(drafts []Draft, at domain.UnixMilli) int {
+	var here, there []sighting
+	for _, line := range c.lines[:c.saved] {
+		if line.at == at || c.whole && wholeSecond(line.at) == at {
+			here = append(here, line.sighting)
+		}
+	}
+	for _, draft := range drafts {
+		if draft.Time != at {
+			break
+		}
+		there = append(there, c.sighting(draft))
+	}
+	older, longest := len(there), 0
+	for start := range there {
+		same := 0
+		for same < min(len(here), len(there)-start) && here[same].said == there[start+same].said {
+			same++
+		}
+		if same > longest {
+			older, longest = start, same
+		}
+	}
+	return older
+}
+
+// Take finds the copy of a message from soju and uses it up.
+func (c *Copies) Take(draft Draft) (Copy, bool) {
+	if c.chat == nil {
+		c.chat = newLiveChat(c.lines, !c.whole)
+		c.chat.milliseconds = !c.whole
+	}
+	at, found := c.chat.takeAnywhere(fetchedLine{sighting: c.sighting(draft), liveHead: math.MaxInt64}, c.whole)
+	if !found {
+		return Copy{}, false
+	}
+	if at < c.saved {
+		return Copy{ID: c.lines[at].id, Held: -1}, true
+	}
+	return Copy{Held: at - c.saved}, true
+}

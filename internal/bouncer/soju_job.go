@@ -393,18 +393,22 @@ func (w *sojuImport) open(ctx context.Context) error {
 		return err
 	}
 	config := w.bouncer.configOf(running)
-	username, name, _ := sojuBinding(config)
 	w.source = sourceOf(config)
-	w.old, err = ircconn.OpenOldChats(ctx, ircconn.HistoryLogin{
+	w.old, err = ircconn.OpenOldChats(ctx, historyLogin(config, w.bouncer.statusOf(running).Nick))
+	return err
+}
+
+func historyLogin(config domain.NetworkConfig, nick string) ircconn.HistoryLogin {
+	username, name, _ := sojuBinding(config)
+	return ircconn.HistoryLogin{
 		Pins:     config.Pins,
 		Address:  config.Address,
 		TLS:      config.TLS,
 		Account:  sojuAccount(username, name) + "@" + sojuHistoryClient,
 		Password: config.Secrets.AccountPassword,
-		Nick:     w.bouncer.statusOf(running).Nick,
+		Nick:     nick,
 		Network:  name,
-	})
-	return err
+	}
 }
 
 func (w *sojuImport) list(ctx context.Context) error {
@@ -440,6 +444,9 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			}
 		}
 		if len(page.Lines) > 0 {
+			if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
+				return err
+			}
 			if err := session.CaughtUp(ctx, generation); err != nil {
 				return err
 			}
