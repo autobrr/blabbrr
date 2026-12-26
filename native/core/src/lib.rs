@@ -699,6 +699,13 @@ impl Model {
             ctx.globals()
                 .set("canParseUrl", parse)
                 .map_err(|e| e.to_string())?;
+            let zone = Function::new(ctx.clone(), || {
+                iana_time_zone::get_timezone().unwrap_or_default()
+            })
+            .map_err(|e| e.to_string())?;
+            ctx.globals()
+                .set("timeZone", zone)
+                .map_err(|e| e.to_string())?;
             let format_date =
                 Function::new(ctx.clone(), dates::format_date).map_err(|e| e.to_string())?;
             ctx.globals()

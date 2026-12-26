@@ -35,7 +35,7 @@ followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
 const chat = location.origin + site + "/"
-const api = createApi({ root: site, site: () => chat })
+const api = createApi({ root: site, site: () => chat, zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone })
 const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)

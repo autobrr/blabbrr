@@ -273,7 +273,7 @@ type RequestOptions = { provider?: ProviderUpload; onCancel?: (abort: () => void
 
 type Exchange = (method: string, path: string, options: RequestOptions, timeoutMs: number) => Promise<{ status: number; payload: unknown }>
 
-export type ApiOptions = { readonly needs?: Needs; readonly root?: string; readonly site?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
+export type ApiOptions = { readonly needs?: Needs; readonly root?: string; readonly site?: () => string; readonly zone?: () => string; readonly fetch?: typeof fetch; readonly exchange?: Exchange }
 
 async function providerResponse(response: Response): Promise<unknown> {
   const reader = response.body?.getReader()
@@ -514,6 +514,10 @@ export function createApi(options: ApiOptions = {}): Api {
       }
       if (before !== null) {
         query.set("before", String(before))
+      }
+      const zone = options.zone?.()
+      if (zone) {
+        query.set("zone", zone)
       }
       return request("GET", `/api/search?${query.toString()}`, searchResult, { signal, timeoutMs: 5_000 })
     },

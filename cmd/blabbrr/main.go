@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // containers and Windows can lack the time zones that searches use
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"

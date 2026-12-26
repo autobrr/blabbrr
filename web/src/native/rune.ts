@@ -129,6 +129,7 @@ import { roomChanges } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
+declare function timeZone(): string
 declare function uploadApproval(key: string, version: string, save: boolean): boolean
 declare function newTag(): string
 
@@ -225,6 +226,7 @@ type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const serverApi = createApi({
   site: () => site,
+  zone: () => timeZone(),
   exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
     effects.push({ kind: "http", id, method, path, body, file, size, mediaType, provider, session: change, timeoutMs: change === "clear" ? 2_000 : timeoutMs })

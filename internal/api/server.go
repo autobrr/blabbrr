@@ -572,12 +572,25 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Scope:  queryID[domain.BufferID](query.Get("buffer")),
 		Before: queryID[domain.MessageID](query.Get("before")),
 		Limit:  limit,
+		Zone:   queryZone(query.Get("zone")),
 	})
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	respond(w, http.StatusOK, result)
+}
+
+// queryZone returns nil for a missing or unknown time zone.
+func queryZone(name string) *time.Location {
+	if name == "" {
+		return nil
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return zone
 }
 
 func (s *Server) mentions(w http.ResponseWriter, r *http.Request) {
