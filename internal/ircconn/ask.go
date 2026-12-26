@@ -48,16 +48,22 @@ type Listing struct {
 }
 
 type inquiry struct {
+	// whois is the folded nick a WHOIS asks about.
+	whois    string
 	take     func(ircmsg.Message) bool
 	finished chan struct{}
 	offline  bool
 }
 
 func (s *Session) inquire(ctx context.Context, wait time.Duration, take func(ircmsg.Message) bool, send func() error) error {
+	return s.inquireWith(ctx, wait, &inquiry{take: take}, send)
+}
+
+func (s *Session) inquireWith(ctx context.Context, wait time.Duration, pending *inquiry, send func() error) error {
 	if !s.online() {
 		return ErrOffline
 	}
-	pending := &inquiry{take: take, finished: make(chan struct{})}
+	pending.finished = make(chan struct{})
 	s.mu.Lock()
 	s.inquiries = append(s.inquiries, pending)
 	s.mu.Unlock()
@@ -149,7 +155,7 @@ func (a *whoisAnswer) take(message ircmsg.Message) bool {
 
 func (s *Session) Whois(ctx context.Context, nick string) (Whois, error) {
 	answer := whoisAnswer{found: Whois{Nick: nick}}
-	err := s.inquire(ctx, s.timing.AnswerWait, answer.take, func() error { return s.conn.Send("WHOIS", nick) })
+	err := s.inquireWith(ctx, s.timing.AnswerWait, &inquiry{whois: domain.Fold(nick), take: answer.take}, func() error { return s.conn.Send("WHOIS", nick) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {

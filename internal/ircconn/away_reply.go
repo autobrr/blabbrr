@@ -2,6 +2,7 @@ package ircconn
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,11 +79,12 @@ func (s *Session) onAwayReply(message ircmsg.Message) {
 	line.Text, line.Style = shortened(line.Text, line.Style, maxAwayReply)
 	s.mu.Lock()
 	to := s.wroteTo[domain.Fold(nick)]
-	if to == nil || len(s.inquiries) > 0 || now.Sub(to.wrote) > awayReplyWait || to.away == line.Text && now.Sub(to.told) < awayMemory {
+	asked := slices.ContainsFunc(s.inquiries, func(each *inquiry) bool { return each.whois == domain.Fold(nick) })
+	if to == nil || asked || now.Sub(to.wrote) > awayReplyWait || to.away == text && now.Sub(to.told) < awayMemory {
 		s.mu.Unlock()
 		return
 	}
-	to.away, to.told = line.Text, now
+	to.away, to.told = text, now
 	if to.sending > 0 {
 		to.held = &line
 		s.mu.Unlock()
