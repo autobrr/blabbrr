@@ -844,7 +844,8 @@ func (w *sojuMove) restUntilEdit(ctx context.Context, wait time.Duration) bool {
 
 func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err error) {
 	if !w.move.Owed {
-		return w.move.Paused, "", nil
+		missed, err := w.fetchMissed(ctx)
+		return w.move.Paused, missed, err
 	}
 	running, err := w.bouncer.running(w.network)
 	if err != nil {

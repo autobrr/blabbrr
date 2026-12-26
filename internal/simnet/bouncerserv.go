@@ -16,6 +16,13 @@ func (s *Server) Paused(upstream string) bool {
 	return s.paused[strings.ToLower(upstream)]
 }
 
+// Pause disconnects a network, as somebody does in another client.
+func (s *Server) Pause(upstream string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused[strings.ToLower(upstream)] = true
+}
+
 // Resume connects a paused network again, as somebody does in another client.
 func (s *Server) Resume(upstream string) {
 	s.mu.Lock()

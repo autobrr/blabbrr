@@ -17,6 +17,7 @@ type awayMove struct {
 	irc *simnet.Server
 	// signsIn runs when the direct connection begins.
 	signsIn func()
+	nick    string
 }
 
 func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
@@ -28,7 +29,7 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 		}
 	})
 	s.options.Move, s.options.SojuPatience = MoveTiming{Retry: 20 * time.Millisecond, Patience: patience}, patience
-	m := &awayMove{awaySoju: s}
+	m := &awayMove{awaySoju: s, nick: "silt"}
 	var err error
 	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Registration: func(command string, _ []string) {
 		if command == "USER" && m.signsIn != nil {
@@ -45,7 +46,7 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 
 func (m *awayMove) move(t *testing.T) {
 	t.Helper()
-	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: "silt", Channels: []MoveChannel{{Name: "#lounge"}}}
+	request := MoveRequest{Network: m.id, Address: m.irc.Addr(), Nick: m.nick, Channels: []MoveChannel{{Name: "#lounge"}}}
 	if _, err := m.b.StartMove(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +166,19 @@ func TestTheWayBackBringsWhatSojuStoredAfterItSaidThatTheNetworkIsOff(t *testing
 		t.Fatalf("the move ended as %+v", ended)
 	}
 	m.reads(t, "#lounge", "before", "somebody turned it on again", "late")
+}
+
+func TestAFailedMoveOfAPausedNetworkCanBeTriedAgain(t *testing.T) {
+	m := startAway(t, &simnet.Archive{}, waitLimit)
+	m.b.options.Move.Patience = 300 * time.Millisecond
+	m.server.Pause("sim")
+	m.irc.Hold("silt")
+	m.move(t)
+	if ended := m.ends(t); ended.State != domain.MoveFailed || !m.server.Paused("sim") {
+		t.Fatalf("the move ended as %+v", ended)
+	}
+	m.nick, m.b.options.Move.Patience = "another", waitLimit
+	m.moves(t)
 }
 
 func TestAChannelThatDetachesGoesOnWhereItStopped(t *testing.T) {
