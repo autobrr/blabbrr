@@ -33,3 +33,17 @@ func SQLite(t *testing.T, sqlText string) string {
 	}
 	return path
 }
+
+func Backup(t *testing.T, path string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	if _, err := db.ExecContext(t.Context(), "VACUUM INTO ?", backup); err != nil {
+		t.Fatal(err)
+	}
+	return backup
+}
