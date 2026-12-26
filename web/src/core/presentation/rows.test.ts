@@ -137,11 +137,13 @@ describe("buildRows", () => {
       line(1, { kind: "topic", nick: "", text: announcement }),
       line(2, { kind: "topic", nick: "", text: translated }),
       line(3, { kind: "topic", nick: "alpha", text: "topic" }),
+      line(4, { kind: "topic", nick: "alpha", text: "" }),
     ], null, null, "grouped")
     expect(rows).toMatchObject([
       { activity: { kind: "event", text: announcement } },
       { activity: { kind: "event", text: translated } },
       { activity: { kind: "event", text: "alpha changed the topic to: topic" } },
+      { activity: { kind: "event", text: "alpha removed the topic" } },
     ])
   })
 
