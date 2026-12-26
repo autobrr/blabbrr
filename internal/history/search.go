@@ -334,7 +334,13 @@ func (s search) indexConditions() (where []string, args []any) {
 			args = append(args, name)
 		}
 	}
-	if len(query.From) > 0 {
+	switch {
+	case len(query.From) == 1 && s.scope != 0 && !query.Mentions && !query.Bookmarked:
+		// With = SQLite seeks this nick in the room's index. With IN it reads
+		// the whole room. Mentions and bookmarks have smaller indexes.
+		where = append(where, `m.nick_folded = `+nameParameter)
+		args = append(args, query.From[0])
+	case len(query.From) > 0:
 		where = append(where, `m.nick_folded IN (`+strings.TrimSuffix(strings.Repeat(nameParameter+", ", len(query.From)), ", ")+`)`)
 		for _, nick := range query.From {
 			args = append(args, nick)

@@ -63,6 +63,11 @@ func TestSearchUsesSelectiveIndexes(t *testing.T) {
 			checkIndex(t, reader, check.index, sql, args...)
 		})
 	}
+	t.Run("a person in one room", func(t *testing.T) {
+		wanted := search{query: ParseQuery("from:missing", time.Now()), scope: opened.lounge, limit: 10}
+		sql, args := wanted.statement(planScan, newestPossibleID)
+		checkIndex(t, reader, "messages_buffer_nick (buffer_id=? AND nick_folded=? AND id<?)", sql, args...)
+	})
 }
 
 func checkIndex(t *testing.T, reader *Reader, index string, sql string, args ...any) {
