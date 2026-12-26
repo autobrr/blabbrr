@@ -343,8 +343,10 @@ func startReader(t *testing.T, path string) *sojuReader {
 	if err != nil {
 		t.Fatal(err)
 	}
+	options := Options{Move: MoveTiming{Retry: 200 * time.Millisecond, Patience: movePatience}}
 	timing := ircconn.Timing{ReconnectDelay: 50 * time.Millisecond, InitialBackoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond}
-	reader := &sojuReader{chat: New(store, hub.New(), zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel), Options{Timing: timing})}
+	options.Timing = timing
+	reader := &sojuReader{chat: New(store, hub.New(), zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel), options)}
 	running, cancel := context.WithCancel(ctx)
 	reader.running = running
 	var run sync.WaitGroup
@@ -450,6 +452,8 @@ func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.Ne
 
 type sojuWire struct {
 	address string
+	// passing sees what a connection sends before it goes on, and closes the connection if it returns false.
+	passing func(out bool, text string) bool
 	mu      guard.Mutex
 	open    map[net.Conn]bool
 }
@@ -476,7 +480,7 @@ func listenBetween(t *testing.T, soju string) *sojuWire {
 			wire.mark(client, false)
 			go wire.copy(client, server)
 			go func() {
-				_, _ = io.Copy(client, server)
+				_, _ = io.Copy(wireEnd{client, wire}, server)
 				_ = client.Close()
 			}()
 		}
@@ -488,6 +492,31 @@ func (w *sojuWire) mark(client net.Conn, history bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.open[client] = history
+}
+
+type wireEnd struct {
+	net.Conn
+	wire *sojuWire
+}
+
+func (e wireEnd) Write(data []byte) (int, error) {
+	if !e.wire.passes(false, data) {
+		return 0, net.ErrClosed
+	}
+	return e.Conn.Write(data)
+}
+
+func (w *sojuWire) passes(out bool, data []byte) bool {
+	w.mu.Lock()
+	passing := w.passing
+	w.mu.Unlock()
+	return passing == nil || passing(out, string(data))
+}
+
+func (w *sojuWire) watch(passing func(out bool, text string) bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.passing = passing
 }
 
 func (w *sojuWire) copy(client, server net.Conn) {
@@ -502,6 +531,10 @@ func (w *sojuWire) copy(client, server net.Conn) {
 		n, err := client.Read(buffer)
 		if bytes.Contains(buffer[:n], []byte("draft/chathistory")) {
 			w.mark(client, true)
+		}
+		if n > 0 && !w.passes(true, buffer[:n]) {
+			_ = client.Close()
+			return
 		}
 		if _, failed := server.Write(buffer[:n]); err != nil || failed != nil {
 			return

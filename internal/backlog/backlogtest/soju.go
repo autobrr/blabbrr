@@ -33,12 +33,15 @@ func (l SojuLine) String() string { return string(l.Kind) + " " + l.Nick + ": " 
 
 type Soju struct {
 	Address        string
+	Stop           func()
 	database, logs string
 }
 
 type SojuTalk struct {
 	Chats    map[string][]SojuLine
 	Detached []string
+	// Settings are more lines for the configuration of soju.
+	Settings []string
 }
 
 func StartSoju(t *testing.T, version, store, upstream string, talk SojuTalk) *Soju {
@@ -63,7 +66,8 @@ func StartSoju(t *testing.T, version, store, upstream string, talk SojuTalk) *So
 	run := func(until string) (stop func(), up bool) {
 		t.Helper()
 		soju.Address = freeAddress(t)
-		config := []string{"listen irc+insecure://" + soju.Address, "hostname soju.test", "db sqlite3 " + soju.database, messages, ""}
+		config := []string{"listen irc+insecure://" + soju.Address, "hostname soju.test", "db sqlite3 " + soju.database, messages}
+		config = append(append(config, talk.Settings...), "")
 		if err := os.WriteFile(filepath.Join(dir, "config"), []byte(strings.Join(config, "\n")), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +117,7 @@ func StartSoju(t *testing.T, version, store, upstream string, talk SojuTalk) *So
 		talk.Chats = nil
 	}
 	writeSojuDatabase(t, soju.database, upstream, talk)
-	start(`starting bouncer for user "silt"`)
+	soju.Stop = start(`starting bouncer for user "silt"`)
 	return soju
 }
 
@@ -136,12 +140,17 @@ func (l *sojuLog) Write(p []byte) (int, error) {
 // Said reads what soju saved in a chat, in the order it saved it.
 func (s *Soju) Said(t *testing.T, chat string) []SojuLine {
 	t.Helper()
-	days, err := filepath.Glob(filepath.Join(s.logs, "silt", "sim", chat, "*.log"))
+	return s.SaidOn(t, "sim", chat)
+}
+
+func (s *Soju) SaidOn(t *testing.T, network, chat string) []SojuLine {
+	t.Helper()
+	days, err := filepath.Glob(filepath.Join(s.logs, "silt", network, chat, "*.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(days) == 0 {
-		return s.saidInDatabase(t, chat)
+		return s.saidInDatabase(t, network, chat)
 	}
 	var said []SojuLine
 	for _, day := range days {
@@ -172,14 +181,15 @@ func readSojuLog(line string) (SojuLine, bool) {
 	return SojuLine{}, false
 }
 
-func (s *Soju) saidInDatabase(t *testing.T, chat string) []SojuLine {
+func (s *Soju) saidInDatabase(t *testing.T, network, chat string) []SojuLine {
 	t.Helper()
 	db, err := openSQLite(s.database)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(t.Context(), `SELECT m.raw,m.sender FROM Message m JOIN MessageTarget t ON t.id=m.target WHERE t.target=? ORDER BY m.time,m.id`, chat)
+	rows, err := db.QueryContext(t.Context(), `SELECT m.raw,m.sender FROM Message m JOIN MessageTarget t ON t.id=m.target JOIN Network n ON n.id=t.network
+ WHERE n.name=? AND t.target=? ORDER BY m.time,m.id`, network, chat)
 	if err != nil {
 		t.Fatal(err)
 	}

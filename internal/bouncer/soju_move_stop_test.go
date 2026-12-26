@@ -1,0 +1,278 @@
+package bouncer
+
+import (
+	"bufio"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+const childDatabase = "BLABBRR__MOVE_TEST_DATABASE"
+
+// TestMoveInAProcess is blabbrr as a process of its own, for the tests that stop it.
+func TestMoveInAProcess(t *testing.T) {
+	path := os.Getenv(childDatabase)
+	if path == "" {
+		t.Skip("other tests start this one")
+	}
+	stopped := make(chan os.Signal, 1)
+	signal.Notify(stopped, syscall.SIGTERM)
+	reader := startReader(t, path)
+	go func() {
+		var request MoveRequest
+		err := json.UnmarshalRead(os.Stdin, &request)
+		if err == nil {
+			_, err = reader.chat.StartMove(t.Context(), request)
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stdout, "error", err)
+		}
+	}()
+	for {
+		select {
+		case <-stopped:
+			reader.stop()
+			return
+		case event := <-reader.events.Events():
+			if changed, ok := event.(domain.SojuMoveChanged); ok {
+				_, _ = fmt.Fprintln(os.Stdout, "state", changed.Move.State, changed.Move.Reason)
+			}
+		}
+	}
+}
+
+type stopPoint struct {
+	name string
+	// soju and direct match what passes on the two connections at the moment of the stop.
+	soju, direct func(out bool, text string) bool
+	state        domain.SojuMoveState
+	fails        bool
+}
+
+func carries(out bool, part string) func(bool, string) bool {
+	return func(went bool, text string) bool { return went == out && strings.Contains(text, part) }
+}
+
+// once lets the first matching text pass, because the checks before the move send the same.
+func once(match func(bool, string) bool) func(bool, string) bool {
+	seen := false
+	return func(out bool, text string) bool {
+		if !match(out, text) {
+			return false
+		}
+		first := !seen
+		seen = true
+		return !first
+	}
+}
+
+func stopPoints() []stopPoint {
+	return []stopPoint{
+		{name: "waiting is saved", state: domain.MoveWaiting},
+		{name: "checking is saved", state: domain.MoveChecking},
+		{name: "soju did not get the pause yet", soju: carries(true, "-enabled false")},
+		{name: "soju paused and blabbrr did not hear it", soju: carries(false, "updated network")},
+		{name: "fetching is saved", state: domain.MoveFetching},
+		{name: "the direct connection opens", direct: once(carries(true, "NICK "))},
+		{name: "the direct connection joins", direct: carries(true, "JOIN ")},
+		{name: "the direct connection has joined", direct: carries(false, " 366 ")},
+		{name: "moved is saved", state: domain.MoveMoved},
+		{name: "returning is saved", state: domain.MoveReturning, fails: true},
+		{name: "soju did not get the resume yet", soju: carries(true, "-enabled true"), fails: true},
+		{name: "soju resumed and blabbrr did not hear it", soju: once(carries(false, "updated network")), fails: true},
+		{name: "failed is saved", state: domain.MoveFailed, fails: true},
+	}
+}
+
+func TestAStopBetweenAnyTwoStepsEndsOnOneSide(t *testing.T) {
+	stores := [][2]string{{"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}}
+	turn := 0
+	for _, how := range []os.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		for i := range stopPoints() {
+			for range 2 {
+				soju, point := stores[turn%len(stores)], stopPoints()[i]
+				turn++
+				t.Run(fmt.Sprintf("%v %s %s %s", how, point.name, soju[0], soju[1]), func(t *testing.T) {
+					t.Parallel()
+					stopDuringMove(t, soju[0], soju[1], point, how)
+				})
+			}
+		}
+	}
+}
+
+func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os.Signal) {
+	rig := startRig(t, version, store, simnet.Options{}, backlogtest.SojuTalk{})
+	stopTalking := rig.talk.start(t)
+	direct := listenBetween(t, rig.server.Addr())
+	path := filepath.Join(t.TempDir(), "chat.db")
+	reader := startReader(t, path)
+	network := reader.importSim(t, rig.wire.address, false)
+	reader.hearsLive(t, network)
+	waitForRoom(t, reader.chat, network, "zephyr")
+	request := reader.request(t, network)
+	request.Address, request.Username = direct.address, "direct"
+	rig.talk.pause(t.Context(), func(last string) {
+		waitForLine(t, reader.chat, network, "#lounge", last)
+		waitForLine(t, reader.chat, network, "zephyr", last)
+		reader.stop()
+	})
+
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMoveInAProcess$", "-test.v") //nolint:gosec // G204: this test binary
+	child.Env = append(os.Environ(), childDatabase+"="+path)
+	child.Stderr = os.Stderr
+	asked, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	told, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	halt := sync.OnceFunc(func() { _ = child.Process.Signal(how) })
+	stopAt := func(match func(bool, string) bool) func(bool, string) bool {
+		if match == nil {
+			return func(bool, string) bool { return true }
+		}
+		return func(out bool, text string) bool {
+			if !match(out, text) {
+				return true
+			}
+			halt()
+			<-ended
+			return false
+		}
+	}
+	rig.wire.watch(stopAt(point.soju))
+	var opened int
+	refuse := func(out bool, text string) bool {
+		if carries(true, "NICK ")(out, text) {
+			opened++
+		}
+		return opened < 2
+	}
+	passing := stopAt(point.direct)
+	if point.fails {
+		passing = refuse
+	}
+	direct.watch(passing)
+	var states []string
+	reading := make(chan struct{})
+	go func() {
+		defer close(reading)
+		for lines := bufio.NewScanner(told); lines.Scan(); {
+			kind, text, _ := strings.Cut(lines.Text(), " ")
+			if kind == "state" || kind == "error" {
+				states = append(states, text)
+			}
+			if state, _, _ := strings.Cut(text, " "); kind == "state" && point.state != "" && domain.SojuMoveState(state) == point.state {
+				halt()
+			}
+		}
+	}()
+	if err := json.MarshalWrite(asked, request); err != nil {
+		t.Fatal(err)
+	}
+	_ = asked.Close()
+	expired := time.AfterFunc(2*movePatience+sojuWaits, func() { _ = child.Process.Kill() })
+	<-reading
+	_ = child.Wait()
+	close(ended)
+	if !expired.Stop() {
+		t.Fatalf("the move never came to %q: %q", point.name, states)
+	}
+	rig.wire.watch(nil)
+	if !point.fails {
+		direct.watch(nil)
+	}
+
+	reader = startReader(t, path)
+	if _, err := reader.chat.reader.SojuMove(t.Context(), network); err != nil {
+		t.Fatalf("no move is saved after %q: %v", states, err)
+	}
+	own := personalMessage{room: "#lounge", text: "typed after the stop", tag: "after-the-stop"}
+	sending := make(chan error, 1)
+	go func() { sending <- saySame(t.Context(), reader.chat, network, own) }()
+	move := waitForMove(t, reader.chat, network, nil)
+	want := domain.MoveMoved
+	if point.fails {
+		want = domain.MoveFailed
+	}
+	if move.State != want || move.State == domain.MoveFailed && (move.Reason == "" || move.Paused) {
+		t.Fatalf("the move ended as %+v after %q", move, states)
+	}
+	if err := <-sending; err != nil {
+		t.Errorf("the message that waited failed: %v", err)
+	}
+	stopTalking()
+	reader.hearsLive(t, network)
+	rest(t.Context(), talkPace)
+	waitForMember(t, rig.server, "silt")
+	rig.talk.sayEverywhere("the end")
+	for _, name := range rig.rooms {
+		waitForLine(t, reader.chat, network, name, "the end")
+	}
+	if paused := rig.paused(t); paused == point.fails {
+		t.Errorf("soju has the network paused: %v, and the move is %s", paused, move.State)
+	}
+	settings, err := reader.chat.NetworkSettings(t.Context(), network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if straight := settings.Address == direct.address; straight == point.fails {
+		t.Errorf("blabbrr connects to %s after the move %s", settings.Address, move.State)
+	}
+	if record, err := reader.chat.store.SojuMovePlan(t.Context(), network); err == nil {
+		t.Errorf("the login is still saved for %s", record.Config.Address)
+	}
+	rig.checkMoved(t, reader.chat, network, []personalMessage{own}, true)
+}
+
+func waitForMember(t *testing.T, server *simnet.Server, nick string) {
+	t.Helper()
+	for expired, tick := time.After(sojuWaits), time.Tick(20*time.Millisecond); !slices.Contains(server.Members("#lounge"), nick); {
+		select {
+		case <-tick:
+		case <-expired:
+			t.Fatalf("%s is not in the channel: %v", nick, server.Members("#lounge"))
+		}
+	}
+}
+
+func (r *sojuRig) paused(t *testing.T) bool {
+	t.Helper()
+	answers := func() []string {
+		r.follower.mu.Lock()
+		defer r.follower.mu.Unlock()
+		return slices.DeleteFunc(slices.Clone(r.follower.heard), func(line string) bool { return !strings.HasPrefix(line, "BouncerServ sim ") })
+	}
+	before := len(answers())
+	r.follower.send("PRIVMSG BouncerServ :network status")
+	for expired, tick := time.After(sojuWaits), time.Tick(20*time.Millisecond); ; {
+		if now := answers(); len(now) > before {
+			return strings.Contains(now[len(now)-1], "[disabled")
+		}
+		select {
+		case <-tick:
+		case <-expired:
+			t.Fatal("BouncerServ did not answer")
+		}
+	}
+}
