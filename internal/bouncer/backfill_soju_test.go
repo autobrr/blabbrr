@@ -338,14 +338,17 @@ type sojuReader struct {
 
 func startReader(t *testing.T, path string) *sojuReader {
 	t.Helper()
+	return startReaderWith(t, path, Options{Move: MoveTiming{Retry: 200 * time.Millisecond, Patience: movePatience}})
+}
+
+func startReaderWith(t *testing.T, path string, options Options) *sojuReader {
+	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	store, err := history.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := Options{Move: MoveTiming{Retry: 200 * time.Millisecond, Patience: movePatience}}
-	timing := ircconn.Timing{ReconnectDelay: 50 * time.Millisecond, InitialBackoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond}
-	options.Timing = timing
+	options.Timing = ircconn.Timing{ReconnectDelay: 50 * time.Millisecond, InitialBackoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond}
 	reader := &sojuReader{chat: New(store, hub.New(), zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel), options)}
 	running, cancel := context.WithCancel(ctx)
 	reader.running = running

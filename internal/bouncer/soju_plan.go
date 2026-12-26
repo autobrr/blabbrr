@@ -98,6 +98,8 @@ func (b *Bouncer) PlanMove(ctx context.Context, id domain.NetworkID) (MovePlan, 
 
 func plannedRoom(room SojuRoom, modes []ircconn.ChannelModes) PlannedRoom {
 	planned := PlannedRoom{SojuRoom: room, Key: "none"}
+	// Without a connection soju calls every channel that it would join disconnected.
+	planned.Join = room.Join || room.State == "disconnected" && !room.Detached && !room.Hidden
 	at := slices.IndexFunc(modes, func(mode ircconn.ChannelModes) bool { return domain.Fold(mode.Name) == domain.Fold(room.Name) })
 	if at < 0 {
 		return planned

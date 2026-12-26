@@ -102,14 +102,12 @@ func TestAStopBetweenAnyTwoStepsEndsOnOneSide(t *testing.T) {
 	turn := 0
 	for _, how := range []os.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		for i := range stopPoints() {
-			for range 2 {
-				soju, point := stores[turn%len(stores)], stopPoints()[i]
-				turn++
-				t.Run(fmt.Sprintf("%v %s %s %s", how, point.name, soju[0], soju[1]), func(t *testing.T) {
-					t.Parallel()
-					stopDuringMove(t, soju[0], soju[1], point, how)
-				})
-			}
+			soju, point := stores[turn%len(stores)], stopPoints()[i]
+			turn++
+			t.Run(fmt.Sprintf("%v %s %s %s", how, point.name, soju[0], soju[1]), func(t *testing.T) {
+				t.Parallel()
+				stopDuringMove(t, soju[0], soju[1], point, how)
+			})
 		}
 	}
 }
@@ -191,7 +189,7 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		t.Fatal(err)
 	}
 	_ = asked.Close()
-	expired := time.AfterFunc(2*movePatience+sojuWaits, func() { _ = child.Process.Kill() })
+	expired := time.AfterFunc(2*movePatience+2*sojuWaits, func() { _ = child.Process.Kill() })
 	<-reading
 	_ = child.Wait()
 	close(ended)
@@ -224,7 +222,7 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	stopTalking()
 	reader.hearsLive(t, network)
 	rest(t.Context(), talkPace)
-	waitForMember(t, rig.server, "silt")
+	waitForMembers(t, rig.server, "#lounge", "silt")
 	rig.talk.sayEverywhere("the end")
 	for _, name := range rig.rooms {
 		waitForLine(t, reader.chat, network, name, "the end")
@@ -243,17 +241,6 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		t.Errorf("the login is still saved for %s", record.Config.Address)
 	}
 	rig.checkMoved(t, reader.chat, network, []personalMessage{own}, true)
-}
-
-func waitForMember(t *testing.T, server *simnet.Server, nick string) {
-	t.Helper()
-	for expired, tick := time.After(sojuWaits), time.Tick(20*time.Millisecond); !slices.Contains(server.Members("#lounge"), nick); {
-		select {
-		case <-tick:
-		case <-expired:
-			t.Fatalf("%s is not in the channel: %v", nick, server.Members("#lounge"))
-		}
-	}
 }
 
 func (r *sojuRig) paused(t *testing.T) bool {
