@@ -72,6 +72,13 @@ func TestSearchUsesSelectiveIndexes(t *testing.T) {
 
 func checkIndex(t *testing.T, reader *Reader, index string, sql string, args ...any) {
 	t.Helper()
+	if steps := queryPlan(t, reader, sql, args...); !strings.Contains(strings.Join(steps, "\n"), index) {
+		t.Errorf("wanted %s, SQLite used %v", index, steps)
+	}
+}
+
+func queryPlan(t *testing.T, reader *Reader, sql string, args ...any) []string {
+	t.Helper()
 	rows, err := reader.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+sql, args...)
 	if err != nil {
 		t.Fatal(err)
@@ -89,9 +96,7 @@ func checkIndex(t *testing.T, reader *Reader, index string, sql string, args ...
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(steps, "\n"), index) {
-		t.Errorf("wanted %s, SQLite used %v", index, steps)
-	}
+	return steps
 }
 
 func TestHistoryIndexesWithBoundValues(t *testing.T) {

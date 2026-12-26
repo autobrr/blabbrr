@@ -618,6 +618,26 @@ type Activity struct {
 	Latest domain.UnixMilli
 }
 
+const activeProbe = 16
+
+func activeSQL(newest bool) string {
+	order := `latest, id`
+	if newest {
+		order = `latest DESC, id DESC`
+	}
+	const lines = ` FROM message_log INDEXED BY messages_buffer_time WHERE buffer_id = b.id AND `
+	probeStart := fmt.Sprintf(`SELECT ts%sts > ?2 AND ts < ?3 ORDER BY ts DESC LIMIT 1 OFFSET %d`, lines, activeProbe)
+	probeBackwards := fmt.Sprintf(`SELECT ts%sts >= coalesce(b.probe_start, ?2 + 1) AND ts < ?3 AND flags & %d != 0 ORDER BY ts DESC LIMIT 1`, lines, flagConversational)
+	readRestForwards := fmt.Sprintf(`SELECT max(+ts)%sts > ?2 AND ts < b.probe_start AND flags & %d != 0`, lines, flagConversational)
+	return fmt.Sprintf(`WITH conversations AS MATERIALIZED (
+		SELECT b.id, b.name, b.kind, (%s) AS probe_start
+		FROM buffers b WHERE b.network_id = ?1 AND NOT b.deleting AND b.kind IN ('%s', '%s')
+	), active AS MATERIALIZED (
+		SELECT b.id, b.name, b.kind, coalesce((%s), (%s)) AS latest FROM conversations b
+	) SELECT id, name, kind, latest FROM active WHERE latest IS NOT NULL ORDER BY %s LIMIT ?4`,
+		probeStart, domain.BufferChannel, domain.BufferQuery, probeBackwards, readRestForwards, order)
+}
+
 // Active returns the channels and private conversations of a network that
 // had a conversation line strictly between two times, each with the newest
 // such line, oldest first. A line sent after the later time does not hide
@@ -625,14 +645,7 @@ type Activity struct {
 // last, otherwise those active first.
 func (r *Reader) Active(ctx context.Context, network domain.NetworkID, from, to domain.UnixMilli, limit int, newest bool) ([]Activity, error) {
 	limit = min(max(limit, 1), maxPageSize)
-	order := ` ORDER BY latest, b.id`
-	if newest {
-		order = ` ORDER BY latest DESC, b.id DESC`
-	}
-	rows, err := r.db.QueryContext(ctx, `SELECT b.id, b.name, b.kind, max(m.ts) AS latest FROM buffers b JOIN message_log m ON m.buffer_id = b.id
-		WHERE b.network_id = ? AND NOT b.deleting AND b.kind IN (?, ?) AND m.flags & ? != 0 AND m.ts > ? AND m.ts < ?
-		GROUP BY b.id`+order+` LIMIT ?`,
-		network, domain.BufferChannel, domain.BufferQuery, flagConversational, min(from, to), max(from, to), limit)
+	rows, err := r.db.QueryContext(ctx, activeSQL(newest), network, min(from, to), max(from, to), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list active conversations: %w", err)
 	}
