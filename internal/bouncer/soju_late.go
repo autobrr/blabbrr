@@ -70,6 +70,32 @@ func (w *sojuMove) collect(ctx context.Context, patience time.Duration) error {
 	}
 }
 
+// doubt keeps the place of the last look at soju, however much arrives live
+// after it. While soju turns a network off, it can store a message and send it
+// to nobody.
+func (w *sojuMove) doubt(ctx context.Context) (*catchUp, error) {
+	return perform(ctx, w.bouncer, func(context.Context) (*catchUp, error) {
+		running, err := w.bouncer.running(w.network)
+		if err != nil || running.catchUp == nil {
+			return nil, err
+		}
+		running.catchUp.behind()
+		return running.catchUp, nil
+	})
+}
+
+// lookAgain compares what is here since that place with what soju has.
+func (w *sojuMove) lookAgain(ctx context.Context, patience time.Duration) error {
+	c, err := w.doubt(ctx)
+	if err != nil {
+		return err
+	}
+	if c != nil {
+		c.start()
+	}
+	return w.collect(ctx, patience)
+}
+
 func (w *sojuMove) standing(ctx context.Context) (standing, error) {
 	session, generation, err := w.live()
 	if err != nil {
@@ -112,7 +138,11 @@ func (w *sojuMove) tell(ctx context.Context, read int) error {
 
 // fetchDetached brings what soju keeps in detached channels, which it never
 // sends here. Each one goes on after the last message that is saved.
-func (w *sojuMove) fetchDetached(ctx context.Context) error {
+func (w *sojuMove) fetchDetached(ctx context.Context, patience time.Duration) error {
+	return w.insist(ctx, patience, sojuRetryFirst, sojuRetryLast, func() error { return w.tryDetached(ctx) })
+}
+
+func (w *sojuMove) tryDetached(ctx context.Context) error {
 	running, err := w.unchanged()
 	if err != nil {
 		return err

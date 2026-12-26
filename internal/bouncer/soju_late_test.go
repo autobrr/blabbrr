@@ -15,6 +15,8 @@ import (
 type awayMove struct {
 	*awaySoju
 	irc *simnet.Server
+	// signsIn runs when the direct connection begins.
+	signsIn func()
 }
 
 func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
@@ -26,13 +28,19 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 		}
 	})
 	s.options.Move, s.options.SojuPatience = MoveTiming{Retry: 20 * time.Millisecond, Patience: patience}, patience
-	irc, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+	m := &awayMove{awaySoju: s}
+	var err error
+	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Registration: func(command string, _ []string) {
+		if command == "USER" && m.signsIn != nil {
+			m.signsIn()
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.start(t)
 	s.catchesUp(t)
-	return &awayMove{awaySoju: s, irc: irc}
+	return m
 }
 
 func (m *awayMove) move(t *testing.T) {
@@ -120,6 +128,43 @@ func TestAMoveStopsWhenSojuDoesNotNameItsDetachedChannels(t *testing.T) {
 	if l.soju.Paused("sim") {
 		t.Error("the network is paused in soju")
 	}
+}
+
+func TestAMoveBringsWhatSojuStoredAfterItSaidThatTheNetworkIsOff(t *testing.T) {
+	m := startAway(t, &simnet.Archive{}, waitLimit, "#quiet")
+	m.server.Say("zeph", "#lounge", "before")
+	m.reads(t, "#lounge", "before")
+	m.server.Detach("#quiet")
+	m.signsIn = func() {
+		m.server.Straggle("zeph", "#lounge", "late")
+		m.server.Straggle("wren", "silt", "hello")
+		m.server.Straggle("fern", "#quiet", "nobody sees this")
+	}
+	m.moves(t)
+	m.reads(t, "#lounge", "before", "late")
+	m.reads(t, "wren", "hello")
+	m.reads(t, "#quiet", "nobody sees this")
+}
+
+func TestTheWayBackBringsWhatSojuStoredAfterItSaidThatTheNetworkIsOff(t *testing.T) {
+	m := startAway(t, &simnet.Archive{}, waitLimit)
+	m.server.Say("zeph", "#lounge", "before")
+	m.reads(t, "#lounge", "before")
+	m.irc.Hold("silt")
+	m.b.options.Move.Patience = 300 * time.Millisecond
+	m.signsIn = func() {
+		if m.server.Paused("sim") {
+			m.server.Straggle("zeph", "#lounge", "late")
+			m.server.ShiftClock(5 * time.Minute)
+			m.server.Resume("sim")
+			m.server.Say("zeph", "#lounge", "somebody turned it on again")
+		}
+	}
+	m.move(t)
+	if ended := m.ends(t); ended.State != domain.MoveFailed {
+		t.Fatalf("the move ended as %+v", ended)
+	}
+	m.reads(t, "#lounge", "before", "somebody turned it on again", "late")
 }
 
 func TestAChannelThatDetachesGoesOnWhereItStopped(t *testing.T) {

@@ -50,6 +50,8 @@ type randomMove struct {
 	early   bool
 	away    bool
 	alone   bool
+	// straggles is set while soju stores what it sends to nobody.
+	straggles atomic.Bool
 }
 
 func (m *randomMove) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
@@ -66,6 +68,10 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	switch {
 	case alone:
 		if at < m.newest[chat]-60_000 {
+			m.apart[line]++
+		}
+	case m.straggles.Load():
+		if at < m.mark-60_000 {
 			m.apart[line]++
 		}
 	case m.away:
@@ -97,10 +103,26 @@ func (m *randomMove) detach() {
 	m.server.Detach(randomDetached)
 }
 
-func (m *randomMove) speak() {
+func (m *randomMove) speak() { speakWith(m.random, m.server.Say) }
+
+// straggle makes soju store messages after it said that the network is off.
+func (m *randomMove) straggle(random *rand.Rand) func(string, []string) {
+	return func(command string, _ []string) {
+		if command != "USER" {
+			return
+		}
+		m.straggles.Store(true)
+		for range random.IntN(3) {
+			speakWith(random, m.server.Straggle)
+		}
+		m.straggles.Store(false)
+	}
+}
+
+func speakWith(random *rand.Rand, say func(nick, target, text string)) {
 	people := []string{"zeph", "wren", "oak", "fern", "ivy", "moss"}
-	nick, target, text := people[m.random.IntN(len(people))], randomRoom, strconv.Itoa(m.random.IntN(4))
-	switch m.random.IntN(8) {
+	nick, target, text := people[random.IntN(len(people))], randomRoom, strconv.Itoa(random.IntN(4))
+	switch random.IntN(8) {
 	case 0, 1, 2:
 		target = "silt"
 	case 3:
@@ -108,10 +130,10 @@ func (m *randomMove) speak() {
 	case 4:
 		nick = "silt"
 	case 5:
-		nick, target = "guest"+strconv.Itoa(m.random.IntN(5)), "silt"
+		nick, target = "guest"+strconv.Itoa(random.IntN(5)), "silt"
 	}
-	for range 1 + m.random.IntN(3) {
-		m.server.Say(nick, target, text)
+	for range 1 + random.IntN(3) {
+		say(nick, target, text)
 	}
 }
 
@@ -242,7 +264,7 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 		m.detach()
 	}
 	var err error
-	if m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{}); err != nil {
+	if m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Registration: m.straggle(rand.New(rand.NewPCG(random.Uint64(), 0)))}); err != nil {
 		t.Fatal(err)
 	}
 	if m.chance(4) {

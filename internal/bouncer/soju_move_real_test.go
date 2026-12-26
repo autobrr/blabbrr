@@ -176,6 +176,7 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 	r.awaitOwn(t, chat, network, own)
 	twice := 0
 	saved := make(map[string]int)
+	places := make(map[string][]string)
 	for _, name := range r.rooms {
 		room, err := chat.reader.BufferNamed(t.Context(), network, name)
 		if err != nil {
@@ -186,6 +187,7 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 		for _, message := range said {
 			counted[spoken{Nick: message.Nick, Text: message.Text, Kind: message.Kind}.String()]++
 			saved[message.Nick+" "+message.Text]++
+			places[message.Nick+" "+message.Text] = append(places[message.Nick+" "+message.Text], fmt.Sprintf("%s %d at %s", name, message.ID, time.UnixMilli(int64(message.Time)).UTC().Format(time.StampMilli)))
 			if message.Unconfirmed && r.echoes {
 				t.Errorf("%s still has the unconfirmed message %q", name, message.Text)
 			}
@@ -215,7 +217,9 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 			}
 			last = i
 		} else if saved[line] > once[line] && !strings.HasSuffix(line, " ok") {
-			twice++
+			if twice++; twice > mostTwice {
+				t.Logf("%q shows as %q", line, places[line])
+			}
 		}
 	}
 	r.talk.mu.Unlock()

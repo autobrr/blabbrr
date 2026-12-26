@@ -107,6 +107,17 @@ func (s *Server) Keep(chat string, said Archived) {
 	}
 }
 
+// Straggle stores what soju still reads from its old connection after it said
+// that the network is off, and sends it to nobody. It does nothing while the
+// network is on.
+func (s *Server) Straggle(nick, target, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nobodyHearsLocked() {
+		s.archiveLocked(s.stampLocked(nil), nick, "PRIVMSG", target, text)
+	}
+}
+
 func (a *Archive) keep(chat string, said Archived) {
 	if a.Chats == nil {
 		a.Chats = make(map[string][]Archived)

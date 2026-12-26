@@ -452,7 +452,10 @@ func (w *sojuMove) check(ctx context.Context) error {
 		}
 		return &moveError{reason: fmt.Sprintf("blabbrr could not connect to %s: %s.", w.plan.Config.Address, plainCause(err))}
 	}
-	if err := w.fetchAll(ctx, w.bouncer.sojuPatience()); err != nil {
+	if err := w.collect(ctx, w.bouncer.sojuPatience()); err != nil {
+		return err
+	}
+	if err := w.fetchDetached(ctx, w.bouncer.sojuPatience()); err != nil {
 		return err
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
@@ -662,18 +665,26 @@ func (w *sojuMove) sojuName() string {
 }
 
 func (w *sojuMove) fetch(ctx context.Context) error {
-	if err := w.fetchAll(ctx, w.timing.Patience); err != nil {
+	if err := w.collect(ctx, w.timing.Patience); err != nil {
+		return err
+	}
+	if _, err := w.doubt(ctx); err != nil {
 		return err
 	}
 	return w.advance(ctx, domain.MoveConnecting)
 }
 
-// fetchAll leaves nothing in soju that it stored before this call.
-func (w *sojuMove) fetchAll(ctx context.Context, patience time.Duration) error {
-	if err := w.collect(ctx, patience); err != nil {
+// fetchLast brings what soju stored after it said that the network is off.
+// Once blabbrr has the nick on the IRC server, the connection of soju is gone.
+func (w *sojuMove) fetchLast(ctx context.Context) error {
+	err := w.lookAgain(ctx, w.timing.Patience)
+	if err == nil {
+		err = w.fetchDetached(ctx, w.timing.Patience)
+	}
+	if err == nil || ctx.Err() != nil {
 		return err
 	}
-	return w.insist(ctx, patience, sojuRetryFirst, sojuRetryLast, func() error { return w.fetchDetached(ctx) })
+	return &moveError{reason: w.explain(err)}
 }
 
 func (w *sojuMove) connect(ctx context.Context) error {
@@ -732,6 +743,9 @@ func (w *sojuMove) tryDirect(ctx context.Context) (err error) {
 	defer cancel()
 	if err := b.awaitTrial(waiting, trial); err != nil {
 		return trialError(err)
+	}
+	if err := w.fetchLast(ctx); err != nil {
+		return err
 	}
 	release, err := b.matchAway(waiting, running, session, away)
 	if err != nil {
@@ -852,7 +866,8 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	if link.Paused {
 		err := control.Resume(ctx)
 		if refused, ok := errors.AsType[ircconn.ServiceRefusedError](err); ok {
-			return true, fmt.Sprintf("soju did not turn the network on again: %s. Send network update %s -enabled true to BouncerServ.", trimStop(string(refused)), w.sojuName()), nil
+			missed, err := w.fetchMissed(ctx)
+			return true, strings.TrimSpace(fmt.Sprintf("soju did not turn the network on again: %s. Send network update %s -enabled true to BouncerServ. %s", trimStop(string(refused)), w.sojuName(), missed)), err
 		}
 		if err != nil {
 			return false, "", err
@@ -878,9 +893,9 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	return false, strings.TrimSpace(note + " " + missed), err
 }
 
-// fetchMissed brings what arrived in soju before the live connection was back.
+// fetchMissed brings what soju stored and did not send live since the pause.
 func (w *sojuMove) fetchMissed(ctx context.Context) (note string, err error) {
-	err = w.collect(ctx, reviveWait)
+	err = w.lookAgain(ctx, reviveWait)
 	switch {
 	case err == nil:
 		return "", nil
