@@ -70,8 +70,16 @@ func TestAPhotoFromAPhoneIsMeasuredUpright(t *testing.T) {
 	if !sideways("jpeg", padded) {
 		t.Error("a JPEG photo with padding before its Exif data is not measured upright")
 	}
-	if !sideways("webp", webpWith(t, exifWith(binary.LittleEndian, 6))) {
-		t.Error("a WebP photo that asks for a quarter turn is not measured upright")
+}
+
+func TestAWebPKeepsTheSizeThatBrowsersShow(t *testing.T) {
+	p, _ := newFakeWeb(t, nil)
+	picture, _, err := p.keep("https://example.org/photo.webp", webpWith(t, exifWith(binary.LittleEndian, 6)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if picture.Width != 180 || picture.Height != 88 {
+		t.Errorf("got %dx%d, want 180x88", picture.Width, picture.Height)
 	}
 }
 
@@ -90,6 +98,5 @@ func TestBrokenExifLeavesAPictureAsItIs(t *testing.T) {
 	photo := jpegWith(t, whole)
 	for size := range len(photo) {
 		sideways("jpeg", photo[:size])
-		sideways("webp", photo[:size])
 	}
 }

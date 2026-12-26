@@ -3,21 +3,16 @@ package previews
 import (
 	"bytes"
 	"encoding/binary"
-
-	"golang.org/x/image/riff"
 )
 
 // sideways reports whether the picture asks to be turned a quarter before it
-// is shown, as photos from phones often do.
+// is shown, as photos from phones often do. Chromium and Firefox turn a JPEG but
+// not a WebP.
 func sideways(format string, data []byte) bool {
-	var exif []byte
-	switch format {
-	case "jpeg":
-		exif = jpegExif(data)
-	case "webp":
-		exif = webpExif(data)
+	if format != "jpeg" {
+		return false
 	}
-	turn := orientation(exif)
+	turn := orientation(jpegExif(data))
 	return turn >= 5 && turn <= 8
 }
 
@@ -40,27 +35,6 @@ func jpegExif(data []byte) []byte {
 		offset += 2 + size
 	}
 	return nil
-}
-
-func webpExif(data []byte) []byte {
-	_, chunks, err := riff.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-	for {
-		id, size, chunk, err := chunks.Next()
-		if err != nil {
-			return nil
-		}
-		if string(id[:]) != "EXIF" {
-			continue
-		}
-		var exif bytes.Buffer
-		if _, err := exif.ReadFrom(chunk); err != nil || exif.Len() != int(size) {
-			return nil
-		}
-		return exif.Bytes()
-	}
 }
 
 // orientation reads tag 0x0112 from the first directory of the Exif data, or
