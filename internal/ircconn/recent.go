@@ -56,7 +56,7 @@ func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 	now := time.Now()
 	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	latest := make(map[string]domain.UnixMilli)
-	for since, last := historyStart, false; !last; {
+	for since, same := historyStart, 0; since <= ahead && same < 2; {
 		page, err := o.Recent(ctx, since)
 		if err != nil {
 			return Edge{}, err
@@ -65,7 +65,11 @@ func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 		for _, chat := range page.Chats {
 			latest[chat.Name] = chat.Latest
 		}
-		since, last = page.Next, page.Next > ahead || page.Last && len(latest) == known
+		if since = page.Next; page.Last && len(latest) == known {
+			same++
+		} else {
+			same = 0
+		}
 	}
 	var newest domain.UnixMilli
 	files := true
