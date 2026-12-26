@@ -602,7 +602,7 @@ func (s *Session) onDisconnected() {
 		s.stopConnect = nil
 	}
 	s.connectReplies = nil
-	s.refused, s.retrying, s.leaving = nil, nil, nil
+	s.refused, s.retrying = nil, nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -612,6 +612,7 @@ func (s *Session) onDisconnected() {
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
+	s.leaving = nil
 	if s.authTimer != nil {
 		s.authTimer.Stop()
 		s.authTimer = nil
@@ -759,20 +760,6 @@ func (s *Session) Join(channel Channel) {
 	}
 }
 
-// setLeaving notes a PART on its way, so a JOIN right after it still goes out.
-func (s *Session) setLeaving(name string, leaving bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !leaving {
-		delete(s.leaving, domain.Fold(name))
-		return
-	}
-	if s.leaving == nil {
-		s.leaving = make(map[string]bool)
-	}
-	s.leaving[domain.Fold(name)] = true
-}
-
 func (s *Session) Part(name, reason string) {
 	s.mu.Lock()
 	before := len(s.channels)
@@ -859,6 +846,20 @@ func (s *Session) join(channel Channel) error {
 		return s.conn.Send("JOIN", channel.Name, channel.Key)
 	}
 	return s.conn.Join(channel.Name)
+}
+
+// setLeaving notes a PART on its way, so a JOIN right after it still goes out.
+func (s *Session) setLeaving(name string, leaving bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !leaving {
+		delete(s.leaving, domain.Fold(name))
+		return
+	}
+	if s.leaving == nil {
+		s.leaving = make(map[string]bool)
+	}
+	s.leaving[domain.Fold(name)] = true
 }
 
 func (s *Session) configured(channel string) (Channel, bool) {
