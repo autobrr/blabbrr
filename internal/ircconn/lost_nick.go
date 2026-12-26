@@ -59,3 +59,10 @@ func (s *Session) wantNickAgain() {
 		s.conn.SetNick(lost.wanted)
 	}
 }
+
+// keepNick forgets the nick we gave up, because the person chose this one.
+func (s *Session) keepNick() {
+	s.mu.Lock()
+	s.lostNick = lostNick{}
+	s.mu.Unlock()
+}

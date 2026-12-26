@@ -51,6 +51,49 @@ func guardNick(conn net.Conn, signIn int) []string {
 	return asked
 }
 
+// guardedSession starts a session as mira against guardNick, and returns the
+// nicks asked for on each of its first two connections.
+func guardedSession(t *testing.T, signIn int) (*ircconn.Session, *recorder, <-chan []string) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	connections := make(chan []string, 2)
+	go func() {
+		for range cap(connections) {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			asked := guardNick(conn, signIn)
+			select {
+			case connections <- asked:
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+	timing := fastTiming
+	timing.Timeout, timing.KeepAlive = time.Second, time.Second
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: listener.Addr().String(), Nick: "mira", Timing: timing}, sink)
+	t.Cleanup(session.Stop)
+	return session, sink, connections
+}
+
+func nextConnection(t *testing.T, connections <-chan []string) []string {
+	t.Helper()
+	select {
+	case asked := <-connections:
+		return asked
+	case <-time.After(3 * waitLimit):
+		t.Fatal("the connection did not end")
+		return nil
+	}
+}
+
 func TestANickTheNetworkTakesTwiceIsLeftAlone(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -62,41 +105,27 @@ func TestANickTheNetworkTakesTwiceIsLeftAlone(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = listener.Close() })
-			connections := make(chan []string, 2)
-			go func() {
-				for range cap(connections) {
-					conn, err := listener.Accept()
-					if err != nil {
-						return
-					}
-					asked := guardNick(conn, test.signIn)
-					select {
-					case connections <- asked:
-					case <-t.Context().Done():
-						return
-					}
-				}
-			}()
-			timing := fastTiming
-			timing.Timeout, timing.KeepAlive = time.Second, time.Second
-			session := ircconn.Start(t.Context(), ircconn.Config{Address: listener.Addr().String(), Nick: "mira", Timing: timing}, newRecorder())
-			t.Cleanup(session.Stop)
-			for _, connection := range []string{"first", "second"} {
-				select {
-				case asked := <-connections:
-					wanted := slices.DeleteFunc(asked, func(nick string) bool { return nick != "mira" })
-					if len(wanted) != test.want {
-						t.Errorf("the %s connection asked for the nick %d times, want %d", connection, len(wanted), test.want)
-					}
-				case <-time.After(3 * waitLimit):
-					t.Fatalf("the %s connection did not end", connection)
+			_, _, connections := guardedSession(t, test.signIn)
+			for range 2 {
+				asked := nextConnection(t, connections)
+				wanted := slices.DeleteFunc(slices.Clone(asked), func(nick string) bool { return nick != "mira" })
+				if len(wanted) != test.want {
+					t.Errorf("a connection asked for %v, want mira %d times", asked, test.want)
 				}
 			}
 		})
+	}
+}
+
+func TestAGivenNickThePersonPicksIsKept(t *testing.T) {
+	t.Parallel()
+	session, sink, connections := guardedSession(t, 0)
+	sink.waitFor(t, "the second given nick", lastNick("Guest2"))
+	if _, err := session.Rename(t.Context(), "Guest2"); err != nil {
+		t.Fatal(err)
+	}
+	nextConnection(t, connections)
+	if asked := nextConnection(t, connections); len(asked) == 0 || asked[0] != "Guest2" {
+		t.Errorf("the next connection asked for %v, want Guest2 first", asked)
 	}
 }
