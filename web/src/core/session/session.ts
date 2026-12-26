@@ -19,6 +19,7 @@ import {
   type PreferencesChange,
   type PreviewChoice,
   type ReadState,
+  type MembersChanged,
   type SojuJob,
   type Account,
   type SetupState,
@@ -28,8 +29,9 @@ import {
 } from "@/protocol"
 
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
+import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -187,6 +189,7 @@ export type SessionOptions = {
   readonly prepareUpload?: (file: Attachment, onCancel: (abort: Cancel) => void) => Promise<Attachment>
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
+  readonly signedIn?: boolean
   readonly newTag?: () => string
   readonly now?: () => number
   readonly later?: (run: () => void, delayMs: number) => Cancel
@@ -284,7 +287,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "soju-history": false },
+  support: { "search-zone": false, "soju-history": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -373,6 +376,7 @@ export function createSession(options: SessionOptions): Session {
   let waitingRoom: BufferId | null = null
   let accountRevision = 0
   let preferred = options.preferred
+  let early: { readonly buffer: BufferId; readonly page: ReturnType<typeof api.page> } | undefined
   let parked = new Map<BufferId, readonly Pending[]>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel | null }>()
   let bookmarks: Set<MessageId> | undefined
@@ -628,6 +632,7 @@ export function createSession(options: SessionOptions): Session {
     muteTurns.clear()
     stream?.close()
     stream = null
+    early = undefined
     for (const resend of resends.values()) resend.cancel?.()
     resends.clear()
     for (const read of reads.values()) read.cancel?.()
@@ -762,7 +767,10 @@ export function createSession(options: SessionOptions): Session {
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
     if (openChannel(buffer)) roster.requestPage(buffer, fetch)
-    const request = api.page(buffer, fetch.cursor, limits.page).then(
+    const read = () => api.page(buffer, fetch.cursor, pageLimit(state.timelines.get(buffer), fetch))
+    const asked = early?.buffer === buffer && "latest" in fetch.cursor ? early.page.catch(read) : read()
+    early = undefined
+    const request = asked.then(
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
         dispatch(buffer, { type: "page", fetch, page: current })
@@ -1109,6 +1117,11 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const isAboutMe = ({ buffer, added, removed }: MembersChanged) => {
+    const me = state.networks.find((entry) => entry.id === bufferOf(buffer)?.network)?.nick
+    return me !== undefined && [added, removed].some((nick) => nick !== undefined && sameNick(nick, me))
+  }
+
   const applyEvent = (event: StreamEvent) => {
     switch (event.type) {
       case "destinations":
@@ -1177,7 +1190,7 @@ export function createSession(options: SessionOptions): Session {
         applyGap(event.head)
         return
       case "members":
-        if (state.timelines.has(event.buffer) && openChannel(event.buffer)) roster.changed(event, state.roster)
+        if (state.timelines.has(event.buffer) && openChannel(event.buffer)) roster.changed(event, state.roster, isAboutMe(event))
         return
       case "revised":
         if (bookmarks) {
@@ -1296,7 +1309,7 @@ export function createSession(options: SessionOptions): Session {
     updateLink("idle", { ...identity, auth: "outdated", outdated: { ...found, signedIn: true, checking: false, unanswered: false }, notice })
   }
 
-  const compare = async (passed: () => void, account?: Account) => {
+  const compare = async (passed: () => void, account?: Account, asked?: ReturnType<typeof api.serverVersion>) => {
     if (!options.build) {
       passed()
       return
@@ -1306,7 +1319,7 @@ export function createSession(options: SessionOptions): Session {
     cancelComparisonRetry()
     let listed: readonly string[] = []
     try {
-      const server = await api.serverVersion()
+      const server = await (asked ?? api.serverVersion())
       if (turn !== comparisonTurn) return
       const found = outdated(options.build, server)
       if (found) {
@@ -1376,7 +1389,12 @@ export function createSession(options: SessionOptions): Session {
   const connect = (account: Account) => {
     transfers.clear()
     patch({ auth: "open", ...identify(account), localHosting: hostingFor(account), active: state.synced ? state.active : null })
-    stream ??= options.openStream({ onEvent, onStatus, hold })
+    if (stream) return
+    stream = options.openStream({ onEvent, onStatus, hold })
+    if (state.active === null && preferred) {
+      early = { buffer: preferred, page: api.page(preferred, { latest: true }, limits.page) }
+      early.page.catch(() => undefined)
+    }
   }
 
   const admit = async (request: Promise<Account>) => {
@@ -1396,8 +1414,10 @@ export function createSession(options: SessionOptions): Session {
   const arrive = () => {
     const turn = ++comparisonTurn
     accessProbe = undefined
+    const version = options.build && options.signedIn ? api.serverVersion() : undefined
+    version?.catch(() => undefined)
     void track(api.me().then(
-      (account) => turn === comparisonTurn ? compare(() => connect(account), account) : undefined,
+      (account) => turn === comparisonTurn ? compare(() => connect(account), account, version) : undefined,
       (error: unknown) => {
         if (turn !== comparisonTurn) return
         if (!(error instanceof ApiError && error.failure === "unauthorized")) unanswered()
@@ -1774,7 +1794,8 @@ export function createSession(options: SessionOptions): Session {
         patch({ notice: operatorHint })
         return false
       }
-      const text = draft.text.trim()
+      const lines = draft.text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()
+      const text = lines.includes("\n") ? lines : lines.trimStart()
       if (text === "" || !bufferOf(buffer)) return false
       ensure(buffer)
       latest(buffer)

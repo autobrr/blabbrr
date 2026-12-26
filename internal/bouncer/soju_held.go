@@ -261,8 +261,8 @@ func (c *catchUp) finishChats(finished func(chat string) bool) {
 
 func said(line ircconn.Line) history.Draft {
 	draft := history.Draft{Time: domain.UnixMilli(line.Time.UnixMilli()), Kind: line.Kind, Nick: line.Nick, Text: line.Text, MsgID: line.MsgID, Unconfirmed: line.Unconfirmed}
-	if line.Aside != "" {
-		draft.Text = line.Text[len(line.Aside)+len(": "):]
+	if draft.Origin = (domain.Origin{User: line.User, Aside: line.Aside}); line.Target == "" {
+		draft.Text, draft.Origin.Aside = line.Said(), ""
 	}
 	return draft
 }

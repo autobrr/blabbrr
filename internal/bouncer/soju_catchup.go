@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -382,7 +383,13 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 	if !line.Self {
 		return blocked[domain.Fold(line.Nick)]
 	}
-	return slices.Contains(c.mark.Chats.Hidden[domain.Fold(chat)], history.HiddenMessage{At: at, Length: len(line.Text)})
+	hidden, to := history.HiddenMessage{At: at, Length: len(line.Said())}, domain.Fold(cmp.Or(line.Aside, chat))
+	for target, all := range c.mark.Chats.Hidden {
+		if (target == to || said(line).Unaddressed() && ircconn.PartOf(target, chat)) && slices.Contains(all, hidden) {
+			return true
+		}
+	}
+	return false
 }
 
 // hidesRepeat reports whether something that soju sent again stays out. It can

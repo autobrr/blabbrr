@@ -91,7 +91,6 @@ What live chat would not show stays out: people who are ignored here or blocked 
 
 Some messages can still show twice or stay in soju:
 
-- In text logs, a message to only the channel operators can show twice, because the log does not say who it was for.
 - Text logs hold no host names. A missed message from someone who is ignored by host shows if that person is in no channel with you when blabbrr comes back.
 - In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
 - When the network's clock goes back by more than a minute, a message that blabbrr misses before the clock has passed the mark again stays in soju for good. It does not matter whether blabbrr was connected at the step. Following the clock back was tried twice. It cannot be told apart from a channel that replays its history when you join, so deleted chats and old history could show as new.
@@ -100,3 +99,11 @@ Some messages can still show twice or stay in soju:
 - The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.
 
 A conversation tells the clients which change of its history only added older messages. A client that saw every change before it keeps what it shows and asks for more when the reader scrolls up. Older clients load the conversation again.
+
+## Replies to imported messages
+
+A reply can quote the original text. Preserve the channel rank when soju supplies it, so a reply to the operators stays with the operators. Text logs lose the rank. A public message and a message to the operators then look alike. A database can contain the same lines after a migration from text logs, and the IRC capabilities give no way to tell which storage soju uses.
+
+When a text log repeats a message we already have, compare its text without the rank and keep the original. For channel chat from soju history, a bare nick, a whole-second timestamp and no rank or message ID leave the audience unknown. Save that fact with the message, even after a restart or a move to direct IRC. Private chats and live messages keep their normal reply behavior.
+
+The server refuses both a reply plan and a send that names one of these messages as its reply target. That also protects someone using an older app. Web and Rune explain the restriction when the reader chooses Reply and keep the draft until the reader closes the reply bar. Sending a new message remains possible.

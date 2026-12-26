@@ -37,6 +37,7 @@ type Archive struct {
 type Archived struct {
 	At      time.Time
 	Nick    string
+	Target  string
 	Command string
 	Text    string
 	MsgID   string
@@ -133,11 +134,14 @@ func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (
 		return false
 	}
 	chat := domain.Fold(target)
+	if name := channelOf(target); domain.IsChannelName(name) {
+		chat = domain.Fold(name)
+	}
 	own := slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive == archive && domain.Fold(u.Nick) == chat })
 	if own {
 		chat = domain.Fold(nick)
 	}
-	archive.keep(chat, Archived{At: at, Nick: nick, Command: command, Text: text, MsgID: said.msgid})
+	archive.keep(chat, Archived{At: at, Nick: nick, Target: target, Command: command, Text: text, MsgID: said.msgid})
 	return slices.Contains(archive.Blocked, nick)
 }
 
@@ -170,6 +174,9 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 			tags["msgid"] = line.MsgID
 		}
 		to := params[1]
+		if !archive.TextLogs {
+			to = cmp.Or(line.Target, to)
+		}
 		if domain.Fold(line.Nick) == domain.Fold(to) {
 			to = c.nick
 		}

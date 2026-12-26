@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -28,6 +29,33 @@ type operation struct {
 	update     func(context.Context, *network)
 	line       *ircconn.Line
 	released   bool
+	members    *membership
+}
+
+type membership struct {
+	channel string
+	change  domain.NickChange
+}
+
+type incomingBurst struct {
+	lines    []*ircconn.Line
+	drafts   []history.Draft
+	outbound []delivery
+	members  []memberNotice
+}
+
+type memberNotice struct {
+	after int
+	event domain.MembersChanged
+}
+
+func (b *incomingBurst) reset() {
+	clear(b.lines)
+	b.lines = b.lines[:0]
+	clear(b.drafts)
+	clear(b.outbound)
+	clear(b.members)
+	b.drafts, b.outbound, b.members = b.drafts[:0], b.outbound[:0], b.members[:0]
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -43,25 +71,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 		}
 	})
 	defer stop()
-	var pending []history.Draft
-	var outbound []delivery
-	var lines []*ircconn.Line
+	var pending incomingBurst
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
 	var due <-chan time.Time
 	var last time.Time
 	flush := func() {
-		if len(pending) > 0 {
-			due = nil
-			b.storeIncoming(incoming, pending, lines, outbound)
+		if len(pending.drafts) == 0 {
+			return
 		}
-		clear(lines)
-		lines = lines[:0]
-		clear(outbound)
-		outbound = outbound[:0]
-		clear(pending)
-		pending = pending[:0]
+		due = nil
+		b.storeIncoming(incoming, pending)
+		pending.reset()
 	}
 	receive := func(op operation) {
 		if b.holdsBack(op) {
@@ -85,6 +107,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 				op.update(incoming, running)
 				return
 			}
+			if op.members != nil {
+				buffer, cached := running.buffers[domain.Fold(op.members.channel)]
+				if !cached {
+					return
+				}
+				changed := domain.MembersChanged{Buffer: buffer, NickChange: op.members.change}
+				if len(pending.drafts) == 0 {
+					b.hub.Publish(changed)
+				} else {
+					pending.members = append(pending.members, memberNotice{after: len(pending.drafts), event: changed})
+				}
+				return
+			}
 			if !op.line.Received.IsZero() {
 				longest(time.Since(op.line.Received), &b.ingestStats.longestWait)
 			}
@@ -95,7 +130,12 @@ func (b *Bouncer) process(ctx context.Context) error {
 			forgotten := running.forgets(op.line)
 			var draft history.Draft
 			var err error
-			if !forgotten {
+			if !forgotten && op.line.OpenOnly {
+				var open bool
+				open, err = b.queryOpen(incoming, running, op.line.Target)
+				forgotten = err == nil && !open
+			}
+			if !forgotten && err == nil {
 				draft, err = b.draft(incoming, running, *op.line, 0, flush)
 			}
 			switch {
@@ -113,19 +153,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
 				op.line.Settle(true)
 			default:
-				pending = append(pending, draft)
-				lines = append(lines, op.line)
+				pending.drafts = append(pending.drafts, draft)
+				pending.lines = append(pending.lines, op.line)
 				if b.options.Autobrr {
-					outbound = append(outbound, running.live.prepare(op.line))
+					pending.outbound = append(pending.outbound, running.live.prepare(op.line))
 				}
 			}
 		}
 		now := time.Now()
 		quiet := len(b.ops) == 0 && now.Sub(last) >= 2*burstDelay
 		last = now
-		if len(pending) >= burstLimit || quiet {
+		if len(pending.drafts) >= burstLimit || quiet {
 			flush()
-		} else if len(pending) > 0 && due == nil {
+		} else if len(pending.drafts) > 0 && due == nil {
 			timer.Reset(burstDelay)
 			due = timer.C
 		}
@@ -169,31 +209,50 @@ func (b *Bouncer) process(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, lines []*ircconn.Line, outbound []delivery) {
+func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 	started := time.Now()
-	_, err := b.appendLines(ctx, drafts)
+	stored, err := b.store.Append(ctx, burst.drafts...)
 	longest(time.Since(started), &b.ingestStats.longestWrite)
-	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
-		for i := range drafts {
-			var event []delivery
-			if len(outbound) > 0 {
-				event = outbound[i : i+1]
-			}
-			b.storeIncoming(ctx, drafts[i:i+1], lines[i:i+1], event)
+	if len(burst.drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
+		for i := range burst.drafts {
+			b.storeIncoming(ctx, burst.only(i))
 		}
 		return
 	}
-	for _, line := range lines {
+	for _, line := range burst.lines {
 		line.Settle(err == nil)
 	}
-	for _, event := range outbound {
+	members := burst.members
+	for i := range burst.drafts {
+		if err == nil {
+			b.hub.Publish(domain.MessageAppended{Message: stored[i]})
+		}
+		for len(members) > 0 && members[0].after == i+1 {
+			b.hub.Publish(members[0].event)
+			members = members[1:]
+		}
+	}
+	for _, event := range burst.outbound {
 		event.finish(err)
 	}
 	if err == nil {
 		return
 	}
-	b.ingestStats.failures.Add(int64(len(drafts)))
-	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
+	b.ingestStats.failures.Add(int64(len(burst.drafts)))
+	b.log.Error().Err(err).Int("lines", len(burst.drafts)).Msg("could not store incoming lines")
+}
+
+func (b *incomingBurst) only(index int) incomingBurst {
+	single := incomingBurst{drafts: b.drafts[index : index+1], lines: b.lines[index : index+1]}
+	if len(b.outbound) > 0 {
+		single.outbound = b.outbound[index : index+1]
+	}
+	for _, notice := range b.members {
+		if notice.after == index+1 {
+			single.members = append(single.members, memberNotice{after: 1, event: notice.event})
+		}
+	}
+	return single
 }
 
 // unlogged is the message a draft would have become, for an activity line
@@ -254,8 +313,14 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 	relayed := b.relayed(ctx, bufferID, name, line, flush)
 	said := line
 	said.Text = line.Text[relayed.Cut:]
+	if line.Aside != "" {
+		said.Text = strings.TrimPrefix(said.Text, line.Aside+": ")
+	}
 	reply := replyTarget(said, kind, replyTo)
-	if reply.Lead > 0 {
+	switch {
+	case line.Aside != "":
+		reply.Lead = 0
+	case reply.Lead > 0:
 		reply.Lead += relayed.Cut
 	}
 	return history.Draft{
@@ -269,11 +334,13 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Self:        line.Self,
 		Unconfirmed: line.Unconfirmed,
 		MsgID:       line.MsgID,
-		Highlight:   !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Highlight:   !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || line.Command == "INVITE" || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:       reply,
 		Speaker:     relayed.Speaker,
 		Cut:         relayed.Cut,
 		Origin:      domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo, Aside: line.Aside, Realname: line.Realname},
+
+		AudienceUnknown: line.AudienceUnknown,
 	}, nil
 }
 

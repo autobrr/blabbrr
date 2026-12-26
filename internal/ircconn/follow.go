@@ -42,18 +42,10 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 	}
 	var refused error
 	err := s.inquire(ctx, s.timing.AnswerWait, func(m ircmsg.Message) bool {
-		switch m.Command {
-		case "JOIN":
+		if m.Command == "JOIN" {
 			return len(m.Params) > 0 && mapping.Fold(m.Params[0]) == folded && s.isSelf(m.Nick())
-		case "403", "405", "407", "437", "470", "471", "473", "474", "475", "476", "477", "479", "489":
-			if len(m.Params) < 3 || mapping.Fold(m.Params[1]) != folded {
-				return false
-			}
-		case "FAIL":
-			if len(m.Params) < 4 || m.Params[0] != "JOIN" || mapping.Fold(m.Params[2]) != folded {
-				return false
-			}
-		default:
+		}
+		if channel, ok := refusedJoin(m); !ok || mapping.Fold(channel) != folded {
 			return false
 		}
 		refused = RefusedError{Target: name, Reason: Plain(m.Params[len(m.Params)-1])}
@@ -66,4 +58,18 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 		return 0, err
 	}
 	return generation, refused
+}
+
+func refusedJoin(m ircmsg.Message) (channel string, ok bool) {
+	switch m.Command {
+	case "403", "405", "407", "437", "470", "471", "473", "474", "475", "476", "477", "479", "480", "485", "489", "520":
+		if len(m.Params) >= 3 {
+			return m.Params[1], true
+		}
+	case "FAIL":
+		if len(m.Params) >= 4 && m.Params[0] == "JOIN" {
+			return m.Params[2], true
+		}
+	}
+	return "", false
 }

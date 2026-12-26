@@ -17,7 +17,7 @@ export const questions = {
   finishCopy: { id: "u64", attempt: "u64", accepted: "bool" },
   copySelection: { parts: "Value" },
   draftReply: { id: "u64" },
-  composer: { text: "String", prefix: "Option<String>" },
+  composer: { text: "String", prefix: "Option<String>", reply: "Value?" },
   composerPaste: { files: "Value", text: "String" },
   attachLink: { text: "String", caret: "Option<i64>", link: "String" },
   initialNetwork: { settings: "Value" },

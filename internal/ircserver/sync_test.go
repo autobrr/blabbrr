@@ -182,7 +182,12 @@ func TestAClientRejoinsItsChannelsAfterTheNetworkReconnects(t *testing.T) {
 	if !has(lines, "353", nil) {
 		t.Fatalf("the rejoin came without names: %s", render(lines))
 	}
-	lines = append(lines, client.sync("rejoined")...)
+	// A PONG from blabbrr can arrive before the network's PART.
+	w.network.Join("ivy", "#lounge")
+	_, later := client.expect("the next join from the network", func(m ircmsg.Message) bool {
+		return m.Command == "JOIN" && m.Nick() == "ivy" && len(m.Params) != 0 && m.Params[0] == "#lounge"
+	})
+	lines = append(lines, later...)
 	present := map[string]bool{"reader": true}
 	members("#lounge", lines, present)
 	if present["zeph"] || !present["reader"] {

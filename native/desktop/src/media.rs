@@ -9,6 +9,8 @@ mod preview_picture;
 
 const MAX_SIDE: u32 = 8192;
 const MAX_ALLOC: u64 = 64 << 20;
+/// The largest preview card at two pixels per point.
+const PICTURE_SIZE: (u32, u32) = (720, 560);
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 pub(super) struct Device {
@@ -34,21 +36,39 @@ impl std::fmt::Display for CardId {
     }
 }
 
+struct Card {
+    data: Option<Value>,
+    attempt: u64,
+}
+
+pub struct CardRequest {
+    key: (u64, String),
+    attempt: u64,
+}
+
 #[derive(Default)]
 pub struct Media {
     photos: HashMap<Picture, Option<Photo>>,
     players: HashMap<CardId, Player>,
     hovered: Option<CardId>,
     inflight: HashSet<Picture>,
-    cards: HashMap<(u64, String), Value>,
-    requests: HashMap<u64, (u64, String)>,
+    cards: HashMap<(u64, String), Card>,
+    requests: HashMap<u64, CardRequest>,
+    attempt: u64,
 }
 impl Media {
     pub(super) fn card_data(&self, room: u64, url: &str) -> Option<&Value> {
-        self.cards.get(&(room, url.to_owned()))
+        self.cards.get(&(room, url.to_owned()))?.data.as_ref()
+    }
+    #[cfg(test)]
+    pub(super) fn settled(&self) -> bool {
+        self.requests.is_empty() && self.inflight.is_empty()
     }
     pub(super) fn photo(&self, key: &Picture) -> Option<&Pixels> {
         Some(&self.photos.get(key)?.as_ref()?.poster)
+    }
+    fn failed(&self, key: &Picture) -> bool {
+        self.photos.get(key).is_some_and(Option::is_none)
     }
 }
 
@@ -62,16 +82,58 @@ pub(super) fn bunny(size: f32) -> El {
         .pixels_fit(&MARK, rune::SurfaceFit::Fit)
 }
 
+/// Reads a picture and, like a browser, turns a JPEG the way its Exif data asks for.
+pub(super) struct UprightReader<'a> {
+    reader: image::ImageReader<std::io::Cursor<&'a [u8]>>,
+    limits: image::Limits,
+}
+
+impl<'a> UprightReader<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Option<Self> {
+        let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
+        Some(Self {
+            reader,
+            limits: image::Limits::default(),
+        })
+    }
+
+    pub(super) fn limits(&mut self, limits: image::Limits) {
+        self.reader.limits(limits.clone());
+        self.limits = limits;
+    }
+
+    pub(super) fn decode(self) -> image::ImageResult<image::DynamicImage> {
+        use image::{ImageDecoder, metadata::Orientation};
+        let turns = self.reader.format() == Some(image::ImageFormat::Jpeg);
+        let mut decoder = self.reader.into_decoder()?;
+        let mut limits = self.limits;
+        limits.reserve(decoder.total_bytes())?;
+        decoder.set_limits(limits)?;
+        let orientation = if turns {
+            decoder.orientation().unwrap_or(Orientation::NoTransforms)
+        } else {
+            Orientation::NoTransforms
+        };
+        let mut picture = image::DynamicImage::from_decoder(decoder)?;
+        picture.apply_orientation(orientation);
+        Ok(picture)
+    }
+}
+
 fn decode(bytes: Vec<u8>) -> Option<Pixels> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
+    let mut reader = UprightReader::new(&bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let photo = reader.decode().ok()?.thumbnail(560, 360).into_rgba8();
+    let mut photo = reader.decode().ok()?;
+    if photo.width() > PICTURE_SIZE.0 || photo.height() > PICTURE_SIZE.1 {
+        photo = photo.thumbnail(PICTURE_SIZE.0, PICTURE_SIZE.1);
+    }
+    let photo = photo.into_rgba8();
     Some(Pixels::from_rgba(
         photo.width(),
         photo.height(),
@@ -144,6 +206,7 @@ impl Window {
             return;
         };
         let session = self.session;
+        let attempt = self.media.attempt;
         if !self.media.inflight.insert(key.clone()) {
             return;
         }
@@ -152,7 +215,9 @@ impl Window {
             handle.update(move |s, _| {
                 if s.session == session {
                     s.media.inflight.remove(&key);
-                    s.media.photos.insert(key, photo);
+                    if photo.is_some() || s.media.attempt == attempt {
+                        s.media.photos.insert(key, photo);
+                    }
                     s.version += 1;
                     s.load_media();
                 }
@@ -218,24 +283,36 @@ impl Window {
                 let m = &self.chat.lines[item.first];
                 for (link, url) in item.previews.iter().enumerate() {
                     let key = (m.buffer, url.to_owned());
-                    if let Some(v) = self.media.cards.get(&key) {
-                        if let Some(token) = v["picture"]["token"].as_str()
-                            && v["site"].as_str().is_some_and(|site| self.show_card(site))
-                        {
-                            let animated = v["picture"]["animated"] == true;
-                            if animated {
-                                gifs.insert(CardId {
-                                    message: m.id,
-                                    link,
-                                });
-                            }
-                            needed.push((Picture::Preview(token.into()), animated))
+                    let card = self.media.cards.get(&key);
+                    let mut wanted = card.is_none_or(|card| card.data.is_none());
+                    if let Some(v) = card.and_then(|card| card.data.as_ref())
+                        && let Some(token) = v["picture"]["token"].as_str()
+                        && v["site"].as_str().is_some_and(|site| self.show_card(site))
+                    {
+                        let animated = v["picture"]["animated"] == true;
+                        if animated {
+                            gifs.insert(CardId {
+                                message: m.id,
+                                link,
+                            });
                         }
-                    } else if self.media.requests.len() < 3
-                        && !self.media.requests.values().any(|k| *k == key)
+                        let picture = Picture::Preview(token.into());
+                        wanted = self.media.failed(&picture);
+                        needed.push((picture, animated))
+                    }
+                    if wanted
+                        && card.is_none_or(|card| card.attempt != self.media.attempt)
+                        && self.media.requests.len() < 3
+                        && !self.media.requests.values().any(|r| r.key == key)
                     {
                         self.ticket += 1;
-                        self.media.requests.insert(self.ticket, key.clone());
+                        self.media.requests.insert(
+                            self.ticket,
+                            CardRequest {
+                                key: key.clone(),
+                                attempt: self.media.attempt,
+                            },
+                        );
                         requests.push((self.ticket, Call::Preview(m.buffer, url.clone())));
                     }
                     visible.insert(key);
@@ -258,24 +335,48 @@ impl Window {
             self.fetch_photo(key, animated)
         }
     }
-    pub fn media_response(&mut self, id: u64) -> Option<(u64, String)> {
+    pub fn media_response(&mut self, id: u64) -> Option<CardRequest> {
         self.media.requests.remove(&id)
     }
-    pub fn save_card(&mut self, key: (u64, String), data: Value) {
+    pub fn finish_card(&mut self, request: CardRequest, result: Result<Value, String>) {
+        let CardRequest { key, attempt } = request;
         if self
             .chat
             .channels
             .iter()
             .any(|room| room.id == key.0 && room.previews_shown)
         {
-            self.media.cards.insert(key, data);
+            if let Ok(data) = &result
+                && let Some(token) = data["picture"]["token"].as_str()
+            {
+                let picture = Picture::Preview(token.into());
+                if self.media.failed(&picture) {
+                    self.media.photos.remove(&picture);
+                }
+            }
+            let data = result.ok().or_else(|| self.media.cards.remove(&key)?.data);
+            self.media.cards.insert(key, Card { data, attempt });
             self.version += 1;
         }
         self.load_media()
     }
+    #[cfg(test)]
+    pub(super) fn save_card(&mut self, key: (u64, String), data: Value) {
+        let attempt = self.media.attempt;
+        self.finish_card(CardRequest { key, attempt }, Ok(data));
+    }
+    pub fn retry_media(&mut self) {
+        self.media.attempt += 1;
+        self.media
+            .photos
+            .retain(|key, photo| photo.is_some() || matches!(key, Picture::Preview(_)));
+    }
     pub fn invalidate_cards(&mut self) {
-        self.media.cards.retain(|_, data| data.is_object());
+        self.media
+            .cards
+            .retain(|_, card| card.data.as_ref().is_some_and(Value::is_object));
         self.media.requests.clear();
+        self.retry_media();
         self.version += 1;
     }
     pub(super) fn cards(
@@ -527,6 +628,52 @@ impl Window {
     }
 }
 
+#[cfg(test)]
+const QUARTER_TURN: &[u8] = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+
+/// A white picture of 40 by 20 that asks for a quarter turn.
+#[cfg(test)]
+pub(super) fn sideways() -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    image::RgbImage::from_pixel(40, 20, image::Rgb([255; 3]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+    let exif = [b"\xff\xe1\x00\x22Exif\0\0", QUARTER_TURN].concat();
+    jpeg.splice(2..2, exif);
+    jpeg
+}
+
+#[cfg(test)]
+pub(super) fn sideways_webp() -> Vec<u8> {
+    use image::ImageEncoder;
+    let mut webp = Vec::new();
+    let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
+    encoder.set_exif_metadata(QUARTER_TURN.to_vec()).unwrap();
+    encoder
+        .write_image(&[255; 40 * 20 * 3], 40, 20, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    webp
+}
+
+#[test]
+fn a_photo_from_a_phone_stands_upright() {
+    let photo = UprightReader::new(&sideways()).unwrap().decode().unwrap();
+    assert_eq!((photo.width(), photo.height()), (20, 40));
+}
+
+#[test]
+fn a_webp_photo_lies_as_it_does_in_a_browser() {
+    use image::{ImageDecoder, metadata::Orientation};
+    let webp = sideways_webp();
+    let mut asks = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&webp)).unwrap();
+    assert_eq!(asks.orientation().unwrap(), Orientation::Rotate90);
+    let photo = UprightReader::new(&webp).unwrap().decode().unwrap();
+    assert_eq!((photo.width(), photo.height()), (40, 20));
+}
+
 #[test]
 fn a_late_preview_after_hiding_does_not_block_undo() {
     let mut window = Window::default();
@@ -540,4 +687,15 @@ fn a_late_preview_after_hiding_does_not_block_undo() {
     window.chat.channels[0].previews_shown = true;
     window.save_card(key.clone(), Value::Null);
     assert!(window.media.cards.contains_key(&key));
+}
+
+#[test]
+fn pictures_keep_enough_pixels_for_a_sharp_card() {
+    for (width, height, kept) in [(960, 1200, (448, 560)), (64, 64, (64, 64))] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(decode(png.into_inner()).unwrap().size(), kept);
+    }
 }
