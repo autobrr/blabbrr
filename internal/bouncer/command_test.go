@@ -31,6 +31,9 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/join beyondhd s3cret", server, command{kind: commandJoin, target: "#beyondhd", key: "s3cret"}},
 		{"/join #ops,#help s3cret,hunter2", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret,hunter2"}},
 		{"/join #ops, #help s3cret", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret"}},
+		{"/join #ops, #help s3cret, hunter2", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret, hunter2"}},
+		{"/join ops,help s3cret", server, command{kind: commandJoin, target: "#ops,#help", key: "s3cret"}},
+		{"/join #ops,", server, command{kind: commandJoin, target: "#ops"}},
 		{"/join #ops,,#help s3cret,,hunter2", server, command{kind: commandJoin, target: "#ops,,#help", key: "s3cret,,hunter2"}},
 		{"/part #ops, #help see you", server, command{kind: commandPart, target: "#ops,#help", text: "see you"}},
 		{"/part #ops, bye", server, command{kind: commandPart, target: "#ops", text: "bye"}},
@@ -87,6 +90,8 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/query zeph,mira hi", channel, ErrInvalid},
 		{"/join", server, ErrInvalid},
 		{"/join ,", server, ErrInvalid},
+		{"/join ops, help", server, ErrInvalid},
+		{"/join #ops, #help, s3cret", server, ErrInvalid},
 		{"/part", server, ErrInvalid},
 		{"/quote", server, ErrInvalid},
 		{"/", channel, ErrInvalid},
@@ -169,6 +174,45 @@ func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
 		if left := c.bufferNamed(t, room.Name); !left.Closed {
 			t.Errorf("%s is still open", room.Name)
 		}
+	}
+}
+
+func TestAnUnclearJoinListKeepsTheSavedKeyAndJoinsNothing(t *testing.T) {
+	var mu guard.Mutex
+	var joins []string
+	c := startChatOn(t, simnet.Options{Received: func(line string) {
+		if words := strings.Fields(line); len(words) > 1 && words[0] == "JOIN" {
+			mu.Lock()
+			defer mu.Unlock()
+			joins = append(joins, words[1])
+		}
+	}})
+	c.command(t, c.status, "/join ops original")
+	c.waitFor(t, "own JOIN of #ops", ownLine(domain.KindJoin, c.bufferNamed(t, "#ops").ID))
+	saved := c.savedChannels(t)
+	mu.Lock()
+	sent := slices.Clone(joins)
+	mu.Unlock()
+
+	request := SendRequest{Buffer: c.status, Text: "/join ops, help", ClientTag: "unclear"}
+	if _, err := c.bouncer.Send(t.Context(), request); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an unclear list got %v, want a refusal", err)
+	}
+	c.command(t, c.status, "/whois reader")
+	networks, err := c.bouncer.store.Networks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key := networks[0].Config.Secrets.ChannelKeys["#ops"]; key != "original" {
+		t.Errorf("the key of #ops became %q", key)
+	}
+	if got := c.savedChannels(t); !slices.Equal(got, saved) {
+		t.Errorf("saved %q, want %q", got, saved)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(joins, sent) {
+		t.Errorf("sent JOIN for %q, want %q", joins, sent)
 	}
 }
 
