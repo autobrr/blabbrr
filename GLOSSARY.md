@@ -124,6 +124,16 @@ Authorization for one prepared transfer to a specific destination version. An up
 
 ### Chat
 
+**Reserved message IDs**
+
+The message IDs that blabbrr sets aside below the first live message of a network when the network is added, so that older messages can go in later without changing the ID of a saved one.
+
+**Backfill**
+
+Bringing the messages that a bouncer saved before blabbrr was added into the same conversations, below the live ones. The messages are fetched first, compared with the saved ones and then placed on the network's reserved message IDs.
+
+_Avoid_ import (the offline import of a database copy), playback
+
 **Link preview**
 
 A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.

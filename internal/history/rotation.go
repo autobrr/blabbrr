@@ -44,7 +44,10 @@ func rangeBefore(ctx context.Context, db queryer, before domain.MessageID) (sear
 }
 
 func rotateSearch(ctx context.Context, tx *sql.Tx, first domain.MessageID) (searchRange, error) {
-	r := searchRange{first: first, last: first + messagesPerIndex - 1}
+	return startSearchRange(ctx, tx, searchRange{first: first, last: first + messagesPerIndex - 1})
+}
+
+func startSearchRange(ctx context.Context, tx *sql.Tx, r searchRange) (searchRange, error) {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO search_ranges(first_id,last_id) VALUES(?,?)", r.first, r.last); err != nil {
 		return searchRange{}, fmt.Errorf("start search range: %w", err)
 	}
@@ -53,7 +56,7 @@ func rotateSearch(ctx context.Context, tx *sql.Tx, first domain.MessageID) (sear
  CREATE VIRTUAL TABLE $index USING fts5(text,content='$view',content_rowid='id',tokenize='trigram',detail=none);
  INSERT INTO $index($index,rank) VALUES('pgsz',1000);
  INSERT INTO $index($index,rank) VALUES('crisismerge',64)`
-	start := strconv.FormatInt(int64(first), 10)
+	start := strconv.FormatInt(int64(r.first), 10)
 	sql := strings.NewReplacer("$index", r.name(), "$view", r.view(), "$first", start, "$last", strconv.FormatInt(int64(r.last), 10)).Replace(schema)
 	if _, err := tx.ExecContext(ctx, sql); err != nil {
 		return searchRange{}, fmt.Errorf("create search range: %w", err)
@@ -77,11 +80,38 @@ func (a *appender) index(ctx context.Context) error {
 			}
 		}
 		end := min(segment.last, a.lastText)
-		if _, err := a.tx.ExecContext(ctx, segment.sql(`INSERT INTO $index(rowid,text)
-  SELECT id,text FROM message_log WHERE id BETWEEN ? AND ? AND flags & ? !=0 AND block_id IS NULL ORDER BY id`), first, end, flagConversational); err != nil {
-			return fmt.Errorf("index message text: %w", err)
+		if err := segment.add(ctx, a.tx, first, end); err != nil {
+			return err
 		}
 		first = end + 1
+	}
+	return nil
+}
+
+func (r searchRange) add(ctx context.Context, tx *sql.Tx, first, last domain.MessageID) error {
+	if _, err := tx.ExecContext(ctx, r.sql(`INSERT INTO $index(rowid,text)
+  SELECT id,text FROM message_log WHERE id BETWEEN ? AND ? AND flags & ? !=0 AND block_id IS NULL ORDER BY id`), first, last, flagConversational); err != nil {
+		return fmt.Errorf("index message text: %w", err)
+	}
+	return nil
+}
+
+func indexBelow(ctx context.Context, tx *sql.Tx, first, last domain.MessageID) error {
+	for last >= first {
+		segment, err := rangeBefore(ctx, tx, last+1)
+		if err != nil {
+			return err
+		}
+		if segment.last < last {
+			segment, err = startSearchRange(ctx, tx, searchRange{first: max(segment.last+1, last-messagesPerIndex+1), last: last})
+			if err != nil {
+				return err
+			}
+		}
+		if err := segment.add(ctx, tx, max(first, segment.first), last); err != nil {
+			return err
+		}
+		last = segment.first - 1
 	}
 	return nil
 }
@@ -133,7 +163,7 @@ func refreshSearchViews(ctx context.Context, tx *sql.Tx) error {
  CREATE VIEW $view AS SELECT id,text FROM message_log
  WHERE flags & 8!=0 AND block_id IS NULL AND id BETWEEN $first AND (SELECT last_id FROM search_ranges WHERE first_id=$first)`
 		statement := strings.NewReplacer("$view", r.view(), "$first", strconv.FormatInt(int64(r.first), 10)).Replace(view)
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
+		if _, err := tx.ExecContext(ctx, statement); err != nil { //nolint:gosec // G701: only message IDs are filled in
 			return fmt.Errorf("update search contents: %w", err)
 		}
 	}

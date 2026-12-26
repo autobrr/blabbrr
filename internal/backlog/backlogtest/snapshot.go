@@ -10,6 +10,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func openSQLite(path string) (*sql.DB, error) { return sql.Open("sqlite", "file:"+path) }
+
 func SQLite(t *testing.T, sqlText string) string {
 	t.Helper()
 	name := "history #1?.sqlite"
@@ -17,7 +19,7 @@ func SQLite(t *testing.T, sqlText string) string {
 		name = "history #1.sqlite"
 	}
 	path := filepath.Join(t.TempDir(), name)
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(path), "temp.sqlite"))
+	db, err := openSQLite(filepath.Join(filepath.Dir(path), "temp.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

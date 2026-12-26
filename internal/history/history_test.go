@@ -40,6 +40,7 @@ func openRooms(t *testing.T) rooms {
 	if err != nil {
 		t.Fatal(err)
 	}
+	forgetReservedIDs(t, store.writer)
 	opened := rooms{store: store, reader: store.Reader()}
 	for name, room := range map[string]*domain.BufferID{"#lounge": &opened.lounge, "#help": &opened.help} {
 		buffer, _, err := store.EnsureBuffer(ctx, network.ID, name, domain.BufferChannel, false)

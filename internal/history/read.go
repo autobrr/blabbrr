@@ -291,12 +291,22 @@ func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) (
 	if gap {
 		return nil, false, nil
 	}
-	messages, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.id > ? AND `+liveRooms+` ORDER BY m.id LIMIT ?`, after, limit+1)
+	reserved, err := reservedAfter(ctx, tx, after)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(messages) > limit {
-		return nil, false, nil
+	var messages []domain.Message
+	for _, skipped := range append(reserved, idRange{first: newestPossibleID}) {
+		missed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.id > ? AND m.id < ? AND `+liveRooms+` ORDER BY m.id LIMIT ?`,
+			after, skipped.first, limit+1-len(messages))
+		if err != nil {
+			return nil, false, err
+		}
+		messages = append(messages, missed...)
+		if len(messages) > limit {
+			return nil, false, nil
+		}
+		after = skipped.last
 	}
 	return messages, true, nil
 }

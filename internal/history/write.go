@@ -83,6 +83,11 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	if err != nil {
 		return domain.Network{}, err
 	}
+	if id == 0 {
+		if err := reserveIDs(ctx, tx, saved.ID); err != nil {
+			return domain.Network{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.Network{}, fmt.Errorf("commit network %q: %w", config.Name, err)
 	}
