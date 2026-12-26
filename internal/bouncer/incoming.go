@@ -234,7 +234,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Role:      line.Role,
 		Self:      line.Self,
 		MsgID:     line.MsgID,
-		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || line.Command == "INVITE" || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,
