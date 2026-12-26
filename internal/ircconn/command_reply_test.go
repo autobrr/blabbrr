@@ -389,6 +389,7 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"a knock on an open channel", []string{"KNOCK #attic"}, []string{"713 tester #attic :Channel is open.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Channel is open."}},
 		{"a knock where knocks are off", []string{"KNOCK #attic"}, []string{"715 tester :KNOCKs are disabled.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"KNOCKs are disabled."}},
 		{"a refused knock", []string{"KNOCK #attic"}, []string{"480 tester #attic :Cannot knock on channel", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic: Cannot knock on channel"}},
+		{"a refusal with the channel only in the reason", []string{"KNOCK #attic :please"}, []string{"480 tester :Can't KNOCK on #attic, +K is set.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"Can't KNOCK on #attic, +K is set."}},
 		{"no such help", []string{"HELP attic"}, []string{"524 tester attic :Help not found", "705 tester attic :Stray"}, []string{"attic Help not found"}},
 		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, []string{"#other: No such channel"}},
 	} {

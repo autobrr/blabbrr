@@ -152,8 +152,13 @@ func (s *Session) ownerLocked(message ircmsg.Message, hidden bool) int {
 }
 
 func (r *relay) mayOwnUnnamed(message ircmsg.Message) bool {
-	ofWho := message.Command == ircevent.RPL_WHOSPCRPL || message.Command == ircevent.RPL_ENDOFWHO
-	return r.unnamed && !r.labeled && ofWho && !message.HasTag("label") && !message.HasTag("batch")
+	if r.labeled || message.HasTag("label") || message.HasTag("batch") {
+		return false
+	}
+	if r.command == "KNOCK" {
+		return message.Command == "480" && len(message.Params) == 2
+	}
+	return r.unnamed && (message.Command == ircevent.RPL_WHOSPCRPL || message.Command == ircevent.RPL_ENDOFWHO)
 }
 
 func shownAsTargetError(message ircmsg.Message) bool {
