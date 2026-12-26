@@ -457,6 +457,53 @@ func TestRawAnswersReachTheClientFromANetworkWithoutLabels(t *testing.T) {
 	}
 }
 
+func TestLookupsHoldUpNeitherAMessageNorAPing(t *testing.T) {
+	timing := fastTiming
+	timing.SendInterval = 50 * time.Millisecond
+	w := startWorldTimed(t, testLimits, simnet.Options{LabelAll: true}, timing)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token, "echo-message")
+	const lookups = 20
+	for range lookups {
+		client.send("MODE #lounge")
+	}
+	client.send("PRIVMSG #lounge :hello", "PING :lag")
+	sent, ponged := false, false
+	_, seen := client.expect("the message and the PONG", func(message ircmsg.Message) bool {
+		sent = sent || message.Command == "PRIVMSG" && last(message) == "hello"
+		ponged = ponged || message.Command == "PONG"
+		return sent && ponged
+	})
+	before := 0
+	for _, message := range seen {
+		if message.Command == "324" {
+			before++
+		}
+	}
+	if before > lookups/2 {
+		t.Fatalf("the message and the PONG came after %d of %d lookups", before, lookups)
+	}
+	for range lookups - before {
+		client.expectCommand("324")
+	}
+}
+
+func TestAWaitingLookupKeepsItsLabel(t *testing.T) {
+	timing := fastTiming
+	timing.SendInterval = 50 * time.Millisecond
+	w := startWorldTimed(t, testLimits, simnet.Options{LabelAll: true}, timing)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token, "labeled-response", "batch", "message-tags")
+	for range 10 {
+		client.send("@label=early MODE #lounge")
+	}
+	client.send("@label=late MODE #lounge", "CAP REQ :-labeled-response")
+	client.expect("the answer to the last lookup", func(message ircmsg.Message) bool {
+		_, label := message.GetTag("label")
+		return label == "late"
+	})
+}
+
 func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()

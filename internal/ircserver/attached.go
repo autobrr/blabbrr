@@ -40,6 +40,8 @@ const (
 	// rawWait bounds how long a labeled command waits for the network's
 	// answer.
 	rawWait = 10 * time.Second
+	// waitingLookups is how many lookups wait before the client does.
+	waitingLookups = 512
 )
 
 var defaultISupport = []string{"CASEMAPPING=rfc1459", "CHANTYPES=#&", "PREFIX=(ov)@+", "CHANMODES=beI,k,l,imnpst"}
@@ -68,6 +70,9 @@ type attached struct {
 	// while the client's commands read it.
 	selfMu   guard.Mutex
 	selfUser string
+
+	// lookups holds what the client asked the network and waits to ask.
+	lookups chan waitingLookup
 
 	// The rest belongs to the goroutine that follows events.
 	buffers map[domain.BufferID]domain.Buffer
@@ -138,6 +143,7 @@ func (s *server) attach(c *client, reg registration) {
 		pending:   make(map[domain.BufferID]time.Time),
 		partial:   make(map[domain.BufferID]bool),
 		replayed:  make(map[domain.BufferID]domain.MessageID),
+		lookups:   make(chan waitingLookup, waitingLookups),
 		watch:     newNetworkWatch(c, reg.chat),
 		phase:     down.Network.Phase,
 	}
@@ -151,6 +157,7 @@ func (s *server) attach(c *client, reg registration) {
 	running.Go(c.keepAlive)
 	running.Go(func() { stayAuthorized(c, s.parts.Accounts, reg.grant) })
 	running.Go(a.follow)
+	running.Go(a.answerLookups)
 	c.serve(a.commands, a.command)
 	c.log.Info().Msg("IRC client detached")
 }
@@ -915,8 +922,54 @@ func lineTags(m domain.Message) map[string]string {
 	return tags
 }
 
+// lookup reports whether a command only asks the network something, so that
+// what the client sends next need not wait for it.
+func lookup(message ircmsg.Message) bool {
+	switch message.Command {
+	case "WHO", "WHOIS", "WHOWAS", "NAMES", "LIST", "USERHOST", "ISON":
+		return true
+	case "TOPIC":
+		return len(message.Params) == 1
+	case "MODE":
+		// A lone mode such as b asks for a list.
+		return len(message.Params) == 1 || (len(message.Params) == 2 && domain.IsChannelName(message.Params[0]) && listModes[strings.TrimPrefix(message.Params[1], "+")])
+	}
+	return false
+}
+
+var listModes = map[string]bool{"b": true, "e": true, "I": true, "q": true}
+
+// waitingLookup carries its answer along, because the client may turn labels
+// off before the lookup gets its turn.
+type waitingLookup struct {
+	message ircmsg.Message
+	out     *response
+}
+
+// answerLookups asks the network one lookup at a time. Clients ask about
+// every channel as they connect, and the network takes such lines slowly.
+// On their own they hold up neither a message nor a PING.
+func (a *attached) answerLookups() {
+	for {
+		select {
+		case <-a.c.ctx.Done():
+			return
+		case next := <-a.lookups:
+			a.raw(next.message, next.out)
+			next.out.flush()
+		}
+	}
+}
+
 // command handles one line. It reports whether the client stays attached.
 func (a *attached) command(message ircmsg.Message) bool {
+	if lookup(message) {
+		select {
+		case a.lookups <- waitingLookup{message, a.c.respond(message)}:
+		case <-a.c.ctx.Done():
+		}
+		return true
+	}
 	c, params := a.c, message.Params
 	out := c.respond(message)
 	defer out.flush()
