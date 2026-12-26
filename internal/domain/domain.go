@@ -95,22 +95,23 @@ type Reply struct {
 }
 
 type Message struct {
-	ID         MessageID   `json:"id"`
-	Buffer     BufferID    `json:"buffer"`
-	Time       UnixMilli   `json:"ts"`
-	Kind       MessageKind `json:"kind"`
-	Nick       string      `json:"nick"`
-	Text       string      `json:"text"`
-	Self       bool        `json:"self,omitzero"`
-	Highlight  bool        `json:"highlight,omitzero"`
-	Bookmarked bool        `json:"bookmarked,omitzero"`
-	ClientTag  string      `json:"clientTag,omitempty"`
-	Reply      *Reply      `json:"reply,omitempty"`
-	Style      []Span      `json:"style,omitempty"`
-	Role       Role        `json:"role,omitempty"`
-	Via        string      `json:"via,omitempty"`
-	MsgID      string      `json:"-"`
-	Origin     Origin      `json:"-"`
+	ID          MessageID   `json:"id"`
+	Buffer      BufferID    `json:"buffer"`
+	Time        UnixMilli   `json:"ts"`
+	Kind        MessageKind `json:"kind"`
+	Nick        string      `json:"nick"`
+	Text        string      `json:"text"`
+	Self        bool        `json:"self,omitzero"`
+	Highlight   bool        `json:"highlight,omitzero"`
+	Bookmarked  bool        `json:"bookmarked,omitzero"`
+	ClientTag   string      `json:"clientTag,omitempty"`
+	Reply       *Reply      `json:"reply,omitempty"`
+	Style       []Span      `json:"style,omitempty"`
+	Role        Role        `json:"role,omitempty"`
+	Via         string      `json:"via,omitempty"`
+	MsgID       string      `json:"-"`
+	Unconfirmed bool        `json:"-"`
+	Origin      Origin      `json:"-"`
 }
 
 // Origin is the IRC framing of a stored line. The chat view does not show

@@ -23,6 +23,8 @@ blabbrr walks backwards from the newest older message. The same message ID, spea
 
 A live message without a shared ID only counts if it was saved before that page of older messages was. soju stores a message before it sends it, so such a copy must turn up in that page or a later one.
 
+A message that you send from blabbrr normally comes back from the server with its time. When it does not come back within five seconds, or the connection drops first, blabbrr saves it with its own time and marks it. A marked message never stands in for an older one. If an older message has the same speaker and text and the two times are within a minute, both stay and the walk goes on, because the older one is probably the same message.
+
 This asks a few things of the fetch:
 
 - blabbrr is connected before the first page is asked for. Before a page is stored, every live message that soju sent before its answer is saved.
@@ -31,7 +33,7 @@ This asks a few things of the fetch:
 - soju's text log reader gives up after 100 days without a file. An empty answer from further back than that means the fetch has to go on from 100 days later. A page that only moves the place does not finish the conversation. The reader also skips a message from exactly 00:00:00. Only a request backwards in time returns it.
 - soju is asked without event playback. The store takes only messages, not joins and other activity.
 
-Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's.
+Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's, or if blabbrr never got them back from the server.
 
 Three rare cases can lose a message. All of them need the same person to write the same text twice at the same time, which means the same second in text logs and the same millisecond otherwise:
 

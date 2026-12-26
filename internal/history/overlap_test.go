@@ -25,7 +25,9 @@ func wholeSeconds(lines []Draft) []Draft {
 func wholeSecondTimes(lines []Draft) []Draft {
 	out := slices.Clone(lines)
 	for i := range out {
-		out[i].Time -= out[i].Time % 1000
+		if !out[i].Unconfirmed {
+			out[i].Time -= out[i].Time % 1000
+		}
 	}
 	return out
 }
@@ -149,6 +151,11 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		return draft
 	}
 	marked := func(ms int, text string) Draft { return numberedAs(text, line(ms, text)) }
+	mine := func(ms int, text string) Draft {
+		draft := line(ms, text)
+		draft.Self, draft.Unconfirmed = true, true
+		return draft
+	}
 	midnight := aDay - int(line(0, "").Time%aDay)
 	notices := func(count int, talk ...Draft) []Draft {
 		var out []Draft
@@ -280,6 +287,12 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 			milliseconds: true,
 			want:         []string{"ok", "ok"},
 		},
+		"live chat has milliseconds and one message ends in a whole second": {
+			live:         []Draft{marked(10_000, "ok"), line(10_500, "b")},
+			old:          []Draft{line(10_000, "ok")},
+			milliseconds: true,
+			want:         []string{"ok", "ok", "b"},
+		},
 		"an old message with a message ID equals a live one without": {
 			live: []Draft{line(5001, "ok")},
 			old:  []Draft{marked(5001, "ok")},
@@ -319,6 +332,31 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 			live: []Draft{line(100_400, "ok"), line(100_000, "ok")},
 			old:  []Draft{line(100_000, "ok"), line(100_000, "ok")},
 			want: []string{"ok", "ok"},
+		},
+		"my message gets no echo in whole seconds": {
+			live: []Draft{marked(3000, "a"), mine(4321, "mine"), marked(5000, "b")},
+			old:  []Draft{line(1000, "before"), line(3000, "a"), line(4000, "mine"), line(5000, "b")},
+			want: []string{"before", "mine", "a", "mine", "b"},
+		},
+		"my message gets no echo in milliseconds": {
+			live: []Draft{line(3010, "a"), mine(9321, "mine"), line(9910, "b")},
+			old:  []Draft{line(1010, "before"), line(3010, "a"), line(4310, "mine"), line(9910, "b")},
+			want: []string{"before", "mine", "a", "mine", "b"},
+		},
+		"my message never reaches soju": {
+			live: []Draft{marked(3000, "a"), mine(4321, "mine"), marked(5000, "b")},
+			old:  []Draft{line(1000, "before"), line(3000, "a"), line(5000, "b")},
+			want: []string{"before", "a", "mine", "b"},
+		},
+		"my message never reaches soju and an older one is equal": {
+			live: []Draft{mine(4000, "ok"), line(5000, "b")},
+			old:  []Draft{line(4000, "ok"), line(5000, "b")},
+			want: []string{"ok", "ok", "b"},
+		},
+		"my message gets no echo and my clock is ahead": {
+			live: []Draft{mine(50_000, "mine"), line(5000, "a"), line(6000, "b")},
+			old:  []Draft{line(1000, "before"), line(4000, "mine"), line(5000, "a"), line(6000, "b")},
+			want: []string{"before", "mine", "mine", "a", "b"},
 		},
 		"live chat lacks a message from someone soju hides": {
 			live: []Draft{line(100_400, "a"), line(102_400, "b")},

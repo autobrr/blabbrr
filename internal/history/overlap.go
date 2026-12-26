@@ -37,9 +37,10 @@ type sighting struct {
 
 type liveLine struct {
 	sighting
-	id     domain.MessageID
-	newest domain.UnixMilli
-	taken  bool
+	id          domain.MessageID
+	newest      domain.UnixMilli
+	unconfirmed bool
+	taken       bool
 }
 
 type fetchedLine struct {
@@ -53,6 +54,7 @@ type liveChat struct {
 	lines        []liveLine
 	byTime       []int
 	msgids       map[uint64][]int
+	unconfirmed  map[uint64][]int
 	milliseconds bool
 	next         int
 	parted       bool
@@ -122,7 +124,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 			if m.Reply == nil && m.Origin.ReplyTo != "" && len(live) < comparedAtOnce {
 				replies = append(replies, waitingReply{msgid: m.Origin.ReplyTo, id: m.ID})
 			}
-			live = append(live, liveLine{sighting: sighting{at: m.Time, said: words.of(wordingOf(m)), msgid: words.ofID(m.MsgID)}, id: m.ID})
+			live = append(live, liveLine{sighting: sighting{at: m.Time, said: words.of(wordingOf(m)), msgid: words.ofID(m.MsgID)}, id: m.ID, unconfirmed: m.Unconfirmed})
 		}
 		if len(saved) < comparedAtOnce {
 			break
@@ -183,13 +185,20 @@ func stagedBackwards(ctx context.Context, db queryer, room domain.BufferID, word
 }
 
 func newLiveChat(lines []liveLine, fetchedMilliseconds bool) *liveChat {
-	chat := &liveChat{lines: lines, byTime: make([]int, len(lines)), msgids: make(map[uint64][]int), milliseconds: fetchedMilliseconds, next: len(lines)}
+	chat := &liveChat{
+		lines: lines, byTime: make([]int, len(lines)), msgids: make(map[uint64][]int), unconfirmed: make(map[uint64][]int),
+		milliseconds: fetchedMilliseconds, next: len(lines),
+	}
 	var newest domain.UnixMilli
 	for i := range lines {
+		chat.byTime[i] = i
+		if lines[i].unconfirmed {
+			chat.unconfirmed[lines[i].said] = append(chat.unconfirmed[lines[i].said], i)
+			continue
+		}
 		newest = max(newest, lines[i].at)
 		lines[i].newest = newest
 		chat.milliseconds = chat.milliseconds || lines[i].at%1000 != 0
-		chat.byTime[i] = i
 		if id := lines[i].msgid; id != 0 {
 			chat.msgids[id] = append(chat.msgids[id], i)
 		}
@@ -237,12 +246,22 @@ func (c *liveChat) takeCopy(line fetchedLine) bool {
 		c.parted = true
 		return false
 	}
-	if c.milliseconds {
-		c.parted = !c.takeInMillisecond(line)
-	} else {
-		c.parted = !c.takeInOrder(line)
+	if c.milliseconds && c.takeInMillisecond(line) || !c.milliseconds && c.takeInOrder(line) {
+		return true
 	}
-	return !c.parted
+	c.parted = !c.excuse(line)
+	return false
+}
+
+func (c *liveChat) excuse(line fetchedLine) bool {
+	for _, i := range slices.Backward(c.unconfirmed[line.said]) {
+		live := &c.lines[i]
+		if !live.taken && live.id <= line.liveHead && max(live.at-line.at, line.at-live.at) <= clockDrift {
+			live.taken = true
+			return true
+		}
+	}
+	return false
 }
 
 func (c *liveChat) takeInMillisecond(line fetchedLine) bool {
@@ -260,9 +279,10 @@ func (c *liveChat) takeInMillisecond(line fetchedLine) bool {
 }
 
 func (c *liveChat) takeInOrder(line fetchedLine) bool {
-	for c.next--; c.next >= 0; c.next-- {
-		if wholeSecond(c.lines[c.next].at) == line.at && c.provesCopy(c.next, line) {
-			c.lines[c.next].taken = true
+	for i, live := range slices.Backward(c.lines[:c.next]) {
+		if live.at == line.at && c.provesCopy(i, line) {
+			c.lines[i].taken = true
+			c.next = i
 			return true
 		}
 	}
@@ -271,7 +291,7 @@ func (c *liveChat) takeInOrder(line fetchedLine) bool {
 
 func (c *liveChat) provesCopy(i int, line fetchedLine) bool {
 	live := c.lines[i]
-	return !live.taken && live.id <= line.liveHead && live.said == line.said && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds) && !c.wentBack(live.at, live.newest)
+	return !live.taken && !live.unconfirmed && live.id <= line.liveHead && live.said == line.said && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds) && !c.wentBack(live.at, live.newest)
 }
 
 func (c *liveChat) wentBack(at, newest domain.UnixMilli) bool {

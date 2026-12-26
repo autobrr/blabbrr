@@ -121,22 +121,23 @@ func (s Support) Fold(name string) string {
 }
 
 type Line struct {
-	Received   time.Time
-	LiveText   string
-	Joined     *Support
-	Left       bool
-	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	Received    time.Time
+	LiveText    string
+	Joined      *Support
+	Left        bool
+	InviteOnly  bool
+	Target      string
+	Kind        domain.MessageKind
+	Nick        string
+	Text        string
+	Style       []domain.Span
+	Role        domain.Role
+	Time        time.Time
+	Self        bool
+	Unconfirmed bool
+	Quiet       bool
+	MsgID       string
+	ReplyTo     string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -320,7 +321,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if !got.answered {
 			patience = 0
 		}
-		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
+		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true, Unconfirmed: true}
 		line.Text, line.Style = Styled(piece)
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {

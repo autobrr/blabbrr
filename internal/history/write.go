@@ -20,6 +20,7 @@ const (
 	flagConversational
 	flagBookmark
 	flagMentionRead
+	flagUnconfirmed
 )
 
 const (
@@ -37,20 +38,21 @@ type ReplyTarget struct {
 }
 
 type Draft struct {
-	Buffer    domain.BufferID
-	Time      domain.UnixMilli
-	Kind      domain.MessageKind
-	Nick      string
-	Text      string
-	Style     []domain.Span
-	Role      domain.Role
-	Self      bool
-	Highlight bool
-	MsgID     string
-	ClientTag string
-	Reply     ReplyTarget
-	Speaker   string
-	Cut       int
+	Buffer      domain.BufferID
+	Time        domain.UnixMilli
+	Kind        domain.MessageKind
+	Nick        string
+	Text        string
+	Style       []domain.Span
+	Role        domain.Role
+	Self        bool
+	Unconfirmed bool
+	Highlight   bool
+	MsgID       string
+	ClientTag   string
+	Reply       ReplyTarget
+	Speaker     string
+	Cut         int
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
@@ -616,6 +618,9 @@ func draftFlags(draft Draft) int {
 	flags := 0
 	if draft.Self {
 		flags |= flagSelf
+	}
+	if draft.Unconfirmed {
+		flags |= flagUnconfirmed
 	}
 	if draft.Highlight {
 		flags |= flagHighlight
