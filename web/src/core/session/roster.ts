@@ -1,4 +1,4 @@
-import type { Buffer, BufferId, MemberList, MembersChanged } from "@/protocol"
+import type { Buffer, BufferId, Member, MemberList, MembersChanged } from "@/protocol"
 
 import { ChannelNames, folded, type NickIndex } from "../roster"
 import type { Fetch } from "../timeline"
@@ -10,7 +10,7 @@ export type Roster =
   | { readonly state: "ready"; readonly data: MemberList; readonly names: NickIndex }
 
 type PendingPage = { fetch: Fetch; departed: Set<string> }
-type Cached = { names: ChannelNames; data?: MemberList; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
+type Cached = { names: ChannelNames; data?: MemberList; moves?: Map<string, Member | undefined>; expires: number; pages?: Map<Fetch["slot"], PendingPage> }
 
 export const keptRooms = 20
 const freshMs = 30_000
@@ -71,18 +71,41 @@ export function createRoster(
     void request.then(finish, () => finish())
   }
 
+  function track(entry: Cached, { added, removed, member }: MembersChanged) {
+    entry.moves ??= new Map()
+    if (removed) entry.moves.set(folded(removed), undefined)
+    if (added) entry.moves.set(folded(added), member)
+  }
+
+  function listed(entry: Cached | undefined) {
+    if (!entry?.data || !entry.moves) return entry?.data
+    const { data, moves } = entry
+    const present = data.members.filter(({ nick }) => !moves.has(folded(nick)))
+    for (const member of moves.values()) if (member) present.push(member)
+    entry.data = { ...data, members: present }
+    entry.moves = undefined
+    return entry.data
+  }
+
+  function refresh(id: BufferId) {
+    const entry = cache.get(id)
+    const data = listed(entry)
+    if (entry && data) publish({ state: "ready", data, names: entry.names })
+    else load(id)
+  }
+
   function schedule() {
     if (room === null || flight || cancel) return
     const delay = nextRefresh - now()
     if (delay > 0) {
       cancel = later(() => {
         cancel = undefined
-        if (room !== null) load(room)
+        if (room !== null) refresh(room)
         nextRefresh = now() + intervalMs
       }, delay)
     } else {
       nextRefresh = now() + intervalMs
-      load(room)
+      refresh(room)
     }
   }
 
@@ -103,7 +126,8 @@ export function createRoster(
     cancelRefresh()
     if (id === null) return { state: "none" }
     const cached = cache.get(id)
-    if (cached?.data && cached.expires > now()) return { state: "ready", data: cached.data, names: cached.names }
+    const data = cached && cached.expires > now() ? listed(cached) : undefined
+    if (cached && data) return { state: "ready", data, names: cached.names }
     load(id)
     return { state: "loading", names: cached?.names }
   }
@@ -116,14 +140,6 @@ export function createRoster(
       dirty = true
       schedule()
     }
-  }
-
-  function known(id: BufferId, change: MembersChanged, own: boolean) {
-    const data = cache.get(id)?.data
-    if (!data || own || (room === id && flight) || !(change.added || change.removed) || (change.added && !change.member)) return
-    const moved = new Set([change.added, change.removed].map((nick) => nick && folded(nick)))
-    const members = data.members.filter(({ nick }) => !moved.has(folded(nick)))
-    return { ...data, members: change.member ? [...members, change.member] : members }
   }
 
   return {
@@ -152,11 +168,14 @@ export function createRoster(
     changed(change: MembersChanged, current: Roster, own: boolean) {
       const { buffer } = change
       const entry = cache.get(buffer)
-      const data = known(buffer, change, own)
-      if (entry && data) {
-        const names = entry.names.changed(change)
-        remember(buffer, { ...entry, data, names })
-        if (buffer === room) publish({ state: "ready", data, names })
+      const described = change.added ? change.member : change.removed
+      if (entry?.data && described && !own && !(buffer === room && flight)) {
+        entry.names = entry.names.changed(change)
+        track(entry, change)
+        if (buffer === room) {
+          publish({ ...current, names: entry.names })
+          schedule()
+        }
         return
       }
       if (change.added || change.removed) {
