@@ -18,6 +18,14 @@ fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
     json!({"head":head,"messages":messages,"hasOlder":true,"hasNewer":newer})
 }
 
+fn waiting<'a>(events: impl IntoIterator<Item = (&'a str, String)>) -> Inbox {
+    let inbox = Inbox::default();
+    for (kind, data) in events {
+        inbox.push(kind.into(), data);
+    }
+    inbox
+}
+
 impl Chat {
     fn input(&mut self, input: impl Into<Input>) {
         assert!(self.apply(input).is_some(), "{}", self.problem);
@@ -58,8 +66,7 @@ impl Chat {
         let id = self.stream_id();
         self.apply(Input::Frames {
             id,
-            kind: kind.into(),
-            data: vec![value.to_string()],
+            inbox: waiting([(kind, value.to_string())]),
         })
         .expect("accepted frame")
     }
@@ -1026,6 +1033,27 @@ fn unrelated_network_updates_reuse_the_active_member_list() {
 }
 
 #[test]
+fn nick_completion_offers_someone_who_joins_in_the_order_of_the_full_list() {
+    let mut chat = in_channel();
+    let members = chat.http("/members");
+    chat.response(
+        members,
+        json!({"members":[{"nick":"alto","role":"voice"},{"nick":"alex"}],"may":[]}),
+    );
+    chat.frame(
+        "members",
+        json!({"buffer":3,"added":"alan","member":{"nick":"alan"}}),
+    );
+    let mut text = "al".to_owned();
+    let mut cycle = Value::Null;
+    for expected in ["alto: ", "alan: ", "alex: "] {
+        let next = chat.complete(&text, text.len(), None, &cycle).unwrap();
+        assert_eq!(next.text, expected);
+        (text, cycle) = (next.text, next.cycle);
+    }
+}
+
+#[test]
 fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
     let mut chat = in_channel();
     let first = chat.http("/members");
@@ -1152,6 +1180,32 @@ fn warming_a_second_room_loads_history_once_without_selecting_it() {
             .iter()
             .any(|e| matches!(e,Effect::Http{path,..} if path.contains("/buffers/1/messages?")))
     );
+}
+
+#[test]
+fn a_search_names_the_time_zone_of_this_computer() {
+    for (features, zone, sent) in [
+        (json!(["search-zone"]), "Asia/Tokyo", true),
+        (json!(["search-zone"]), "", false),
+        (json!([]), "Asia/Tokyo", false),
+    ] {
+        let mut chat = comparing();
+        chat.model.as_ref().unwrap().0.with(|ctx| {
+            let clock = Function::new(ctx.clone(), move || zone).unwrap();
+            ctx.globals().set("timeZone", clock).unwrap();
+        });
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = features;
+        chat.response(version, server);
+        chat.frame("snapshot", snapshot(6));
+        chat.request(8, Call::Search("after:2026-07-04".into(), None, None, 0));
+        assert!(asks_for(&chat, "/search?q=after"));
+        assert_eq!(asks_for(&chat, "&zone="), sent);
+        if sent {
+            assert!(asks_for(&chat, "&zone=Asia%2FTokyo"));
+        }
+    }
 }
 
 #[test]
@@ -2013,8 +2067,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     assert_ne!(chat.stream_id(), old);
     chat.input(Input::Frames {
         id: old,
-        kind: "snapshot".into(),
-        data: vec![snapshot(6).to_string()],
+        inbox: waiting([("snapshot", snapshot(6).to_string())]),
     });
     assert_eq!(
         chat.link,
@@ -2024,8 +2077,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.frame("snapshot", snapshot(6));
     chat.input(Input::Frames {
         id: old,
-        kind: "error".into(),
-        data: vec![String::new()],
+        inbox: waiting([("error", String::new())]),
     });
     assert_eq!(chat.link, Link::Live, "discard the prior stream error");
 }
@@ -2258,14 +2310,14 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
         let history = chat.http("/messages?");
         chat.response(history, page(vec![line(6)], 6, false));
         chat.read(true, true);
-        let mut data = vec![];
+        let mut events = vec![];
         for id in 7..70 {
             let mut message = line(id);
             if id % 3 == 0 {
                 message["buffer"] = json!(1);
             }
             if batched {
-                data.push(message.to_string());
+                events.push(("message", message.to_string()));
             } else {
                 chat.frame("message", message);
             }
@@ -2273,8 +2325,7 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
         if batched {
             chat.input(Input::Frames {
                 id: chat.stream_id(),
-                kind: "message".into(),
-                data,
+                inbox: waiting(events),
             });
         }
         chat

@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -382,6 +383,32 @@ func (b *Bouncer) checkChannelName(ctx context.Context, id domain.NetworkID, nam
 	return nil
 }
 
+// joinChannels joins each channel in a comma-separated list with the key at the
+// same place in keys, and returns the room of the first one.
+func (b *Bouncer) joinChannels(ctx context.Context, id domain.NetworkID, list, keys string, follow bool) (domain.BufferID, error) {
+	names := strings.Split(list, ",")
+	if len(names) == 1 {
+		return b.joinChannel(ctx, id, names[0], keys, follow)
+	}
+	if follow {
+		return 0, fmt.Errorf("%w: choose one channel", ErrInvalid)
+	}
+	var first domain.BufferID
+	for _, name := range names {
+		var key string
+		key, keys, _ = strings.Cut(keys, ",")
+		if name == "" {
+			continue
+		}
+		room, err := b.joinChannel(ctx, id, name, strings.TrimSpace(key), false)
+		if err != nil {
+			return first, err
+		}
+		first = cmp.Or(first, room)
+	}
+	return first, nil
+}
+
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
 	var confirmed *ircconn.Session
 	var generation uint64
@@ -463,46 +490,91 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		} else if session, err := b.sessionOf(id); err == nil {
 			session.Join(channel)
 		}
+		if left, waiting := running.leaving[domain.Fold(name)]; waiting {
+			left.rejoined = true
+			running.leaving[domain.Fold(name)] = left
+		}
 		return buffer.ID, nil
 	})
 }
 
-func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, reason string, confirmed history.AutobrrRevision) error {
+func (b *Bouncer) partChannels(ctx context.Context, id domain.NetworkID, names []string, reason string, confirmed history.AutobrrRevision) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		running, err := b.running(id)
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, b.part(ctx, running, name, reason, confirmed)
+		return struct{}{}, b.part(ctx, running, names, reason, confirmed)
 	})
 	return err
 }
 
-func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, confirmed history.AutobrrRevision) error {
+func (b *Bouncer) part(ctx context.Context, running *network, names []string, reason string, confirmed history.AutobrrRevision) error {
 	id := running.id
-	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
-		return err
-	}
 	config := b.configOf(running)
-	if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
-		stored := config.Channels[at].Name
-		if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
-			return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
-		}
-		name = stored
+	config.Channels = slices.Clone(config.Channels)
+	leaving := make([]string, 0, len(names))
+	leaves := func(name string) bool {
+		folded := domain.Fold(name)
+		return slices.ContainsFunc(leaving, func(other string) bool { return domain.Fold(other) == folded })
 	}
-	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-	config.Secrets.ForgetChannelKey(name)
-	buffer, err := b.store.LeaveChannel(ctx, domain.Network{ID: id, Config: config}, name, confirmed)
+	for _, name := range names {
+		if leaves(name) {
+			continue
+		}
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return err
+		}
+		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+			stored := config.Channels[at].Name
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
+				return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+			}
+			name = stored
+		}
+		config.Channels = slices.DeleteFunc(config.Channels, sameChannel(name))
+		config.Secrets.ForgetChannelKey(name)
+		leaving = append(leaving, name)
+	}
+	var savedTogether []string
+	for _, channel := range config.Channels {
+		if !strings.Contains(channel.Name, ",") {
+			continue
+		}
+		list, _, _ := cutChannels(channel.Name)
+		if !slices.ContainsFunc(strings.Split(list, ","), func(name string) bool { return !leaves(name) }) {
+			savedTogether = append(savedTogether, channel.Name)
+		}
+	}
+	for _, name := range savedTogether {
+		config.Channels = slices.DeleteFunc(config.Channels, sameChannel(name))
+		config.Secrets.ForgetChannelKey(name)
+	}
+	closed, err := b.store.LeaveChannels(ctx, domain.Network{ID: id, Config: config}, slices.Concat(leaving, savedTogether), confirmed)
 	if err != nil {
 		return err
 	}
 	b.applySavedNetwork(running, config)
-	running.live.leave(name)
-	if session, err := b.sessionOf(id); err == nil {
-		session.Part(name, reason)
+	for _, name := range leaving {
+		running.live.leave(name)
 	}
-	if buffer.ID != 0 {
+	if session, err := b.sessionOf(id); err == nil {
+		for _, name := range savedTogether {
+			session.Forget(name)
+		}
+		for _, name := range leaving {
+			if !session.Part(name, reason) {
+				continue
+			}
+			if running.leaving == nil {
+				running.leaving = make(map[string]departure)
+			}
+			left := running.leaving[domain.Fold(name)]
+			left.parts++
+			running.leaving[domain.Fold(name)] = left
+		}
+	}
+	for _, buffer := range closed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
 	return nil

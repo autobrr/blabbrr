@@ -12,16 +12,17 @@ import (
 )
 
 type Query struct {
-	Terms      []string         `json:"terms"`
-	Words      []string         `json:"words,omitempty"`
-	Excluded   []string         `json:"excluded,omitempty"`
-	From       []string         `json:"from,omitempty"`
-	In         []string         `json:"in,omitempty"`
-	After      domain.UnixMilli `json:"after,omitzero"`
-	Before     domain.UnixMilli `json:"before,omitzero"`
-	Bookmarked bool             `json:"bookmarked,omitzero"`
-	HasLink    bool             `json:"hasLink,omitzero"`
-	Mentions   bool             `json:"mentions,omitzero"`
+	Terms         []string         `json:"terms"`
+	Words         []string         `json:"words,omitempty"`
+	Excluded      []string         `json:"excluded,omitempty"`
+	ExcludedWords []string         `json:"-"`
+	From          []string         `json:"from,omitempty"`
+	In            []string         `json:"in,omitempty"`
+	After         domain.UnixMilli `json:"after,omitzero"`
+	Before        domain.UnixMilli `json:"before,omitzero"`
+	Bookmarked    bool             `json:"bookmarked,omitzero"`
+	HasLink       bool             `json:"hasLink,omitzero"`
+	Mentions      bool             `json:"mentions,omitzero"`
 }
 
 func (q Query) Selective() bool {
@@ -31,6 +32,10 @@ func (q Query) Selective() bool {
 func ParseQuery(input string, now time.Time) Query {
 	query := Query{Terms: []string{}}
 	for _, token := range tokenize(input) {
+		if token.excluded {
+			query.ExcludedWords = append(query.ExcludedWords, token.text)
+			continue
+		}
 		if token.quoted {
 			query.Words = append(query.Words, token.text)
 			continue
@@ -89,11 +94,11 @@ func (q *Query) applyOperator(token string, now time.Time) bool {
 }
 
 func parseMoment(value string, now time.Time, endOfDay bool) (domain.UnixMilli, bool) {
-	if day, err := time.ParseInLocation(time.DateOnly, value, now.Location()); err == nil {
+	if date, err := time.Parse(time.DateOnly, value); err == nil {
 		if endOfDay {
-			day = day.AddDate(0, 0, 1)
+			date = date.AddDate(0, 0, 1)
 		}
-		return domain.UnixMilli(day.UnixMilli()), true
+		return domain.UnixMilli(firstInstantOf(date, now.Location()).UnixMilli()), true
 	}
 	if len(value) < 2 {
 		return 0, false
@@ -118,28 +123,43 @@ func parseMoment(value string, now time.Time, endOfDay bool) (domain.UnixMilli, 
 	return domain.UnixMilli(now.Add(-time.Duration(amount) * unit).UnixMilli()), true
 }
 
+func firstInstantOf(date time.Time, zone *time.Location) time.Time {
+	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, zone)
+	if start.Day() != date.Day() {
+		_, start = start.ZoneBounds()
+	}
+	return start
+}
+
 type queryToken struct {
-	text   string
-	quoted bool
+	text     string
+	quoted   bool
+	excluded bool
 }
 
 func tokenize(input string) []queryToken {
 	var (
-		tokens  []queryToken
-		current strings.Builder
-		quoted  bool
+		tokens   []queryToken
+		current  strings.Builder
+		quoted   bool
+		excluded bool
 	)
 	flush := func(wasQuoted bool) {
 		if current.Len() > 0 {
-			tokens = append(tokens, queryToken{text: current.String(), quoted: wasQuoted})
+			tokens = append(tokens, queryToken{text: current.String(), quoted: wasQuoted, excluded: excluded})
 			current.Reset()
 		}
+		excluded = false
 	}
 	for _, char := range input {
 		switch {
 		case char == '"':
+			minus := !quoted && current.String() == "-"
+			if minus {
+				current.Reset()
+			}
 			flush(quoted)
-			quoted = !quoted
+			quoted, excluded = !quoted, minus
 		case unicode.IsSpace(char) && !quoted:
 			flush(false)
 		case char == utf8.RuneError || unicode.IsControl(char):
@@ -149,6 +169,11 @@ func tokenize(input string) []queryToken {
 	}
 	flush(quoted)
 	return tokens
+}
+
+func (q Query) reported() Query {
+	q.Excluded = slices.Concat(q.Excluded, q.ExcludedWords)
+	return q
 }
 
 func (q Query) needles() []string {

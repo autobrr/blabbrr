@@ -76,3 +76,11 @@ Conversations that only soju knows start hidden. When the messages are in place,
 On networks that treat `nick[a]` and `nick{a}` as two people, blabbrr keeps both in one conversation. Their older messages then follow one another instead of mixing by time, and the ones that arrived both ways can show twice.
 
 A conversation tells the clients which change of its history only added older messages. A client that saw every change before it keeps what it shows and asks for more when the reader scrolls up. Older clients load the conversation again.
+
+## Replies to imported messages
+
+A reply can quote the original text. Preserve the channel rank when soju supplies it, so a reply to the operators stays with the operators. Text logs lose the rank. A public message and a message to the operators then look alike. A database can contain the same lines after a migration from text logs, and the IRC capabilities give no way to tell which storage soju uses.
+
+When a text log repeats a message we already have, compare its text without the rank and keep the original. For channel chat from soju history, a bare nick, a whole-second timestamp and no rank or message ID leave the audience unknown. Save that fact with the message, even after a restart or a move to direct IRC. Private chats and live messages keep their normal reply behavior.
+
+The server refuses both a reply plan and a send that names one of these messages as its reply target. That also protects someone using an older app. Web and Rune explain the restriction when the reader chooses Reply and keep the draft until the reader closes the reply bar. Sending a new message remains possible.

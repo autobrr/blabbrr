@@ -1400,6 +1400,14 @@
     min-inline-size: 0;
   }
 
+  .row .text,
+  .reply-snippet,
+  .hit-text,
+  .topic-full,
+  .composer textarea {
+    unicode-bidi: plaintext;
+  }
+
   .row:not([data-lead]) > time,
   .row:not([data-lead]) > .nick {
     display: none;
@@ -1420,6 +1428,10 @@
   .row[data-flash] {
     animation: landed var(--jump-flash) ease-out both;
     box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
+  }
+
+  .row .text {
+    white-space: pre-wrap;
   }
 
   .row[data-kind="action"] .text {
@@ -2283,9 +2295,7 @@
   .reply-bar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "icon main close"
-      ". quote quote";
+    grid-template-areas: "icon main close";
     align-items: center;
     column-gap: 0.6rem;
     row-gap: 0.35rem;
@@ -2308,7 +2318,7 @@
   }
 
   .reply-bar-quote {
-    grid-area: quote;
+    grid-area: 2 / 2 / auto / -1;
     justify-self: start;
   }
 
@@ -2329,9 +2339,13 @@
       display: inline;
     }
 
-    .reply-bar {
+    .reply-bar:has(.reply-bar-quote) {
       grid-template-columns: auto minmax(0, 1fr) auto auto;
       grid-template-areas: "icon main quote close";
+    }
+
+    .reply-bar-quote {
+      grid-area: quote;
     }
   }
 
@@ -2365,6 +2379,10 @@
     white-space: nowrap;
     font-size: 0.75rem;
     color: var(--quiet-ink);
+  }
+
+  .reply-bar-blocked {
+    font-size: 0.8125rem;
   }
 
   .reply-bar-plan code {

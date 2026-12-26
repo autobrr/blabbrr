@@ -16,7 +16,7 @@ export function NetworkEditor({ open, network, name, onClose }: Props) {
 }
 
 function EditorPanel({ name, onClose, children }: { name: string; onClose: () => void; children: React.ReactNode }) {
-  const confirming = useSessionState(state => state.autobrr?.kind === "save")
+  const confirming = useSessionState(state => state.autobrr !== null)
   if (confirming) return null
   return (
     <Panel open onClose={onClose} name="edit-network" title={networkEditor.title(name)}>

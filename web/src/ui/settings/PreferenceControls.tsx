@@ -21,7 +21,7 @@ function Preference({ control }: { readonly control: Control }) {
       <ToggleGroup
         type="single"
         variant="outline"
-        className="w-full"
+        className="w-full items-stretch"
         aria-label={control.title}
         value={control.selected}
         onValueChange={(id) => {
@@ -30,7 +30,7 @@ function Preference({ control }: { readonly control: Control }) {
         }}
       >
         {control.choices.map(({ id, label }) => (
-          <ToggleGroupItem key={id} value={id} className="min-w-0 flex-1 px-1.5">
+          <ToggleGroupItem key={id} value={id} className="h-auto min-h-9 min-w-0 pointer-coarse:min-h-11 flex-1 px-1.5 py-1 whitespace-normal">
             {label}
           </ToggleGroupItem>
         ))}
