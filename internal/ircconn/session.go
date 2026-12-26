@@ -204,17 +204,19 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
-	caps          map[string]bool
-	awaited       []*awaited
-	inquiries     []*inquiry
-	relays        []*relay
-	isupport      isupport
-	modes         channelModes
-	ignored       []string
-	away          string
-	listed        time.Time
-	renaming      bool
-	awaying       bool
+	// correspondents holds the people written to lately, by folded nick.
+	correspondents map[string]*correspondent
+	caps           map[string]bool
+	awaited        []*awaited
+	inquiries      []*inquiry
+	relays         []*relay
+	isupport       isupport
+	modes          channelModes
+	ignored        []string
+	away           string
+	listed         time.Time
+	renaming       bool
+	awaying        bool
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -231,7 +233,9 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		done:      make(chan struct{}),
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
-		away:      config.Away,
+
+		correspondents: make(map[string]*correspondent),
+		away:           config.Away,
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
@@ -281,6 +285,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if !s.online() {
 		return nil, ErrOffline
 	}
+	defer s.writeTo(target)()
 	action := options.Action
 	limit := s.conn.MaxMessageLength(target)
 	if action {
@@ -451,6 +456,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("396", s.onHostChanged)
 	conn.AddCallback("ACCOUNT", s.onPerson)
 	conn.AddCallback("AWAY", s.onPerson)
+	conn.AddCallback(ircevent.RPL_AWAY, s.onAwayReply)
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
