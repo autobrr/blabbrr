@@ -1001,7 +1001,11 @@ async function messagePreviews(url) {
     const previous = page.locator('[data-row="m83"] .link-preview-card')
     assert.deepEqual(await previous.evaluateAll(nodes => nodes.map(node => node.href)), [journal])
     const log = page.locator(".scroller")
-    await log.evaluate(node => { node.scrollTop = -240 })
+    await log.evaluate(node => {
+      node.addEventListener("scroll", () => { node.dataset.scrolled = "true" }, { once: true })
+      node.scrollTop = -240
+    })
+    await page.locator(".scroller[data-scrolled]").waitFor()
     const anchor = page.locator('[data-row="m70"]')
     const before = await anchor.evaluate(node => node.getBoundingClientRect().top)
     await page.request.post(url + "/advance")
