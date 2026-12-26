@@ -57,7 +57,8 @@ jobs:
       - run: bash native/with-soju.sh make test-go
         env:
           # The cache speeds up compiling. Every test still runs.
-          GOFLAGS: -count=1
+          # The soju tests spend most of their time waiting for IRC replies.
+          GOFLAGS: -count=1 -parallel=8
 
   lint:
     runs-on: ubuntu-latest
