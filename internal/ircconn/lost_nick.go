@@ -22,10 +22,10 @@ func (s *Session) onRenamed(from, to string) {
 		return
 	}
 	s.mu.Lock()
-	s.lost.times++
-	settle := s.lost.times >= nickTries
+	s.lostNick.times++
+	settle := s.lostNick.times >= nickTries
 	if settle {
-		s.lost.wanted, s.lost.given = wanted, to
+		s.lostNick.wanted, s.lostNick.given = wanted, to
 	}
 	s.mu.Unlock()
 	if settle {
@@ -37,8 +37,8 @@ func (s *Session) onRenamed(from, to string) {
 // one since. After a disconnect this sets the nick for the next connection.
 func (s *Session) wantNickAgain() {
 	s.mu.Lock()
-	lost := s.lost
-	s.lost = lostNick{}
+	lost := s.lostNick
+	s.lostNick = lostNick{}
 	s.mu.Unlock()
 	if lost.wanted != "" && s.conn.PreferredNick() == lost.given {
 		s.conn.SetNick(lost.wanted)

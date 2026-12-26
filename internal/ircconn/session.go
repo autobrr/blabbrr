@@ -190,7 +190,7 @@ type Session struct {
 	transport     net.Conn
 	channels      []Channel
 	refused       []string
-	lost          lostNick
+	lostNick      lostNick
 	retrying      []string
 	registered    bool
 	roster        *roster.Roster
