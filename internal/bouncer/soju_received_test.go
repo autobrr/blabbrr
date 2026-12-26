@@ -194,17 +194,9 @@ func TestAMoveKeepsWhatYouJoinAndLeaveWhileItWaits(t *testing.T) {
 	if ended := m.ends(t); ended.State != domain.MoveMoved || len(ended.Channels) != 0 {
 		t.Fatalf("the move ended as %+v", ended)
 	}
-	running, err := m.b.running(m.id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, channel := range m.b.configOf(running).Channels {
-		names = append(names, channel.Name)
-	}
-	if !slices.Equal(names, []string{"#lounge", "#new"}) {
-		t.Errorf("the network joins %q", names)
-	}
+	holds(t, "the network to join what was joined and not left", func() bool {
+		return slices.Equal(savedChannels(t, m.b, m.id), []string{"#lounge", "#new"})
+	})
 	m.receives(t, "zeph", "#new", "still here")
 	m.reads(t, "#new", "welcome", "still here")
 	if members := m.irc.Members("#quiet"); slices.Contains(members, "silt") {
