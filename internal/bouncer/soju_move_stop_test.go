@@ -32,13 +32,14 @@ func TestMoveInAProcess(t *testing.T) {
 	stopped := make(chan os.Signal, 1)
 	signal.Notify(stopped, syscall.SIGTERM)
 	reader := startReader(t, path)
+	var request MoveRequest
+	if err := json.UnmarshalRead(os.Stdin, &request); err != nil {
+		t.Fatal(err)
+	}
+	reader.hearsLive(t, request.Network)
+	_, _ = fmt.Fprintln(os.Stdout, "ready")
 	go func() {
-		var request MoveRequest
-		err := json.UnmarshalRead(os.Stdin, &request)
-		if err == nil {
-			_, err = reader.chat.StartMove(t.Context(), request)
-		}
-		if err != nil {
+		if _, err := reader.chat.StartMove(t.Context(), request); err != nil {
 			_, _ = fmt.Fprintln(os.Stdout, "error", err)
 		}
 	}()
@@ -142,6 +143,8 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	}
 	rest(t.Context(), 50*time.Millisecond)
 	reader.hearsLive(t, network)
+	resumeTalk := rig.talk.pause()
+	defer resumeTalk()
 	reader.stop()
 
 	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMoveInAProcess$", "-test.v") //nolint:gosec // G204: this test binary
@@ -204,6 +207,9 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		defer close(reading)
 		for lines := bufio.NewScanner(told); lines.Scan(); {
 			kind, text, _ := strings.Cut(lines.Text(), " ")
+			if kind == "ready" {
+				resumeTalk()
+			}
 			if kind == "state" || kind == "error" {
 				states = append(states, text)
 			}
@@ -218,6 +224,7 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	_ = asked.Close()
 	expired := time.AfterFunc(2*movePatience+2*sojuWaits, func() { _ = child.Process.Signal(syscall.SIGQUIT) })
 	<-reading
+	resumeTalk()
 	_ = child.Wait()
 	close(ended)
 	if !expired.Stop() {

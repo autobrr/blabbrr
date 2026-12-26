@@ -156,6 +156,11 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		draft.Self, draft.Unconfirmed = true, true
 		return draft
 	}
+	own := func(ms int, text string) Draft {
+		draft := said(0, ms, "silt", text)
+		draft.Self = true
+		return draft
+	}
 	midnight := aDay - int(line(0, "").Time%aDay)
 	notices := func(count int, talk ...Draft) []Draft {
 		var out []Draft
@@ -169,6 +174,16 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		milliseconds     bool
 		want             []string
 	}{
+		"soju's clock runs ahead of the server's and stamps your message": {
+			live: []Draft{line(5000, "a"), own(5040, "mine"), line(5020, "b"), line(5060, "c")},
+			old:  []Draft{line(1000, "before"), line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			want: []string{"before", "a", "b", "a", "mine", "b", "c"},
+		},
+		"soju's clock and the server's agree about your message": {
+			live: []Draft{line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			old:  []Draft{line(1000, "before"), line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			want: []string{"before", "a", "b", "mine", "c"},
+		},
 		"a notice before live chat": {
 			live:  []Draft{line(4950, "notice"), line(5002, "a")},
 			old:   []Draft{line(5000, "a"), line(5000, "b"), line(5000, "a")},
