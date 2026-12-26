@@ -42,9 +42,7 @@ impl Viewer {
 }
 
 fn full_size(bytes: &[u8]) -> Option<Pixels> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
+    let mut reader = media::UprightReader::new(bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
@@ -62,7 +60,7 @@ fn as_png(bytes: &[u8]) -> Option<ClipboardImage> {
     if let Some(image) = ClipboardImage::from_png(bytes.to_vec()) {
         return Some(image);
     }
-    let decoded = image::load_from_memory(bytes).ok()?;
+    let decoded = media::UprightReader::new(bytes)?.decode().ok()?;
     let mut png = Vec::new();
     decoded
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -301,7 +299,8 @@ impl Window {
             .instant_changes();
         let thumbnail = self.media.photo(&Picture::Preview(viewer.token.clone()));
         if let Some(photo) = viewer.photo.as_ref().or(thumbnail) {
-            picture = picture.pixels_fit(photo, rune::SurfaceFit::Fill);
+            // An older server reports the size of a photo from a phone before it is turned.
+            picture = picture.pixels_fit(photo, rune::SurfaceFit::Fit);
         }
         let mut stage = el()
             .key("image-preview-body")
@@ -517,5 +516,17 @@ mod tests {
         assert_eq!(viewer.detail(), 2.);
         viewer.frame.set(([36., 64., 1208., 672.], [200., 125.]));
         assert_eq!(viewer.detail(), 4.);
+    }
+
+    #[test]
+    fn a_photo_from_a_phone_is_copied_upright() {
+        let copied = as_png(&media::sideways()).unwrap();
+        assert_eq!(copied.size(), (20, 40));
+    }
+
+    #[test]
+    fn a_webp_photo_is_copied_as_it_is_shown() {
+        let copied = as_png(&media::sideways_webp()).unwrap();
+        assert_eq!(copied.size(), (40, 20));
     }
 }

@@ -241,7 +241,9 @@ export const linkPreview = z.object({
       height: z.number().int().positive(),
       type: z.string().min(1).optional().catch(undefined),
       bytes: z.number().int().positive().optional().catch(undefined),
+      sideways: z.boolean().catch(false),
     })
+    .transform(({ sideways, ...picture }) => sideways ? { ...picture, width: picture.height, height: picture.width } : picture)
     .optional()
     .catch(undefined),
 })
