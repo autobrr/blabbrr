@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergochat/irc-go/ircevent"
 	"github.com/ergochat/irc-go/ircmsg"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 const rawReplyWait = 15 * time.Second
@@ -62,4 +65,19 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 		}
 	}
 	return false
+}
+
+func shownAsTargetError(message ircmsg.Message) bool {
+	if len(message.Params) < 3 {
+		return false
+	}
+	switch message.Command {
+	case ircevent.ERR_NOSUCHNICK, ircevent.ERR_NOSUCHCHANNEL, ircevent.ERR_CANNOTSENDTOCHAN:
+		return true
+	}
+	return slices.Contains(joinRefusals, message.Command) && domain.IsChannelName(message.Params[1])
+}
+
+func mayRevealChannelKey(message ircmsg.Message) bool {
+	return message.Command == ircevent.RPL_CHANNELMODEIS && len(message.Params) > 2 && strings.Contains(message.Params[2], "k")
 }

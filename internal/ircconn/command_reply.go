@@ -94,7 +94,7 @@ func (s *Session) serverReply(m ircmsg.Message) {
 		case m.Command >= "200" && m.Command < "250" && numeric(m):
 			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))
 		default:
-			if !s.askedFor(m) {
+			if shownAsTargetError(m) || mayRevealChannelKey(m) || !s.askedFor(m) {
 				return
 			}
 			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))

@@ -156,3 +156,52 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 		t.Errorf("the replies show as\n%q\nwant\n%q", got, want)
 	}
 }
+
+func TestARawModeQueryLeavesOutTheChannelKey(t *testing.T) {
+	const key = "dummy-channel-key"
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#open"}, {Name: "#keyed", Key: key}}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#open"}, {Name: "#keyed", Key: key}}})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	settleWithNickServ(t, session, sink, 0)
+	for _, line := range []string{"MODE #keyed", "mode #open"} {
+		if err := session.Quote(t.Context(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settleWithNickServ(t, session, sink, 1)
+	if leaked := chatLines(sink, func(line ircconn.Line) bool { return strings.Contains(line.Text, key) }); len(leaked) > 0 {
+		t.Errorf("the channel key shows in %+v", leaked)
+	}
+	shown := chatLines(sink, func(line ircconn.Line) bool { return line.Quiet && strings.HasPrefix(line.Text, "#open +") })
+	if len(shown) != 1 {
+		t.Errorf("the modes of a channel without a key show %d times, want once", len(shown))
+	}
+}
+
+func TestARefusedRawCommandShowsOnce(t *testing.T) {
+	for _, each := range []struct{ line, code, name, reason string }{
+		{"NAMES #attic", "403", "#attic", "No such channel"},
+		{"WHOWAS mira", "401", "mira", "No such nick/channel"},
+		{"WHOWAS mira", "406", "mira", "There was no such nickname"},
+		{"KNOCK #attic", "473", "#attic", "Cannot join channel (+i)"},
+		{"KNOCK #attic", "480", "#attic", "The channel is open"},
+		{"SANICK mira", "437", "mira", "Nick/channel is temporarily unavailable"},
+		{"HELP attic", "524", "attic", "Help not found"},
+	} {
+		t.Run(each.line+" "+each.code, func(t *testing.T) {
+			command, _, _ := strings.Cut(each.line, " ")
+			server := startNetwork(t, simnet.Options{Answers: map[string][]string{
+				command: {":sim.blabbrr.test " + each.code + " silt " + each.name + " :" + each.reason},
+			}})
+			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
+			sink.waitFor(t, "ready", lastNick("silt"))
+			if err := session.Quote(t.Context(), each.line); err != nil {
+				t.Fatal(err)
+			}
+			settleWithNickServ(t, session, sink, 0)
+			if shown := chatLines(sink, func(line ircconn.Line) bool { return strings.Contains(line.Text, each.reason) }); len(shown) != 1 {
+				t.Errorf("the refusal shows as %+v, want one line", shown)
+			}
+		})
+	}
+}
