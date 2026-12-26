@@ -365,7 +365,10 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         }
       },
       linkPreview: async (id, url) => {
-        const preview = await api.linkPreview(id, url)
+        const preview = await api.linkPreview(id, url).catch((error: unknown) => {
+          if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null
+          throw error
+        })
         if (!preview) return null
         const state = session.getState()
         const room = state.buffers.find((buffer) => buffer.id === id)

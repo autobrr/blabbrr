@@ -185,8 +185,8 @@ impl Window {
                     }
                 } else if self.notification_response(id, result.is_ok(), tx) {
                     return;
-                } else if let Some(key) = self.media_response(id) {
-                    self.finish_card(key, result)
+                } else if let Some(request) = self.media_response(id) {
+                    self.finish_card(request, result)
                 } else {
                     self.respond(id, result, tx);
                 }
@@ -288,10 +288,6 @@ impl Window {
         if change.preferences {
             self.invalidate_cards()
         }
-        if !was_live && self.chat.link == blabbrr_core::Link::Live {
-            self.retry_media();
-            self.load_media();
-        }
         if !synced && self.chat.synced {
             self.persist();
             self.mentions.recent = items(&self.settings["recentEmoji"])
@@ -311,7 +307,11 @@ impl Window {
         for link in change.attached {
             self.place_link(link);
         }
-        if change.media {
+        let reconnected = !was_live && self.chat.link == blabbrr_core::Link::Live;
+        if reconnected {
+            self.retry_media();
+        }
+        if change.media || reconnected {
             self.load_media()
         }
         self.land(tx);

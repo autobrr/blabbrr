@@ -16,7 +16,10 @@ struct Account {
     accepts_messages: bool,
     restarting: bool,
     linked: bool,
-    failing: Option<&'static str>,
+    failing: Option<(&'static str, u16)>,
+    holding: Option<&'static str>,
+    released: bool,
+    picture_known: bool,
     seen: Vec<String>,
     streams: Vec<TcpStream>,
 }
@@ -39,6 +42,9 @@ impl Server {
             restarting: false,
             linked: false,
             failing: None,
+            holding: None,
+            released: false,
+            picture_known: false,
             seen: Vec::new(),
             streams: Vec::new(),
         }));
@@ -60,6 +66,7 @@ impl Server {
     fn restart(&self, version: Option<&'static str>) {
         self.change(|account| {
             account.version = version;
+            account.picture_known = false;
             for stream in account.streams.drain(..) {
                 let _ = stream.shutdown(Shutdown::Both);
             }
@@ -105,6 +112,12 @@ impl Server {
         let body = whole.split_once("\r\n\r\n").unwrap().1.to_owned();
         let mut account = self.account.lock().unwrap();
         account.seen.push(format!("{line}\n{body}"));
+        let held = account.holding.filter(|path| line.contains(path));
+        while held.is_some() && !account.released {
+            drop(account);
+            std::thread::sleep(Duration::from_millis(5));
+            account = self.account.lock().unwrap();
+        }
         let profile = json!({"username":"fox"});
         let refused = (401, json!({"error":"unauthorized"}));
         let route = line.rsplit_once(' ').unwrap().0;
@@ -147,33 +160,52 @@ impl Server {
             }
             _ if route.contains("/messages?") => {
                 let messages = account.linked.then(|| {
-                    json!({"id":6,"buffer":3,"ts":1_000,"kind":"message","nick":"bitowl",
-                        "text":"look https://cats.example/cat.png","self":false,"highlight":false})
+                    let (id, buffer, text) = if route.contains("/buffers/3/") {
+                        (6, 3, "look https://cats.example/cat.png")
+                    } else {
+                        (5, 4, "nothing to see")
+                    };
+                    json!({"id":id,"buffer":buffer,"ts":1_000,"kind":"message","nick":"bitowl",
+                        "text":text,"self":false,"highlight":false})
                 });
                 (
                     200,
                     json!({"messages":messages.as_slice(),"hasOlder":false,"hasNewer":false,"head":6}),
                 )
             }
-            _ if account.failing.is_some_and(|path| route.contains(path)) => {
-                (503, json!({"error":"restarting"}))
+            _ if held.is_some() => (503, json!({"error":"restarting"})),
+            _ if account
+                .failing
+                .is_some_and(|(path, _)| route.contains(path)) =>
+            {
+                (account.failing.unwrap().1, json!({"error":"no preview"}))
             }
-            _ if route.contains("/preview?") => (
-                200,
-                json!({"link":"https://cats.example/cat.png","site":"cats.example","kind":"image",
-                    "picture":{"token":"cat","width":512,"height":512,"type":"image/png","bytes":9_000,"animated":false}}),
-            ),
-            "GET /api/previews/cat" => {
+            _ if route.contains("/preview?") => {
+                account.picture_known = true;
+                (
+                    200,
+                    json!({"link":"https://cats.example/cat.png","site":"cats.example","kind":"image",
+                        "picture":{"token":"cat","width":512,"height":512,"type":"image/png","bytes":9_000,"animated":false}}),
+                )
+            }
+            "GET /api/previews/cat" if account.picture_known => {
                 let picture = include_bytes!("../../../../web/public/bunny.png");
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", picture.len()).unwrap();
                 stream.write_all(picture).unwrap();
                 return;
             }
             _ if route.starts_with("GET /api/events") => {
-                let snapshot = json!({"head":if account.linked { 6 } else { 0 },"networks":[
+                let mut snapshot = json!({"head":if account.linked { 6 } else { 0 },"networks":[
                     {"id":2,"name":"Simnet","nick":"fox","phase":"ready","muted":false,"revision":1}],
                     "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,"previews":"on",
                         "closed":false,"readUpTo":0,"newest":if account.linked { 6 } else { 0 },"unread":0,"mentions":0}]});
+                if account.linked {
+                    let mut quiet = snapshot["buffers"][0].clone();
+                    quiet["id"] = json!(4);
+                    quiet["name"] = json!("newt");
+                    quiet["newest"] = json!(5);
+                    snapshot["buffers"].as_array_mut().unwrap().push(quiet);
+                }
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: snapshot\ndata: {snapshot}\n\n"
@@ -430,27 +462,104 @@ fn a_draft_and_a_waiting_message_survive_a_server_that_became_too_old() {
     );
 }
 
-#[test]
-fn a_link_card_that_failed_loads_after_the_server_returns() {
-    for path in ["/preview?", "/previews/"] {
-        let server = Server::start(Some("1.4.0"), "1.0.0");
-        server.change(|account| {
-            account.linked = true;
-            account.failing = Some(path);
-        });
-        let mut rt = open_window(&server);
-        sign_in(&mut rt);
-        wait_for(&mut rt, |s| {
-            !server.requests(path).is_empty() && s.media.settled()
-        });
-        for _ in 0..20 {
+const CARDS: &str = "/preview?";
+const PICTURES: &str = "/previews/";
+
+fn linked_window(change: impl FnOnce(&mut Account)) -> (Server, Runtime<Window>) {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| {
+        account.linked = true;
+        change(account);
+    });
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    (server, rt)
+}
+
+fn preview_requests(server: &Server) -> [usize; 2] {
+    [CARDS, PICTURES].map(|path| server.requests(path).len())
+}
+
+fn reconnect(server: &Server, rt: &mut Runtime<Window>) {
+    let streams = server.requests("/api/events").len();
+    server.restart(Some("1.4.0"));
+    wait_for(rt, |s| {
+        s.chat.link == Link::Live && server.requests("/api/events").len() > streams
+    });
+}
+
+fn visit_another_room(_: &Server, rt: &mut Runtime<Window>) {
+    for room in [4, 3] {
+        rt.update(|s, tx| s.open(room, tx));
+        wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+    }
+}
+
+fn settled_requests(server: &Server, rt: &mut Runtime<Window>) -> [usize; 2] {
+    for _ in 0..3 {
+        wait_for(rt, |s| s.media.settled());
+        for _ in 0..10 {
             rt.frame(0.016);
         }
-        assert_eq!(server.requests(path).len(), 1);
+    }
+    preview_requests(server)
+}
+
+#[test]
+fn a_link_card_that_failed_loads_after_the_server_returns() {
+    for (path, before, after) in [(CARDS, [1, 0], [2, 1]), (PICTURES, [1, 1], [2, 2])] {
+        let (server, mut rt) = linked_window(|account| account.failing = Some((path, 503)));
+        wait_for(&mut rt, |_| !server.requests(path).is_empty());
+        assert_eq!(settled_requests(&server, &mut rt), before);
         assert!(rt.find("card-image-6-0").is_none());
 
         server.change(|account| account.failing = None);
-        server.restart(Some("1.4.0"));
+        reconnect(&server, &mut rt);
         wait_until(&mut rt, |rt| rt.find("card-image-6-0").is_some());
+        assert_eq!(settled_requests(&server, &mut rt), after);
+
+        reconnect(&server, &mut rt);
+        assert_eq!(settled_requests(&server, &mut rt), after);
+        assert!(rt.find("card-image-6-0").is_some());
+    }
+}
+
+#[test]
+fn a_request_that_fails_after_a_return_is_sent_again() {
+    let returns: [fn(&Server, &mut Runtime<Window>); 2] = [reconnect, visit_another_room];
+    for path in [CARDS, PICTURES] {
+        for return_to_room in returns {
+            let (server, mut rt) = linked_window(|account| account.holding = Some(path));
+            wait_for(&mut rt, |_| !server.requests(path).is_empty());
+            server.change(|account| account.holding = None);
+            return_to_room(&server, &mut rt);
+            server.change(|account| account.released = true);
+            wait_until(&mut rt, |rt| rt.find("card-image-6-0").is_some());
+            let settled = settled_requests(&server, &mut rt);
+            assert!(settled[0] <= 2 && settled[1] <= 3, "{path} {settled:?}");
+        }
+    }
+}
+
+#[test]
+fn a_missing_picture_is_checked_once_for_each_return() {
+    let (server, mut rt) = linked_window(|account| account.failing = Some((PICTURES, 404)));
+    wait_until(&mut rt, |rt| rt.find("card-6-0").is_some());
+    assert_eq!(settled_requests(&server, &mut rt), [1, 1]);
+    reconnect(&server, &mut rt);
+    assert_eq!(settled_requests(&server, &mut rt), [2, 2]);
+    assert!(rt.find("card-6-0").is_some());
+    visit_another_room(&server, &mut rt);
+    assert_eq!(settled_requests(&server, &mut rt), [3, 3]);
+}
+
+#[test]
+fn a_link_without_a_preview_is_not_asked_for_on_every_visit() {
+    for (status, after) in [(403, [1, 0]), (404, [1, 0]), (503, [2, 0])] {
+        let (server, mut rt) = linked_window(|account| account.failing = Some((CARDS, status)));
+        wait_for(&mut rt, |_| !server.requests(CARDS).is_empty());
+        assert_eq!(settled_requests(&server, &mut rt), [1, 0]);
+        visit_another_room(&server, &mut rt);
+        assert_eq!(settled_requests(&server, &mut rt), after);
     }
 }
