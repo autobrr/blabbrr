@@ -16,6 +16,10 @@ var ErrInUse = errors.New("history: another process has the database open")
 
 const sqliteBusy = 5
 
+// indexStep is how many messages are indexed between two checks of the space
+// that is left.
+const indexStep = 100_000
+
 type Batch struct {
 	Compression *CompactOptions
 	tx          *sql.Tx
@@ -49,11 +53,21 @@ func Offline(ctx context.Context, path, keyFile string, checkSpace func(ImportSp
 		return inUse(fmt.Errorf("open offline connection: %w", err))
 	}
 	defer conn.Close()
+	// A transaction keeps the undo log of each statement where temporary data
+	// went as it began. In memory it saves several file writes per message.
+	// Everything else temporary, such as sorting for an index, may be large and
+	// goes to disk.
+	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store=MEMORY"); err != nil {
+		return fmt.Errorf("prepare offline batch: %w", err)
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return inUse(fmt.Errorf("begin offline batch: %w", err))
 	}
 	defer rollback(tx)
+	if _, err := tx.ExecContext(ctx, "PRAGMA temp_store=DEFAULT"); err != nil {
+		return fmt.Errorf("prepare offline batch: %w", err)
+	}
 	insert, err := tx.PrepareContext(ctx, insertMessage)
 	if err != nil {
 		return fmt.Errorf("prepare import: %w", err)
@@ -73,8 +87,11 @@ func Offline(ctx context.Context, path, keyFile string, checkSpace func(ImportSp
 	if err := batch.Flush(ctx); err != nil {
 		return err
 	}
-	if batch.Compression != nil && len(batch.networks) > 0 {
+	if batch.Compression != nil {
 		if err := batch.packNewNetworks(ctx); err != nil {
+			return err
+		}
+		if err := batch.indexRest(ctx); err != nil {
 			return err
 		}
 	}
@@ -140,11 +157,38 @@ func (b *Batch) Append(ctx context.Context, draft Draft) error {
 	return err
 }
 
+// Flush makes the messages so far searchable and checks the space that is
+// left. With compression, only what stays outside blocks is indexed, once all
+// blocks are written.
 func (b *Batch) Flush(ctx context.Context) error {
-	if err := b.rows.index(ctx); err != nil {
-		return err
+	if b.Compression == nil {
+		if err := b.rows.index(ctx); err != nil {
+			return err
+		}
+		b.rows.firstText, b.rows.lastText = 0, 0
 	}
-	b.rows.firstText, b.rows.lastText = 0, 0
+	return b.measure(ctx)
+}
+
+// indexRest makes the messages outside blocks searchable.
+func (b *Batch) indexRest(ctx context.Context) error {
+	first, last := b.rows.firstText, b.rows.lastText
+	if first == 0 {
+		return b.measure(ctx)
+	}
+	for ; first <= last; first += indexStep {
+		b.rows.firstText, b.rows.lastText = first, min(first+indexStep-1, last)
+		if err := b.rows.index(ctx); err != nil {
+			return err
+		}
+		if err := b.measure(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Batch) measure(ctx context.Context) error {
 	if b.checkSpace == nil {
 		return nil
 	}

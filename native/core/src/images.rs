@@ -1,6 +1,9 @@
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage,
-    codecs::{jpeg::JpegEncoder, png::PngEncoder},
+    codecs::{
+        jpeg::JpegEncoder,
+        png::{CompressionType, FilterType as PngFilter, PngEncoder},
+    },
     imageops::FilterType,
 };
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
@@ -108,16 +111,19 @@ pub(crate) fn prepare(bytes: &[u8], job: Job, stopped: impl Fn() -> bool) -> Opt
                 .map(|()| out)
         }
         Format::Png => {
-            let mut out = Vec::new();
-            PngEncoder::new(&mut out)
-                .write_image(
-                    pixels,
-                    pixels.width(),
-                    pixels.height(),
-                    image::ExtendedColorType::Rgba8,
-                )
-                .ok()
-                .map(|()| out)
+            let quick = png(pixels, CompressionType::Fast);
+            // Photos stay as large with more effort and take seconds.
+            if quick
+                .as_ref()
+                .is_some_and(|quick| quick.len() < pixels.len() / 4)
+            {
+                png(pixels, CompressionType::Level(4))
+                    .into_iter()
+                    .chain(quick)
+                    .min_by_key(Vec::len)
+            } else {
+                quick
+            }
         }
     };
     Some(bytes.map_or(Prepared::Unavailable, Prepared::Clean))
@@ -203,6 +209,19 @@ fn decode_heic_system(bytes: &[u8], width: u32, height: u32) -> Option<Vec<u8>> 
         }
     }
     Some(pixels)
+}
+
+fn png(image: &RgbaImage, effort: CompressionType) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, effort, PngFilter::Adaptive)
+        .write_image(
+            image,
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()
+        .map(|()| out)
 }
 
 fn webp(image: &RgbaImage, quality: u8) -> Option<Vec<u8>> {
@@ -356,6 +375,34 @@ mod tests {
         assert!(sizes[1] > sizes[0]);
         image.get_pixel_mut(1, 1)[3] = 254;
         assert!(matches!(render(&image, 85), Prepared::Transparent));
+    }
+
+    #[test]
+    fn packs_screenshots_tighter_without_changing_a_pixel() {
+        let screenshot = RgbaImage::from_fn(960, 540, |x, y| {
+            let letter = ((x / 12) * 7 + (y / 20) * 13) % 23;
+            let (column, line) = (x % 12, y % 20);
+            if line < 14 && (column == letter % 9 || line == letter % 13) {
+                image::Rgba([230, 232, 235, 255])
+            } else {
+                image::Rgba([16, 18, 20, 255])
+            }
+        });
+        let quick = png(&screenshot, CompressionType::Fast).unwrap();
+        let job = serde_json::from_value(serde_json::json!({"format":"png","edge":0,"quality":85}));
+        let Some(Prepared::Clean(packed)) = prepare(&quick, job.unwrap(), || false) else {
+            panic!("the screenshot was not prepared");
+        };
+        assert!(
+            packed.len() * 10 < quick.len() * 9,
+            "{} bytes, {} before",
+            packed.len(),
+            quick.len()
+        );
+        assert_eq!(
+            image::load_from_memory(&packed).unwrap().into_rgba8(),
+            screenshot
+        );
     }
 
     #[test]

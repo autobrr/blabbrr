@@ -94,6 +94,36 @@ func redirect(to string) http.HandlerFunc {
 
 func allowAll(string) error { return nil }
 
+func TestACardNeedsOnlyTheHeadOfAPage(t *testing.T) {
+	p, _ := newFakeWeb(t, map[string]http.HandlerFunc{
+		"slow.example.com/": func(response http.ResponseWriter, request *http.Request) {
+			response.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
+			_, _ = response.Write([]byte("<html><head><title>Caf\xe9 " + strings.Repeat("o", 2000) + "</title></head><body>"))
+			_ = http.NewResponseController(response).Flush()
+			<-request.Context().Done()
+		},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	preview, err := p.Preview(ctx, "https://slow.example.com/", allowAll)
+	if err != nil || !strings.HasPrefix(preview.Title, "Café ooo") {
+		t.Fatalf("a page whose body never ends gave %q: %v", preview.Title, err)
+	}
+}
+
+func TestAPageThatBreaksOffInItsHeadHasNoCard(t *testing.T) {
+	p, _ := newFakeWeb(t, map[string]http.HandlerFunc{
+		"broken.example.com/": func(response http.ResponseWriter, _ *http.Request) {
+			response.Header().Set("Content-Type", "text/html")
+			response.Header().Set("Content-Length", "5000")
+			_, _ = response.Write([]byte("<html><head><title>Half a page</title>"))
+		},
+	})
+	if preview, err := p.Preview(t.Context(), "https://broken.example.com/", allowAll); err == nil {
+		t.Fatalf("a page that broke off gave the card %+v", preview)
+	}
+}
+
 func TestPreviewsAskForEnglishAcrossRedirectsAndPictures(t *testing.T) {
 	english := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(response http.ResponseWriter, request *http.Request) {

@@ -68,13 +68,20 @@ var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message
 
 var readMentionsInBuffer = fmt.Sprintf(`(SELECT json_group_array(id ORDER BY id) FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d != 0)`, flagHighlight, flagMentionRead)
 
+// A room without chat lowers the average that SQLite keeps for messages_buffer.
+// Without INDEXED BY it then picks that index and reads every counted message.
+var unreadInBuffer = fmt.Sprintf(`CASE WHEN EXISTS (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[3]d != 0 AND (id <= b.mentions_upto OR flags & %[4]d != 0))
+	THEN (SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[1]d = %[2]d AND (id > b.mentions_upto OR flags & %[3]d = 0) AND flags & %[4]d = 0 LIMIT %[5]d))
+	ELSE (SELECT count(*) FROM (SELECT 1 FROM message_log INDEXED BY messages_unread WHERE buffer_id = b.id AND id > b.read_upto AND flags & %[1]d = %[2]d LIMIT %[5]d)) END`,
+	flagConversational|flagSelf, flagConversational, flagHighlight, flagMentionRead, unreadCountCap)
+
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.mentions_upto, b.read_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
-	(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > b.read_upto AND flags & %d = %d AND (id > b.mentions_upto OR flags & %d = 0) AND flags & %d = 0 LIMIT %d)),
+	%s,
 	%s,
 	%s,
 	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
-	flagConversational|flagSelf, flagConversational, flagHighlight, flagMentionRead, unreadCountCap, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
+	unreadInBuffer, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
 
 func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
 	var total int
@@ -123,6 +130,18 @@ func (r *Reader) BufferName(ctx context.Context, network domain.NetworkID, name 
 		return "", fmt.Errorf("load buffer name: %w", err)
 	}
 	return stored, nil
+}
+
+func (r *Reader) OpenQuery(ctx context.Context, network domain.NetworkID, nick string) (domain.BufferID, bool, error) {
+	var id domain.BufferID
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM buffers WHERE network_id = ? AND folded = ? AND kind = ? AND NOT closed AND NOT deleting`, network, domain.Fold(nick), domain.BufferQuery).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("find open private chat %q: %w", nick, err)
+	}
+	return id, true, nil
 }
 
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {

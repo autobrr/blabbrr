@@ -376,6 +376,10 @@ func TestANoticeGoesOutAsANoticeAndAPrivateOneStaysInTheServerBuffer(t *testing.
 		t.Fatalf("a notice to the channel from the server buffer gave %+v, want one line in the channel and no note", elsewhere)
 	}
 
+	if ops := started.command(t, started.status, "/notice @#lounge over here"); len(ops.Messages) != 1 || ops.Messages[0].Buffer != started.lounge || ops.Note != "" {
+		t.Fatalf("a notice to the ops gave %+v, want one line in the channel and no note", ops)
+	}
+
 	started.server.Hold("zeph")
 	quiet := started.command(t, started.lounge, "/notice zeph psst")
 	if len(quiet.Messages) != 1 || quiet.Note != "The notice is in the server buffer." || quiet.Opened != 0 {
