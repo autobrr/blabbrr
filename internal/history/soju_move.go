@@ -43,6 +43,8 @@ type MoveRecord struct {
 	plan string
 }
 
+func (m MoveRecord) refusedResume() bool { return m.State == domain.MoveFailed && m.Paused && m.Owed }
+
 type storedMove struct {
 	Config domain.NetworkConfig          `json:"config"`
 	Sealed map[domain.SecretField]string `json:"sealed,omitempty"`
@@ -104,6 +106,7 @@ func scanSojuMove(row interface{ Scan(dest ...any) error }) (MoveRecord, error) 
 	if err := row.Scan(&move.Network, &move.State, &move.Reason, &move.Untrusted, &move.Source, &move.Fetched, &move.Paused, &move.Owed, &channels, &move.plan); err != nil {
 		return move, err
 	}
+	move.RefusedResume = move.refusedResume()
 	return move, json.Unmarshal([]byte(channels), &move.Channels)
 }
 
@@ -159,41 +162,82 @@ func (s *Store) SojuMovePlan(ctx context.Context, network domain.NetworkID) (Mov
 	return plan, nil
 }
 
-// QueueSojuMove saves a move, and with old messages also the job that brings
-// them first, so a stop in between leaves both or neither.
-func (s *Store) QueueSojuMove(ctx context.Context, network domain.NetworkID, source string, plan MovePlan) (domain.SojuMove, error) {
+type SojuMoveRequest struct {
+	Network domain.NetworkID
+	Add     domain.NetworkConfig
+	Source  string
+	Plan    MovePlan
+}
+
+type QueuedSojuMove struct {
+	Move    domain.SojuMove
+	Added   *domain.Network
+	History *domain.SojuJob
+}
+
+func (s *Store) QueueSojuMoves(ctx context.Context, requests ...SojuMoveRequest) ([]QueuedSojuMove, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.SojuMove{}, fmt.Errorf("begin queueing a move off soju: %w", err)
+		return nil, fmt.Errorf("begin queueing moves off soju: %w", err)
 	}
 	defer rollback(tx)
-	if plan.OldMessages {
-		if err := queueSojuJob(ctx, tx, network); err != nil {
-			return domain.SojuMove{}, err
+	queued := make([]QueuedSojuMove, 0, len(requests))
+	for _, request := range requests {
+		move, err := s.queueSojuMove(ctx, tx, request)
+		if err != nil {
+			return nil, err
+		}
+		queued = append(queued, move)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit moves off soju: %w", err)
+	}
+	return queued, nil
+}
+
+func (s *Store) queueSojuMove(ctx context.Context, tx *sql.Tx, request SojuMoveRequest) (QueuedSojuMove, error) {
+	var queued QueuedSojuMove
+	network := request.Network
+	if network == 0 {
+		added, err := writeNetwork(ctx, tx, s.keys, 0, request.Add, "")
+		if err != nil {
+			return queued, err
+		}
+		network, queued.Added = added.ID, &added
+		if err := reserveIDs(ctx, tx, network); err != nil {
+			return queued, err
 		}
 	}
-	sealed, err := sealMove(s.keys, network, plan)
-	if err != nil {
-		return domain.SojuMove{}, err
+	if request.Plan.OldMessages {
+		if err := queueSojuJob(ctx, tx, network); err != nil {
+			return queued, err
+		}
+		job, err := loadSojuJob(ctx, tx, network)
+		if err != nil {
+			return queued, err
+		}
+		queued.History = &job
 	}
-	queued, err := tx.ExecContext(ctx, `INSERT INTO soju_moves(network_id,position,state,source,plan) VALUES(?1,(SELECT coalesce(max(position),0)+1 FROM soju_moves),?2,?3,?4)
+	sealed, err := sealMove(s.keys, network, request.Plan)
+	if err != nil {
+		return queued, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO soju_moves(network_id,position,state,source,plan) VALUES(?1,(SELECT coalesce(max(position),0)+1 FROM soju_moves),?2,?3,?4)
  ON CONFLICT(network_id) DO UPDATE SET position=excluded.position,state=excluded.state,source=excluded.source,plan=excluded.plan,reason='',untrusted='',fetched=0,channels='[]',
  paused=paused AND source=excluded.source,owed=owed AND source=excluded.source WHERE state IN (?5,?6)`,
-		network, domain.MoveWaiting, source, sealed, domain.MoveFailed, domain.MoveMoved)
+		network, domain.MoveWaiting, request.Source, sealed, domain.MoveFailed, domain.MoveMoved)
 	if err != nil {
-		return domain.SojuMove{}, fmt.Errorf("queue the move of network %d: %w", network, err)
+		return queued, fmt.Errorf("queue the move of network %d: %w", network, err)
 	}
-	if rows, err := queued.RowsAffected(); err != nil || rows == 0 {
-		return domain.SojuMove{}, errors.Join(ErrMoveRunning, err)
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return queued, errors.Join(ErrMoveRunning, err)
 	}
 	move, err := loadSojuMove(ctx, tx, network)
 	if err != nil {
-		return domain.SojuMove{}, err
+		return queued, err
 	}
-	if err := tx.Commit(); err != nil {
-		return domain.SojuMove{}, fmt.Errorf("commit a move off soju: %w", err)
-	}
-	return move.SojuMove, nil
+	queued.Move = move.SojuMove
+	return queued, nil
 }
 
 // JoinedBeforeMove tells a move that has not paused the network yet about a new channel.
@@ -253,6 +297,7 @@ func (s *Store) changeSojuMove(ctx context.Context, tx *sql.Tx, network domain.N
 			return MoveRecord{}, err
 		}
 	}
+	move.RefusedResume = move.refusedResume()
 	if move.Channels == nil {
 		move.Channels = []domain.MoveRoom{}
 	}

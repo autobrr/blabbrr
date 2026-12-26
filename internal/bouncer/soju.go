@@ -43,6 +43,7 @@ type SojuHistory string
 const (
 	SojuHistoryAvailable SojuHistory = "available"
 	SojuHistoryOffline   SojuHistory = "offline"
+	SojuHistoryMemory    SojuHistory = "memory"
 )
 
 func (b *Bouncer) SojuNetworks(ctx context.Context, login SojuLogin) ([]SojuNetwork, error) {
@@ -155,8 +156,11 @@ func (b *Bouncer) sojuTaken() sojuTaken {
 
 func sojuConfig(login SojuLogin, upstream ircconn.BouncerNetwork, names map[string]bool) domain.NetworkConfig {
 	name := upstream.Name
-	if names[strings.ToLower(name)] {
-		name += " (soju)"
+	for i := 1; names[strings.ToLower(name)]; i++ {
+		name = upstream.Name + " (soju)"
+		if i > 1 {
+			name = fmt.Sprintf("%s (soju %d)", upstream.Name, i)
+		}
 	}
 	names[strings.ToLower(name)] = true
 	return domain.NetworkConfig{

@@ -283,7 +283,7 @@ func TestAMoveThatSojuRefusesLeavesTheNetworkThere(t *testing.T) {
 					t.Errorf("the reason %q lacks %q", move.Reason, part)
 				}
 			}
-			if move.Paused != check.paused || l.soju.Paused("sim") != check.paused {
+			if move.RefusedResume != check.paused || move.Paused != check.paused || l.soju.Paused("sim") != check.paused {
 				t.Errorf("paused is %v, and soju has it %v", move.Paused, l.soju.Paused("sim"))
 			}
 			if err := saySame(t.Context(), l.bouncer, l.network, personalMessage{room: "#lounge", text: "still here", tag: "one"}); err != nil {
@@ -458,7 +458,7 @@ func TestASecondAttemptKnowsThatSojuHasTheNetworkOnAgain(t *testing.T) {
 	l.soju.Resume("sim")
 	l.request.Account, l.request.AccountPassword = "silt", "wrong"
 	l.start(t)
-	if move := l.reaches(t, domain.MoveFailed); move.Paused {
+	if move := l.reaches(t, domain.MoveFailed); move.Paused || move.RefusedResume {
 		t.Errorf("the move ended as %+v, but soju has the network on", move)
 	}
 }

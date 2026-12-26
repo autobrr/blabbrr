@@ -100,40 +100,61 @@ func (b *Bouncer) StartMove(ctx context.Context, request MoveRequest) (domain.So
 		if err != nil {
 			return domain.SojuMove{}, err
 		}
-		config := b.configOf(running)
-		if _, _, soju := sojuBinding(config); !soju {
-			return domain.SojuMove{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
-		}
-		if strings.EqualFold(config.Address, plan.Config.Address) {
-			return domain.SojuMove{}, fmt.Errorf("%w: enter the address of the IRC server instead of the soju address", ErrInvalid)
-		}
-		if b.moving.Load() {
-			return domain.SojuMove{}, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
-		}
-		move, err := b.store.QueueSojuMove(ctx, request.Network, sourceOf(config), plan)
+		move, err := moveOf(b.configOf(running), plan)
 		if err != nil {
 			return domain.SojuMove{}, err
 		}
-		b.hub.Publish(domain.SojuMoveChanged{Move: move})
-		if plan.OldMessages {
-			job, err := b.reader.SojuJob(ctx, request.Network)
-			if err != nil {
-				return domain.SojuMove{}, err
-			}
-			b.hub.Publish(domain.SojuJobChanged{Job: job})
+		move.Network = request.Network
+		moves, err := b.queueMoves(ctx, move)
+		if err != nil {
+			return domain.SojuMove{}, err
 		}
-		return move, nil
+		return moves[0], nil
 	})
-	switch {
-	case errors.Is(err, history.ErrMoveRunning):
-		return domain.SojuMove{}, fmt.Errorf("%w: this network is already moving off soju", ErrInvalid)
-	case errors.Is(err, history.ErrNothingReserved):
-		return domain.SojuMove{}, errImportOffline
-	case err != nil:
+	if err != nil {
 		return domain.SojuMove{}, err
 	}
 	b.wakeSoju()
 	return move, nil
+}
+
+func moveOf(config domain.NetworkConfig, plan history.MovePlan) (history.SojuMoveRequest, error) {
+	if _, _, soju := sojuBinding(config); !soju {
+		return history.SojuMoveRequest{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
+	}
+	if strings.EqualFold(config.Address, plan.Config.Address) {
+		return history.SojuMoveRequest{}, fmt.Errorf("%w: enter the address of the IRC server instead of the soju address", ErrInvalid)
+	}
+	return history.SojuMoveRequest{Source: sourceOf(config), Plan: plan}, nil
+}
+
+func (b *Bouncer) queueMoves(ctx context.Context, requests ...history.SojuMoveRequest) ([]domain.SojuMove, error) {
+	if b.moving.Load() {
+		return nil, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
+	}
+	queued, err := b.store.QueueSojuMoves(ctx, requests...)
+	switch {
+	case errors.Is(err, history.ErrMoveRunning):
+		return nil, fmt.Errorf("%w: this network is already moving off soju", ErrInvalid)
+	case errors.Is(err, history.ErrNothingReserved):
+		return nil, errImportOffline
+	case err != nil:
+		return nil, err
+	}
+	moves := make([]domain.SojuMove, 0, len(queued))
+	for _, entry := range queued {
+		if entry.Added != nil {
+			if err := b.startNetwork(ctx, *entry.Added, entry.Move.State); err != nil {
+				return nil, err
+			}
+		}
+		b.hub.Publish(domain.SojuMoveChanged{Move: entry.Move})
+		if entry.History != nil {
+			b.hub.Publish(domain.SojuJobChanged{Job: *entry.History})
+		}
+		moves = append(moves, entry.Move)
+	}
+	return moves, nil
 }
 
 func (b *Bouncer) sojuWorkEnded(ctx context.Context, network domain.NetworkID) error {

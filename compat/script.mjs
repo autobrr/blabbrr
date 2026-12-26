@@ -243,6 +243,22 @@ export async function play({ root, irc, version }) {
     session.send(workshop.id, { text: "hello from the other side", quote: "never" })
     await until(() => answers["POST /api/buffers/*/messages 200"] && !state().timelines.get(workshop.id)?.pending.length, "a message after the move")
   }
+  const setUpFromSoju = async (before) => {
+    const login = { address: irc, tls: false, ...account }
+    const [here] = await api.previewSoju(login)
+    assert.deepEqual([here.name, here.network, here.direct], ["Lantern", before, true])
+    await session.removeNetwork(before)
+    const [offer] = await api.previewSoju(login)
+    assert.deepEqual([offer.name, offer.network, offer.direct, offer.paused, offer.history], ["Lantern", 0, undefined, true, "available"])
+    await session.moveFromSoju(login, [{
+      soju: offer.soju, network: 0, address: irc.replace("127.0.0.1", "localhost"), tls: false, nick: "silted", username: "", realname: "",
+      channels: offer.channels.map(({ name }) => ({ name })), oldMessages: true,
+    }])
+    const [network, move] = await until(() => [...state().sojuMoves].find(([, entry]) => ["moved", "failed"].includes(entry.state)), "the end of the move of a new network")
+    assert.deepEqual(move, { network, state: "moved", paused: true, channels: [] })
+    await until(() => ["done", "failed"].includes(state().sojuJobs.get(network)?.state), "the old messages of a new network")
+    assert(state().sojuJobs.get(network).added > 400, "The old messages did not arrive")
+  }
   const members = () => until(() => state().roster.state === "ready", "the members of the channel")
   const delivered = (wanted, name) => until(() => {
     const sent = lines().find((message) => message.self && wanted(message))
@@ -341,6 +357,7 @@ export async function play({ root, irc, version }) {
     if (state().support["soju-history"]) {
       const network = await oldMessages()
       if (state().support["soju-move"]) await leaveSoju(network)
+      if (state().support["soju-setup"]) await setUpFromSoju(network)
     }
 
     await chat("good night")

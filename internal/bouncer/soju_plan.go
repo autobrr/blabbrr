@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
@@ -56,29 +57,42 @@ func (b *Bouncer) PlanMove(ctx context.Context, id domain.NetworkID) (MovePlan, 
 	if at < 0 {
 		return MovePlan{}, fmt.Errorf("%w: soju has no network named %s anymore", ErrInvalid, name)
 	}
-	upstream := listed[at]
-	plan := MovePlan{Network: id, Name: config.Name, Address: directAddress(upstream), TLS: upstream.TLS, Nick: upstream.Nick, Username: upstream.Username, Realname: upstream.Realname}
+	plan := planFor(listed[at], id, config.Name)
 	if plan.History, err = b.sojuHistory(ctx, id); err != nil {
 		return MovePlan{}, err
 	}
-	control, err := ircconn.OpenSojuControl(ctx, b.sojuLogin(running, sojuMoveClient))
-	if err != nil {
-		return MovePlan{}, unreachableSoju(err)
-	}
-	defer control.Close()
-	link, err := control.Link(ctx)
-	if err != nil {
-		return MovePlan{}, unreachableSoju(err)
-	}
-	plan.Paused = link.Paused
-	if plan.Login, plan.Account, err = control.SASL(ctx); err != nil {
-		return MovePlan{}, unreachableSoju(err)
-	}
-	found := control.Channels(ctx)
 	saved, err := b.reader.SavedChannels(ctx, id)
 	if err != nil {
 		return MovePlan{}, err
 	}
+	if err := plan.askSoju(ctx, b.sojuLogin(running, sojuMoveClient), saved); err != nil {
+		return MovePlan{}, unreachableSoju(err)
+	}
+	return plan, nil
+}
+
+func planFor(upstream ircconn.BouncerNetwork, id domain.NetworkID, name string) MovePlan {
+	return MovePlan{
+		Network: id, Name: name, Address: directAddress(upstream), TLS: upstream.TLS, Nick: upstream.Nick, Username: upstream.Username, Realname: upstream.Realname,
+		Channels: []PlannedRoom{},
+	}
+}
+
+func (plan *MovePlan) askSoju(ctx context.Context, login ircconn.HistoryLogin, saved []history.SavedChannel) error {
+	control, err := ircconn.OpenSojuControl(ctx, login)
+	if err != nil {
+		return err
+	}
+	defer control.Close()
+	link, err := control.Link(ctx)
+	if err != nil {
+		return err
+	}
+	signIn, account, err := control.SASL(ctx)
+	if err != nil {
+		return err
+	}
+	found := control.Channels(ctx)
 	var joined []string
 	for _, room := range found.Rooms {
 		if room.State == "joined" {
@@ -87,13 +101,16 @@ func (b *Bouncer) PlanMove(ctx context.Context, id domain.NetworkID) (MovePlan, 
 	}
 	modes, err := control.Modes(ctx, joined)
 	if err != nil {
-		return MovePlan{}, unreachableSoju(err)
+		return err
 	}
-	plan.Complete, plan.Channels = found.Complete, make([]PlannedRoom, 0, len(found.Rooms))
+	plan.Paused, plan.Login, plan.Account, plan.Complete = link.Paused, signIn, account, found.Complete
+	if !control.KeepsHistory() {
+		plan.History = SojuHistoryMemory
+	}
 	for _, room := range moveRooms(found, saved) {
 		plan.Channels = append(plan.Channels, plannedRoom(room, modes))
 	}
-	return plan, nil
+	return nil
 }
 
 func plannedRoom(room SojuRoom, modes []ircconn.ChannelModes) PlannedRoom {

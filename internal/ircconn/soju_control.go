@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	serviceNick = "BouncerServ"
-	serviceWait = 15 * time.Second
+	serviceNick      = "BouncerServ"
+	serviceWait      = 15 * time.Second
+	awayBeforeSignIn = "AWAY :*\r\n"
 )
 
 // ServiceRefusedError is what BouncerServ answered instead of doing what it was asked.
@@ -70,6 +71,11 @@ func OpenSojuControl(ctx context.Context, login HistoryLogin) (*SojuControl, err
 
 func (c *SojuControl) Close() { c.conn.Quit() }
 
+func (c *SojuControl) KeepsHistory() bool {
+	_, acknowledged := c.conn.AcknowledgedCaps()[historyCap]
+	return acknowledged
+}
+
 func bouncerConnection(ctx context.Context, login HistoryLogin) *ircevent.Connection {
 	return &ircevent.Connection{
 		Server:            login.Address,
@@ -88,7 +94,14 @@ func bouncerConnection(ctx context.Context, login HistoryLogin) *ircevent.Connec
 		MaxTotalBatchSize: historyBatchBytes,
 		Log:               log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dial(ctx, listingWait, network, address, login.TLS, login.Pins)
+			conn, err := dial(ctx, listingWait, network, address, login.TLS, login.Pins)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := io.WriteString(conn, awayBeforeSignIn); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
+			return conn, nil
 		},
 	}
 }
