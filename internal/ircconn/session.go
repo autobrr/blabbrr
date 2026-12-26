@@ -102,6 +102,11 @@ type Config struct {
 	OnSupport       func(Support)
 	OnMissedEcho    func()
 	Receipts        bool
+	// OnRegistered hears about every sign-in before the first line that follows
+	// it, and whether the server hands out older messages.
+	OnRegistered func(generation uint64, history bool)
+	// OnHidden hears when the server received something that live chat hides.
+	OnHidden func(target, text string, at time.Time)
 }
 
 type Support struct {
@@ -140,8 +145,7 @@ type Line struct {
 	Unconfirmed bool
 	// Refused is set on a line of our own that the server probably did not take.
 	Refused bool
-	// Repeated is set on a line of our own that soju hands out again after a
-	// lost connection, so it can be the answer to an earlier send.
+	// Repeated is set on a line that soju hands out again after a sign-in.
 	Repeated bool
 	Quiet    bool
 	MsgID    string
@@ -156,6 +160,7 @@ type Line struct {
 	// Command is the IRC command the line arrived as.
 	Command string
 	Settled func(saved bool)
+	Queued  func()
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer instead, as "nick: text".
 	Aside string
@@ -366,6 +371,7 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	var line Line
 	var saved func() (func(Line), error)
 	place := func(placed Line) {
+		placed.Queued = own.enter
 		if line = placed; options.Sent != nil {
 			saved = options.Sent(line)
 		}
@@ -666,6 +672,9 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 	}
 	away := s.away
 	s.mu.Unlock()
+	if s.config.OnRegistered != nil {
+		s.config.OnRegistered(generation, s.conn.ISupport()["CHATHISTORY"] != "")
+	}
 	s.membersChanged(s.roster.Reset(), domain.NickChange{})
 	if away != "" {
 		_ = s.conn.Send("AWAY", away)
@@ -969,7 +978,6 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 		line.Target = line.Nick
 	}
 	line.Role = s.roster.Role(line.Target, line.Nick)
-	line.Repeated = line.Self && s.config.Receipts && message.HasTag("batch")
 	return line, true
 }
 

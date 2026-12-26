@@ -70,7 +70,7 @@ func (w *sojuMove) fetchLateChat(ctx context.Context, work *sojuImport, chat irc
 		return err
 	}
 	since = max(since-lateMargin, earliest)
-	through, err := ircconn.Since(since-since%1000, chat.Latest)
+	through, err := ircconn.Since(since - since%1000)
 	if err != nil {
 		return err
 	}

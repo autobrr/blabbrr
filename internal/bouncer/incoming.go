@@ -27,6 +27,7 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
+	released   bool
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -63,6 +64,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 		pending = pending[:0]
 	}
 	receive := func(op operation) {
+		if b.holdsBack(op) {
+			return
+		}
 		if op.run != nil {
 			flush()
 			switch {
@@ -102,7 +106,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
-			case op.line.Repeated && b.confirmSaved(incoming, draft, flush):
+			case op.line.Repeated && op.line.Self && b.confirmSaved(incoming, draft, flush):
 				op.line.Settle(true)
 				running.live.prepare(op.line).finish(nil)
 			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
@@ -129,6 +133,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			due = timer.C
 		}
 	}
+	b.intake = intake{receive: receive, flush: flush}
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
@@ -148,6 +153,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			receive(op)
 		}
 	}
+	b.eachCatchUp((*catchUp).close)
 	close(b.draining)
 	b.submitting.Lock()
 	close(b.ops)
@@ -159,6 +165,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 		receive(op)
 	}
 	flush()
+	b.eachCatchUp((*catchUp).stop)
 	if incoming.Err() != nil {
 		return fmt.Errorf("could not finish saving incoming messages before shutdown: %w", context.DeadlineExceeded)
 	}

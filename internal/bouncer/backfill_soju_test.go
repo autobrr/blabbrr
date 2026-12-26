@@ -110,14 +110,6 @@ func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simn
 		t.Fatal(err)
 	}
 	network := imported[0].ID
-	// After a lost connection, soju repeats only the chats in which blabbrr confirmed a live message.
-	reader.hearsLive(t, network)
-	follower.send("PRIVMSG elm :blabbrr is here")
-	talk.sayEverywhere("blabbrr is here")
-	for _, name := range []string{"#lounge", "zephyr", "elm"} {
-		waitForLine(t, reader.chat, network, name, "blabbrr is here")
-	}
-	rest(t.Context(), 50*time.Millisecond)
 	reader.hearsLive(t, network)
 	var sent atomic.Int64
 	send := func(reader *sojuReader) (stop func()) {

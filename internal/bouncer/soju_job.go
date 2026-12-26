@@ -386,13 +386,21 @@ func (w *sojuImport) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.source = sourceOf(w.bouncer.configOf(running))
-	w.old, err = ircconn.OpenOldChats(ctx, w.bouncer.sojuLogin(running, sojuHistoryClient))
+	config := w.bouncer.configOf(running)
+	w.source = sourceOf(config)
+	w.old, err = ircconn.OpenOldChats(ctx, historyLogin(config, w.bouncer.statusOf(running).Nick))
 	return err
 }
 
+func historyLogin(config domain.NetworkConfig, nick string) ircconn.HistoryLogin {
+	return sojuLoginAs(config, nick, sojuHistoryClient)
+}
+
 func (b *Bouncer) sojuLogin(running *network, client string) ircconn.HistoryLogin {
-	config := b.configOf(running)
+	return sojuLoginAs(b.configOf(running), b.statusOf(running).Nick, client)
+}
+
+func sojuLoginAs(config domain.NetworkConfig, nick, client string) ircconn.HistoryLogin {
 	username, name, _ := sojuBinding(config)
 	return ircconn.HistoryLogin{
 		Pins:     config.Pins,
@@ -400,7 +408,7 @@ func (b *Bouncer) sojuLogin(running *network, client string) ircconn.HistoryLogi
 		TLS:      config.TLS,
 		Account:  sojuAccount(username, name) + "@" + client,
 		Password: config.Secrets.AccountPassword,
-		Nick:     b.statusOf(running).Nick,
+		Nick:     nick,
 		Network:  name,
 	}
 }
@@ -438,6 +446,9 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			}
 		}
 		if len(page.Lines) > 0 {
+			if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
+				return err
+			}
 			if err := session.CaughtUp(ctx, generation); err != nil {
 				return err
 			}

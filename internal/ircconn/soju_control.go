@@ -76,7 +76,7 @@ func bouncerConnection(ctx context.Context, login HistoryLogin) *ircevent.Connec
 		Nick:              cmp.Or(login.Nick, nickFrom(login.Account)),
 		User:              login.Account,
 		RealName:          "blabbrr",
-		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, "soju.im/no-implicit-names"},
+		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, metadataCap, "soju.im/no-implicit-names"},
 		UseSASL:           true,
 		SASLLogin:         login.Account,
 		SASLPassword:      login.Password,

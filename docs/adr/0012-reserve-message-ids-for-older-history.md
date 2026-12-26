@@ -59,11 +59,11 @@ Networks from before this change, and those that an offline importer creates, ha
 
 Each network that brings its older messages has one saved job: waiting, fetching, adding, and then done, failed or unavailable. The worker takes one network at a time. The pages, the place in each conversation and the state are in the user's database, so a restart continues with the next page and ends with the same result.
 
-The fetch uses a second connection with its own client name. Asking for `draft/chathistory` on the live connection would make soju stop replaying what that connection missed. soju's replay has a gap of its own, with or without this job: it skips a conversation that another client already used and in which blabbrr has received nothing live yet. A message that arrives there while blabbrr is disconnected stays in soju, unless the job fetches it later.
+The fetch uses a second connection with its own client name. Asking for `draft/chathistory` on the live connection would make soju stop replaying what that connection missed. soju's replay has a gap of its own: it skips a conversation that another client already used and in which blabbrr has received nothing live yet. Catching up, described below, fetches what arrives there while blabbrr is disconnected. The job stores a page only once that is done.
 
-soju asks for a receipt after every live message and repeats what has none after a reconnect. blabbrr answers once the message is saved, so a stop or a crash in between leaves it to be repeated. A receipt covers everything before it in that conversation, so a message that could not be saved holds back the later receipts of its conversation. soju repeats it after the next reconnect. soju repeats at most 4,000 messages, so blabbrr stops waiting once that many have followed. A stop asks soju for one last answer, saves everything before it, sends the receipts and takes nothing more, for at most two seconds. After a lost connection blabbrr still knows which saved messages have no receipt and skips them when soju repeats them. After a crash it does not, so messages from the last few milliseconds can show twice. A receipt that was sent but never reached soju has the same effect.
+soju asks for a receipt after every live message and repeats what has none after a reconnect. blabbrr answers once the message is saved, so a stop or a crash in between leaves it to be repeated. A receipt covers everything before it in that conversation, so a message that could not be saved holds back the later receipts of its conversation. soju repeats it after the next reconnect. soju repeats at most 4,000 messages, so blabbrr stops waiting once that many have followed. A stop asks soju for one last answer, saves everything before it, sends the receipts and takes nothing more, for at most two seconds. After a lost connection blabbrr still knows which saved messages have no receipt and skips them when soju repeats them. After a crash it does not, and a receipt can be sent without ever reaching soju. So blabbrr compares every repeat with what is saved before it goes in.
 
-soju asks for no receipt for what it repeats and takes it for delivered as it sends it. The IRC library hands over a conversation's repeat once it is complete. A crash or a lost connection before that can lose the whole repeat from live chat, although soju still holds it. The job reads the network's own encrypted login each time it connects and keeps no copy.
+soju asks for no receipt for what it repeats and takes it for delivered as it sends it. The IRC library hands over a conversation's repeat once it is complete. A crash or a lost connection before that can lose the whole repeat, and catching up then fetches it. The job reads the network's own encrypted login each time it connects and keeps no copy.
 
 A lost connection is tried again for five minutes. After that the job fails with a reason and keeps what it fetched, so Try again continues there. A soju that keeps messages in memory answers that it does not know the command, and that ends the job as unavailable. One conversation that soju cannot read fails the whole network, because the messages of a network are placed together. The reason names it.
 
@@ -76,5 +76,28 @@ Adding rests four times as long as each step took, so live chat keeps most of th
 Conversations that only soju knows start hidden. When the messages are in place, private chats with a message from the last 30 days open. Channels that were left or detached stay hidden, because soju is not in them or was asked to keep them out of sight, and search finds them. A hidden channel opens with its first live message or join, unless the person left it here. A private chat that the person closes during the job stays closed.
 
 On networks that treat `nick[a]` and `nick{a}` as two people, blabbrr keeps both in one conversation. Their older messages then follow one another instead of mixing by time, and the ones that arrived both ways can show twice.
+
+### Catching up after an absence
+
+soju's replay alone can miss messages, so blabbrr also asks soju for everything since a saved mark. The mark says how far a network is certainly caught up. It is the time of a message from soju, not the time of the disconnect, and it only moves once everything before it is saved. A message that could not be saved stops it.
+
+After each sign-in, a second connection lists the conversations with something since the mark and fetches those messages, from a minute earlier to be safe. Each one that has no saved copy becomes a new message: unread, with alerts, in soju's order. A conversation that blabbrr has never seen opens for it, and so does a closed private chat. Older history stays out. A network without a mark first looks where soju's messages end and starts there. An upgrade starts from the newest saved message.
+
+Live lines from soju wait until the missed ones before them are in place, for at most two seconds. When nothing was missed, that takes eight to ten round trips to soju, or less than half a second at 50 milliseconds each. It only happens right after a sign-in. Messages that you send leave at once and only wait for their place in the history.
+
+- When soju is slow, refuses the second connection or has very much to hand over, live chat goes on after those two seconds. The missed messages arrive later, below newer ones. They are late, not lost.
+- When something fails, blabbrr tries again from the same mark, one connection at a time. The wait starts at a quarter of a second, doubles up to 30 seconds and starts over after 30 seconds without an attempt. When the next try is more than half a second away, live chat is not held at all. So after several lost connections in a row, some messages are late.
+- soju tells whether it has any history when blabbrr signs in. When it keeps messages in memory, there is no second connection and no wait, and the gap in its replay stays.
+
+What live chat would not show stays out: people who are ignored here or blocked in soju, the invite commands and other commands that blabbrr sends when it signs in, and messages that were deleted here or removed by the history limit. Pointing the network at another soju network starts a new mark. Leaving soju removes it.
+
+Some messages can still show twice or stay in soju:
+
+- In text logs, a message to only the channel operators can show twice, because the log does not say who it was for.
+- Text logs hold no host names. A missed message from someone who is ignored by host shows if that person is in no channel with you when blabbrr comes back.
+- In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
+- When the network's clock goes back by more than a minute while blabbrr is away, messages from after the step stay in soju if their time is before the mark.
+- If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.
+- The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.
 
 A conversation tells the clients which change of its history only added older messages. A client that saw every change before it keeps what it shows and asks for more when the reader scrolls up. Older clients load the conversation again.

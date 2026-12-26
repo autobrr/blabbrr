@@ -34,6 +34,12 @@ const (
 	quietStretch      = 90 * 24 * time.Hour
 	probesAtOnce      = 32
 	settledAfter      = 2000
+	recentTail        = 100
+	fileDrift         = 60 * 60_000
+	futureAfter       = 10 * time.Minute
+	metadataCap       = "draft/metadata-2"
+	blockedKey        = "soju.im/blocked"
+	metadataEnd       = "770"
 )
 
 var (
@@ -63,8 +69,11 @@ type OldChats struct {
 	network  string
 	page     int
 	lost     chan struct{}
+	sending  guard.Mutex
 	asking   guard.Mutex
 	answers  []chan historyAnswer
+	blocked  map[string]bool
+	listed   chan struct{}
 	requests atomic.Int64
 }
 
@@ -83,6 +92,8 @@ type OldPage struct {
 	Lines   []Line
 	Through string
 	Skipped bool
+	// Last is set when soju had nothing after this page when it answered.
+	Last bool
 }
 
 type oldLine struct {
@@ -92,16 +103,14 @@ type oldLine struct {
 }
 
 type historyPlace struct {
-	At  domain.UnixMilli `json:"at"`
-	End domain.UnixMilli `json:"end,omitzero"`
-	// Until is where the search for messages after a long silence ends.
-	Until domain.UnixMilli `json:"until,omitzero"`
-	Seen  []string         `json:"seen,omitempty"`
+	At   domain.UnixMilli `json:"at"`
+	End  domain.UnixMilli `json:"end,omitzero"`
+	Seen []string         `json:"seen,omitempty"`
 }
 
 func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 	conn := bouncerConnection(ctx, login)
-	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{})}
+	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{}), blocked: make(map[string]bool), listed: make(chan struct{}, 1)}
 	lost := sync.OnceFunc(func() { close(chats.lost) })
 	conn.AddDisconnectCallback(func(ircmsg.Message) { lost() })
 	conn.AddBatchCallback(func(batch *ircevent.Batch) bool {
@@ -121,6 +130,7 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 			chats.answer(historyAnswer{err: ErrNoHistory})
 		}
 	})
+	chats.learnBlocked()
 	if err := signIn(ctx, conn); err != nil {
 		return nil, err
 	}
@@ -152,17 +162,9 @@ func (o *OldChats) answer(got historyAnswer) {
 }
 
 func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.Batch, error) {
-	waiting := make([]chan historyAnswer, 0, len(requests))
-	for _, request := range requests {
-		answer := make(chan historyAnswer, 1)
-		o.asking.Lock()
-		o.answers = append(o.answers, answer)
-		o.asking.Unlock()
-		o.requests.Add(1)
-		if err := o.conn.Send("CHATHISTORY", request...); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrHistoryLost, err)
-		}
-		waiting = append(waiting, answer)
+	waiting, err := o.send(requests)
+	if err != nil {
+		return nil, err
 	}
 	timer := time.NewTimer(historyWait)
 	defer timer.Stop()
@@ -184,6 +186,24 @@ func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.B
 	return batches, failed
 }
 
+func (o *OldChats) send(requests [][]string) ([]chan historyAnswer, error) {
+	o.sending.Lock()
+	defer o.sending.Unlock()
+	waiting := make([]chan historyAnswer, 0, len(requests))
+	for _, request := range requests {
+		answer := make(chan historyAnswer, 1)
+		o.asking.Lock()
+		o.answers = append(o.answers, answer)
+		o.asking.Unlock()
+		o.requests.Add(1)
+		if err := o.conn.Send("CHATHISTORY", request...); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHistoryLost, err)
+		}
+		waiting = append(waiting, answer)
+	}
+	return waiting, nil
+}
+
 func stamped(at domain.UnixMilli) string {
 	return "timestamp=" + time.UnixMilli(int64(at)).UTC().Format(historyStamp)
 }
@@ -203,22 +223,13 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 	complete = rooms.Complete
 	seen := make(map[string]bool)
 	for since, stale := historyStart, 0; ; {
-		batches, err := o.ask(ctx, []string{"TARGETS", stamped(since - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+		listed, err := o.targets(ctx, since)
 		if err != nil {
 			return nil, false, err
 		}
-		newest, targets := since, 0
+		newest, targets := since, len(listed)
 		stale++
-		for _, item := range batches[0].Items {
-			if len(item.Params) < 3 {
-				continue
-			}
-			at, err := time.Parse(time.RFC3339Nano, item.Params[2])
-			if err != nil {
-				return nil, false, fmt.Errorf("%w: it lists a chat with the time %q", ErrHistoryFailed, item.Params[2])
-			}
-			chat := OldChat{Name: item.Params[1], Latest: domain.UnixMilli(at.UnixMilli())}
-			targets++
+		for _, chat := range listed {
 			newest = max(newest, chat.Latest)
 			if !seen[chat.Name] {
 				seen[chat.Name], stale = true, 0
@@ -240,6 +251,25 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 		since = newest
 	}
 	return append(chats, o.unnamed(rooms.Rooms, chats)...), complete, context.Cause(ctx)
+}
+
+func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {
+	batches, err := o.ask(ctx, []string{"TARGETS", stamped(max(since, historyStart) - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+	if err != nil {
+		return nil, err
+	}
+	chats := make([]OldChat, 0, len(batches[0].Items))
+	for _, item := range batches[0].Items {
+		if len(item.Params) < 3 {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, item.Params[2])
+		if err != nil {
+			return nil, fmt.Errorf("%w: it lists a chat with the time %q", ErrHistoryFailed, item.Params[2])
+		}
+		chats = append(chats, OldChat{Name: item.Params[1], Latest: domain.UnixMilli(at.UnixMilli())})
+	}
+	return chats, nil
 }
 
 var inFileName = strings.NewReplacer("/", "-", `\`, "-")
@@ -315,7 +345,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	}
 	switch {
 	case read.crowded && len(fresh) == 0:
-		next = historyPlace{At: place.At + 1, End: place.End, Until: place.Until}
+		next = historyPlace{At: place.At + 1, End: place.End}
 		if place.At%1000 == 0 && !read.exact {
 			next.At = place.At + 1000
 		}
@@ -325,7 +355,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 			covered += 1000
 		}
 		if len(fresh) == 0 && (place.End == 0 || covered < place.End) {
-			next = historyPlace{At: covered, End: place.End, Until: place.Until}
+			next = historyPlace{At: covered, End: place.End}
 		}
 	case len(fresh) == 0:
 		if next.At, err = o.beyondSilence(ctx, chat, place, read.exact); err != nil {
@@ -341,7 +371,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	if err != nil {
 		return OldPage{}, fmt.Errorf("record how far a chat was fetched: %w", err)
 	}
-	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0}
+	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, Last: !read.more && (read.exact || read.through > tomorrow())}
 	if len(fresh) == 0 && next.At == place.At {
 		page.Through = through
 	}
@@ -352,20 +382,6 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 		}
 	}
 	return page, nil
-}
-
-// Since is the place to ask for everything from a time onwards in a chat that
-// soju listed with its latest message, if it did.
-func Since(at, latest domain.UnixMilli) (string, error) {
-	place := historyPlace{At: at}
-	if latest != 0 {
-		place.Until = latest + domain.UnixMilli(quietStretch.Milliseconds())
-	}
-	encoded, err := json.Marshal(place)
-	if err != nil {
-		return "", fmt.Errorf("record where to continue a chat: %w", err)
-	}
-	return string(encoded), nil
 }
 
 func (p *OldPage) name(message ircmsg.Message) {
@@ -394,7 +410,7 @@ func (o *OldChats) line(chat string, old oldLine) (Line, bool) {
 }
 
 func (p historyPlace) after(lines []oldLine) historyPlace {
-	next := historyPlace{At: p.At, End: p.End, Until: p.Until}
+	next := historyPlace{At: p.At, End: p.End}
 	for _, line := range lines {
 		if next.End == 0 || line.at < next.End {
 			next.At = max(next.At, line.at)
@@ -550,9 +566,6 @@ func tomorrow() domain.UnixMilli { return domain.UnixMilli(time.Now().AddDate(0,
 
 func (o *OldChats) beyondSilence(ctx context.Context, chat string, place historyPlace, exact bool) (domain.UnixMilli, error) {
 	since, until := place.At, tomorrow()
-	if place.Until != 0 {
-		until = min(until, place.Until)
-	}
 	if exact {
 		return since, nil
 	}

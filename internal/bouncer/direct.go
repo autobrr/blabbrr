@@ -260,6 +260,7 @@ func (b *Bouncer) matchAway(ctx context.Context, running *network, session *ircc
 // goDirectLocked puts a network on the direct connection that a trial opened. The caller holds the lock of the trial.
 func (b *Bouncer) goDirectLocked(ctx context.Context, running *network, config domain.NetworkConfig, session *ircconn.Session, trial *directTrial, rooms []domain.Buffer) {
 	b.disconnect(running)
+	b.leaveSoju(ctx, running.id)
 	b.mu.Lock()
 	running.session = session
 	running.config = config

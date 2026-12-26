@@ -62,6 +62,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		case domain.BufferServer:
 			return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, history.ErrDeleteKind)
 		}
+		running.catchUp.forget(room.Name)
 		gone, err := b.store.BeginDeletion(ctx, id)
 		if errors.Is(err, history.ErrDeleteOpen) || errors.Is(err, history.ErrDeleteKind) {
 			return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, err)
