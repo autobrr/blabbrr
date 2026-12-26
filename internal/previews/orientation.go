@@ -23,6 +23,11 @@ func sideways(format string, data []byte) bool {
 
 func jpegExif(data []byte) []byte {
 	for offset := 2; offset+4 <= len(data) && data[offset] == 0xff; {
+		// A marker may be padded with more 0xff bytes.
+		if data[offset+1] == 0xff {
+			offset++
+			continue
+		}
 		marker, size := data[offset+1], int(binary.BigEndian.Uint16(data[offset+2:]))
 		// The picture itself starts here, and no header follows it.
 		if marker == 0xda || size < 2 || offset+2+size > len(data) {

@@ -299,7 +299,8 @@ impl Window {
             .instant_changes();
         let thumbnail = self.media.photo(&Picture::Preview(viewer.token.clone()));
         if let Some(photo) = viewer.photo.as_ref().or(thumbnail) {
-            picture = picture.pixels_fit(photo, rune::SurfaceFit::Fill);
+            // An older server reports the size of a photo from a phone before it is turned.
+            picture = picture.pixels_fit(photo, rune::SurfaceFit::Fit);
         }
         let mut stage = el()
             .key("image-preview-body")

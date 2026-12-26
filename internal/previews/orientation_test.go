@@ -66,6 +66,10 @@ func TestAPhotoFromAPhoneIsMeasuredUpright(t *testing.T) {
 			}
 		}
 	}
+	padded := bytes.Replace(jpegWith(t, exifWith(binary.BigEndian, 6)), []byte{0xff, 0xe1}, []byte{0xff, 0xff, 0xff, 0xe1}, 1)
+	if !sideways("jpeg", padded) {
+		t.Error("a JPEG photo with padding before its Exif data is not measured upright")
+	}
 	if !sideways("webp", webpWith(t, exifWith(binary.LittleEndian, 6))) {
 		t.Error("a WebP photo that asks for a quarter turn is not measured upright")
 	}
