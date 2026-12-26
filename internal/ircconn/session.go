@@ -204,6 +204,7 @@ type Session struct {
 	onceNext      int
 	authTimer     *time.Timer
 	generation    uint64
+	leaving       map[string]bool
 	connection    string
 	operator      bool
 	operReply     chan error
@@ -623,6 +624,7 @@ func (s *Session) onDisconnected() {
 	s.topics = topics{}
 	s.generation++
 	s.authenticated = false
+	s.leaving = nil
 	if s.authTimer != nil {
 		s.authTimer.Stop()
 		s.authTimer = nil
@@ -756,9 +758,18 @@ func (s *Session) Remember(channel Channel, generation uint64) bool {
 	return s.registered
 }
 
+// Join keeps a channel for later connections and joins it now, unless the
+// network already has us in it. An IRC client that joins its own list of
+// channels each time it attaches would otherwise flood the network.
 func (s *Session) Join(channel Channel) {
 	s.stopRetrying(channel.Name)
-	if s.Remember(channel, 0) {
+	if !s.Remember(channel, 0) {
+		return
+	}
+	s.mu.Lock()
+	leaving := s.leaving[domain.Fold(channel.Name)]
+	s.mu.Unlock()
+	if leaving || !s.Joined(channel.Name) {
 		_ = s.join(channel)
 	}
 }
@@ -779,6 +790,7 @@ func (s *Session) Part(name, reason string) bool {
 	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
 		return false
 	}
+	s.setLeaving(name, true)
 	if reason == "" {
 		return s.conn.Part(name) == nil
 	}
@@ -823,6 +835,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 			s.stopRetrying(channel)
 		}
 	}
+	if message.Command == "PART" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.setLeaving(channel, true)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.registered || generation != s.generation {
@@ -848,6 +865,20 @@ func (s *Session) join(channel Channel) error {
 		return s.conn.Send("JOIN", channel.Name, channel.Key)
 	}
 	return s.conn.Join(channel.Name)
+}
+
+// setLeaving notes a PART on its way, so a JOIN right after it still goes out.
+func (s *Session) setLeaving(name string, leaving bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !leaving {
+		delete(s.leaving, domain.Fold(name))
+		return
+	}
+	if s.leaving == nil {
+		s.leaving = make(map[string]bool)
+	}
+	s.leaving[domain.Fold(name)] = true
 }
 
 func (s *Session) configured(channel string) (Channel, bool) {
@@ -970,6 +1001,9 @@ func (s *Session) onPart(message ircmsg.Message) {
 		s.forgetModes(line.Target)
 	}
 	changed := s.track(message)
+	if line.Self {
+		s.setLeaving(line.Target, false)
+	}
 	s.sink.Line(line)
 	s.membersChanged(changed, domain.NickChange{Removed: line.Nick})
 }
