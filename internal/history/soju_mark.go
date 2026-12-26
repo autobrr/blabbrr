@@ -151,6 +151,12 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 	return copies, nil
 }
 
+// Milliseconds reports whether a message here shows that soju keeps more than
+// whole seconds.
+func (c *Copies) Milliseconds() bool {
+	return slices.ContainsFunc(c.lines[:c.saved], func(line liveLine) bool { return !line.unconfirmed && line.at%1000 != 0 })
+}
+
 // Hold adds a message that is here and not saved yet.
 func (c *Copies) Hold(draft Draft) {
 	c.lines = append(c.lines, liveLine{sighting: c.sighting(draft), id: math.MaxInt64, unconfirmed: draft.Unconfirmed})

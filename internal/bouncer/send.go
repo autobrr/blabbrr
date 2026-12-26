@@ -190,7 +190,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 			line.ReplyTo = options.ReplyMsgID
 		}
 		tag := lineTag(clientTag, len(stored))
-		saved := enlist(ctx, b, operation{finish: true, network: id, line: &line}, func(ctx context.Context) (domain.Message, error) {
+		saved := enlist(context.WithoutCancel(ctx), b, operation{finish: true, network: id, line: &line}, func(ctx context.Context) (domain.Message, error) {
 			message, err := b.ingest(ctx, id, line, tag, replyTo)
 			b.sent(id, &line, err == nil)
 			return message, err

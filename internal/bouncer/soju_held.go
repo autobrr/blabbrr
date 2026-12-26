@@ -211,6 +211,9 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 			lines = append(lines, *repeats[i].line)
 		}
 		copies, err := c.copies(chat, lines, allWhole(lines))
+		if err == nil && allWhole(lines) && copies.Milliseconds() {
+			copies, err = c.copies(chat, lines, false)
+		}
 		if err != nil {
 			c.log.Error().Err(err).Str("chat", chat).Msg("could not compare what soju repeated, so some of it can show twice")
 			continue
@@ -220,7 +223,7 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 			if found && known.Unconfirmed {
 				c.confirm(known.ID, lines[n])
 			}
-			here[i] = found || c.leavesOut(chat, lines[n], nil)
+			here[i] = found || c.hidesRepeat(chat, lines[n], nil)
 		}
 	}
 	return here

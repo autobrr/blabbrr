@@ -40,13 +40,16 @@ type randomMove struct {
 
 	mu   guard.Mutex
 	kept map[randomLine]int
-	// apart counts the messages whose time is more than a minute behind one
-	// that soju stored earlier, and that did not arrive on a live connection.
-	apart  map[randomLine]int
-	newest map[string]domain.UnixMilli
-	early  bool
-	away   bool
-	alone  bool
+	// apart counts the messages that soju stamped more than a minute before
+	// the last ones that blabbrr has, and that no live connection brought.
+	apart   map[randomLine]int
+	newest  map[string]domain.UnixMilli
+	mark    domain.UnixMilli
+	missed  domain.UnixMilli
+	stepped bool
+	early   bool
+	away    bool
+	alone   bool
 }
 
 func (m *randomMove) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
@@ -60,19 +63,31 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 	line, alone := randomLine{chat, said.Nick, said.Text}, m.alone && chat == randomDetached
 	m.kept[line]++
 	at := ircconn.Trusted(domain.UnixMilli(said.At.UnixMilli()), time.Now())
-	if m.away && at < m.newest[""]-60_000 || alone && at < m.newest[chat]-60_000 {
-		m.apart[line]++
+	switch {
+	case alone:
+		if at < m.newest[chat]-60_000 {
+			m.apart[line]++
+		}
+	case m.away:
+		if at < m.mark-60_000 {
+			m.apart[line]++
+		}
+		m.missed = max(m.missed, at)
+	case at < m.mark-30_000:
+		m.mark, m.stepped = at, true
+	default:
+		m.mark = max(m.mark, at)
 	}
 	m.newest[chat] = max(m.newest[chat], at)
-	if !alone {
-		m.newest[""] = max(m.newest[""], at)
-	}
 }
 
 func (m *randomMove) setAway(away bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.away = away
+	if m.away && !away && !m.stepped {
+		m.mark = max(m.mark, m.missed)
+	}
+	m.away, m.missed = away, 0
 }
 
 func (m *randomMove) detach() {
@@ -199,12 +214,16 @@ func (m *randomMove) compare(t *testing.T, moved bool, total *randomCounts) {
 		}
 	}
 	for line, times := range saved {
-		if more := times - m.kept[line]; more > 0 {
-			total.doubled.Add(int64(more))
-			if m.kept[line] == 0 && line.chat != randomDetached {
-				t.Errorf("%s has %q of %s, which is older than wanted", line.chat, line.text, line.nick)
-			}
+		more := times - m.kept[line]
+		switch {
+		case more <= 0 || m.kept[line] == 0 && line.chat == randomDetached:
+			continue
+		case m.kept[line] == 0:
+			t.Errorf("%s has %q of %s, which is older than wanted", line.chat, line.text, line.nick)
+		case !m.old || !m.archive.TextLogs:
+			t.Errorf("%s has %q of %s %d times too often", line.chat, line.text, line.nick, more)
 		}
+		total.doubled.Add(int64(more))
 	}
 }
 

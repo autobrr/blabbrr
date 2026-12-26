@@ -800,7 +800,7 @@ func loungeLine(text string, at time.Time) ircconn.Line {
 func TestAMessageThatCouldNotBeSavedBeforeTheFirstLookIsFetched(t *testing.T) {
 	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 		for _, before := range [][]string{nil, {"one"}} {
-			s := sojuThatKeeps(t, archive, nil)
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: archive.TextLogs}, nil)
 			s.server.Keep("wren", simnet.Archived{At: time.Now().Add(-time.Hour), Nick: "wren", Text: "old"})
 			s.server.HoldArchive()
 			s.start(t)
@@ -986,4 +986,231 @@ func TestWhatSojuRepeatsIsComparedHoweverItIsLetGo(t *testing.T) {
 	if left := s.room(t, "wren"); len(left) > 0 {
 		t.Errorf("the deleted chat came back with %q", textsOf(left))
 	}
+}
+
+func (s *awaySoju) receives(line ircconn.Line) {
+	s.b.intake.receive(operation{network: s.id, generation: s.b.networks[s.id].generation, line: &line})
+}
+
+func TestAFailedSaveEndsWhatLiveMessagesProve(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	at := time.Now().Truncate(time.Second)
+	for name, fail := range map[string]func(*catchUp, *ircconn.Line){
+		"a failed save": func(c *catchUp, line *ircconn.Line) { c.saved(line, false, true) },
+		"your own":      func(_ *catchUp, line *ircconn.Line) { s.b.sent(s.id, line, true) },
+	} {
+		s.do(t, func(c *catchUp) {
+			first, ok := loungeLine(name, at), loungeLine("ok "+name, at)
+			s.receives(first)
+			s.b.intake.flush()
+			fail(c, &ok)
+			cut, err := c.cut(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.receives(ok)
+			s.b.intake.flush()
+			page := []ircconn.Line{first, ok}
+			copies, err := c.copies("#lounge", page, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, sure := c.compare(copies, page, 0, nil, missedPage{head: cut.head}); sure {
+				t.Errorf("%s: the later message stands in for the missed one", name)
+			}
+		})
+	}
+}
+
+func TestYourOwnHeldMessageProvesNothing(t *testing.T) {
+	at := time.Now().Truncate(time.Second)
+	hi, ok := loungeLine("hi", at), loungeLine("ok", at)
+	held := []heldEntry{{operation: operation{line: &hi, run: func(context.Context) {}}}, {operation: operation{line: &ok}, number: 1}}
+	copies := new(history.Copies)
+	for _, entry := range held {
+		copies.Hold(said(*entry.line))
+	}
+	if _, sure := new(catchUp).compare(copies, []ircconn.Line{hi, ok}, 0, held, missedPage{number: 1}); sure {
+		t.Error("the later message stands in for the missed one")
+	}
+}
+
+func TestAnUnsavedMessageFromBeforeTheFirstSavedOneIsFetched(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.server.HoldArchive()
+		s.start(t)
+		s.signsIn(t)
+		at := time.Now()
+		if archive.TextLogs {
+			at = at.Truncate(time.Second)
+		}
+		s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: "refused"})
+		s.server.Say("zeph", "#lounge", "one")
+		s.reads(t, "#lounge", "one")
+		s.do(t, func(*catchUp) {
+			refused := loungeLine("refused", at)
+			s.b.sent(s.id, &refused, false)
+		})
+		s.server.ReleaseArchive()
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "one", "refused")
+	})
+}
+
+func TestASentMessageIsSavedWhenItsSenderLeaves(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#lounge", "one")
+	s.reads(t, "#lounge", "one")
+	heard := make(chan struct{}, 1)
+	s.server.OnHeard(func(simnet.Heard) {
+		select {
+		case heard <- struct{}{}:
+		default:
+		}
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	sent := make(chan error, 1)
+	s.do(t, func(*catchUp) {
+		go func() {
+			_, err := s.b.Say(ctx, s.id, Speech{Target: "#lounge", Text: "two"})
+			select {
+			case sent <- err:
+			case <-t.Context().Done():
+			}
+		}()
+		<-heard
+		rest(t.Context(), 100*time.Millisecond)
+		leave()
+		rest(t.Context(), 50*time.Millisecond)
+	})
+	if err := <-sent; err != nil {
+		t.Error(err)
+	}
+	s.reads(t, "#lounge", "one", "two")
+}
+
+func TestRepeatsAreSavedBeforeTheNetworkCountsAsCaughtUp(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.HoldArchive()
+	s.do(t, func(c *catchUp) { c.behind(); c.start() })
+	rest(t.Context(), 300*time.Millisecond)
+	line := loungeLine("again", time.Now())
+	line.Repeated, line.MsgID = true, "one"
+	var done <-chan struct{}
+	s.do(t, func(c *catchUp) {
+		s.receives(line)
+		c.sifting.Stop()
+		done = c.done
+	})
+	s.server.ReleaseArchive()
+	select {
+	case <-done:
+	case <-time.After(waitLimit):
+		t.Fatal("the network never caught up")
+	}
+	s.do(t, func(c *catchUp) {
+		if len(c.repeats) != 0 {
+			t.Errorf("%d repeats still wait", len(c.repeats))
+		}
+	})
+	s.reads(t, "#lounge", "again")
+}
+
+func TestARepeatThatWaitsGoesWithItsDeletedChat(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "silt", "hi")
+	s.reads(t, "zeph", "hi")
+	s.do(t, func(*catchUp) {
+		line := loungeLine("again", time.Now().Add(time.Second))
+		line.Target, line.Repeated, line.MsgID = "zeph", true, "one"
+		s.receives(line)
+	})
+	if err := s.b.DeleteConversation(t.Context(), s.buffer(t, "zeph").ID); err != nil {
+		t.Fatal(err)
+	}
+	rest(t.Context(), 2*siftWait)
+	if left := s.room(t, "zeph"); len(left) > 0 {
+		t.Errorf("the deleted chat came back with %q", textsOf(left))
+	}
+}
+
+func TestARepeatOnAFullSecondIsNotTheOneAfterIt(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	at := time.Now().Truncate(time.Second)
+	s.do(t, func(*catchUp) {
+		s.receives(loungeLine("ok", at.Add(500*time.Millisecond)))
+		again := loungeLine("ok", at)
+		again.Repeated = true
+		s.receives(again)
+	})
+	s.reads(t, "#lounge", "ok", "ok")
+}
+
+func TestARepeatWithoutItsHostIsStillIgnored(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, func(network *domain.NetworkConfig) { network.Ignored = []string{"*!*@finch.sim"} })
+	s.server.Join("finch", "#lounge")
+	s.start(t)
+	s.catchesUp(t)
+	s.do(t, func(c *catchUp) {
+		line := loungeLine("psst", time.Now().Truncate(time.Second))
+		line.Nick, line.Repeated = "finch", true
+		s.receives(line)
+		c.sift()
+		c.startHold()
+		s.receives(line)
+		c.giveUp()
+	})
+	s.server.Say("zeph", "#lounge", "hello")
+	s.reads(t, "#lounge", "hello")
+}
+
+func TestWhatFollowsAStepBackOfTheClockIsFetched(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		for name, leave := range map[string]func(*awaySoju){
+			"drop":    func(s *awaySoju) { s.server.DropConnections() },
+			"restart": func(s *awaySoju) { s.stop(); s.start(t) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: archive.TextLogs}, nil)
+				back := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(-time.Hour), Nick: "zeph", Text: "old"})
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(time.Hour), Nick: "zeph", Text: "before the step"})
+				s.server.Keep("#lounge", simnet.Archived{At: back, Nick: "zeph", Text: "live"})
+				s.server.HoldArchive()
+				s.start(t)
+				s.signsIn(t)
+				s.server.ReleaseArchive()
+				s.catchesUp(t)
+				s.do(t, func(c *catchUp) {
+					line := loungeLine("before the step", back.Add(time.Hour))
+					c.follow(&line, true)
+					s.receives(line)
+				})
+				s.do(t, func(c *catchUp) {
+					line := loungeLine("live", back)
+					c.follow(&line, true)
+					s.receives(line)
+				})
+				s.reads(t, "#lounge", "before the step", "live")
+				s.server.Keep("#lounge", simnet.Archived{At: back.Add(time.Second), Nick: "zeph", Text: "missed"})
+				s.server.Keep("wren", simnet.Archived{At: back.Add(time.Second), Nick: "wren", Text: "missed too"})
+				leave(s)
+				s.signsIn(t)
+				s.catchesUp(t)
+				s.reads(t, "#lounge", "before the step", "live", "missed")
+				s.reads(t, "wren", "missed too")
+			})
+		}
+	})
 }

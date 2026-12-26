@@ -49,7 +49,7 @@ func TestTheEdgeCountsWhatSojuHadFromTheLastMoment(t *testing.T) {
 		t.Errorf("a message from the future moves the end to %+v, %v", edge, err)
 	}
 	empty, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{})).Edge(t.Context())
-	if err != nil || empty.At != 0 || len(empty.Seen) != 0 {
+	if err != nil || time.Since(time.UnixMilli(int64(empty.At))) < 80*24*time.Hour || time.Since(time.UnixMilli(int64(empty.At))) > 100*24*time.Hour || len(empty.Seen) != 0 {
 		t.Errorf("an empty soju ends at %+v, %v", empty, err)
 	}
 }
@@ -111,5 +111,21 @@ func TestMissedInviteCommandsStayHiddenFromEveryRecipient(t *testing.T) {
 		if _, got := session.Missed(line); got != shown {
 			t.Errorf("the message to %s is shown: %v", target, got)
 		}
+	}
+}
+
+func TestDetachedChannelsHideNoNewerChat(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#lounge": {{At: at, Nick: "zeph", Text: "the newest"}}}}
+	for i := range 1000 {
+		name := fmt.Sprint("#room", i)
+		archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i-2000) * time.Second), Nick: "zeph", Text: "old"}}
+		if i%20 != 0 {
+			archive.Detached = append(archive.Detached, name)
+		}
+	}
+	edge, err := openOldChatsOn(t, upstreamWith(archive)).Edge(t.Context())
+	if err != nil || edge.At != domain.UnixMilli(at.UnixMilli()) {
+		t.Errorf("the edge is %+v, %v, want %d", edge, err, at.UnixMilli())
 	}
 }
