@@ -50,7 +50,7 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 ## Copy saved history from soju
 
-If you still connect through soju, try [**Import from soju**](irc.md#bring-your-old-messages-from-soju) first. You can keep chatting while older messages arrive. [Moving to a direct connection](irc.md#switch-from-soju-to-direct-irc) preserves the history already in blabbrr.
+If you still connect through soju, upgrade to **soju 0.6.0 or newer** before adding networks with [**Import from soju**](irc.md#bring-your-old-messages-from-soju). You can keep chatting while older messages arrive. [Moving to a direct connection](irc.md#switch-from-soju-to-direct-irc) keeps the history already in blabbrr.
 
 Use the offline command below for networks already on direct IRC, networks added before online history imports were available or networks imported offline. It reads one network at a time from a **standalone SQLite backup** and sends nothing to IRC or autobrr. The offline command cannot read soju text logs or PostgreSQL.
 

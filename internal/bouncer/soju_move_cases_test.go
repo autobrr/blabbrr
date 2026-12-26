@@ -591,7 +591,7 @@ func moveManyChats(t *testing.T, test manyChats) {
 }
 
 func TestASojuThatKeepsNothingCanBeLeft(t *testing.T) {
-	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+	for _, version := range []string{"v0.6.0", "v0.8.2", "v0.11.1"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			rig := startRig(t, version, "memory", simnet.Options{}, backlogtest.SojuTalk{})

@@ -104,6 +104,9 @@ func (b *Bouncer) StartMove(ctx context.Context, request MoveRequest) (domain.So
 		if err != nil {
 			return domain.SojuMove{}, err
 		}
+		if err := b.requireLiveSoju(running); err != nil {
+			return domain.SojuMove{}, err
+		}
 		move.Network = request.Network
 		moves, err := b.queueMoves(ctx, move)
 		if err != nil {
@@ -371,6 +374,8 @@ func (w *sojuMove) explain(err error) string {
 	switch {
 	case ok:
 		return known.reason
+	case errors.Is(err, errSojuOutdated):
+		return upgradeSoju
 	case errors.Is(err, errSojuLeft):
 		return "This network no longer connects through soju."
 	case errors.Is(err, errSojuChanged):
@@ -390,7 +395,7 @@ func (w *sojuMove) explain(err error) string {
 // cannotGoOn tells whether a new attempt would only fail in the same way.
 func cannotGoOn(err error) bool {
 	_, final := errors.AsType[*moveError](err)
-	return final || errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused)
+	return final || errors.Is(err, errSojuOutdated) || errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused)
 }
 
 // insist tries again until it works, a new attempt cannot help or the patience is over.
@@ -580,6 +585,9 @@ func (w *sojuMove) inspect(ctx context.Context) (ircconn.SojuLink, error) {
 			return ircconn.SojuLink{}, err
 		}
 	}
+	if control.Outdated() {
+		return ircconn.SojuLink{}, errSojuOutdated
+	}
 	if _, err := perform(ctx, w.bouncer, func(ctx context.Context) (bool, error) { return w.followChannels(ctx, w.bouncer.configOf(running)) }); err != nil {
 		return ircconn.SojuLink{}, err
 	}
@@ -698,6 +706,9 @@ func (w *sojuMove) tryPause(ctx context.Context) error {
 	link, err := control.Link(ctx)
 	if err != nil || link.Paused {
 		return err
+	}
+	if control.Outdated() {
+		return errSojuOutdated
 	}
 	if !w.move.Owed {
 		if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Owed = true }); err != nil {

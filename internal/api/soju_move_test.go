@@ -164,3 +164,32 @@ func TestEverySojuNetworkIsPreviewedAndMovedInOneRequestWithoutASecretComingBack
 		}
 	}
 }
+
+func TestAnOldSojuIsRefusedWithTheSameReasonOnEachSetupRoute(t *testing.T) {
+	r := startRigOn(t, Config{}, simnet.Options{}, zerolog.Nop())
+	soju, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{
+		Accounts: map[string]string{"silt": "hunter2"}, Outdated: true,
+		Upstreams: []simnet.Upstream{{Name: "Harbor", Host: "irc.harbor.test", Port: 6667, Nick: "silt", State: "connected", Archive: &simnet.Archive{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(r.handler)
+	t.Cleanup(server.Close)
+	client := newBrowser(t, server, "")
+	login := fmt.Sprintf(`{"address":%q,"username":"silt","password":"hunter2"`, soju.Addr())
+	direct := fmt.Sprintf(`"network":0,"address":%q,"nick":"silt"`, r.irc.Addr())
+	for _, ask := range []struct{ path, body string }{
+		{"/api/soju/networks", login + `}`},
+		{"/api/soju/preview", login + `}`},
+		{"/api/soju/imports", login + `,"names":["Harbor"]}`},
+		{"/api/soju/imports", login + `,"names":["Harbor"],"history":false}`},
+		{"/api/soju/imports", login + `,"names":["Harbor"],"history":true}`},
+		{"/api/soju/review", login + `,"id":"1","name":"Harbor"}`},
+		{"/api/soju/setup", login + `,"networks":[{"soju":"1",` + direct + `}]}`},
+	} {
+		if got := client.call(http.MethodPost, ask.path, ask.body); got.status != http.StatusBadRequest || !strings.Contains(got.body, `"error":"Upgrade soju to 0.6.0 or newer before importing or moving networks. Existing connections will keep working."`) {
+			t.Errorf("%s answered %d %s", ask.path, got.status, got.body)
+		}
+	}
+}

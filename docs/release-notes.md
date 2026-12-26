@@ -4,7 +4,9 @@
 
 ### Move from soju on one screen
 
-Choose your networks in **Import from soju** and decide whether to keep using soju or connect directly to IRC. You can bring old messages with you either way and keep chatting while they load.
+**Import from soju** now requires **soju 0.6.0 or newer** to add networks, bring in old messages or switch to direct IRC. Existing connections keep working on older versions.
+
+Choose your networks and decide whether to keep using soju or connect directly to IRC. You can bring old messages with you either way and keep chatting while they load.
 
 During a [move to blabbrr](irc.md#switch-from-soju-to-direct-irc), soju pauses one network at a time. Other devices using soju will see that network offline. Your soju account and messages stay there. If one network needs attention, you can retry it while the others continue.
 

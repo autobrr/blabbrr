@@ -234,7 +234,7 @@ func (q *quietWire) take() []string {
 }
 
 func TestThePreviewSaysNothingToTheIRCServer(t *testing.T) {
-	for _, soju := range [][2]string{{"v0.5.2", "fs"}, {"v0.8.2", "fs"}, {"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "memory"}} {
+	for _, soju := range [][2]string{{"v0.6.0", "fs"}, {"v0.6.0", "db"}, {"v0.8.2", "fs"}, {"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "memory"}} {
 		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
 			t.Parallel()
 			server := listen(t, simnet.Options{})
@@ -265,7 +265,7 @@ func TestThePreviewSaysNothingToTheIRCServer(t *testing.T) {
 			}
 			rest(t.Context(), 300*time.Millisecond)
 			sent := quiet.take()
-			if soju[0] == "v0.5.2" {
+			if soju[0] == "v0.6.0" {
 				sent = slices.DeleteFunc(sent, func(text string) bool { return strings.HasPrefix(text, "AWAY") })
 			}
 			if len(sent) != 0 {
@@ -277,7 +277,7 @@ func TestThePreviewSaysNothingToTheIRCServer(t *testing.T) {
 
 func TestFiveNewNetworksMoveFromOneRequestAndSurviveAStop(t *testing.T) {
 	t.Parallel()
-	for _, soju := range [][2]string{{"v0.5.2", "fs"}, {"v0.8.2", "fs"}, {"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.11.1", "db"}} {
+	for _, soju := range [][2]string{{"v0.6.0", "fs"}, {"v0.8.2", "fs"}, {"v0.8.2", "db"}, {"v0.11.1", "fs"}, {"v0.11.1", "db"}} {
 		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
 			t.Parallel()
 			moveFiveNew(t, soju[0], soju[1])
