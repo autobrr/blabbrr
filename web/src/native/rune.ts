@@ -254,7 +254,7 @@ export function configure(chosen: Edition) {
 }
 
 type Input =
-  | { op: "start"; preferred: number | null; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -397,8 +397,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   }
 }
 
-export function frames(id: number, type: string, batch: string[]) {
-  for (const data of batch) {
+export function frames(id: number, batch: [type: string, data: string][]) {
+  for (const [type, data] of batch) {
     if (id !== streamId) return
     listeners.get(type)?.({ type, data })
   }
@@ -424,7 +424,7 @@ export function input(raw: string) {
     case "start": {
       site = event.site
       session = createSession({
-        api, newTag, build: event.build, preferred: event.preferred, autobrrDialogs: event.autobrrDialogs === true,
+        api, newTag, build: event.build, preferred: event.preferred, signedIn: event.signedIn, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
           return new Promise((resolve, reject) => {

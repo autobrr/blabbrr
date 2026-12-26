@@ -490,6 +490,10 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		} else if session, err := b.sessionOf(id); err == nil {
 			session.Join(channel)
 		}
+		if left, waiting := running.leaving[domain.Fold(name)]; waiting {
+			left.rejoined = true
+			running.leaving[domain.Fold(name)] = left
+		}
 		return buffer.ID, nil
 	})
 }
@@ -539,7 +543,15 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 	}
 	if session, err := b.sessionOf(id); err == nil {
 		for _, name := range leaving {
-			session.Part(name, reason)
+			if !session.Part(name, reason) {
+				continue
+			}
+			if running.leaving == nil {
+				running.leaving = make(map[string]departure)
+			}
+			left := running.leaving[domain.Fold(name)]
+			left.parts++
+			running.leaving[domain.Fold(name)] = left
 		}
 	}
 	for _, buffer := range closed {

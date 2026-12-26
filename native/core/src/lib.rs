@@ -29,9 +29,10 @@ mod transport;
 mod version;
 pub use version::{Build, VERSION};
 
-use rquickjs::{CatchResultExt, Context, Function, Object, Runtime};
+use rquickjs::{CatchResultExt, Context, Function, Object, Runtime, convert::List};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use transport::Connection;
 pub use transport::{Login, SessionStore, same_server, upload_approval};
 use uuid::Uuid;
@@ -183,16 +184,25 @@ pub enum Auth {
 
 pub enum Input {
     Command(Value),
-    Response {
-        id: u64,
-        status: i32,
-        body: String,
-    },
-    Frames {
-        id: u64,
-        kind: String,
-        data: Vec<String>,
-    },
+    Response { id: u64, status: i32, body: String },
+    Frames { id: u64, inbox: Inbox },
+}
+
+/// Stream events that wait together until the window reads them.
+#[derive(Clone, Default)]
+pub struct Inbox(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Inbox {
+    /// Returns whether the inbox was empty, so the window needs one wake for each time it reads.
+    fn push(&self, kind: String, data: String) -> bool {
+        let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.push((kind, data));
+        waiting.len() == 1
+    }
+
+    fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 impl From<Value> for Input {
@@ -679,11 +689,11 @@ pub struct Changes {
 type Mirror = Box<dyn FnMut(&str)>;
 
 #[derive(Clone, Copy)]
-pub struct Script(&'static str);
+pub struct Script(&'static [u8]);
 
 impl Script {
-    pub const DESKTOP: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/client.js")));
-    pub const PHONE: Self = Self(include_str!(concat!(env!("OUT_DIR"), "/phone.js")));
+    pub const DESKTOP: Self = Self(include_bytes!(concat!(env!("OUT_DIR"), "/client.qjs")));
+    pub const PHONE: Self = Self(include_bytes!(concat!(env!("OUT_DIR"), "/phone.qjs")));
 }
 
 #[derive(Clone)]
@@ -709,7 +719,10 @@ impl Model {
             ctx.globals()
                 .set("newTag", tag)
                 .map_err(|e| e.to_string())?;
-            ctx.eval::<(), _>(script.0)
+            // SAFETY: build.rs compiled the script with this version of QuickJS.
+            unsafe { rquickjs::Module::load(ctx.clone(), script.0) }
+                .and_then(rquickjs::Module::eval)
+                .and_then(|(_, evaluated)| evaluated.finish::<()>())
                 .catch(&ctx)
                 .map_err(|e| e.to_string())
         })?;
@@ -732,7 +745,10 @@ impl Model {
             match event {
                 Input::Command(event) => input.call::<_, ()>((event.to_string(),)),
                 Input::Response { id, status, body } => input.call::<_, ()>((id, status, body)),
-                Input::Frames { id, kind, data } => input.call::<_, ()>((id, kind, data)),
+                Input::Frames { id, inbox } => {
+                    let events: Vec<_> = inbox.take().into_iter().map(List).collect();
+                    input.call::<_, ()>((id, events))
+                }
             }
             .catch(&ctx)
             .map_err(|e| e.to_string())?;
