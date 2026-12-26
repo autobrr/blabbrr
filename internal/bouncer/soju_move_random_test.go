@@ -27,6 +27,12 @@ type moveTrouble struct{ steps, jumps, breaks, restarts bool }
 
 type randomLine struct{ chat, nick, text string }
 
+type randomSaid struct {
+	randomLine
+	at    domain.UnixMilli
+	since time.Time
+}
+
 type randomCounts struct{ moves, moved, lines, lost, apart, doubled atomic.Int64 }
 
 // randomMove is one move while people talk, clocks step and connections break.
@@ -46,6 +52,9 @@ type randomMove struct {
 	newest map[string]domain.UnixMilli
 	mark   domain.UnixMilli
 	missed domain.UnixMilli
+	// said has what a broken connection may not have brought, and hidden what
+	// was missed in a channel that then detached before the catch-up came.
+	said, hidden []randomSaid
 	early  bool
 	away   bool
 	alone  bool
@@ -77,7 +86,13 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 			m.missed = max(m.missed, at)
 		}
 	default:
+		if at < m.mark-60_000 {
+			m.said = append(m.said, randomSaid{line, at, time.Now()})
+		}
 		m.mark = max(m.mark, at)
+	}
+	if m.away && !alone && chat == randomDetached {
+		m.hidden = append(m.hidden, randomSaid{line, at, time.Now()})
 	}
 	m.newest[chat] = max(m.newest[chat], at)
 }
@@ -85,10 +100,20 @@ func (m *randomMove) keeps(chat string, said simnet.Archived) {
 func (m *randomMove) setAway(away bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.away && !away {
+	switch {
+	case m.away && !away:
 		m.mark = max(m.mark, m.missed)
+		if !m.alone {
+			m.hidden = nil
+		}
+	case away && !m.away:
+		for _, late := range m.said {
+			if time.Since(late.since) < 100*time.Millisecond {
+				m.apart[late.randomLine]++
+			}
+		}
 	}
-	m.away, m.missed = away, 0
+	m.away, m.missed, m.said = away, 0, nil
 }
 
 func (m *randomMove) detach() {
@@ -208,6 +233,11 @@ func (m *randomMove) compare(t *testing.T, moved bool, total *randomCounts) {
 	saved := make(map[randomLine]int)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, missed := range m.hidden {
+		if missed.at < m.newest[randomDetached]-60_000 {
+			m.apart[missed.randomLine]++
+		}
+	}
 	chats := make(map[string]bool)
 	for line := range m.kept {
 		chats[line.chat] = true

@@ -57,9 +57,11 @@ This cannot find a message that never arrived live and that soju stamped more th
 
 soju can also store a message without sending it when another client changes the network over BouncerServ while blabbrr is connected. blabbrr does not notice that. The last look finds such a message only if it is from the last minute before the pause, or in a detached channel.
 
+When a channel is detached right after blabbrr came back and before the catch-up has read it, blabbrr can have a newer message from it than the ones it missed. The ones from more than a minute before that message then stay in soju, too.
+
 Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012. A detached channel that was deleted here before the last restart comes back hidden, because only the running server remembers that.
 
-A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message and counts those of the clock limit apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
+A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message and counts those of these limits apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
 
 soju before 0.10.0 forgets what it still owes each client when a network is updated over BouncerServ. The catch-up reads what soju stored and does not depend on that.
 
