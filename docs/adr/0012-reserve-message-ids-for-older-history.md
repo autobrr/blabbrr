@@ -98,6 +98,7 @@ Some messages can still show twice or stay in soju:
 - In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
 - When the network's clock goes back by more than a minute, a message that blabbrr misses before the clock has passed the mark again stays in soju for good. It does not matter whether blabbrr was connected at the step. Following the clock back was tried twice. It cannot be told apart from a channel that replays its history when you join, so deleted chats and old history could show as new.
 - If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.
+- In text logs, you can see an extra copy of a line if the connection drops before soju gets its receipt, blabbrr reconnects and the same person sends the same line again, all within one second.
 - soju counts detached channels in its list of conversations and leaves them out. When more than 900 of them have something new, a missed conversation can stay off the list.
 - The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.
 
