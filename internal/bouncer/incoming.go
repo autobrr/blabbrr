@@ -78,7 +78,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				flush()
 				running.live.membership(op.line)
 			}
-			forgotten := running.forgets(op.line)
+			forgotten := running.forgets(op.line) || op.line.OpenOnly && !running.uses(op.line.Target)
 			var draft history.Draft
 			var err error
 			if !forgotten {

@@ -17,6 +17,13 @@ func (b *Bouncer) openQuery(ctx context.Context, id domain.NetworkID, nick strin
 	})
 }
 
+// uses reports whether a chat was active since blabbrr started and is still
+// open.
+func (n *network) uses(name string) bool {
+	_, open := n.buffers[domain.Fold(name)]
+	return open
+}
+
 func (b *Bouncer) closeQuery(ctx context.Context, room domain.Buffer) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		running, err := b.running(room.Network)

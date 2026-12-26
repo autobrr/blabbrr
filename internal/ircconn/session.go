@@ -126,17 +126,19 @@ type Line struct {
 	Joined     *Support
 	Left       bool
 	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	// OpenOnly drops the line unless its private chat is in use.
+	OpenOnly bool
+	Target   string
+	Kind     domain.MessageKind
+	Nick     string
+	Text     string
+	Style    []domain.Span
+	Role     domain.Role
+	Time     time.Time
+	Self     bool
+	Quiet    bool
+	MsgID    string
+	ReplyTo  string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -1010,6 +1012,13 @@ func (s *Session) onNick(message ircmsg.Message) {
 	if renamedSelf {
 		s.report(domain.PhaseReady, "")
 		return
+	}
+	line.OpenOnly = true
+	line.Target = line.Nick
+	s.sink.Line(line)
+	if domain.Fold(line.Text) != domain.Fold(line.Nick) {
+		line.Target = line.Text
+		s.sink.Line(line)
 	}
 	s.regainNickFrom(line.Nick)
 }

@@ -2,10 +2,12 @@ package bouncer
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
 func TestOpeningAChatSendsNothingAndClosingKeepsTheConversation(t *testing.T) {
@@ -55,6 +57,67 @@ func TestOpeningAChatSendsNothingAndClosingKeepsTheConversation(t *testing.T) {
 		t.Fatalf("history after reopen: %+v, %v", page, err)
 	}
 }
+
+func TestAPrivateChatInUseTellsWhenThePersonChangesNick(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	config := ircconn.Config{Address: chat.server.Addr(), Nick: "mira", Channels: []ircconn.Channel{{Name: "#lounge"}}, Timing: fastTiming}
+	person := ircconn.Start(ctx, config, quietSink{})
+	t.Cleanup(person.Stop)
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := person.Rename(ctx, to); err != nil {
+			t.Fatal(err)
+		}
+		chat.waitFor(t, "the new nick in the channel", func(event domain.Event) bool {
+			line, ok := event.(domain.MessageAppended)
+			return ok && line.Message.Buffer == chat.lounge && line.Message.Kind == domain.KindNick && line.Message.Nick == from && line.Message.Text == to
+		})
+	}
+	chat.waitFor(t, "mira in the channel", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Kind == domain.KindJoin && line.Message.Nick == "mira"
+	})
+	if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: chat.lounge, Text: "/msg mira are you there?", ClientTag: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	room := chat.bufferNamed(t, "mira").ID
+	rename("mira", "mira_afk")
+	rename("mira_afk", "mira")
+	if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: room, Text: "/close", ClientTag: "close"}); err != nil {
+		t.Fatal(err)
+	}
+	rename("mira", "mira_bed")
+	page, err := chat.reader.Page(ctx, room, history.Latest(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, message := range page.Messages {
+		got = append(got, message.Nick+" "+string(message.Kind)+" "+message.Text)
+	}
+	if want := []string{"reader message are you there?", "mira nick mira_afk", "mira_afk nick mira"}; !slices.Equal(got, want) {
+		t.Fatalf("the private chat holds %q, want %q", got, want)
+	}
+	buffers, err := chat.reader.Buffers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, buffer := range buffers {
+		if buffer.Kind == domain.BufferQuery && (buffer.ID != room || !buffer.Closed || buffer.Unread != 0) {
+			t.Fatalf("a nick change opened or marked a chat: %+v", buffer)
+		}
+	}
+}
+
+// quietSink is another person's client, which has nothing to show.
+type quietSink struct{}
+
+func (quietSink) Line(ircconn.Line)                 {}
+func (quietSink) Status(ircconn.Status)             {}
+func (quietSink) Members(string, domain.NickChange) {}
+func (quietSink) Topic(string, domain.Topic)        {}
+func (quietSink) Person(domain.PersonChange)        {}
 
 func TestPrivateChatCommandsRejectOtherDestinations(t *testing.T) {
 	for _, line := range []string{"/query", "/query #chat", "/query &local", "/query *", "/query a,b", "/query a\tb", "/query :bob", "/query bob\nother", "/close", "/msg Bob"} {
