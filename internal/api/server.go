@@ -572,7 +572,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	result, err := s.history.Search(ctx, history.SearchRequest{
+	result, err := s.history.SearchBack(ctx, history.SearchRequest{
 		Text:   query.Get("q"),
 		Scope:  queryID[domain.BufferID](query.Get("buffer")),
 		Before: queryID[domain.MessageID](query.Get("before")),
