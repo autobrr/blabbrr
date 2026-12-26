@@ -29,7 +29,7 @@ import {
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -761,7 +761,7 @@ export function createSession(options: SessionOptions): Session {
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
     if (openChannel(buffer)) roster.requestPage(buffer, fetch)
-    const read = () => api.page(buffer, fetch.cursor, limits.page)
+    const read = () => api.page(buffer, fetch.cursor, pageLimit(state.timelines.get(buffer), fetch))
     const asked = early?.buffer === buffer && "latest" in fetch.cursor ? early.page.catch(read) : read()
     early = undefined
     const request = asked.then(

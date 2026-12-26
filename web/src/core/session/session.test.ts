@@ -1374,7 +1374,7 @@ describe("session", () => {
   })
 
   it("only loads one page per step as a history window grows and then slides", async () => {
-    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1, { kind: "join" }))
+    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1))
     const requests: unknown[] = []
     let fail = false
     const built = rig(log, {
@@ -4481,6 +4481,36 @@ describe("the last open room", () => {
     const built = await restarted([buffer(1), buffer(2)], 5, (_, read) => read === 1 ? Promise.reject(new ApiError("offline", "Gone.")) : Promise.resolve(page(4, 5)))
     expect(built.asked).toEqual([2, 2])
     expect(shown(built, 2)).toEqual([4, 5])
+  })
+
+  it.each([
+    { statusMessages: "grouped", fails: false }, { statusMessages: "hidden", fails: false }, { statusMessages: "hidden", fails: true },
+  ] as const)("loads back to the messages from before a netsplit with joins $statusMessages and a failed early read $fails", async ({ statusMessages, fails }) => {
+    const log = Array.from({ length: 2020 }, (_, i) => message(i + 1, { buffer: 2, kind: i < 20 ? "message" : i < 1020 ? "quit" : "join" }))
+    const asked: unknown[] = []
+    const built = rig([], {
+      page: (room, cursor, limit) => {
+        asked.push({ room, ...cursor, limit })
+        if (fails && asked.length === 1) return Promise.reject(new ApiError("offline", "Gone."))
+        const end = "before" in cursor ? cursor.before - 1 : log.length
+        const start = Math.max(end - limit, 0)
+        return Promise.resolve({ messages: log.slice(start, end), hasOlder: start > 0, hasNewer: end < log.length, head: log.length })
+      },
+    }, undefined, undefined, undefined, undefined, undefined, { preferred: 2 })
+    const latest = { room: 2, latest: true, limit: 100 }
+    built.session.start()
+    await built.flush()
+    expect(asked).toEqual([latest])
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2, { newest: 2020, readUpTo: 2020 })], head: 2020, preferences: { ...defaultPreferences, statusMessages } } })
+    await built.flush()
+    const opened = fails ? [latest, latest] : [latest]
+    expect(asked).toEqual(opened)
+    built.session.near(2, "older", true)
+    for (let turn = 0; turn < 10; turn++) await built.flush()
+    expect(asked).toEqual([...opened, ...[1921, 1521, 1121, 721, 321].map((before) => ({ room: 2, before, limit: 400 }))])
+    expect(shown(built, 2)).toEqual(log.map((line) => line.id))
+    expect(built.session.getState().timelines.get(2)?.edge.kind).toBe("attached")
   })
 
   it("gives way to another room when it is gone", async () => {
