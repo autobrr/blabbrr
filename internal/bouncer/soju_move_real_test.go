@@ -143,8 +143,37 @@ func sayBehind(t *testing.T, chat *Bouncer, network domain.NetworkID, message pe
 	}()
 }
 
+// awaitOwn waits until the server has heard what blabbrr said and blabbrr has
+// its answer. soju can hold a message back for longer than a send waits.
+func (r *sojuRig) awaitOwn(t *testing.T, chat *Bouncer, network domain.NetworkID, own []personalMessage) {
+	t.Helper()
+	open := func() bool {
+		for _, message := range own {
+			if r.timesHeard(message.text) == 0 {
+				return true
+			}
+			room, err := chat.reader.BufferNamed(t.Context(), network, message.room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.echoes && slices.ContainsFunc(wholeRoom(t, chat, room.ID), func(saved domain.Message) bool { return saved.Unconfirmed }) {
+				return true
+			}
+		}
+		return false
+	}
+	for expired, tick := time.After(sojuWaits), time.Tick(50*time.Millisecond); open(); {
+		select {
+		case <-tick:
+		case <-expired:
+			return
+		}
+	}
+}
+
 func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.NetworkID, own []personalMessage, mostTwice int) {
 	t.Helper()
+	r.awaitOwn(t, chat, network, own)
 	twice := 0
 	saved := make(map[string]int)
 	for _, name := range r.rooms {
