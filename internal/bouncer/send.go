@@ -93,7 +93,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandNotice:
 		messages, err := b.say(ctx, buffer.Network, parsed.target, parsed.text, ircconn.SayOptions{Notice: true}, request.ClientTag, 0, withoutSecrets)
 		sent := Sent{Messages: messages}
-		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !domain.IsChannelName(parsed.target) {
+		if len(messages) > 0 && messages[0].Buffer != buffer.ID && !strings.Contains(parsed.target, "#") {
 			sent.Note = "The notice is in the server buffer."
 		}
 		return sent, err

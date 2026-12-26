@@ -313,6 +313,21 @@ func TestTwoIRCClientsAndTheWebClientShareOneNetwork(t *testing.T) {
 		}
 	}
 
+	// A message to the ops names its real target, without the note that the
+	// web client shows.
+	w.network.Say("zeph", "@#lounge", "ops only")
+	irssi.send("PRIVMSG @#lounge :got it")
+	for _, client := range []*ircClient{weechat, irssi} {
+		line := client.expectCommand("PRIVMSG")
+		if line.Params[0] != "@#lounge" || last(line) != "ops only" {
+			t.Fatalf("%s got %s", client.name, render([]ircmsg.Message{line}))
+		}
+	}
+	if line := weechat.expectCommand("PRIVMSG"); line.Params[0] != "@#lounge" || last(line) != "got it" {
+		t.Fatalf("weechat got %s", render([]ircmsg.Message{line}))
+	}
+	webSaw("the answer to the ops", func(m domain.Message) bool { return m.Self && m.Text == "@#lounge: got it" })
+
 	// Joining, the topic, nick changes and parting reach every client.
 	weechat.send("JOIN #elsewhere")
 	for _, client := range []*ircClient{weechat, irssi} {

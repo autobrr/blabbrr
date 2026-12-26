@@ -146,8 +146,8 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
-	// Aside is the nick a line the person sent went to when the line is
-	// kept in the server buffer instead, as "nick: text".
+	// Aside is where a line went when it is kept somewhere else, as
+	// "nick: text" in the server buffer or "@#chan: text" in the channel.
 	Aside string
 }
 
@@ -320,8 +320,10 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if !got.answered {
 			patience = 0
 		}
-		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
+		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Time: time.Now(), Self: true}
 		line.Text, line.Style = Styled(piece)
+		line = s.toRank(line, target)
+		line.Role = s.roster.Role(line.Target, line.Nick)
 		if got.echo != nil {
 			if confirmed, readable := s.spoken(*got.echo); readable {
 				line = confirmed
@@ -877,8 +879,28 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 	if !domain.IsChannelName(line.Target) && !line.Self {
 		line.Target = line.Nick
 	}
+	line = s.toRank(line, message.Params[0])
 	line.Role = s.roster.Role(line.Target, line.Nick)
 	return line, true
+}
+
+// toRank puts a line sent to part of a channel, such as @#chan for its ops,
+// in that channel. The text then starts with the target it was sent to.
+func (s *Session) toRank(line Line, target string) Line {
+	at := strings.IndexByte(target, '#')
+	if at < 1 {
+		return line
+	}
+	ranks := cmp.Or(s.conn.ISupport()["STATUSMSG"], "@")
+	if strings.Trim(target[:at], ranks) != "" {
+		return line
+	}
+	prefix := target + ": "
+	if line.Style != nil {
+		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
+	}
+	line.Target, line.Aside, line.Text = target[at:], target, prefix+line.Text
+	return line
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
@@ -889,6 +911,9 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	line.Text, line.Style = Styled(line.Text)
 	if domain.IsChannelName(message.Params[0]) {
 		line.Target = message.Params[0]
+	}
+	line = s.toRank(line, message.Params[0])
+	if line.Target != "" {
 		line.Role = s.roster.Role(line.Target, line.Nick)
 	}
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
