@@ -167,7 +167,7 @@ it.each([
 
 it("only requests a page on vertical input when hidden events fill the window", () => {
   const room: Buffer = { id: 1, network: 2, name: "#help", kind: "channel", muted: false, closed: false, readUpTo: 900, newest: 1000, unread: 0, mentions: 0 }
-  const chunks = Array.from({ length: limits.chunks }, (_, i) => ({
+  const chunks = Array.from({ length: limits.chunks * 8 }, (_, i) => ({
     key: String(i),
     messages: [{ ...message(i + 100), kind: "join" as const, text: "" }],
   }))

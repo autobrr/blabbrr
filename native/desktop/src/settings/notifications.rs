@@ -119,11 +119,13 @@ impl Window {
         let quiet = settings_button("quiet-mode", layout::QUIET_TITLE, false, rem)
             .w_full()
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx));
-        stack()
-            .gap(0.)
-            .child(words)
-            .child(device)
-            .child(quiet.mt(1.5 * rem))
+        stack().gap(0.).child(words).child(device).child(
+            stack()
+                .padding(rem)
+                .pt(rem + 1.)
+                .border_sides(TOP_DIVIDER, edge())
+                .child(quiet),
+        )
     }
 
     fn ping_input(&self, alerts: &AlertsPanel) -> El {
@@ -133,13 +135,14 @@ impl Window {
             .form
             .input("ping-input", &alerts.labels.input, false)
             .placeholder(&alerts.labels.placeholder, dim())
+            .font(TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem))
             .disabled(!alerts.ready)
             .description(&alerts.labels.hint)
             .min_w(0.)
             .grow(1.)
             .h(2.25 * rem)
             .px(0.75 * rem + 1.)
-            .py(0.25 * rem)
+            .py(0.5 * rem)
             .on_input_paste(|s: &mut Window, content, tx| {
                 if !s.chat.is_word_list(content.text()) {
                     return false;

@@ -263,6 +263,34 @@ func TestReplacedConnectionCannotChangeTheNewSession(t *testing.T) {
 	}
 }
 
+func TestNetsplitDoesNotDisconnectABusyClient(t *testing.T) {
+	const members = 747
+	chat, sink, _ := queuedChat(t, operationQueue)
+	_, client, err := chat.Watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for _, kind := range []domain.MessageKind{domain.KindQuit, domain.KindJoin} {
+		for i := range members {
+			nick := "member" + strconv.Itoa(i)
+			sink.Line(ircconn.Line{Target: "#lounge", Nick: nick, Kind: kind, Time: time.Now()})
+			sink.Members("#lounge", domain.NickChange{})
+		}
+	}
+	if _, err := perform(t.Context(), chat, chat.reader.Head); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.Lagged():
+		t.Fatalf("the client was disconnected with %d events waiting", len(client.Events()))
+	default:
+	}
+	if got := len(client.Events()); got != 4*members {
+		t.Fatalf("the client has %d events waiting, want %d", got, 4*members)
+	}
+}
+
 func TestShutdownFinishesMessagesAlreadyQueued(t *testing.T) {
 	b, sink, stop := queuedChat(t, operationQueue)
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -394,4 +422,68 @@ func TestShortBurstsCommitTogetherWithoutDelayingAnIsolatedLine(t *testing.T) {
 		send("after the burst")
 		check(5)
 	})
+}
+
+func TestNetsplitCommitsTogetherAndKeepsMemberChangesInOrder(t *testing.T) {
+	for name, invalid := range map[string]bool{"stored": false, "rolled back": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chat, sink, _ := queuedChat(t, operationQueue)
+				events := chat.hub.Subscribe(256)
+				defer events.Close()
+				sink.Line(ircconn.Line{Target: "#lounge", Nick: "oak", Kind: domain.KindMessage, Text: "before", Time: time.Now()})
+				synctest.Wait()
+				<-events.Events()
+				var want []string
+				for i := range 40 {
+					nick := "member" + strconv.Itoa(i)
+					line := ircconn.Line{Target: "#lounge", Nick: nick, Kind: domain.KindQuit, Text: "*.net *.split", Time: time.Now()}
+					if invalid && i == 20 {
+						line.Style = []domain.Span{{Text: "\xff"}}
+					} else {
+						want = append(want, "quit "+nick)
+					}
+					sink.Line(line)
+					sink.Members("#lounge", domain.NickChange{Removed: nick})
+					want = append(want, "left "+nick)
+				}
+				synctest.Wait()
+				if head, err := chat.reader.Head(t.Context()); err != nil || head != 1 {
+					t.Fatalf("the quits were committed separately up to %d: %v", head, err)
+				}
+				<-time.After(burstDelay)
+				synctest.Wait()
+				var got []string
+				for len(events.Events()) > 0 {
+					switch event := (<-events.Events()).(type) {
+					case domain.MessageAppended:
+						got = append(got, "quit "+event.Message.Nick)
+					case domain.MembersChanged:
+						got = append(got, "left "+event.Removed)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("got %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}
+
+func BenchmarkNetsplit(b *testing.B) {
+	const members = 747
+	chat, sink, _ := queuedChat(b, operationQueue)
+	line := ircconn.Line{Target: "#lounge", Nick: "ivy", Kind: domain.KindQuit, Text: "*.net *.split", Time: time.Now()}
+	var expected domain.MessageID
+	for b.Loop() {
+		for range members {
+			sink.Line(line)
+			sink.Members("#lounge", domain.NickChange{Removed: line.Nick})
+		}
+		expected += members
+		head, err := perform(b.Context(), chat, chat.reader.Head)
+		if err != nil || head != expected {
+			b.Fatalf("stored %d of %d lines, err %v", head, expected, err)
+		}
+	}
 }

@@ -1206,6 +1206,11 @@ async function measureSearch() {
   await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
   const global = await snapshot()
   assert.ok(await input.evaluate((field) => field === document.activeElement), "Keep typing after expanding the search")
+  const unfinished = url => url.pathname.endsWith("/api/search") && url.searchParams.get("q") === "Ωζ" && !url.searchParams.has("before")
+  await page.route(unfinished, async route => {
+    const found = await (await route.fetch()).json()
+    await route.fulfill({ json: { ...found, next: 1000 } })
+  })
   await input.fill("Ωζ")
   const older = panel.getByRole("button", { name: "Search older messages" })
   await older.waitFor()
@@ -1219,6 +1224,7 @@ async function measureSearch() {
   })
   await input.press("Enter")
   await continued
+  await page.unroute(unfinished)
   await panel.locator(".search-message p", { hasText: /^Nothing matches\.$/ }).waitFor()
   assert(await input.evaluate(field => field === document.activeElement))
   await input.fill(`docker ${cutoff}`)

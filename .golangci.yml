@@ -216,6 +216,7 @@ linters:
             - github.com/s0up4200/blabbrr/internal/domain
             - github.com/s0up4200/blabbrr/internal/guard
             - github.com/s0up4200/blabbrr/internal/ircconn
+            - github.com/s0up4200/blabbrr/internal/tlsfile
             - github.com/ergochat/irc-go/ircmsg
             - github.com/rs/zerolog
             - golang.org/x/time/rate

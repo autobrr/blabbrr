@@ -46,8 +46,8 @@ var capValues = map[string]string{"sasl": "PLAIN"}
 var errLineTooLong = errors.New("ircserver: line too long")
 
 // client is one connection. A reader takes lines in order, and a writer
-// sends what queues up. When the queue overflows the client is dropped, so a
-// slow client never holds up the network or other clients.
+// sends what waits in the outbox. When the outbox overflows the client is
+// dropped, so a slow client never holds up the network or other clients.
 type client struct {
 	conn   net.Conn
 	reader *bufio.Reader
@@ -55,7 +55,7 @@ type client struct {
 	log    zerolog.Logger
 	ctx    context.Context
 	cancel context.CancelFunc
-	queue  chan []byte
+	out    *outbox
 	done   chan struct{}
 	// lastRead is when the client last sent a line, in Unix nanoseconds.
 	lastRead atomic.Int64
@@ -80,7 +80,7 @@ func newClient(ctx context.Context, conn net.Conn, limits limits, log zerolog.Lo
 		log:    log,
 		ctx:    ctx,
 		cancel: cancel,
-		queue:  make(chan []byte, limits.queue),
+		out:    newOutbox(limits.queue),
 		done:   make(chan struct{}),
 		caps:   make(caps),
 		nick:   "*",
@@ -95,11 +95,7 @@ func newClient(ctx context.Context, conn net.Conn, limits limits, log zerolog.Lo
 // timeout passes.
 func (c *client) close() {
 	c.ending.Lock()
-	select {
-	case c.queue <- nil:
-	default:
-		c.cancel()
-	}
+	c.out.end()
 	c.ending.Unlock()
 	select {
 	case <-c.done:
@@ -110,23 +106,28 @@ func (c *client) close() {
 
 func (c *client) write() {
 	defer close(c.done)
+	var batch []byte
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
-		case line := <-c.queue:
-			if line == nil {
-				c.cancel()
-				return
-			}
+		case <-c.out.ready:
+		}
+		var ended bool
+		batch, ended = c.out.take(batch)
+		for piece := range slices.Chunk(batch, writeSize) {
 			if err := c.conn.SetWriteDeadline(time.Now().Add(c.limits.write)); err != nil {
 				c.cancel()
 				return
 			}
-			if _, err := c.conn.Write(line); err != nil {
+			if _, err := c.conn.Write(piece); err != nil {
 				c.cancel()
 				return
 			}
+		}
+		if ended {
+			c.cancel()
+			return
 		}
 	}
 }
@@ -162,7 +163,7 @@ func (c *client) idleFor() time.Duration {
 }
 
 // send queues a message, keeping only the tags the client asked for. It
-// drops the client if the queue is full.
+// drops the client if too much already waits.
 func (c *client) send(message ircmsg.Message) {
 	if c.quitting.Load() {
 		return
@@ -195,9 +196,7 @@ func (c *client) queueLine(message ircmsg.Message) {
 		c.log.Debug().Err(err).Str("command", message.Command).Msg("could not write a line for an IRC client")
 		return
 	}
-	select {
-	case c.queue <- line:
-	default:
+	if !c.out.add(line) {
 		c.log.Warn().Msg("an IRC client fell too far behind and was disconnected")
 		c.cancel()
 	}

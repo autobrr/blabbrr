@@ -35,6 +35,8 @@ IRC clients such as irssi, WeeChat, HexChat or Halloy can share your chat with t
   --irc-cert /path/to/cert.pem --irc-key /path/to/key.pem
 ```
 
+When the certificate files are renewed, new connections use them without a restart.
+
 In the client, connect to that address with TLS and sign in with SASL PLAIN, or with a server password where SASL is missing. Use your blabbrr username and either your password or an IRC token from `./blabbrr irc-token create --name DEVICE`. An IRC token keeps working after a password change and can be revoked on its own.
 
 Each connection follows one network. With one network, sign in as `USERNAME`. With more than one, sign in as `USERNAME/NETWORK`, such as `silt/Libera`. With SASL put that in the SASL username. With a server password put it in the client's username setting. Clients that support soju's bouncer networks, such as Goguma and senpai, can sign in as `USERNAME` and list your networks and open each one themselves. They see networks you add, rename or remove in blabbrr. Add and edit networks in blabbrr itself.

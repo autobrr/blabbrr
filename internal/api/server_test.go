@@ -587,6 +587,37 @@ func TestAnOpenStreamEndsSoonAfterThePasswordChanges(t *testing.T) {
 	}
 }
 
+func TestStoppingTheServerDoesNotWaitForOpenStreams(t *testing.T) {
+	store, err := history.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close(context.WithoutCancel(t.Context())) })
+	chat := bouncer.New(store, hub.New(), zerolog.Nop(), bouncer.Options{Timing: fastTiming})
+	runCtx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = chat.Run(runCtx)
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+	parts := newParts(t, store, chat, fstest.MapFS{})
+	stopping := make(chan struct{})
+	parts.Stopping = stopping
+	server := httptest.NewServer(parts.serve(Config{}))
+	t.Cleanup(server.Close)
+	laptop := newBrowser(t, server, "/")
+	laptop.expect("creating the account", http.MethodPost, "api/auth/setup", owner, http.StatusCreated)
+	streamWith(t, laptop.client, server.URL+"/api/events").next(t, "snapshot")
+
+	close(stopping)
+	ctx, cancelShutdown := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancelShutdown()
+	if err := server.Config.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown waited for the open stream: %v", err)
+	}
+}
+
 func TestADeviceSignsUpForNotificationsAndLeavesAgain(t *testing.T) {
 	started := startRig(t, Config{})
 	call := func(method, path, body string) (int, string) {
@@ -1234,6 +1265,26 @@ func TestAChannelIsModeratedFromTheMenuAndFromSlashCommands(t *testing.T) {
 		t.Fatalf("/kick in the server buffer answered %d %s", code, body)
 	}
 
+	if code, body := send(lounge, "/join #help"); code != http.StatusOK {
+		t.Fatalf("/join answered %d %s", code, body)
+	}
+	buffers, err = started.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	help := strconv.FormatInt(int64(buffers[slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.Name == "#help" })].ID), 10)
+	for _, buffer := range []string{help, server} {
+		if code, body := send(buffer, "/kick #lounge nobody"); code != http.StatusConflict || !strings.Contains(body, `"nobody is not in #lounge."`) {
+			t.Fatalf("/kick naming #lounge from another buffer answered %d %s, want it to look in #lounge", code, body)
+		}
+		if code, body := send(buffer, "/topic #lounge"); code != http.StatusBadRequest || !strings.Contains(body, "write /topic and the new topic") {
+			t.Fatalf("/topic with only a channel answered %d %s, want no topic changed", code, body)
+		}
+	}
+	if code, body := send(server, "/topic #Lounge Be kind here"); code != http.StatusOK {
+		t.Fatalf("/topic naming #lounge from the server buffer answered %d %s", code, body)
+	}
+
 	if code, body := send(lounge, "/mode +m"); code != http.StatusOK || strings.Contains(body, "note") {
 		t.Fatalf("/mode +m answered %d %s, want it confirmed", code, body)
 	}
@@ -1515,6 +1566,13 @@ func TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory(t *testing
 	var got push.Note
 	if event.id != "" || json.Unmarshal([]byte(event.data), &got) != nil || got.Message != ids[len(ids)-1] || got.Buffer == 0 || got.Title != "zeph in #lounge" || got.Body != "reader: hello" {
 		t.Fatalf("expected a notification without a replay cursor, got %+v", event)
+	}
+	started.irc.Join("mira", "#attic")
+	started.irc.Invite("mira", "reader", "#attic")
+	event = desktop.next(t, "notification")
+	var invite push.Note
+	if err := json.Unmarshal([]byte(event.data), &invite); err != nil || invite.Title != "mira" || invite.Body != "You are invited to #attic." || invite.Kind != domain.BufferServer {
+		t.Fatalf("the invite notified %+v", event)
 	}
 	started.irc.Say("zeph", "#lounge", "next line")
 	deadline := time.After(waitLimit)

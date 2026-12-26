@@ -29,6 +29,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/tlsfile"
 )
 
 // serverName is the source of every line blabbrr itself sends.
@@ -64,9 +65,12 @@ type limits struct {
 	// idle is how long a quiet client waits for a PING, and then again for
 	// any reply before it is dropped.
 	idle time.Duration
-	// queue is how many lines may wait for a slow client before it is
+	// queue is how many bytes may wait for a slow client before it is
 	// dropped, so it never holds up the network or other clients.
-	queue int
+	// attachedQueue takes over once the client signed in, with room for the
+	// member lists of every channel or the answer to a LIST.
+	queue         int
+	attachedQueue int
 	// write is how long one write to the client may take.
 	write time.Duration
 	// commands and commandBurst pace what a signed-in client sends.
@@ -82,19 +86,20 @@ type limits struct {
 }
 
 var defaultLimits = limits{
-	connections:  256,
-	accepts:      rate.Every(100 * time.Millisecond),
-	acceptBurst:  32,
-	signIns:      rate.Every(time.Second),
-	signInBurst:  8,
-	registration: 30 * time.Second,
-	idle:         90 * time.Second,
-	queue:        4096,
-	write:        30 * time.Second,
-	commands:     rate.Every(50 * time.Millisecond),
-	commandBurst: 64,
-	recheck:      time.Minute,
-	backlog:      50,
+	connections:   256,
+	accepts:       rate.Every(100 * time.Millisecond),
+	acceptBurst:   32,
+	signIns:       rate.Every(time.Second),
+	signInBurst:   8,
+	registration:  30 * time.Second,
+	idle:          90 * time.Second,
+	queue:         1 << 20,
+	attachedQueue: 32 << 20,
+	write:         30 * time.Second,
+	commands:      rate.Every(50 * time.Millisecond),
+	commandBurst:  64,
+	recheck:       time.Minute,
+	backlog:       50,
 }
 
 // Serve accepts IRC clients over TLS until ctx ends. It returns at once when
@@ -109,7 +114,7 @@ func (cfg Config) Serve(ctx context.Context, parts Parts) error {
 	if parts.Accounts == nil || parts.Chat == nil {
 		return errors.New("ircserver: missing accounts or chat")
 	}
-	certificate, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+	config, err := tlsfile.Config(cfg.Cert, cfg.Key, parts.Log)
 	if err != nil {
 		return fmt.Errorf("load the IRC TLS certificate: %w", err)
 	}
@@ -118,7 +123,7 @@ func (cfg Config) Serve(ctx context.Context, parts Parts) error {
 	if err != nil {
 		return fmt.Errorf("listen for IRC clients: %w", err)
 	}
-	listener := tls.NewListener(tcp, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	listener := tls.NewListener(tcp, config)
 	parts.Log.Info().Str("address", listener.Addr().String()).Msg("IRC listener ready")
 	return newServer(parts, defaultLimits).serve(ctx, listener)
 }
@@ -180,5 +185,6 @@ func (s *server) handle(ctx context.Context, conn net.Conn) {
 	if !ok {
 		return
 	}
+	c.out.allow(s.limits.attachedQueue)
 	s.attach(c, registered)
 }

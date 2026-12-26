@@ -1,5 +1,5 @@
 {
   "minimumServerVersion": "0.0.0",
   "minimumClientVersion": "0.0.0",
-  "features": []
+  "features": ["search-zone"]
 }

@@ -17,6 +17,18 @@ func (b *Bouncer) openQuery(ctx context.Context, id domain.NetworkID, nick strin
 	})
 }
 
+func (b *Bouncer) queryOpen(ctx context.Context, running *network, nick string) (bool, error) {
+	folded := domain.Fold(nick)
+	if _, cached := running.buffers[folded]; cached {
+		return true, nil
+	}
+	id, open, err := b.reader.OpenQuery(ctx, running.id, nick)
+	if open {
+		running.buffers[folded] = id
+	}
+	return open, err
+}
+
 func (b *Bouncer) closeQuery(ctx context.Context, room domain.Buffer) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		running, err := b.running(room.Network)

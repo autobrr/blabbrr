@@ -1,17 +1,26 @@
 import { moderationPrompt, movesFor, type ModerationDraft } from "@/core/presentation"
-import { fine, memberList, roleMark, sameNick } from "@/core/roster"
-import type { MemberList } from "@/protocol"
+import { fine, folded, memberList, roleMark, sameNick } from "@/core/roster"
+import type { Member, MemberList, Role } from "@/protocol"
 
 export function people(list: MemberList, me: string, filter: string, name: string) {
   const view = memberList(list.members, filter, name)
-  const mine = list.members.find((m) => sameNick(m.nick, me))?.role
+  const myself = folded(me)
+  const own = list.members.find((m) => folded(m.nick) === myself)
+  const moderated = new Map<Role | undefined, boolean>()
+  const moderates = (them: Member) => {
+    const known = moderated.get(them.role)
+    if (known !== undefined) return known
+    const moves = movesFor(list.may, own?.role, them).some((group) => group.length > 0)
+    moderated.set(them.role, moves)
+    return moves
+  }
   const rows = view.rows.map((row) => {
     if (row.kind === "heading") return { ...row, height: fine.heading }
     const { nick, role } = row.member
-    const self = sameNick(nick, me)
+    const self = row.member === own
     return {
       key: row.key, kind: row.kind, height: fine.member, nick, mark: roleMark(role), mine: self,
-      moderates: !self && movesFor(list.may, mine, row.member).some((group) => group.length > 0),
+      moderates: !self && moderates(row.member),
     }
   })
   return { ...view, rows }
