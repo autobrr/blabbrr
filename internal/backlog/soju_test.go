@@ -311,6 +311,19 @@ func TestSojuPreviewAndRefill(t *testing.T) {
 	}
 }
 
+func TestSojuBeforeMutedConversations(t *testing.T) {
+	file := backlogtest.SQLite(t, sojuSchema+"ALTER TABLE MessageTarget DROP COLUMN muted;")
+	src, err := backlog.OpenSoju(t.Context(), file, backlog.Selection{User: 7, Network: 110})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	rooms := src.Archive.Rooms
+	if len(rooms) != 2 || rooms[0].Name != "#chat" || rooms[0].Muted || rooms[0].ReadBefore == nil || rooms[1].Muted {
+		t.Fatalf("expected both chats unmuted with the channel read marker intact, got %+v", rooms)
+	}
+}
+
 func TestReadsTheDatabaseOfEachSojuRelease(t *testing.T) {
 	for _, version := range []string{sojutest.Older, sojutest.Newest} {
 		t.Run(version, func(t *testing.T) {
