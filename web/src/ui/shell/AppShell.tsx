@@ -42,7 +42,7 @@ type Panel =
   | null
 
 const layerOpen = () => document.querySelector(
-  ':is([role="menu"], [role="dialog"], [role="alertdialog"])[data-state="open"], [data-lifted]',
+  ':is([role="menu"], [role="dialog"], [role="alertdialog"])[data-state="open"], [role="dialog"][aria-modal="true"], [data-lifted]',
 ) !== null
 
 const noticeToast = "session-notice"
@@ -231,10 +231,19 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     drafts.keepTyping()
     pick(next)
   }, [drafts, pick, session])
-  const markAllRead = useCallback(() => {
-    const { networks, buffers, active, preferences } = session.getState()
-    session.markAllRead(sidebarFor(networks, buffers, active, preferences.gatherMuted).overview.unread)
-  }, [session])
+
+  useEffect(() => {
+    const markAllRead = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+      if (!chatting || event.defaultPrevented || event.isComposing || layerOpen()) return
+      event.preventDefault()
+      if (event.repeat) return
+      const { networks, buffers, active, preferences } = session.getState()
+      session.markAllRead(sidebarFor(networks, buffers, active, preferences.gatherMuted).overview.unread)
+    }
+    window.addEventListener("keydown", markAllRead, true)
+    return () => window.removeEventListener("keydown", markAllRead, true)
+  }, [chatting, session])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -255,11 +264,6 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         if (!chatting || layerOpen()) return
         event.preventDefault()
         if (!event.repeat) moveConversation(event.key === "ArrowUp")
-        return
-      }
-      if (unclaimed && event.shiftKey && !event.altKey && event.key === "Escape") {
-        event.preventDefault()
-        if (chatting && !event.repeat && !layerOpen()) markAllRead()
         return
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
@@ -285,7 +289,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, confirming, markAllRead, moveConversation, moveUnread, openSearch, operator, searching, travel])
+  }, [chatting, confirming, moveConversation, moveUnread, openSearch, operator, searching, travel])
 
   useEffect(() => {
     if (notice === null) {

@@ -198,9 +198,8 @@ impl Window {
         {
             return false;
         }
-        if self.chat.full_window
-            && tx.focused().is_none()
-            && !ev.mods.cmd
+        if tx.focused().is_none()
+            && (self.chat.full_window || ev.mods.cmd)
             && matches!(ev.key, Key::PageUp | Key::PageDown)
         {
             return self.key(ev, tx);

@@ -468,6 +468,9 @@ fn navigation_keys(rt: &mut Runtime<Window>, web: &Value, network: u64, lounge: 
         }
     }
     for (back, mods) in [(Key::Up, rune::Mods::ALT), (Key::PageUp, rune::Mods::CMD)] {
+        rt.update(|_, tx| tx.blur());
+        rt.frame(0.016);
+        assert!(!rt.elements().iter().any(|el| el.focused));
         press(rt, back, mods);
         assert_eq!(rt.state.chat.active, order.last().copied());
         press(rt, Key::Down, rune::Mods::ALT);
