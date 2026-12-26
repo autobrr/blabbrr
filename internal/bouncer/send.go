@@ -128,14 +128,13 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		if target.Buffer != buffer.ID {
 			return Sent{}, fmt.Errorf("%w: the reply target is in another buffer", ErrInvalid)
 		}
-		if ranked, channel := rankTarget(target.Text, knownRanks+session.Ranks()); ranked != "" && domain.Fold(channel) == domain.Fold(buffer.Name) {
-			recipient, options.Ranked = ranked, true
-		}
-		plan, err := b.planReply(ctx, target, request.Quote)
+		said, audience := answered(target, buffer.Name, session.Ranks())
+		recipient, options.Ranked = audience, audience != buffer.Name
+		plan, err := b.planReply(ctx, target, said, request.Quote)
 		if err != nil {
 			return Sent{}, err
 		}
-		text = replies.Compose(replies.Target{Nick: target.Nick, Text: target.Text}, plan.Quoted, text)
+		text = replies.Compose(said, plan.Quoted, text)
 		if options.ReplyMsgID, err = b.reader.MsgID(ctx, target.ID); err != nil {
 			return Sent{}, err
 		}

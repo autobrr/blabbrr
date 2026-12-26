@@ -135,3 +135,55 @@ func TestAReplyIsNotSentWhenItsGroupIsGone(t *testing.T) {
 		t.Fatalf("the reply gave %+v, %v, want a refusal", sent, err)
 	}
 }
+
+func TestAQuoteOfAMessageToTheOpsHoldsOnlyWhatWasSaid(t *testing.T) {
+	started := startChat(t)
+	if _, err := started.bouncer.SetMentionWords(t.Context(), []string{"lounge"}); err != nil {
+		t.Fatal(err)
+	}
+	plain := started.toOps(t, "ivy", "shall we lock the topic?")
+	named := started.toOps(t, "ivy", "the lounge is loud today")
+	public := started.heard(t, "ivy", "is anyone here?")
+	for index := range 7 {
+		started.heard(t, "ivy", "line "+strconv.Itoa(index))
+	}
+	for index, check := range []struct {
+		to     domain.Message
+		mode   QuoteMode
+		prefix string
+		ranked bool
+		pings  bool
+	}{
+		{plain, QuoteAuto, `ivy: re "shall we lock the topic?" - `, true, false},
+		{plain, QuoteAlways, `ivy: re "shall we lock the topic?" - `, true, false},
+		{plain, QuoteNever, "ivy: ", true, false},
+		{named, QuoteAlways, `ivy: re "the lounge is loud today" - `, true, true},
+		{public, QuoteAlways, `ivy: re "is anyone here?" - `, false, false},
+	} {
+		plan, err := started.bouncer.PlanReply(t.Context(), check.to.ID, check.mode)
+		if err != nil || plan.Prefix != check.prefix {
+			t.Errorf("the plan for %q is %+v, %v, want %q", check.to.Text, plan, err, check.prefix)
+		}
+		sent, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: "yes", ClientTag: "quote-" + strconv.Itoa(index), ReplyTo: check.to.ID, Quote: check.mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		label := ""
+		if check.ranked {
+			label = "@#lounge: "
+		}
+		if got := sent.Messages[0].Text; got != label+check.prefix+"yes" {
+			t.Errorf("the answer to %q went out as %q, want %q", check.to.Text, got, label+check.prefix+"yes")
+		}
+		if !check.ranked {
+			continue
+		}
+		answer := started.toOps(t, "friend", check.prefix+"agreed")
+		if answer.Highlight != check.pings {
+			t.Errorf("%q reads %+v, want a mention: %v", answer.Text, answer, check.pings)
+		}
+		if check.mode != QuoteNever && (answer.Reply == nil || answer.Reply.To != check.to.ID || answer.Reply.Certainty != domain.ReplyQuoted) {
+			t.Errorf("%q links to %+v, want the quoted message %d", answer.Text, answer.Reply, check.to.ID)
+		}
+	}
+}

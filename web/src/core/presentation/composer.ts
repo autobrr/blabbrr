@@ -45,7 +45,7 @@ export const replyBar = {
 
 export function replyExplanation(value: string | undefined) {
   const prefix = value?.trim()
-  return prefix ? { before: "The channel sees ", prefix, after: " before your text." } : null
+  return prefix ? { before: "Recipients see ", prefix, after: " before your text." } : null
 }
 
 export type ComposerUploads = { readonly access: "ready" | "setup" | "off"; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null }
