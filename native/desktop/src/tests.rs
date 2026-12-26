@@ -6078,19 +6078,19 @@ fn cross_busy_channel(keys: bool, head: u64) {
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies hidden activity between messages"]
 fn sparse_history() {
-    cross_busy_channel(false, 2100);
+    cross_busy_channel(false, 5000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies grouped activity between messages"]
 fn grouped_history() {
-    cross_busy_channel(true, 2100);
+    cross_busy_channel(true, 9000);
 }
 
 #[test]
 #[ignore = "web/e2e/activity.mjs supplies a window with no visible messages"]
 fn empty_history() {
-    cross_busy_channel(false, 1902);
+    cross_busy_channel(false, 8802);
 }
 
 #[test]

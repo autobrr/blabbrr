@@ -1275,7 +1275,7 @@ describe("session", () => {
   })
 
   it("only loads one page per step as a history window grows and then slides", async () => {
-    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1, { kind: "join" }))
+    const log = Array.from({ length: 1200 }, (_, i) => message(i + 1))
     const requests: unknown[] = []
     let fail = false
     const built = rig(log, {

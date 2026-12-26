@@ -27,7 +27,7 @@ import {
 
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
-import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
+import { createTimeline, due, messagesOf, newestId, pageLimit, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
   ApiError,
   type Api,
@@ -756,7 +756,7 @@ export function createSession(options: SessionOptions): Session {
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
     if (openChannel(buffer)) roster.requestPage(buffer, fetch)
-    const request = api.page(buffer, fetch.cursor, limits.page).then(
+    const request = api.page(buffer, fetch.cursor, pageLimit(state.timelines.get(buffer), fetch)).then(
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
         dispatch(buffer, { type: "page", fetch, page: current })

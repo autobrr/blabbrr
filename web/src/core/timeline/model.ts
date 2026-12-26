@@ -1,6 +1,8 @@
 import { isConversational, type Message, type MessageId, type Page, type PageCursor, type QuoteMode } from "@/protocol"
 
-export const limits = { chunk: 50, chunks: 16, page: 100, tail: 200, instantTail: 40 } as const
+import { isFoldable } from "./blocks"
+
+export const limits = { chunk: 50, chunks: 16, page: 100, longPage: 400, tail: 200, instantTail: 40 } as const
 
 export type Chunk = { readonly key: string; readonly messages: readonly Message[] }
 
@@ -74,7 +76,9 @@ export type TimelineEvent =
   | { type: "resend"; tag: string }
   | { type: "discard"; tag: string }
 
-const pageChunks = Math.ceil(limits.page / limits.chunk)
+const pageChunks = limits.page / limits.chunk
+const smallestShare = 1 / 8
+const shares = new WeakMap<Chunk, number>()
 const noFlags: Flags = { older: false, newer: false }
 const idle = { window: false, older: false, newer: false } as const
 const nothingUnseen = { count: 0, mentions: 0 } as const
@@ -121,8 +125,27 @@ export function contains(timeline: Timeline, id: MessageId): boolean {
   })
 }
 
+function windowShare(chunk: Chunk): number {
+  const known = shares.get(chunk)
+  if (known !== undefined) return known
+  const talk = chunk.messages.filter((message) => !isFoldable(message.kind)).length
+  const share = talk === chunk.messages.length ? 1 : Math.min(1, Math.max(smallestShare, talk * smallestShare))
+  shares.set(chunk, share)
+  return share
+}
+
+function windowUsed(chunks: readonly Chunk[]): number {
+  return chunks.reduce((sum, chunk) => sum + windowShare(chunk), 0)
+}
+
 export function wouldTrim({ chunks }: Timeline) {
-  return chunks.length + pageChunks > limits.chunks
+  return windowUsed(chunks) + pageChunks > limits.chunks
+}
+
+export function pageLimit(timeline: Timeline | undefined, { slot }: Fetch): number {
+  const chunks = timeline?.chunks ?? []
+  const edge = slot === "older" ? chunks[0] : slot === "newer" ? chunks.at(-1) : undefined
+  return edge !== undefined && windowShare(edge) === smallestShare ? limits.longPage : limits.page
 }
 
 export function due(timeline: Timeline, direction?: "older" | "newer"): Fetch[] {
@@ -411,7 +434,7 @@ function cappedTail(edge: Extract<Edge, { kind: "detached" }>): Edge {
 }
 
 function full(timeline: Timeline): boolean {
-  return timeline.chunks.length >= limits.chunks && (timeline.chunks.at(-1)?.messages.length ?? 0) >= limits.chunk
+  return windowUsed(timeline.chunks) >= limits.chunks && (timeline.chunks.at(-1)?.messages.length ?? 0) >= limits.chunk
 }
 
 function replaceChunks(timeline: Timeline, chunks: readonly Chunk[]): Timeline {
@@ -422,18 +445,27 @@ function replaceChunks(timeline: Timeline, chunks: readonly Chunk[]): Timeline {
 }
 
 function trimOldest(timeline: Timeline): Timeline {
-  const excess = timeline.chunks.length - limits.chunks
+  let excess = windowUsed(timeline.chunks) - limits.chunks
   if (excess <= 0) {
     return timeline
   }
-  return { ...replaceChunks(timeline, timeline.chunks.slice(excess)), hasOlder: true }
+  const start = timeline.chunks.findIndex((chunk) => {
+    excess -= windowShare(chunk)
+    return excess <= 0
+  })
+  return { ...replaceChunks(timeline, timeline.chunks.slice(start + 1)), hasOlder: true }
 }
 
 function trimNewest(timeline: Timeline): Timeline {
-  if (timeline.chunks.length <= limits.chunks) {
+  let room: number = limits.chunks
+  const end = timeline.chunks.findIndex((chunk) => {
+    room -= windowShare(chunk)
+    return room < 0
+  })
+  if (end < 0) {
     return timeline
   }
-  return { ...replaceChunks(timeline, timeline.chunks.slice(0, limits.chunks)), edge: { ...detachedEdge(timeline), behind: true } }
+  return { ...replaceChunks(timeline, timeline.chunks.slice(0, end)), edge: { ...detachedEdge(timeline), behind: true } }
 }
 
 function chunked(messages: readonly Message[]): Chunk[] {

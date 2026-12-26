@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import type { Message, Page } from "@/protocol"
 
-import { createTimeline, due, limits, messagesOf, newestId, reduce, type Cursor, type Fetch, type Timeline, type TimelineEvent } from "./model"
+import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, type Cursor, type Fetch, type Timeline, type TimelineEvent } from "./model"
 
 function message(id: number, extra: Partial<Message> = {}): Message {
   return { id, buffer: 1, ts: id * 1000, kind: "message", nick: "zeph", text: `line ${id}`, self: false, highlight: false, ...extra }
 }
 
-function pageFor(log: readonly Message[], cursor: Cursor, head: number): Page {
+function pageFor(log: readonly Message[], cursor: Cursor, head: number, limit: number = limits.page): Page {
   const take = (messages: Message[]): Page => {
     const first = messages[0]
     const last = messages.at(-1)
@@ -28,10 +28,10 @@ function pageFor(log: readonly Message[], cursor: Cursor, head: number): Page {
     return take(older(Number.MAX_SAFE_INTEGER, limits.page))
   }
   if ("before" in cursor) {
-    return take(older(cursor.before, limits.page))
+    return take(older(cursor.before, limit))
   }
   if ("after" in cursor) {
-    return take(newer(cursor.after, limits.page))
+    return take(newer(cursor.after, limit))
   }
   const half = limits.page / 2
   return take([...older(cursor.around + 1, half), ...newer(cursor.around, half)])
@@ -49,7 +49,7 @@ function settle(timeline: Timeline, log: readonly Message[], head: number): Time
       return current
     }
     for (const fetch of fetches) {
-      current = run(current, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, head) })
+      current = run(current, { type: "requested", slot: fetch.slot }, { type: "page", fetch, page: pageFor(log, fetch.cursor, head, pageLimit(current, fetch)) })
     }
   }
   throw new Error("the timeline kept asking for pages")
@@ -253,6 +253,34 @@ describe("timeline window", () => {
     expect(newestId(timeline)).toBe(5001)
     expect(timeline.unseen).toEqual({ count: 0, mentions: 0 })
     expect(due(timeline)).toEqual([])
+  })
+
+  it("reaches the talk behind a netsplit while it stays at the latest line", () => {
+    const log = history(3000).map((line) => (line.id > 1000 ? { ...line, kind: line.id > 2000 ? "join" as const : "quit" as const } : line))
+    let timeline = run(opened(log, log.length), { type: "near", edge: "older", near: true })
+    let requests = 0
+    while (!messagesOf(timeline).some((line) => line.kind === "message")) {
+      const [older] = due(timeline)
+      expect(older?.slot).toBe("older")
+      timeline = run(timeline, { type: "requested", slot: "older" }, {
+        type: "page", fetch: older!, page: pageFor(log, older!.cursor, log.length, pageLimit(timeline, older!)),
+      })
+      requests++
+    }
+    expect(requests).toBeLessThanOrEqual(6)
+    expect(timeline.edge.kind).toBe("attached")
+    expect(newestId(timeline)).toBe(log.length)
+  })
+
+  it("keeps no more talk than before behind many joins and drops the oldest first", () => {
+    const joins = history(40_000).map((line) => ({ ...line, kind: "join" as const }))
+    let timeline = settle(run(opened(joins, joins.length), { type: "near", edge: "older", near: true }), joins, joins.length)
+    expect(messagesOf(timeline).length).toBeLessThanOrEqual(limits.chunk * limits.chunks * 8)
+    for (let id = 40_001; id <= 42_000; id++) timeline = run(timeline, { type: "live", message: message(id) })
+    const kept = messagesOf(timeline)
+    expect(kept.at(-1)?.id).toBe(42_000)
+    expect(kept.every((line) => line.kind === "message")).toBe(true)
+    expect(kept.length).toBeLessThanOrEqual(limits.chunk * limits.chunks)
   })
 
   it("stops growing when the reader is scrolled up and the room is busy", () => {
