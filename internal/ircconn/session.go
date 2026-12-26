@@ -936,7 +936,7 @@ func (s *Session) onJoin(message ircmsg.Message) {
 		s.awaitTopic(line.Target)
 		s.report(domain.PhaseReady, "")
 		if _, whox := s.conn.ISupport()["WHOX"]; whox {
-			_ = s.conn.Send("WHO", roster.WhoAsk(line.Target)...)
+			s.askAccounts(line.Target)
 		}
 	}
 	s.sink.Line(line)

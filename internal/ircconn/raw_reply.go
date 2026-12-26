@@ -10,9 +10,10 @@ import (
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/roster"
 )
 
-const rawReplyWait = 15 * time.Second
+const rawReplyWait = 2 * time.Minute
 
 // Joining sends a topic and names that blabbrr shows elsewhere. A message of
 // the day and a channel list have a place of their own.
@@ -20,11 +21,57 @@ var answeredElsewhere = map[string]bool{
 	"JOIN": true, "PART": true, "QUIT": true, "PRIVMSG": true, "NOTICE": true, "MOTD": true, "LIST": true,
 }
 
-// A rawRequest is a raw line the person sent, whose replies they want to read.
-// The answer to a PING sent right after the line ends it, or the time does.
 type rawRequest struct {
-	replies *relay
-	until   time.Time
+	replies     *relay
+	until       time.Time
+	hiddenUntil string
+}
+
+func hiddenRequest(lastNumeric, command string, params ...string) rawRequest {
+	replies := newRelay(ircmsg.MakeMessage(nil, "", command, params...), nil)
+	replies.labeled = false
+	return rawRequest{replies: replies, until: time.Now().Add(rawReplyWait), hiddenUntil: lastNumeric}
+}
+
+func (s *Session) askAccounts(channel string) {
+	ask := roster.WhoAsk(channel)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn.Send("WHO", ask...) == nil {
+		s.asked = append(s.asked, hiddenRequest(ircevent.RPL_ENDOFWHO, "WHO", ask...))
+	}
+}
+
+func (s *Session) answersHiddenRequest(message ircmsg.Message) bool {
+	if message.HasTag("label") || message.HasTag("batch") || len(message.Params) == 0 {
+		return false
+	}
+	switch message.Command {
+	case "JOIN":
+		if s.isSelf(message.Nick()) {
+			s.mu.Lock()
+			s.asked = slices.Insert(s.asked, 0, hiddenRequest(ircevent.RPL_ENDOFNAMES, "NAMES", message.Params[0]))
+			s.mu.Unlock()
+		}
+		return false
+	case ircevent.RPL_NAMREPLY, ircevent.RPL_ENDOFNAMES, ircevent.RPL_WHOSPCRPL, ircevent.RPL_ENDOFWHO:
+	default:
+		return false
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index := slices.IndexFunc(s.asked, func(each rawRequest) bool {
+		mine, _ := each.replies.takes(message)
+		return mine && !now.After(each.until)
+	})
+	if index < 0 || s.asked[index].hiddenUntil == "" {
+		return false
+	}
+	if s.asked[index].hiddenUntil == message.Command {
+		s.asked = slices.Delete(s.asked, index, index+1)
+	}
+	return true
 }
 
 func (s *Session) askedRawLocked(message ircmsg.Message) {
@@ -53,7 +100,7 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index, each := range s.asked {
-		if now.After(each.until) || !each.replies.known && stateNumerics[message.Command] {
+		if each.hiddenUntil != "" || now.After(each.until) || !each.replies.known && stateNumerics[message.Command] {
 			continue
 		}
 		mine, last := each.replies.takes(message)

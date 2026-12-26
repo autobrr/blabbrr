@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -201,6 +202,85 @@ func TestARefusedRawCommandShowsOnce(t *testing.T) {
 			settleWithNickServ(t, session, sink, 0)
 			if shown := chatLines(sink, func(line ircconn.Line) bool { return strings.Contains(line.Text, each.reason) }); len(shown) != 1 {
 				t.Errorf("the refusal shows as %+v, want one line", shown)
+			}
+		})
+	}
+}
+
+func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
+	const names, ends = "= #announce tester mira", "#announce End of /NAMES list."
+	const people, listed = "#announce m host server mira H 0 m", "#announce End of /WHO list."
+	for _, each := range []struct {
+		name     string
+		heldFrom string
+		typed    []string
+		want     []string
+	}{
+		{"names before the join arrives", "JOIN", []string{"NAMES #announce"}, []string{names, ends}},
+		{"names and who before the join arrives", "JOIN", []string{"NAMES #announce", "WHO #announce"}, []string{names, ends, people, listed}},
+		{"who while the accounts arrive", "WHO", []string{"WHO #announce"}, []string{people, listed}},
+		{"who for a person while the accounts arrive", "WHO", []string{"WHO mira"}, []string{people, "mira End of /WHO list."}},
+		{"a refusal while the accounts arrive", "WHO", []string{"KNOCK #announce"}, []string{"#announce Too many knocks"}},
+		{"names and who once the channel is full", "", []string{"NAMES #announce", "WHO #announce"}, []string{names, ends, people, listed}},
+	} {
+		t.Run(each.name, func(t *testing.T) {
+			var held strings.Builder
+			holding, fences := false, 0
+			reached := make(chan struct{}, 1)
+			numeric := func(code, rest string) string { return ":server " + code + " tester " + rest + "\r\n" }
+			session, sink := refusingSession(t, func(line string, _ int) string {
+				verb, rest, _ := strings.Cut(line, " ")
+				if verb == each.heldFrom && !holding && fences == 0 {
+					holding = true
+					reached <- struct{}{}
+				}
+				switch {
+				case verb == "JOIN":
+					held.WriteString(":tester!t@host JOIN #announce\r\n" + numeric("353", "= #announce :tester mira") + numeric("366", "#announce :End of /NAMES list."))
+				case verb == "NAMES":
+					held.WriteString(numeric("353", "= #announce :tester mira") + numeric("366", "#announce :End of /NAMES list."))
+				case strings.HasSuffix(line, ",152"):
+					held.WriteString(numeric("354", "152 #announce mira :0") + numeric("315", "#announce :End of /WHO list."))
+				case verb == "WHO":
+					held.WriteString(numeric("352", "#announce m host server mira H :0 m") + numeric("315", rest+" :End of /WHO list."))
+				case verb == "KNOCK":
+					held.WriteString(numeric("712", "#announce :Too many knocks"))
+				case strings.Contains(line, "blabbrr-"):
+					fences++
+					holding = holding && fences < len(each.typed)
+					held.WriteString(pong(line))
+				case verb == "PRIVMSG":
+					held.WriteString(marker("answered"))
+				default:
+					held.WriteString(pong(line))
+				}
+				if holding {
+					return ""
+				}
+				defer held.Reset()
+				return held.String()
+			})
+			if each.heldFrom == "" {
+				sink.waitFor(t, "ready", lastNick("tester"))
+			} else {
+				select {
+				case <-reached:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the session never sent " + each.heldFrom)
+				}
+			}
+			for _, line := range append(slices.Clone(each.typed), "PRIVMSG Peer :done") {
+				if err := session.Quote(t.Context(), line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+			var got []string
+			for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Quiet && line.Nick == "server" }) {
+				got = append(got, line.Text)
+			}
+			if !slices.Equal(got, each.want) {
+				t.Errorf("the chat shows\n%q\nwant\n%q", got, each.want)
 			}
 		})
 	}
