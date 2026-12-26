@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -55,10 +56,12 @@ const (
 )
 
 type receipt struct {
-	echo     *ircmsg.Message
-	refused  bool
-	reason   string
-	answered bool
+	// complaint is what the server said about a message it may have refused.
+	complaint *Line
+	echo      *ircmsg.Message
+	refused   bool
+	reason    string
+	answered  bool
 }
 
 type responseLabel struct {
@@ -225,6 +228,57 @@ func (s *Session) refusedAt(target string) []*awaited {
 		}
 		return entry.hidden
 	})
+	return unsure
+}
+
+// messageRefusals answer only a message: to someone who takes them only from
+// registered users, to one of too many people in a short time, in color, as a
+// CTCP, while our own mode keeps the answer out, or to someone who has to
+// accept us first.
+var messageRefusals = []string{"408", "439", "486", "492", "494", "531", "707", callerID}
+
+const callerID = "716"
+
+func (s *Session) onMessageRefused(message ircmsg.Message) {
+	if len(message.Params) < 3 {
+		return
+	}
+	// This reads "is in +g mode" and needs the nick in front.
+	if message.Command == callerID {
+		message.Params = slices.Clone(message.Params)
+		last := len(message.Params) - 1
+		message.Params[last] = message.Params[1] + " " + message.Params[last]
+	}
+	s.onTargetError(message)
+}
+
+func (s *Session) noteRecipient(target string) {
+	if domain.IsChannelName(target) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.lastMessaged, func(_ string, at time.Time) bool { return time.Since(at) > echoMemory })
+	if s.lastMessaged == nil {
+		s.lastMessaged = make(map[string]time.Time)
+	}
+	s.lastMessaged[domain.Fold(target)] = time.Now()
+}
+
+// complain shows a refusal in the private chat when we just wrote there. It
+// goes below the first message in doubt, which the server may still have to
+// echo, and returns the messages left in doubt.
+func (s *Session) complain(target string, line Line, unsure []*awaited) []*awaited {
+	s.mu.Lock()
+	at, private := s.lastMessaged[domain.Fold(target)]
+	s.mu.Unlock()
+	if private && time.Since(at) < echoMemory {
+		line.Target, line.Text = target, strings.TrimPrefix(line.Text, target+": ")
+	}
+	if len(unsure) > 0 && s.answer(unsure[0], receipt{complaint: &line}) {
+		return unsure[1:]
+	}
+	s.sink.Line(line)
 	return unsure
 }
 
