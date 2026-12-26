@@ -12,7 +12,8 @@ import (
 // taken nick, and ircevent never stops asking.
 func (s *Session) replaceTakenNicks() {
 	asked, room, tries := s.conn.PreferredNick(), 0, 0
-	taken := func(message ircmsg.Message) {
+	s.conn.ClearCallback(ircevent.ERR_NICKNAMEINUSE)
+	s.conn.AddCallback(ircevent.ERR_NICKNAMEINUSE, func(message ircmsg.Message) {
 		if s.conn.CurrentNick() != "" || len(message.Params) < 2 {
 			return
 		}
@@ -22,11 +23,7 @@ func (s *Session) replaceTakenNicks() {
 		asked = standIn(s.conn.PreferredNick(), room, tries)
 		tries++
 		_ = s.conn.Send("NICK", asked)
-	}
-	for _, numeric := range []string{ircevent.ERR_NICKNAMEINUSE, ircevent.ERR_UNAVAILRESOURCE} {
-		s.conn.ClearCallback(numeric)
-		s.conn.AddCallback(numeric, taken)
-	}
+	})
 }
 
 // standIn numbers a nick, and shortens it to fit in room when that is known.
