@@ -8,9 +8,20 @@ If the IRC network behind soju stops supporting message tags, blabbrr sends repl
 
 To bring over older messages, see [Import your history](migration.md). To share a direct connection with autobrr, [grant access to announcement channels](autobrr.md).
 
+## Bring your old messages from soju
+
+In **Import from soju**, **Bring old messages** is on by default for the checked networks. For a network already in blabbrr, the same list shows a **Get old messages** link. The import runs on the server, one network at a time. You can close the screen, chat and send messages while it runs, and it continues after a restart. Open **Import from soju** in **Add a network** to see progress while it runs or after a failure, and choose **Try again** to continue where it stopped.
+
+Imported messages go above newer ones in each chat. They count as read, send no alerts, are never passed to autobrr, keep their mentions and can be searched. Private chats with a message from the last 30 days appear in the sidebar. Older private chats and channels you left or detached in soju stay out of the sidebar and can be found with **Search**.
+
+- blabbrr reads from soju over IRC, so it does not matter whether soju saves messages in a database or in text logs. A soju that keeps messages in memory only has none to give, and the screen says so.
+- soju never stores NickServ messages, so they cannot be imported.
+- A few messages from around the time of the import can appear twice, mostly with the text logs of soju before 0.6.0. Nothing is removed from soju.
+- Networks added before blabbrr had this feature, or brought in with an offline importer, cannot pull old messages while blabbrr runs, and the list says so. For those, use [`blabbrr import-soju`](migration.md#copy-saved-history-from-soju) offline; it reads a SQLite backup only.
+
 ## Switch from soju to direct IRC
 
-You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there.
+You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there. To include them, [bring your old messages from soju](#bring-your-old-messages-from-soju) while the network still uses soju.
 
 1. [Back up blabbrr](storage.md#back-up-or-compress-history) and restart the server. In **Add a network**, choose **Import from soju**, sign in and select **Move to direct IRC** under the network. If several connections match, choose which one to replace.
 2. Check the IRC server, port, TLS and nick. The IRC username can differ from the SASL account. Enter the upstream passwords you need. blabbrr doesn’t reuse your soju login.
