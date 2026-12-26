@@ -72,3 +72,15 @@ soju before 0.10.0 forgets what it still owes each client when a network is upda
 A network on soju never has an autobrr grant, so a move takes none away. The person can grant access afterwards.
 
 The released request `/api/soju/move` still works for installed clients and refuses while a job runs for the network.
+
+### One request for every chosen network
+
+The screen shows all networks of a soju account before any of them is in blabbrr. A list that first added them would connect them and join their channels before the person decided anything. So `/api/soju/preview` only reads. It signs in to soju once for the list and once for each network, four at a time, and saves nothing. A lookup that fails or takes longer than 20 seconds leaves that network in the list with what the list itself says, and its channels count as incomplete.
+
+`/api/soju/setup` takes the choices for all networks. It checks each of them against a new list and saves the new networks and all their moves in one transaction, so a refusal of one saves none of them. After that each network has its own job and its own result.
+
+A lookup is a client for soju, and soju marks a person as back while a client is attached. The lookup therefore sends `AWAY :*` before it signs in, which soju 0.8.2 and 0.11.1 respect. soju 0.5.2 does not know it, so there the person can seem to be back for the length of the lookup.
+
+A move that failed keeps only what is not secret for **Try again**: what soju says and, until the client restarts, the settings of the last attempt. Passwords, keys and invite commands have to be entered again.
+
+The server says with `refusedResume` when soju refused to turn a network on again, so that a client can tell this from a network that was paused before the move.

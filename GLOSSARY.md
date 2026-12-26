@@ -140,6 +140,10 @@ Changing one network from soju to a direct connection as a saved job that pauses
 
 _Avoid_ migration, switch (the released one-step request)
 
+**Offer**
+
+One network of a soju account as the person sees it before choosing: what soju knows about it and whether blabbrr already has it. Looking up the offers changes nothing.
+
 **Link preview**
 
 A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.

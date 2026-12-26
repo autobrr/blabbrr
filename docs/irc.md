@@ -2,7 +2,7 @@
 
 Choose **Add a network** in the sidebar. Choose **Another network** to enter any IRC server address, such as `irc.example.net:6697`, or pick a tracker from the list. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
 
-If you already use soju, choose **Import from soju** and find your networks. Import the checked networks to keep using soju, or [switch a network to direct IRC](#switch-from-soju-to-direct-irc) to share it with autobrr.
+If you already use soju, choose **Import from soju** to bring in its networks. Keep using soju, or [move the networks to blabbrr](#switch-from-soju-to-direct-irc) to connect to IRC directly and share them with autobrr.
 
 If the IRC network behind soju stops supporting message tags, blabbrr sends replies as plain text until support returns.
 
@@ -10,7 +10,7 @@ To bring over older messages, see [Import your history](migration.md). To share 
 
 ## Bring your old messages from soju
 
-In **Import from soju**, **Bring old messages** is on by default for the checked networks. For a network already in blabbrr, the same list shows a **Get old messages** link. The import runs on the server, one network at a time. You can close the screen, chat and send messages while it runs, and it continues after a restart. Open **Import from soju** in **Add a network** to see progress while it runs or after a failure, and choose **Try again** to continue where it stopped.
+In **Import from soju**, **Bring old messages** is on by default for the selected networks. For a network already in blabbrr, the same list shows a **Get old messages** link. The import runs on the server, one network at a time. You can close the screen, chat and send messages while it runs, and it continues after a restart. Open **Import from soju** in **Add a network** to see progress while it runs or after a failure, and choose **Try again** to continue where it stopped.
 
 Imported messages go above newer ones in each chat. They count as read, send no alerts, are never passed to autobrr, keep their mentions and can be searched. Private chats with a message from the last 30 days appear in the sidebar. Older private chats and channels you left or detached in soju stay out of the sidebar and can be found with **Search**.
 
@@ -21,19 +21,24 @@ Imported messages go above newer ones in each chat. They count as read, send no 
 
 ## Switch from soju to direct IRC
 
-You can move one network at a time in the web client or Rune. A switch keeps the chats, bookmarks, read positions and storage rules already in blabbrr. Messages stored only in soju stay there. To include them, [bring your old messages from soju](#bring-your-old-messages-from-soju) while the network still uses soju.
+Open **Add a network** and choose **Import from soju**. Sign in with your soju account, then select the networks you want.
 
-1. [Back up blabbrr](storage.md#back-up-or-compress-history) and restart the server. In **Add a network**, choose **Import from soju**, sign in and select **Move to direct IRC** under the network. If several connections match, choose which one to replace.
-2. Check the IRC server, port, TLS and nick. The IRC username can differ from the SASL account. Enter the upstream passwords you need. blabbrr doesn’t reuse your soju login.
-3. Review the channels. Check for missing ones if soju couldn’t confirm the whole list. Detached, parted and hidden channels start unchecked. Enter any channel keys and invite commands. An invite is the bot’s nick followed by a space and the message. The bot receives it on every connection.
-4. Pause that upstream in soju to free the nick. You can miss messages while it’s paused. Confirm the backup and pause, then choose **Connect and switch**. blabbrr tries the login and every selected channel before saving the connection.
-5. Check the network and channels. If a check fails, the old connection stays saved. Correct the settings and retry, or resume the network in soju. After a successful switch, leave the old upstream paused to avoid a nick conflict.
+- Choose **Keep using soju** to connect through soju. You can return to this screen to move them later.
+- Choose **Move to blabbrr** to connect to IRC directly. Enter each network’s IRC password if it needs one. Check the channels that need a key or an invitation.
 
-blabbrr leaves your soju installation and other networks alone. A failed attempt can still send the invite commands you supplied to the IRC server.
+blabbrr moves one network at a time and pauses it in soju, so other devices using soju will see it offline. Your soju account and messages stay there. You can close this screen and keep chatting while old messages arrive. Messages you send to a network while it moves wait and go out once.
+
+If a network needs attention, open **Import from soju** again, read the reason and choose **Try again**. Until it has moved, it stays on soju, or goes back to it. Enter its passwords, channel keys and invite commands again. blabbrr keeps them only while the network moves.
+
+- A network already in blabbrr keeps its chats, bookmarks, read positions and storage rules.
+- blabbrr checks the server, the certificate and the login before it pauses anything. It never uses your soju password for an IRC network.
+- Under **Channels and invites**, check for missing channels if soju couldn’t confirm the whole list. Channels that you detached, left or hid start unchecked. An invite command is the bot’s nick followed by a space and the message. blabbrr sends it each time it connects.
+- A channel that refuses you does not stop the move. The screen names it and what it needs.
+- After a move, leave the network paused in soju. Turning it on there brings back a second connection with your nick.
 
 ## Trust a specific IRC certificate
 
-Before choosing **Trust this certificate** on a failed connection or during **Move to direct IRC**, verify the SHA-256 fingerprint of the server's leaf certificate separately with the server admin. You can also enter space-separated fingerprints next to the TLS checkbox in **Add a network** or manage them in **Edit network**, using uppercase or lowercase hex with optional colons.
+Before choosing **Trust this certificate** on a failed connection or during a move from soju, verify the SHA-256 fingerprint of the server's leaf certificate separately with the server admin. You can also enter space-separated fingerprints next to the TLS checkbox in **Add a network** or manage them in **Edit network**, using uppercase or lowercase hex with optional colons.
 
 With fingerprints saved for a network, blabbrr accepts only the listed certificates and rejects all others, ignoring issuer, expiration and hostname. Remove the last fingerprint to restore normal TLS verification.
 

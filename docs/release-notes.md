@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Move from soju on one screen
+
+**Import from soju** now shows all your soju networks at once. Select the ones you want, then keep using soju or move them to blabbrr, which connects to IRC directly. Enter each network’s IRC password if it needs one. Old messages can come along either way.
+
+blabbrr moves one network at a time and pauses it in soju, so other devices using soju will see it offline. Your soju account and messages stay there. A network that cannot move goes on using soju, shows the reason and has its own **Try again**. See [how to move from soju](irc.md#switch-from-soju-to-direct-irc).
+
+Rune shows its earlier steps until the server is updated, too.
+
 ### Stay signed in on Rune and the phone clients
 
 Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.
