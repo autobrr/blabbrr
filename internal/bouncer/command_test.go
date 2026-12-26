@@ -190,6 +190,11 @@ func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
 			if !ok {
 				t.Fatalf("leaving a channel autobrr reads got %v, want a warning", err)
 			}
+			joined := c.savedChannels(t)
+			request.ConfirmAutobrr = "stale"
+			if _, err := c.bouncer.Send(t.Context(), request); err == nil || !slices.Equal(c.savedChannels(t), joined) {
+				t.Errorf("a stale confirmation gave %v and left %q", err, c.savedChannels(t))
+			}
 			request.ConfirmAutobrr = warning.Revision
 			if _, err := c.bouncer.Send(t.Context(), request); err != nil {
 				t.Fatalf("leaving after confirming: %v", err)

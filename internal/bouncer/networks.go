@@ -494,22 +494,28 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 	})
 }
 
-// partChannels leaves each channel in a comma-separated list. The confirmation
-// counts only for the channel whose leaving ends autobrr access.
+// partChannels leaves each channel in a comma-separated list. A confirmation is
+// spent first, on the channel whose leaving ends autobrr access, so that a stale
+// one leaves nothing.
 func (b *Bouncer) partChannels(ctx context.Context, id domain.NetworkID, list, reason string, confirmed history.AutobrrRevision) error {
 	names := strings.Split(list, ",")
 	if len(names) == 1 {
 		return b.partChannel(ctx, id, list, reason, confirmed)
 	}
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-		err := b.partChannel(ctx, id, name, reason, "")
-		if _, revokes := errors.AsType[*history.AutobrrRevocationError](err); revokes && confirmed != "" {
-			err = b.partChannel(ctx, id, name, reason, confirmed)
+	names = slices.DeleteFunc(names, func(name string) bool { return name == "" })
+	if confirmed != "" {
+		err := history.ErrStaleAutobrr
+		for i := 0; i < len(names) && errors.Is(err, history.ErrStaleAutobrr); i++ {
+			if err = b.partChannel(ctx, id, names[i], reason, confirmed); err == nil {
+				names = slices.Delete(names, i, i+1)
+			}
 		}
 		if err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		if err := b.partChannel(ctx, id, name, reason, ""); err != nil {
 			return err
 		}
 	}
