@@ -7624,6 +7624,44 @@ fn compare_picker_keys(rt: &mut Runtime<Window>, steps: &Value) {
     }
 }
 
+fn assert_jump_text_is_level(rt: &mut Runtime<Window>, width: f32) {
+    let elements = rt.elements();
+    let left = ["filter", "jump-head"]
+        .map(|key| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect[0]
+        })
+        .into_iter()
+        .reduce(|field, head| field - head)
+        .unwrap();
+    let (w, h, pixels) = rt
+        .capture_subtree_pixels("jump-head")
+        .unwrap()
+        .to_rgba()
+        .unwrap();
+    let head = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+    let center = |from: u32, to: u32| {
+        let background = head[(from, h - 3)];
+        let mut rows = (1..h - 2).filter(|&y| {
+            (from..to).any(|x| {
+                let pixel = head[(x, y)];
+                (0..3).any(|i| pixel[i].abs_diff(background[i]) > 48)
+            })
+        });
+        let top = rows.next().unwrap();
+        (top + rows.next_back().unwrap()) as f32 / 2.
+    };
+    let icon = center(2, left as u32 - 2);
+    let text = center(left as u32 + 3, w - 2);
+    assert!(
+        (text - icon).abs() <= 2.,
+        "{width}px Jump to text center {text}, icon center {icon}"
+    );
+}
+
 #[test]
 #[ignore = "web/e2e/activity.mjs resizes Jump to across both dock thresholds"]
 fn resizing_jump() {
@@ -7645,6 +7683,7 @@ fn resizing_jump() {
         rt.settle_all();
         rt.frame(0.016);
         assert_focused(&rt, "filter");
+        assert_jump_text_is_level(&mut rt, width);
         let elements = rt.elements();
         let mut selected = elements
             .iter()
