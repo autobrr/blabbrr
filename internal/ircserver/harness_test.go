@@ -42,19 +42,20 @@ var fastTiming = ircconn.Timing{
 }
 
 var testLimits = limits{
-	connections:  16,
-	accepts:      rate.Inf,
-	acceptBurst:  16,
-	signIns:      rate.Inf,
-	signInBurst:  16,
-	registration: 5 * time.Second,
-	idle:         time.Minute,
-	queue:        1024,
-	write:        5 * time.Second,
-	commands:     rate.Inf,
-	commandBurst: 64,
-	recheck:      time.Minute,
-	backlog:      50,
+	connections:   16,
+	accepts:       rate.Inf,
+	acceptBurst:   16,
+	signIns:       rate.Inf,
+	signInBurst:   16,
+	registration:  5 * time.Second,
+	idle:          time.Minute,
+	queue:         1 << 16,
+	attachedQueue: 1 << 20,
+	write:         5 * time.Second,
+	commands:      rate.Inf,
+	commandBurst:  64,
+	recheck:       time.Minute,
+	backlog:       50,
 }
 
 // world is one blabbrr user with one network on the simulator, and the IRC
