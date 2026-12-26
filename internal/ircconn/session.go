@@ -188,10 +188,10 @@ type Session struct {
 
 	mu            guard.Mutex
 	transport     net.Conn
+	who           whoQueue
 	channels      []Channel
 	refused       []string
 	retrying      []string
-	who           whoQueue
 	registered    bool
 	roster        *roster.Roster
 	authenticated bool
