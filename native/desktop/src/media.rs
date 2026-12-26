@@ -9,6 +9,8 @@ mod preview_picture;
 
 const MAX_SIDE: u32 = 8192;
 const MAX_ALLOC: u64 = 64 << 20;
+/// The largest preview card at two pixels per point.
+const PICTURE_SIZE: (u32, u32) = (720, 560);
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 pub(super) struct Device {
@@ -71,7 +73,11 @@ fn decode(bytes: Vec<u8>) -> Option<Pixels> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let photo = reader.decode().ok()?.thumbnail(560, 360).into_rgba8();
+    let mut photo = reader.decode().ok()?;
+    if photo.width() > PICTURE_SIZE.0 || photo.height() > PICTURE_SIZE.1 {
+        photo = photo.thumbnail(PICTURE_SIZE.0, PICTURE_SIZE.1);
+    }
+    let photo = photo.into_rgba8();
     Some(Pixels::from_rgba(
         photo.width(),
         photo.height(),
@@ -540,4 +546,15 @@ fn a_late_preview_after_hiding_does_not_block_undo() {
     window.chat.channels[0].previews_shown = true;
     window.save_card(key.clone(), Value::Null);
     assert!(window.media.cards.contains_key(&key));
+}
+
+#[test]
+fn pictures_keep_enough_pixels_for_a_sharp_card() {
+    for (width, height, kept) in [(960, 1200, (448, 560)), (64, 64, (64, 64))] {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, height)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(decode(png.into_inner()).unwrap().size(), kept);
+    }
 }
