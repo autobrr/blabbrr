@@ -1,6 +1,8 @@
 export type Needs = Readonly<Record<string, readonly string[]>>
 
-export const featureNeeds = {} as const satisfies Needs
+export const featureNeeds = {
+  "search-zone": ["search.4"],
+} as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds
 
@@ -30,7 +32,7 @@ export function featureGate(needs: Needs, refusal: (waiting: boolean) => Error) 
   const support = (features: readonly string[] | null): Support => {
     listed = features
     waiting = false
-    return Object.fromEntries(Object.keys(needs).map((feature) => [feature, supports(feature)]))
+    return Object.fromEntries(Object.keys(needs).map((feature) => [feature, supports(feature)])) as Support
   }
   const guard = <Methods extends object>(methods: Methods): Methods => {
     const guarded = Object.entries(methods).filter(([method]) => uses.some((use) => use.method === method)).map(([method, call]) => {

@@ -223,7 +223,7 @@ export type Api = {
   readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
   readonly replyPlan: (message: MessageId, quote: QuoteMode, signal?: AbortSignal) => Promise<ReplyPlan>
-  readonly search: (text: string, scope: BufferId | null, before: MessageId | null, signal?: AbortSignal) => Promise<SearchResult>
+  readonly search: (text: string, scope: BufferId | null, before: MessageId | null, signal?: AbortSignal, zone?: string) => Promise<SearchResult>
   readonly presets: (signal?: AbortSignal) => Promise<PresetCatalog>
   readonly addNetwork: (setup: NetworkSetup) => Promise<NetworkStatus>
   readonly networkSettings: (network: NetworkId, signal?: AbortSignal) => Promise<NetworkSettings>
@@ -507,13 +507,16 @@ export function createApi(options: ApiOptions = {}): Api {
     channelSettings: (buffer, signal) => request("GET", `/api/buffers/${buffer}/settings`, channelSettings, { signal }),
     moderate: (buffer, action) => request("POST", `/api/buffers/${buffer}/moderate`, moderated, { body: action }),
     replyPlan: (message, quote, signal) => request("GET", `/api/messages/${message}/reply-plan?quote=${quote}`, replyPlan, { signal }),
-    search: (text, scope, before, signal) => {
+    search: (text, scope, before, signal, zone) => {
       const query = new URLSearchParams({ q: text, limit: "40" })
       if (scope !== null) {
         query.set("buffer", String(scope))
       }
       if (before !== null) {
         query.set("before", String(before))
+      }
+      if (zone) {
+        query.set("zone", zone)
       }
       return request("GET", `/api/search?${query.toString()}`, searchResult, { signal, timeoutMs: 5_000 })
     },
@@ -646,6 +649,8 @@ export function createApi(options: ApiOptions = {}): Api {
   })
   return {
     ...api,
+    search: (text, scope, before, signal, zone) =>
+      api.search(text, scope, before, signal, features.refuses("search", [text, scope, before, signal, zone]) ? undefined : zone),
     changePreferences: (change) => {
       if (features.waiting()) return api.changePreferences(change)
       const supported = Object.fromEntries(Object.entries(change).filter((entry) => !features.refuses("changePreferences", [Object.fromEntries([entry])])))

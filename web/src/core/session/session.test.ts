@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
-import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
+import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers, type Support } from "../transport"
 import { createSession, type Session, type SessionOptions } from "./session"
 
 function message(id: number, extra: Partial<Message> = {}): Message {
@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({}),
+    support: () => ({ "search-zone": true }),
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -4540,7 +4540,7 @@ describe("the version check of a native client", () => {
       serverVersion: () => new Promise((resolve, reject) => versions.push({ resolve, reject })),
       support: (listed) => {
         lists.push(listed)
-        return { pins: listed === null || listed.includes("pins") }
+        return { pins: listed === null || listed.includes("pins") } as Partial<Support> as Support
       },
       awaitSupport: () => { lists.push("waiting") },
       ...accounts,

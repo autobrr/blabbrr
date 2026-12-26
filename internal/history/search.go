@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -24,6 +25,9 @@ type SearchRequest struct {
 	Scope  domain.BufferID
 	Before domain.MessageID
 	Limit  int
+	// Zone is where a day in the query starts and ends. It defaults to the
+	// time zone of the server.
+	Zone *time.Location
 }
 
 type SearchResult struct {
@@ -54,7 +58,7 @@ type search struct {
 }
 
 func (r *Reader) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
-	query := ParseQuery(request.Text, time.Now())
+	query := ParseQuery(request.Text, time.Now().In(cmp.Or(request.Zone, time.Local)))
 	result := SearchResult{Query: query, Hits: []domain.Message{}}
 	if !query.Selective() {
 		result.Empty = true

@@ -129,6 +129,7 @@ import { roomChanges } from "./sidebar"
 
 declare function commandScore(value: string, query: string, keywords?: string[]): number
 declare function canParseUrl(url: string): boolean
+declare function timeZone(): string
 declare function uploadApproval(key: string, version: string, save: boolean): boolean
 declare function newTag(): string
 
@@ -345,7 +346,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         let reads = 0
         const result = await searchPage(before, cursor => {
           reads++
-          return api.search(text, scope, cursor)
+          return api.search(text, scope, cursor, undefined, timeZone())
         }, () => session.getState().buffers, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()

@@ -280,7 +280,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: {},
+  support: { "search-zone": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },

@@ -451,6 +451,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "hex",
+ "iana-time-zone",
  "icu_calendar",
  "icu_datetime",
  "icu_locale_core",
