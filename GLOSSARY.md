@@ -142,7 +142,7 @@ _Avoid_ migration, switch (the released one-step request)
 
 **Offer**
 
-One network of a soju account as the person sees it before choosing: what soju knows about it and whether blabbrr already has it. Looking up the offers changes nothing.
+A network listed by soju before you choose what to import or move. An offer includes the details soju can provide and any matching connection in blabbrr. Viewing an offer saves nothing.
 
 **Link preview**
 

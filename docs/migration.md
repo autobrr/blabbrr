@@ -1,7 +1,7 @@
 # Import networks and history
 
 - [The Lounge](#move-from-the-lounge) can supply networks and history together or [just the history](#copy-just-the-history).
-- For soju, [connect your networks or move them to blabbrr](irc.md#switch-from-soju-to-direct-irc). **Import from soju** [brings old messages](irc.md#bring-your-old-messages-from-soju) while blabbrr runs; [copy saved history](#copy-saved-history-from-soju) offline for networks already on direct IRC, added before this feature or brought in offline.
+- For soju, [choose how to connect](irc.md#switch-from-soju-to-direct-irc) and [bring old messages](irc.md#bring-your-old-messages-from-soju). You can also [import a SQLite backup](#copy-saved-history-from-soju) offline.
 - For Quassel, [copy saved history](#copy-saved-history-from-quassel) from SQLite or PostgreSQL.
 
 If blabbrr has multiple users, pass `--into-user NAME` to choose the destination account. The `--user` option selects the user in the source.
@@ -50,7 +50,9 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 ## Copy saved history from soju
 
-For networks that still connect through soju, **Import from soju** can [bring your old messages](irc.md#bring-your-old-messages-from-soju) while blabbrr runs; use the offline command below for networks already on direct IRC, added before blabbrr had that feature or brought in with an offline importer. A [move to blabbrr](irc.md#switch-from-soju-to-direct-irc) keeps history already in blabbrr. If older messages are still in soju’s SQLite message store, you can import them separately, one network at a time. The importer works offline. It reads a **standalone SQLite backup** and never sends messages to IRC or autobrr. It cannot read soju text logs or PostgreSQL.
+If you still connect through soju, try [**Import from soju**](irc.md#bring-your-old-messages-from-soju) first. You can keep chatting while older messages arrive. [Moving to a direct connection](irc.md#switch-from-soju-to-direct-irc) preserves the history already in blabbrr.
+
+Use the offline command below for networks already on direct IRC, networks added before online history imports were available or networks imported offline. It reads one network at a time from a **standalone SQLite backup** and sends nothing to IRC or autobrr. The offline command cannot read soju text logs or PostgreSQL.
 
 1. Make a private SQLite backup. Keep the original with its journal and WAL files. A copy of the main file alone can be missing recent messages.
 2. Stop blabbrr and back up its data directory. Keep it stopped through the import. While it’s stopped, it can miss IRC messages and announcements.

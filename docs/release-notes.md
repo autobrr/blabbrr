@@ -4,11 +4,11 @@
 
 ### Move from soju on one screen
 
-**Import from soju** now shows all your soju networks at once. Select the ones you want, then keep using soju or move them to blabbrr, which connects to IRC directly. Enter each network’s IRC password if it needs one. Old messages can come along either way.
+Choose your networks in **Import from soju** and decide whether to keep using soju or connect directly to IRC. You can bring old messages with you either way and keep chatting while they load.
 
-blabbrr moves one network at a time and pauses it in soju, so other devices using soju will see it offline. Your soju account and messages stay there. A network that cannot move goes on using soju, shows the reason and has its own **Try again**. See [how to move from soju](irc.md#switch-from-soju-to-direct-irc).
+During a [move to blabbrr](irc.md#switch-from-soju-to-direct-irc), soju pauses one network at a time. Other devices using soju will see that network offline. Your soju account and messages stay there. If one network needs attention, you can retry it while the others continue.
 
-Rune shows its earlier steps until the server is updated, too.
+On older blabbrr servers, Rune still takes you through one network at a time.
 
 ### Stay signed in on Rune and the phone clients
 

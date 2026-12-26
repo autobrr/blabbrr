@@ -2,7 +2,7 @@
 
 Choose **Add a network** in the sidebar. Choose **Another network** to enter any IRC server address, such as `irc.example.net:6697`, or pick a tracker from the list. blabbrr signs in, records history and rejoins your channels after a reconnect. No separate bouncer is required.
 
-If you already use soju, choose **Import from soju** to bring in its networks. Keep using soju, or [move the networks to blabbrr](#switch-from-soju-to-direct-irc) to connect to IRC directly and share them with autobrr.
+If you use soju, choose **Import from soju** to connect through it or [move your networks to blabbrr](#switch-from-soju-to-direct-irc). You can share a network with autobrr once blabbrr connects to IRC directly.
 
 If the IRC network behind soju stops supporting message tags, blabbrr sends replies as plain text until support returns.
 
@@ -10,7 +10,9 @@ To bring over older messages, see [Import your history](migration.md). To share 
 
 ## Bring your old messages from soju
 
-In **Import from soju**, **Bring old messages** is on by default for the selected networks. For a network already in blabbrr, the same list shows a **Get old messages** link. The import runs on the server, one network at a time. You can close the screen, chat and send messages while it runs, and it continues after a restart. Open **Import from soju** in **Add a network** to see progress while it runs or after a failure, and choose **Try again** to continue where it stopped.
+**Bring old messages** is on by default when you import or move a network. For a network already connected through soju, choose **Keep using soju** and look for **Get old messages** beside the network.
+
+You can close the screen and keep chatting. The server imports one network at a time and resumes after a restart. To check progress, open **Add a network** and choose **Import from soju**. If an import stops with an error, choose **Try again**.
 
 Imported messages go above newer ones in each chat. They count as read, send no alerts, are never passed to autobrr, keep their mentions and can be searched. Private chats with a message from the last 30 days appear in the sidebar. Older private chats and channels you left or detached in soju stay out of the sidebar and can be found with **Search**.
 
@@ -21,19 +23,22 @@ Imported messages go above newer ones in each chat. They count as read, send no 
 
 ## Switch from soju to direct IRC
 
-Open **Add a network** and choose **Import from soju**. Sign in with your soju account, then select the networks you want.
+Open **Add a network**, choose **Import from soju** and sign in to soju. Select the networks you want.
 
 - Choose **Keep using soju** to connect through soju. You can return to this screen to move them later.
-- Choose **Move to blabbrr** to connect to IRC directly. Enter each network’s IRC password if it needs one. Check the channels that need a key or an invitation.
+- Choose **Move to blabbrr** to connect directly to IRC. Check **Connection details** and **Channels and invites** for each selected network. Enter any passwords, channel keys or invite commands it needs.
 
-blabbrr moves one network at a time and pauses it in soju, so other devices using soju will see it offline. Your soju account and messages stay there. You can close this screen and keep chatting while old messages arrive. Messages you send to a network while it moves wait and go out once.
+blabbrr checks the connection before pausing each network in soju. Other devices using soju will see that network offline. Your account and history stay in soju.
 
-If a network needs attention, open **Import from soju** again, read the reason and choose **Try again**. Until it has moved, it stays on soju, or goes back to it. Enter its passwords, channel keys and invite commands again. blabbrr keeps them only while the network moves.
+The networks move one at a time. While a connection switches, messages you send to that network wait. You can close the progress screen and keep chatting on other networks.
+
+If one move fails, the others continue. Open **Import from soju** to see what happened. Check whether the network is back online in soju. If soju refused to reconnect it, follow the instructions shown for that network. To retry the move, choose **Try again** and enter its passwords, keys and invite commands again.
 
 - A network already in blabbrr keeps its chats, bookmarks, read positions and storage rules.
-- blabbrr checks the server, the certificate and the login before it pauses anything. It never uses your soju password for an IRC network.
-- Under **Channels and invites**, check for missing channels if soju couldn’t confirm the whole list. Channels that you detached, left or hid start unchecked. An invite command is the bot’s nick followed by a space and the message. blabbrr sends it each time it connects.
-- A channel that refuses you does not stop the move. The screen names it and what it needs.
+- Use the IRC network’s own credentials. blabbrr never uses your soju password to sign in to IRC.
+- Check for missing channels if soju couldn’t confirm the whole list. Channels you detached, hid or left start unchecked.
+- For an invite command, enter the bot’s nick, a space and the message. blabbrr sends it on each connection, including a move attempt that might fail.
+- If a channel refuses the join, the network can still move. Check the progress screen for the channel name and reason.
 - After a move, leave the network paused in soju. Turning it on there brings back a second connection with your nick.
 
 ## Trust a specific IRC certificate
