@@ -115,11 +115,17 @@ func TestMissedInviteCommandsStayHiddenFromEveryRecipient(t *testing.T) {
 }
 
 func TestDetachedChannelsHideNoNewerChat(t *testing.T) {
-	at := time.Now().Add(-time.Hour)
+	for _, at := range []time.Time{time.Now().Add(-time.Hour), time.Now().Add(time.Minute)} {
+		seesTheNewestChat(t, at)
+	}
+}
+
+func seesTheNewestChat(t *testing.T, at time.Time) {
+	t.Helper()
 	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#lounge": {{At: at, Nick: "zeph", Text: "the newest"}}}}
 	for i := range 1000 {
 		name := fmt.Sprint("#room", i)
-		archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i-2000) * time.Second), Nick: "zeph", Text: "old"}}
+		archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i-1010) * 10 * time.Millisecond), Nick: "zeph", Text: "old"}}
 		if i%20 != 0 {
 			archive.Detached = append(archive.Detached, name)
 		}
