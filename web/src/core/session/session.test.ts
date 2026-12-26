@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
+import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers } from "../transport"
@@ -548,6 +548,105 @@ describe("channel members", () => {
     })
     return { ...built, reads, current: () => built.session.getState().roster }
   }
+
+  it("follows people who come and go without reading the list again", async () => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const listed: MemberList = { ...roster("ash"), members: [{ nick: "ash", role: "op", host: "tree" }, { nick: "fern" }], may: ["kick"] }
+    reads[0]?.resolve(listed)
+    await flush()
+    emit({ type: "members", buffer: 1, added: "Birch", member: { nick: "Birch", host: "bark", account: "birch" } })
+    expect(current().data?.members).toHaveLength(3)
+    emit({ type: "members", buffer: 1, removed: "Fern" })
+    emit({ type: "members", buffer: 1, removed: "ash", added: "Ash_", member: { nick: "Ash_", role: "op", host: "tree" } })
+    runTimers()
+    const present = [{ nick: "Ash_", role: "op", host: "tree" }, { nick: "Birch", host: "bark", account: "birch" }]
+    expect(current()).toMatchObject({ state: "ready", data: { members: present, may: ["kick"] } })
+    expect(current().names?.get("birch")).toBe("Birch")
+    expect(current().names?.get("fern")).toBeUndefined()
+    session.open(2)
+    emit({ type: "members", buffer: 1, removed: "Birch" })
+    session.open(1)
+    expect(current().data?.members).toEqual([{ nick: "Ash_", role: "op", host: "tree" }])
+    runTimers()
+    await flush()
+    expect(reads.map((read) => read.id)).toEqual([1, 2])
+  })
+
+  it("keeps the order of a fresh list when people join and change nick", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    const nicks = () => current().data?.members.map(({ nick }) => nick)
+    reads[0]?.resolve({ ...roster(""), members: [{ nick: "alto", role: "voice" }, { nick: "alex" }, { nick: "zed" }] })
+    await flush()
+    emit({ type: "members", buffer: 1, added: "alan", member: { nick: "alan" } })
+    expect(nicks()).toEqual(["alto", "alan", "alex", "zed"])
+    emit({ type: "members", buffer: 1, added: "Alvin", member: { nick: "Alvin", role: "op" } })
+    emit({ type: "members", buffer: 1, removed: "alto", added: "Alba", member: { nick: "Alba", role: "voice" } })
+    emit({ type: "members", buffer: 1, removed: "alan", added: "Zoe", member: { nick: "Zoe" } })
+    runTimers()
+    expect(nicks()).toEqual(["Alvin", "Alba", "alex", "zed", "Zoe"])
+    expect(reads).toHaveLength(1)
+  })
+
+  it("rebuilds the list once a second while half of a large channel splits off and returns", async () => {
+    const { session, emit, reads, flush, current, runTimers } = await watching()
+    const everyone: Member[] = Array.from({ length: 3000 }, (_, n) => ({ nick: `Guest${String(n).padStart(4, "0")}`, host: `host${n}`, ...(n < 30 && { role: "voice" as const }) }))
+    const leavers = everyone.filter((_, n) => n % 2 === 0)
+    for (const read of [1, 2]) {
+      session.open(read)
+      reads[read - 1]?.resolve({ ...roster(""), members: everyone })
+      await flush()
+    }
+    session.open(1)
+    const lists = new Set([current().data])
+    const both = (change: object) => {
+      for (const buffer of [1, 2]) emit({ type: "members", buffer, ...change })
+      lists.add(current().data)
+    }
+    for (const { nick } of leavers) both({ removed: nick })
+    expect(lists.size).toBe(2)
+    expect(current().names?.get("guest1498")).toBeUndefined()
+    runTimers()
+    expect(current().data?.members).toEqual(everyone.filter((_, n) => n % 2 === 1))
+    for (const member of leavers.toReversed()) both({ added: member.nick, member })
+    expect(lists.size).toBe(3)
+    expect(current().names?.get("guest1498")).toBe("Guest1498")
+    runTimers()
+    for (const room of [1, 2]) {
+      session.open(room)
+      expect(current().data?.members).toEqual(everyone)
+    }
+    expect(reads.map((read) => read.id)).toEqual([1, 2])
+  })
+
+  it("loads the list when someone’s role changes among people who come and go", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    emit({ type: "members", buffer: 1, added: "Birch", member: { nick: "Birch" } })
+    emit({ type: "members", buffer: 1, added: "Fern", member: { nick: "Fern" } })
+    emit({ type: "members", buffer: 1 })
+    expect(reads).toHaveLength(1)
+    runTimers()
+    expect(reads).toHaveLength(2)
+    const voiced: MemberList = { ...roster("ash"), members: [{ nick: "ash" }, { nick: "Birch" }, { nick: "Fern", role: "voice" }] }
+    reads[1]?.resolve(voiced)
+    await flush()
+    expect(current().data).toEqual(voiced)
+    runTimers()
+    expect(reads).toHaveLength(2)
+  })
+
+  it.each([
+    ["an older server leaves out who joined", { added: "Birch" }],
+    ["you are removed", { removed: "silt" }],
+    ["someone’s role changes", {}],
+  ])("reads the list again when %s", async (_, change) => {
+    const { emit, reads, flush } = await watching()
+    reads[0]?.resolve(roster("ash"))
+    await flush()
+    emit({ type: "members", buffer: 1, ...change })
+    expect(reads).toHaveLength(2)
+  })
 
   it.each(["reading", "scheduled"])("refreshes a confirmed role immediately while another update is %s", async (phase) => {
     const { session, emit, reads, flush, current, runTimers } = await watching()

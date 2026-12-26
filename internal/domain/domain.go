@@ -362,8 +362,9 @@ type BuffersOrdered struct {
 type NetworksOrdered struct{ Networks []NetworkID }
 
 type NickChange struct {
-	Added   string `json:"added,omitempty"`
-	Removed string `json:"removed,omitempty"`
+	Added   string  `json:"added,omitempty"`
+	Removed string  `json:"removed,omitempty"`
+	Member  *Member `json:"member,omitempty"`
 }
 
 type MembersChanged struct {

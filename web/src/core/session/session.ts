@@ -18,6 +18,7 @@ import {
   type PreferencesChange,
   type PreviewChoice,
   type ReadState,
+  type MembersChanged,
   type Account,
   type SetupState,
   type Attachment,
@@ -26,6 +27,7 @@ import {
 } from "@/protocol"
 
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
+import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
 import { createTimeline, due, limits, messagesOf, newestId, reduce, rowBlocks, withoutEcho, type Draft, type Fetch, type GifPress, type Pending, type Target, type Timeline, type TimelineEvent } from "../timeline"
 import {
@@ -1095,6 +1097,11 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const isAboutMe = ({ buffer, added, removed }: MembersChanged) => {
+    const me = state.networks.find((entry) => entry.id === bufferOf(buffer)?.network)?.nick
+    return me !== undefined && [added, removed].some((nick) => nick !== undefined && sameNick(nick, me))
+  }
+
   const applyEvent = (event: StreamEvent) => {
     switch (event.type) {
       case "destinations":
@@ -1162,7 +1169,7 @@ export function createSession(options: SessionOptions): Session {
         applyGap(event.head)
         return
       case "members":
-        if (state.timelines.has(event.buffer) && openChannel(event.buffer)) roster.changed(event, state.roster)
+        if (state.timelines.has(event.buffer) && openChannel(event.buffer)) roster.changed(event, state.roster, isAboutMe(event))
         return
       case "revised":
         if (bookmarks) {
