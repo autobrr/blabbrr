@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -58,10 +59,14 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	case commandCloseQuery:
 		return Sent{}, b.closeQuery(ctx, buffer)
 	case commandJoin:
-		opened, err := b.joinChannel(ctx, buffer.Network, parsed.target, parsed.key, request.Follow)
+		opened, err := b.joinChannels(ctx, buffer.Network, parsed.target, parsed.key, request.Follow)
 		return Sent{Opened: opened}, err
 	case commandPart:
-		return Sent{}, b.partChannel(ctx, buffer.Network, parsed.target, parsed.text, request.ConfirmAutobrr)
+		names := []string{parsed.target}
+		if !parsed.here {
+			names = slices.DeleteFunc(strings.Split(parsed.target, ","), func(name string) bool { return name == "" })
+		}
+		return Sent{}, b.partChannels(ctx, buffer.Network, names, parsed.text, request.ConfirmAutobrr)
 	case commandModerate:
 		moderated, err := b.moderateEach(ctx, buffer.Network, parsed.target, parsed.action)
 		return Sent{Note: moderated.Note}, err

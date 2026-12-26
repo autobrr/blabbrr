@@ -256,7 +256,7 @@ func TestDeletingAChannelLeftAMomentAgoIgnoresTheLatePart(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat.server.HoldParts()
-	if err := chat.bouncer.partChannel(ctx, status.Network, "#lounge", "", ""); err != nil {
+	if err := chat.bouncer.partChannels(ctx, status.Network, []string{"#lounge"}, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := chat.bouncer.DeleteConversation(ctx, chat.lounge); err != nil {
@@ -310,7 +310,7 @@ func TestDeletingAChannelBeforeTheJoinIsAnsweredKeepsItGone(t *testing.T) {
 				t.Fatal(err)
 			}
 			if leaveFirst {
-				if err := chat.bouncer.partChannel(ctx, network, "#typo", "", ""); err != nil {
+				if err := chat.bouncer.partChannels(ctx, network, []string{"#typo"}, "", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -340,6 +340,50 @@ func TestDeletingAChannelBeforeTheJoinIsAnsweredKeepsItGone(t *testing.T) {
 				line, ok := event.(domain.MessageAppended)
 				return ok && line.Message.Buffer == room && line.Message.Text == "welcome back"
 			})
+		})
+	}
+}
+
+func TestDeletingChannelsLeftTogetherBeforeTheirJoinsAreAnsweredKeepsThemGone(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	names := []string{"#ops", "#help"}
+	chat.server.HoldJoins()
+	chat.server.HoldParts()
+	chat.command(t, chat.status, "/join #ops, #help")
+	rooms := []domain.Buffer{chat.bufferNamed(t, "#ops"), chat.bufferNamed(t, "#help")}
+	chat.command(t, chat.status, "/part #ops, #help bye")
+	for _, room := range rooms {
+		if err := chat.bouncer.DeleteConversation(ctx, room.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat.server.ReleaseJoins()
+	for _, name := range names {
+		eventually(t, "the late join of "+name, func() bool { return slices.Contains(chat.server.Members(name), "reader") })
+	}
+	chat.server.ReleaseParts()
+	for _, name := range names {
+		waitForMemberToLeave(t, chat.server, name, "reader")
+	}
+	chat.server.Say("Zeph", "reader", "after the parts")
+	chat.waitFor(t, "a line after the PARTs", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Text == "after the parts"
+	})
+	buffers, err := chat.reader.Buffers(ctx)
+	if err != nil || slices.ContainsFunc(buffers, func(b domain.Buffer) bool { return slices.Contains(names, b.Name) }) {
+		t.Fatal("a late JOIN brought a deleted channel back:", err)
+	}
+
+	chat.command(t, chat.status, "/join #ops, #help")
+	for _, name := range names {
+		room := chat.bufferNamed(t, name).ID
+		eventually(t, "joining "+name+" again", func() bool { return slices.Contains(chat.server.Members(name), "reader") })
+		chat.server.Say("Zeph", name, "welcome back")
+		chat.waitFor(t, "a line in "+name, func(event domain.Event) bool {
+			line, ok := event.(domain.MessageAppended)
+			return ok && line.Message.Buffer == room && line.Message.Text == "welcome back"
 		})
 	}
 }

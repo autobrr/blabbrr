@@ -227,34 +227,39 @@ func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buff
 	return loadBuffer(ctx, s.writer, id)
 }
 
-func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name string, confirmed AutobrrRevision) (domain.Buffer, error) {
+func (s *Store) LeaveChannels(ctx context.Context, network domain.Network, names []string, confirmed AutobrrRevision) ([]domain.Buffer, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.Buffer{}, fmt.Errorf("begin leaving channel %q: %w", name, err)
+		return nil, fmt.Errorf("begin leaving channels %q: %w", names, err)
 	}
 	defer rollback(tx)
 	if network.ID == 0 {
-		return domain.Buffer{}, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
-		return domain.Buffer{}, err
+		return nil, err
 	}
-	var id domain.BufferID
-	var buffer domain.Buffer
-	err = tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
-		WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
-	if err == nil {
-		buffer, err = loadBuffer(ctx, tx, id)
-		if err != nil {
-			return domain.Buffer{}, err
+	var closed []domain.Buffer
+	for _, name := range names {
+		var id domain.BufferID
+		err := tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
+			WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return domain.Buffer{}, fmt.Errorf("close channel %q: %w", name, err)
+		if err != nil {
+			return nil, fmt.Errorf("close channel %q: %w", name, err)
+		}
+		buffer, err := loadBuffer(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		closed = append(closed, buffer)
 	}
 	if err := tx.Commit(); err != nil {
-		return domain.Buffer{}, fmt.Errorf("commit leaving channel %q: %w", name, err)
+		return nil, fmt.Errorf("commit leaving channels %q: %w", names, err)
 	}
-	return buffer, nil
+	return closed, nil
 }
 
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {

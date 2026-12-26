@@ -789,14 +789,7 @@ func (s *Session) Join(channel Channel) {
 // Part leaves a channel and reports whether the server was asked to.
 func (s *Session) Part(name, reason string) bool {
 	s.mu.Lock()
-	before := len(s.channels)
-	s.channels = slices.DeleteFunc(s.channels, named(name))
-	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
-		return r.command == "SAJOIN" && domain.Fold(r.target) == domain.Fold(name)
-	})
-	s.refused = slices.DeleteFunc(s.refused, func(refused string) bool { return refused == domain.Fold(name) })
-	s.retrying = slices.DeleteFunc(s.retrying, func(retrying string) bool { return retrying == domain.Fold(name) })
-	configured := len(s.channels) < before
+	configured := s.forgetLocked(name)
 	registered := s.registered
 	s.mu.Unlock()
 	if !registered || (!configured && !s.roster.Seat(name, "", "").Joined) {
@@ -807,6 +800,23 @@ func (s *Session) Part(name, reason string) bool {
 		return s.conn.Part(name) == nil
 	}
 	return s.conn.Send("PART", name, reason) == nil
+}
+
+func (s *Session) Forget(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forgetLocked(name)
+}
+
+func (s *Session) forgetLocked(name string) bool {
+	before := len(s.channels)
+	s.channels = slices.DeleteFunc(s.channels, named(name))
+	s.connectReplies = slices.DeleteFunc(s.connectReplies, func(r connectReply) bool {
+		return r.command == "SAJOIN" && domain.Fold(r.target) == domain.Fold(name)
+	})
+	s.refused = slices.DeleteFunc(s.refused, func(refused string) bool { return refused == domain.Fold(name) })
+	s.retrying = slices.DeleteFunc(s.retrying, func(retrying string) bool { return retrying == domain.Fold(name) })
+	return len(s.channels) < before
 }
 
 func (s *Session) Quote(ctx context.Context, line string) error {

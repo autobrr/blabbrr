@@ -37,6 +37,7 @@ type command struct {
 	text   string
 	key    string
 	opens  bool
+	here   bool
 	action moderation.Action
 }
 
@@ -69,6 +70,27 @@ const (
 )
 
 var secretVerbs = []string{"identify", "register", "ghost", "recover", "release", "regain", "login", "auth"}
+
+// cutChannels splits a comma-separated list of channels from the text after
+// it and gives each channel its prefix. The list goes on after a comma and a
+// space when another channel follows. An empty place before the last channel
+// stays, so each key still goes to its own channel.
+func cutChannels(text string) (names, rest string, unfinished bool) {
+	names, rest, _ = strings.Cut(text, " ")
+	rest = strings.TrimSpace(rest)
+	for strings.HasSuffix(names, ",") && domain.IsChannelName(rest) {
+		next, after, _ := strings.Cut(rest, " ")
+		names, rest = names+next, strings.TrimSpace(after)
+	}
+	unfinished = strings.HasSuffix(names, ",") && rest != ""
+	channels := strings.Split(strings.TrimRight(names, ","), ",")
+	for i, name := range channels {
+		if name != "" && !domain.IsChannelName(name) {
+			channels[i] = "#" + name
+		}
+	}
+	return strings.Join(channels, ","), rest, unfinished
+}
 
 func operatorInput(text string) bool {
 	text = strings.TrimSpace(text)
@@ -188,23 +210,24 @@ func parseCommand(text string, buffer domain.Buffer) (command, error) {
 		}
 		return command{kind: commandList, text: rest}, nil
 	case "join", "j":
-		name, key, _ := strings.Cut(rest, " ")
-		if name == "" {
+		names, key, unfinished := cutChannels(rest)
+		if names == "" {
 			return command{}, fmt.Errorf("%w: write /join and a channel", ErrInvalid)
 		}
-		if !domain.IsChannelName(name) {
-			name = "#" + name
+		if unfinished {
+			return command{}, fmt.Errorf("%w: write # before each channel after a space, such as /join #ops, #help", ErrInvalid)
 		}
-		return command{kind: commandJoin, target: name, key: strings.TrimSpace(key)}, nil
+		return command{kind: commandJoin, target: names, key: key}, nil
 	case "part", "leave":
-		name, reason := buffer.Name, rest
-		if first, after, _ := strings.Cut(rest, " "); domain.IsChannelName(first) {
-			name, reason = first, strings.TrimSpace(after)
+		name, reason, here := buffer.Name, rest, true
+		if domain.IsChannelName(rest) {
+			name, reason, _ = cutChannels(rest)
+			here = false
 		}
 		if !domain.IsChannelName(name) {
 			return command{}, fmt.Errorf("%w: write /part and the channel to leave", ErrInvalid)
 		}
-		return command{kind: commandPart, target: name, text: reason}, nil
+		return command{kind: commandPart, target: name, text: reason, here: here}, nil
 	case "kick", "k", "kickban", "kb":
 		nick, reason, _ := strings.Cut(rest, " ")
 		action := moderation.Action{Kind: moderation.Kick, Nick: nick, Reason: strings.TrimSpace(reason)}
