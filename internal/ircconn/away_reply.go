@@ -16,7 +16,8 @@ const (
 	maxAwayReply  = 300
 )
 
-// A correspondent is someone the person wrote to in a private chat.
+// A correspondent is someone the person wrote to in a private chat lately.
+// The session keeps them by folded nick.
 type correspondent struct {
 	sending int
 	wrote   time.Time

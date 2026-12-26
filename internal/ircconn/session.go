@@ -204,19 +204,18 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
-	// wroteTo holds the people written to lately, by folded nick.
-	wroteTo   map[string]*correspondent
-	caps      map[string]bool
-	awaited   []*awaited
-	inquiries []*inquiry
-	relays    []*relay
-	isupport  isupport
-	modes     channelModes
-	ignored   []string
-	away      string
-	listed    time.Time
-	renaming  bool
-	awaying   bool
+	wroteTo       map[string]*correspondent
+	caps          map[string]bool
+	awaited       []*awaited
+	inquiries     []*inquiry
+	relays        []*relay
+	isupport      isupport
+	modes         channelModes
+	ignored       []string
+	away          string
+	listed        time.Time
+	renaming      bool
+	awaying       bool
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
