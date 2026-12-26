@@ -72,7 +72,7 @@ function progressOf({ state, reason, chats, chatsFetched, fetched, added, presen
 }
 
 export function startsWithProgress(jobs: SojuJobs, moves: SojuMoves): boolean {
-  return [...jobs.values()].some((job) => sojuJobActive(job) || job.state === "failed")
+  return [...jobs].some(([network, job]) => sojuJobActive(job) || (job.state === "failed" && !moves.has(network)))
     || [...moves.values()].some((move) => sojuMoveActive(move) || move.state === "failed")
 }
 

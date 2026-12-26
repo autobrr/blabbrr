@@ -11,12 +11,19 @@ use std::{
 
 const FINGERPRINT: &str = "3f1c0b7de29a4456c1870f9b2ad35e6688f4170cbd92e5a34b6d08f17c2e9a5b";
 
+#[derive(Clone, Copy, PartialEq)]
+enum Soju {
+    Holds,
+    Refuses,
+}
+
 struct Account {
     version: Option<&'static str>,
     minimum_client: &'static str,
     signed_in: bool,
     accepts_messages: bool,
     restarting: bool,
+    soju: Option<Soju>,
     seen: Vec<String>,
     streams: Vec<TcpStream>,
 }
@@ -37,6 +44,7 @@ impl Server {
             signed_in: false,
             accepts_messages: true,
             restarting: false,
+            soju: None,
             seen: Vec::new(),
             streams: Vec::new(),
         }));
@@ -103,6 +111,11 @@ impl Server {
         let body = whole.split_once("\r\n\r\n").unwrap().1.to_owned();
         let mut account = self.account.lock().unwrap();
         account.seen.push(format!("{line}\n{body}"));
+        while line.starts_with("POST /api/soju/moves ") && account.soju == Some(Soju::Holds) {
+            drop(account);
+            std::thread::sleep(Duration::from_millis(5));
+            account = self.account.lock().unwrap();
+        }
         let profile = json!({"username":"fox"});
         let refused = (401, json!({"error":"unauthorized"}));
         let route = line.rsplit_once(' ').unwrap().0;
@@ -125,7 +138,7 @@ impl Server {
             "GET /api/version" => match account.version {
                 Some(version) => (
                     200,
-                    json!({"version":version,"minimumClientVersion":account.minimum_client,"features":[]}),
+                    json!({"version":version,"minimumClientVersion":account.minimum_client,"features":if account.soju.is_some() { vec!["soju-setup", "soju-move", "soju-history"] } else { vec![] }}),
                 ),
                 None => (404, json!({"error":"no such endpoint"})),
             },
@@ -150,6 +163,12 @@ impl Server {
                 200,
                 json!({"id":22,"name":"East","nick":"fox","phase":"ready","revision":2}),
             ),
+            "POST /api/soju/moves/plan" => (
+                200,
+                json!({"network":2,"name":"Simnet","address":"irc.simnet.test:6697","tls":true,"nick":"fox","username":"","realname":"",
+                    "login":"password","account":"fox","paused":false,"complete":true,"channels":[]}),
+            ),
+            "POST /api/soju/moves" => (400, json!({"error":"Too late"})),
             "GET /api/mention-words" => (200, json!({"words":[]})),
             "POST /api/buffers/3/messages" if !account.accepts_messages => {
                 (503, json!({"error":"restarting"}))
@@ -169,7 +188,13 @@ impl Server {
                 json!({"messages":[],"hasOlder":false,"hasNewer":false,"head":0}),
             ),
             _ if route.starts_with("GET /api/events") => {
-                let snapshot = json!({"head":0,"networks":[
+                let moves = match account.soju {
+                    Some(_) => {
+                        json!([{"network":2,"state":"failed","reason":"Refused","channels":[]}])
+                    }
+                    None => json!([]),
+                };
+                let snapshot = json!({"head":0,"sojuMoves":moves,"networks":[
                     {"id":2,"name":"Simnet","nick":"fox","phase":"ready","muted":false,"revision":1}],
                     "buffers":[{"id":3,"network":2,"kind":"query","name":"bitowl","muted":false,
                         "closed":false,"readUpTo":0,"newest":0,"unread":0,"mentions":0}]});
@@ -353,6 +378,39 @@ fn a_server_without_the_soju_screen_keeps_its_own_steps() {
     assert_eq!(move_["target"], 22);
     assert_eq!(move_["channels"], json!([{"name":"#dock","key":"ticket"}]));
     assert!(server.requests("/api/soju/preview").is_empty());
+}
+
+#[test]
+fn a_retry_that_fails_after_back_stays_away() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| account.soju = Some(Soju::Holds));
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    edit_click(rt, "retry-move-2");
+    settled(rt);
+    replace_input(rt, "soju-0-password", "temporary");
+    click(rt, "import");
+    wait_for(rt, |_| !server.requests("POST /api/soju/moves ").is_empty());
+    let (late, _) = rt.state.form.busy.unwrap();
+    click(rt, "back");
+    assert!(rt.state.form.busy.is_none());
+    edit_click(rt, "retry-move-2");
+    settled(rt);
+    assert_eq!(rt.state.form.get("soju-0-password"), "");
+    server.change(|account| account.soju = Some(Soju::Refuses));
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        rt.frame(0.016);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rt.update(|s, tx| s.respond(late, Err("Too late".into()), tx));
+    assert_eq!(rt.state.form.error, "");
+    assert!(rt.find("soju-0-password").is_some());
 }
 
 #[test]

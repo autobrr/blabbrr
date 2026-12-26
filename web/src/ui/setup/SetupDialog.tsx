@@ -44,7 +44,7 @@ function SetupBody({ onDone, view, setView }: BodyProps) {
   const catalog = useQuery({ queryKey: ["presets"], queryFn: ({ signal }) => lookups.presets(signal), staleTime: Infinity, retry: false })
 
   const earlier = view.kind === "soju" ? sojuBack(view.state) : null
-  const previous = () => setView(view.kind === "soju" && earlier ? { ...view, state: earlier } : { kind: "catalog" })
+  const previous = () => setView(view.kind === "soju" && earlier ? { ...view, state: earlier, attempt: Symbol() } : { kind: "catalog" })
 
   return (
     <>

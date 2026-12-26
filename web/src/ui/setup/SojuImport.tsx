@@ -38,6 +38,12 @@ export function SojuImport({ state, onChange, onDone }: Props) {
   const error = work.kind === "failed" || work.kind === "refused" ? work.reason : null
   const status = { jobs, moves, bringsHistory: support["soju-history"] }
 
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => { shown.current = false }
+  }, [])
+
   const run = async (perform: () => Promise<void>) => {
     if (working) return
     onChange({ ...state, work: { kind: "working" } })
@@ -81,7 +87,7 @@ export function SojuImport({ state, onChange, onDone }: Props) {
             return
           }
           toast(note)
-          onDone()
+          if (shown.current) onDone()
         })} />
   }
 }
@@ -138,7 +144,7 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
   }
 
   return (
-    <SheetForm onSubmit={submit} error={work.kind === "refused" && !refused ? null : error}
+    <SheetForm noValidate onSubmit={submit} error={work.kind === "refused" && !refused ? null : error}
       actions={<Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
       {panel.hint && <p className="setup-hint">{panel.hint}</p>}
       {ways && (

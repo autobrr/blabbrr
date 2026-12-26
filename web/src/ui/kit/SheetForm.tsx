@@ -4,14 +4,16 @@ type Props = {
   readonly onSubmit: (form: HTMLFormElement) => void
   readonly error: string | null
   readonly actions: ReactNode
+  readonly noValidate?: boolean
   readonly children: ReactNode
 }
 
-export function SheetForm({ onSubmit, error, actions, children }: Props) {
+export function SheetForm({ onSubmit, error, actions, noValidate, children }: Props) {
   return (
     <form
       className="sheet-form"
       autoComplete="off"
+      noValidate={noValidate}
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit(event.currentTarget)

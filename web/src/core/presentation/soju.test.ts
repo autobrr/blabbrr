@@ -75,3 +75,10 @@ it("opens on the progress while something runs or failed", () => {
   for (const state of ["waiting", "returning", "failed"] as const) expect(startsWithProgress(new Map(), movesOf({ state }))).toBe(true)
   for (const state of ["moved", "unknown"] as const) expect(startsWithProgress(new Map(), movesOf({ state }))).toBe(false)
 })
+
+it("starts over once a network moved without the old messages that failed", () => {
+  expect(startsWithProgress(jobsOf({ state: "failed" }), movesOf({ state: "moved" }))).toBe(false)
+  expect(startsWithProgress(jobsOf({ state: "failed" }), movesOf({ state: "failed" }))).toBe(true)
+  expect(startsWithProgress(jobsOf({ state: "adding" }), movesOf({ state: "moved" }))).toBe(true)
+  expect(startsWithProgress(jobsOf({ state: "failed" }, { state: "failed" }), movesOf({ state: "moved" }))).toBe(true)
+})

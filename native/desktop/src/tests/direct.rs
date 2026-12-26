@@ -200,6 +200,15 @@ fn certificates(rt: &mut Runtime<Window>, web: &Value) {
     click(rt, "close");
 }
 
+fn clear_input(rt: &mut Runtime<Window>, key: &str) {
+    edit_click(rt, key);
+    for _ in 0..rt.state.form.get(key).len() {
+        rt.key(Key::Backspace.into());
+    }
+    rt.frame(0.016);
+    assert_eq!(rt.state.form.get(key), "");
+}
+
 fn progress(rt: &mut Runtime<Window>, summary: &str) {
     wait_until(rt, |rt| {
         rt.elements()
@@ -249,19 +258,23 @@ fn switch_from_soju() {
     replace_input(rt, "soju-0-account", "silt");
     edit_click(rt, "soju-0-connection");
     assert!(rt.find("soju-0-password").is_none());
+    edit_click(rt, "soju-1-connection");
+    let nick = rt.state.form.get("soju-1-nick").to_owned();
+    clear_input(rt, "soju-1-nick");
     click(rt, "import");
     rt.frame(0.016);
     rt.settle_all();
     assert!(rt.state.form.busy.is_none());
     assert_focused(rt, "soju-0-password");
     stages(rt, &web["refusal"]);
-    edit_click(rt, "soju-0-account");
-    for _ in 0..4 {
-        rt.key(Key::Backspace.into());
-    }
-    rt.frame(0.016);
-    assert_eq!(rt.state.form.get("soju-0-account"), "");
+    clear_input(rt, "soju-0-account");
     assert!(rt.state.form.error.is_empty());
+    click(rt, "import");
+    rt.frame(0.016);
+    assert_eq!(rt.state.form.error, "Lantern: Enter your nick.");
+    assert_focused(rt, "soju-1-nick");
+    replace_input(rt, "soju-1-nick", &nick);
+    edit_click(rt, "soju-1-connection");
     edit_click(rt, "soju-0-connection");
     edit_click(rt, "soju-1-channels");
     edit_click(rt, "soju-1-join-#berth");

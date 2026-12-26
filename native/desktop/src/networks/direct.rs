@@ -66,6 +66,7 @@ impl Window {
                 self.direct_step(&panel.previous, tx);
             }
         } else if self.screen == Screen::Soju && self.form.data["draft"]["source"] == "retry" {
+            self.form.busy = None;
             self.soju_progress(tx);
         } else {
             self.show(Screen::Add, tx);

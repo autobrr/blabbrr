@@ -213,6 +213,10 @@ async function choose() {
   assert.match(await inRow("Harbor", "IRC server").inputValue(), /^127\.0\.0\.1:\d+$/)
   await inRow("Harbor", "IRC account").fill("silt")
   await section("Harbor", "Connection details").click()
+  await section("Lantern", "Connection details").click()
+  const nick = inRow("Lantern", "Nick")
+  const lantern = await nick.inputValue()
+  await nick.fill("")
   requests.length = 0
   await button("Move 2 networks").click()
   const password = inRow("Harbor", "IRC password")
@@ -222,6 +226,11 @@ async function choose() {
   await view("refusal")
   await inRow("Harbor", "IRC account").fill("")
   await dialog.locator(".form-error[data-shown]").waitFor({ state: "detached" })
+  await button("Move 2 networks").click()
+  await dialog.getByText("Lantern: Enter your nick.", { exact: true }).waitFor()
+  assert(await focused(nick), "The next problem must take the focus")
+  await nick.fill(lantern)
+  await section("Lantern", "Connection details").click()
   assert.deepEqual(requests, [], "A refused form must not reach the server")
   await section("Harbor", "Connection details").click()
   await section("Lantern", "Channels and invites").click()
@@ -272,8 +281,22 @@ try {
     await section("Harbor", "Connection details").click()
     return inRow("Harbor", "IRC server").inputValue()
   })()
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await page.route("**/api/soju/moves", async route => {
+    await held
+    await route.fulfill({ status: 400, json: { error: "Late" } })
+  }, { times: 1 })
+  const slow = page.waitForRequest("**/api/soju/moves")
+  await button("Move 1 network").click()
+  await slow
   await button("Back").click()
+  const late = page.waitForResponse("**/api/soju/moves")
+  release()
+  await late
   await button("Try again · Harbor").click()
+  await trustIt.waitFor()
+  assert.equal(await dialog.locator(".form-error[data-shown]").count(), 0)
   await trustIt.click()
   const again = await start("Move 1 network")
   assert.deepEqual([again.sent.network, again.sent.pins], [harbor, [pin]])

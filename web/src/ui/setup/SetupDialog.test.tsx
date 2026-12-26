@@ -1,0 +1,149 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+
+import { preset, type NetworkStatus, type SojuJob, type SojuMove, type SojuOffer } from "@/protocol"
+import type * as Kit from "../kit"
+import { SetupDialog } from "./SetupDialog"
+
+const services = vi.hoisted(() => {
+  const answer = { resolve: (_value: unknown): void => undefined, reject: (_reason: Error): void => undefined }
+  const later = () => new Promise<never>((resolve, reject) => {
+    answer.resolve = resolve as (value: unknown) => void
+    answer.reject = reject
+  })
+  const offers: { list: unknown[]; custom?: unknown } = { list: [] }
+  const state = {
+    networks: [] as unknown[], sojuJobs: new Map<number, unknown>(), sojuMoves: new Map<number, unknown>(), sojuAttempts: new Map(),
+    support: { "soju-history": true, "soju-move": true, "soju-setup": true },
+  }
+  const session = {
+    getState: () => state, submitForm: (pending: Promise<unknown>) => pending, watchSoju: () => undefined,
+    importSoju: later, startMove: later, moveFromSoju: later,
+  }
+  const lookups = {
+    presets: () => Promise.resolve({ presets: [], custom: offers.custom }),
+    previewSoju: () => Promise.resolve(offers.list), planMove: () => Promise.resolve(offers.list[0]),
+  }
+  return { answer, offers, state, session, lookups }
+})
+
+vi.mock("../kit", async (original) => ({
+  ...await original<typeof Kit>(),
+  useSession: () => services.session,
+  useLookups: () => services.lookups,
+  useSessionState: (select: (value: typeof services.state) => unknown) => select(services.state),
+}))
+
+const offer = (change: Partial<SojuOffer>): SojuOffer => ({
+  soju: "1", state: "connected", network: 0, name: "Harbor", address: "irc.harbor.test:6697", tls: true, nick: "silt", username: "", realname: "",
+  login: "password", account: "silt", paused: false, history: "available", complete: true, templates: [], channels: [], ...change,
+})
+const harbor: NetworkStatus = { id: 5, name: "Harbor", phase: "ready", muted: false, nick: "silt", revision: 1 }
+const failed: SojuMove = { network: 5, state: "failed", reason: "The IRC server refused the account name or password.", channels: [] }
+
+let root: Root
+let host: HTMLElement
+const close = vi.fn()
+const settled = (work: () => void) => act(async () => {
+  work()
+  await new Promise((done) => setTimeout(done))
+})
+const panel = () => document.querySelector<HTMLElement>('[data-panel="setup"]')
+const press = (name: string) => settled(() => {
+  const found = [...panel()?.querySelectorAll<HTMLElement>("button, [role=radio], [role=checkbox]") ?? []].find((el) => (el.getAttribute("aria-label") ?? el.textContent).startsWith(name))
+  if (!found) throw new Error(`no ${name}`)
+  found.click()
+})
+const input = (key: string) => {
+  const found = panel()?.querySelector<HTMLInputElement>(`input[data-field="${key}"]`)
+  if (!found) throw new Error(`no ${key}`)
+  return found
+}
+const type = (key: string, value: string) => settled(() => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input(key), value)
+  input(key).dispatchEvent(new Event("input", { bubbles: true }))
+})
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  HTMLElement.prototype.scrollIntoView = () => undefined
+  close.mockClear()
+  services.offers.custom = preset.parse({ id: "custom", name: "Another network", network: "Any IRC server", address: "", tls: true })
+  services.state.networks = []
+  services.state.sojuJobs = new Map<number, SojuJob>()
+  services.state.sojuMoves = new Map<number, SojuMove>()
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+  await settled(() => root.render(<QueryClientProvider client={new QueryClient()}><SetupDialog open onClose={close} /></QueryClientProvider>))
+  await vi.waitFor(async () => {
+    await settled(() => undefined)
+    expect(panel()?.textContent).toContain("Import from soju")
+  })
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+async function login() {
+  await press("Import from soju")
+  for (const [key, value] of [["address", "soju.test:6697"], ["username", "silt"], ["password", "correct horse"]] as const) await type(key, value)
+  await press("Find networks")
+}
+
+it("names the first network with a problem, also when a later one needs a certificate login", async () => {
+  services.offers.list = [offer({}), offer({ soju: "2", name: "Lantern", login: "certificate", account: "" })]
+  await login()
+  await press("Move to blabbrr")
+  await press("Move 2 networks")
+  expect(panel()?.querySelector(".form-error")?.textContent).toBe("Harbor: Enter the IRC password, or clear the IRC account.")
+  expect(document.activeElement).toBe(input("soju-0-password"))
+  await type("soju-0-password", "disposable")
+  await press("Move 2 networks")
+  expect(panel()?.querySelector(".form-error")?.textContent).toBe("Lantern: Enter an IRC account and password to move it, or keep using soju.")
+  expect(document.activeElement).toBe(input("soju-1-account"))
+})
+
+it("keeps a retry that fails after Back away from the progress and from the next try", async () => {
+  services.offers.list = [offer({ network: 5 })]
+  services.state.networks = [harbor]
+  services.state.sojuMoves = new Map([[5, failed]])
+  await press("Import from soju")
+  await press("Try again")
+  await type("soju-0-password", "disposable")
+  await press("Move 1 network")
+  const first = services.answer.reject
+  await press("Back")
+  await settled(() => { first(new Error("The server cannot be reached.")) })
+  expect(panel()?.querySelector(".soju-progress")).not.toBeNull()
+  expect(panel()?.querySelector(".form-error")?.textContent).toBe("")
+
+  await press("Try again")
+  expect(input("soju-0-password").value).toBe("")
+  await type("soju-0-password", "disposable")
+  await press("Move 1 network")
+  const second = services.answer.resolve
+  await press("Back")
+  await press("Try again")
+  await settled(() => { second(undefined) })
+  expect(input("soju-0-password").value).toBe("")
+})
+
+it("keeps the form that was opened after Back when a slow import ends", async () => {
+  services.offers.list = [offer({})]
+  await login()
+  await settled(() => panel()?.querySelector<HTMLElement>('[data-field="soju-history"]')?.click())
+  await press("Import 1 network")
+  await press("Back to the tracker list")
+  await press("Another network")
+  await type("address", "irc.reef.test:6697")
+  await settled(() => { services.answer.resolve(1) })
+  expect(close).not.toHaveBeenCalled()
+  expect(input("address").value).toBe("irc.reef.test:6697")
+})
