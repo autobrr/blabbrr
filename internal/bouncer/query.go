@@ -17,11 +17,16 @@ func (b *Bouncer) openQuery(ctx context.Context, id domain.NetworkID, nick strin
 	})
 }
 
-// uses reports whether a chat was active since blabbrr started and is still
-// open.
-func (n *network) uses(name string) bool {
-	_, open := n.buffers[domain.Fold(name)]
-	return open
+func (b *Bouncer) queryOpen(ctx context.Context, running *network, nick string) (bool, error) {
+	folded := domain.Fold(nick)
+	if _, cached := running.buffers[folded]; cached {
+		return true, nil
+	}
+	id, open, err := b.reader.OpenQuery(ctx, running.id, nick)
+	if open {
+		running.buffers[folded] = id
+	}
+	return open, err
 }
 
 func (b *Bouncer) closeQuery(ctx context.Context, room domain.Buffer) error {

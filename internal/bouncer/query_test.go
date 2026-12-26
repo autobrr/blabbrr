@@ -110,6 +110,59 @@ func TestAPrivateChatInUseTellsWhenThePersonChangesNick(t *testing.T) {
 	}
 }
 
+func TestAnOpenPrivateChatTellsNickChangesAfterARestart(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	for _, nick := range []string{"mira", "ivy"} {
+		if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: chat.lounge, Text: "/query " + nick, ClientTag: nick}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, closed := chat.bufferNamed(t, "mira").ID, chat.bufferNamed(t, "ivy").ID
+	if _, err := chat.bouncer.Send(ctx, SendRequest{Buffer: closed, Text: "/close", ClientTag: "close"}); err != nil {
+		t.Fatal(err)
+	}
+	chat.stop()
+	reopened := restart(t, chat)
+	_, events, err := reopened.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(events.Close)
+	chat.events = events
+	chat.waitFor(t, "the channel after the restart", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Buffer == chat.lounge && line.Message.Kind == domain.KindJoin && line.Message.Self
+	})
+	config := ircconn.Config{Address: chat.server.Addr(), Nick: "mira", Channels: []ircconn.Channel{{Name: "#lounge"}}, Timing: fastTiming}
+	person := ircconn.Start(ctx, config, quietSink{})
+	t.Cleanup(person.Stop)
+	chat.waitFor(t, "mira in the channel", func(event domain.Event) bool {
+		line, ok := event.(domain.MessageAppended)
+		return ok && line.Message.Kind == domain.KindJoin && line.Message.Nick == "mira"
+	})
+	for _, nick := range []string{"ivy", "mira"} {
+		if _, err := person.Rename(ctx, nick); err != nil {
+			t.Fatal(err)
+		}
+		chat.waitFor(t, "the change to "+nick+" in the private chat", func(event domain.Event) bool {
+			line, ok := event.(domain.MessageAppended)
+			return ok && line.Message.Buffer == open && line.Message.Kind == domain.KindNick && line.Message.Text == nick
+		})
+	}
+	page, err := chat.reader.Page(ctx, closed, history.Latest(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := chat.reader.Buffer(ctx, closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !room.Closed || len(page.Messages) != 0 {
+		t.Fatalf("a nick change reached the closed chat: %+v %+v", room, page.Messages)
+	}
+}
+
 // quietSink is another person's client, which has nothing to show.
 type quietSink struct{}
 
