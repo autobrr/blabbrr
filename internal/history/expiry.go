@@ -158,7 +158,7 @@ func (job *Expiry) nextByID(ctx context.Context) ([]domain.MessageID, error) {
 }
 
 func (job *Expiry) nextByTime(ctx context.Context) ([]domain.MessageID, error) {
-	scan := &job.byTime
+	scan := job.byTime
 	if job.until >= scan.until {
 		return nil, nil
 	}
@@ -178,6 +178,7 @@ func (job *Expiry) nextByTime(ctx context.Context) ([]domain.MessageID, error) {
 	if len(ids) < expiryBatchSize {
 		scan.until = 0
 	}
+	job.byTime = scan
 	slices.Sort(ids)
 	return ids, nil
 }

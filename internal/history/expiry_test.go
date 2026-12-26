@@ -479,3 +479,50 @@ func TestExpiryCheckDoesNotReadTheHistoryThatStays(t *testing.T) {
 		t.Fatalf("a check with nothing due read %d pages for 10 messages and %d for 4010", few, many)
 	}
 }
+
+func TestExpiryPagesThroughMessagesSentAtTheSameMoment(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	now := time.Unix(1_790_000_123, 0)
+	if err := r.store.SetRetention(ctx, RetentionChange{Rule: &Retention{Days: 30, IncludeEarlier: true}}, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	const due = 3*expiryBatchSize + 5
+	lastDue := now.Add(-30*24*time.Hour).Unix()*1000 + 999
+	drafts := make([]Draft, due+1)
+	for i := range drafts {
+		drafts[i] = line(r.lounge, 0, "ivy", "an imported line")
+	}
+	var want []domain.MessageID
+	for i, message := range r.say(t, drafts...) {
+		sent := lastDue
+		if i == due {
+			sent++
+		} else {
+			want = append(want, message.ID)
+		}
+		if _, err := r.store.writer.ExecContext(ctx, `UPDATE message_log SET received=NULL,ts=? WHERE id=?`, sent, message.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := r.reader.Due(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.MessageID
+	for _, job := range jobs {
+		for range due {
+			batch, found, err := job.Next(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found {
+				break
+			}
+			got = append(got, batch.ids...)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("found %v, want %v", got, want)
+	}
+}
