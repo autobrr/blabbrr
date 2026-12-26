@@ -47,11 +47,14 @@ type Timing struct {
 	ReconnectDelay time.Duration
 	InitialBackoff time.Duration
 	MaxBackoff     time.Duration
-	AuthWait       time.Duration
-	SendInterval   time.Duration
-	StopWait       time.Duration
-	AnswerWait     time.Duration
-	EchoWait       time.Duration
+	// Settled is how long a connection lasts before the next reconnect is as
+	// quick as the first.
+	Settled      time.Duration
+	AuthWait     time.Duration
+	SendInterval time.Duration
+	StopWait     time.Duration
+	AnswerWait   time.Duration
+	EchoWait     time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
@@ -61,6 +64,7 @@ func (t Timing) withDefaults() Timing {
 		ReconnectDelay: cmpDuration(t.ReconnectDelay, 10*time.Second),
 		InitialBackoff: cmpDuration(t.InitialBackoff, 5*time.Second),
 		MaxBackoff:     cmpDuration(t.MaxBackoff, 5*time.Minute),
+		Settled:        cmpDuration(t.Settled, time.Minute),
 		AuthWait:       cmpDuration(t.AuthWait, 10*time.Second),
 		SendInterval:   cmpDuration(t.SendInterval, 700*time.Millisecond),
 		StopWait:       cmpDuration(t.StopWait, 3*time.Second),
@@ -182,6 +186,7 @@ type Session struct {
 	limiter        *rate.Limiter
 	cancel         context.CancelFunc
 	done           chan struct{}
+	pace           pace
 	// unlabeled holds the one unlabeled raw request whose answer is under
 	// way. Its replies carry no label, so a second one would share them.
 	unlabeled chan struct{}
@@ -425,6 +430,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		conn.SASLLogin = s.config.Account
 		conn.SASLPassword = s.config.AccountPassword
 	}
+	conn.DialContext = s.pace.dial(ctx, s.timing, conn.DialContext)
 	conn.AddCallback("CAP", s.onCapabilities)
 	conn.AddBatchCallback(s.claimLabel)
 	conn.AddRawCallback(s.onLabelFrame)
@@ -500,6 +506,7 @@ func (s *Session) run(ctx context.Context) {
 		case <-timer.C:
 		}
 		backoff = min(backoff*2, s.timing.MaxBackoff)
+		s.pace = pace{}
 	}
 	<-ctx.Done()
 	s.conn.Quit()
