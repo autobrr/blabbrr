@@ -89,11 +89,13 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	relayed := slices.ContainsFunc(s.relays, func(each *relay) bool { return each.mayOwnUnnamed(message) })
 	for index, each := range s.asked {
 		if each.hiddenUntil != "" || now.After(each.until) || !each.replies.known && stateNumerics[message.Command] {
 			continue
 		}
 		mine, last := each.replies.takes(message)
+		mine = mine || !relayed && each.replies.mayOwnUnnamed(message)
 		if last {
 			s.asked = slices.Delete(s.asked, index, index+1)
 		}
@@ -102,6 +104,10 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 		}
 	}
 	return false
+}
+
+func (r *relay) mayOwnUnnamed(message ircmsg.Message) bool {
+	return r.unnamed && !r.labeled && message.Command == ircevent.RPL_WHOSPCRPL && !message.HasTag("label") && !message.HasTag("batch")
 }
 
 func shownAsTargetError(message ircmsg.Message) bool {

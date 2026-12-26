@@ -222,6 +222,9 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 		{"who for a person while the accounts arrive", "WHO", []string{"WHO mira"}, []string{people, "mira End of /WHO list."}},
 		{"a refusal while the accounts arrive", "WHO", []string{"KNOCK #announce"}, []string{"#announce Too many knocks"}},
 		{"names and who for a channel whose accounts wait their turn", "WHO", []string{"WHO #attic", "NAMES #attic", "WHO #announce"}, []string{"#attic m host server mira H 0 m", "#attic End of /WHO list.", "= #attic tester mira", "#attic End of /NAMES list.", people, listed}},
+		{"nicks and accounts while the accounts arrive", "WHO", []string{"WHO #announce %na"}, []string{"mira 0", listed}},
+		{"nicks and accounts of two channels whose accounts wait their turn", "WHO", []string{"WHO #attic %na", "WHO #announce %nafh", "WHO #attic"}, []string{"mira 0", "#attic End of /WHO list.", "host mira H 0", listed, "#attic m host server mira H 0 m", "#attic End of /WHO list."}},
+		{"nicks and accounts once the channel is full", "", []string{"WHO #announce %na"}, []string{"mira 0", listed}},
 		{"names and who once the channel is full", "", []string{"NAMES #announce", "WHO #announce"}, []string{names, ends, people, listed}},
 	} {
 		t.Run(each.name, func(t *testing.T) {
@@ -246,6 +249,10 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 				case strings.HasSuffix(line, ",152"):
 					accounts++
 					held.WriteString(numeric("354", "152 "+room+" mira :0") + numeric("315", room+" :End of /WHO list."))
+				case strings.HasSuffix(line, " %na"):
+					held.WriteString(numeric("354", "mira :0") + numeric("315", room+" :End of /WHO list."))
+				case strings.HasSuffix(line, " %nafh"):
+					held.WriteString(numeric("354", "host mira H :0") + numeric("315", room+" :End of /WHO list."))
 				case verb == "WHO":
 					found := room
 					if room == "mira" {
@@ -296,5 +303,62 @@ func TestARawCommandShowsOnlyItsOwnAnswerWhileAChannelFills(t *testing.T) {
 				t.Errorf("the chat shows\n%q\nwant\n%q", got, each.want)
 			}
 		})
+	}
+}
+
+func TestARawWhoLeavesOutTheAnswerToAnAttachedClient(t *testing.T) {
+	var held strings.Builder
+	fences := 0
+	numeric := func(code, rest string) string { return ":server " + code + " tester " + rest + "\r\n" }
+	session, sink := refusingSession(t, func(line string, _ int) string {
+		switch {
+		case strings.HasPrefix(line, "JOIN"):
+			return ":tester!t@host JOIN #announce\r\n" + numeric("366", "#announce :End of /NAMES list.")
+		case strings.HasSuffix(line, ",152"):
+			return numeric("315", "#announce :End of /WHO list.")
+		case line == "WHO #attic %na":
+			held.WriteString(numeric("354", "zeph :0") + numeric("315", "#attic :End of /WHO list."))
+		case line == "WHO #announce %na":
+			held.WriteString(numeric("354", "mira :0") + numeric("315", "#announce :End of /WHO list."))
+		case strings.HasPrefix(line, "PRIVMSG"):
+			return marker("answered")
+		default:
+			held.WriteString(pong(line))
+		}
+		if strings.Contains(line, "blabbrr-") {
+			fences++
+		}
+		if fences == 1 || strings.HasPrefix(line, "WHO") {
+			return ""
+		}
+		defer held.Reset()
+		return held.String()
+	})
+	sink.waitFor(t, "ready", lastNick("tester"))
+	attached := &replies{}
+	done, err := session.Passthrough(t.Context(), "WHO #attic %na", attached.take)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"WHO #announce %na", "PRIVMSG Peer :done"} {
+		if err := session.Quote(t.Context(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attached client's request never finished")
+	}
+	var got []string
+	for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Quiet && line.Nick == "server" }) {
+		got = append(got, line.Text)
+	}
+	if want := []string{"mira 0", "#announce End of /WHO list."}; !slices.Equal(got, want) {
+		t.Errorf("the chat shows %q, want %q", got, want)
+	}
+	if commands := attached.commands(); !slices.Equal(commands, []string{"315"}) {
+		t.Errorf("the attached client got %v, want the end of its list as before", commands)
 	}
 }
