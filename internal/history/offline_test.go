@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -72,6 +73,58 @@ func TestOfflineAddsOnlyTheNewConversationsToSearch(t *testing.T) {
 		reply, original := result.Hits[2*i], result.Hits[2*i+1]
 		if original.Text != "imported "+name || reply.Reply == nil || reply.Reply.To != original.ID {
 			t.Errorf("wrong imported conversation: %+v %+v", original, reply)
+		}
+	}
+}
+
+func TestCompressedImportIndexesOnlyWhatStaysOutsideBlocks(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "import.db")
+	const lines, recent = 1024, 300
+	err := Offline(ctx, path, "", nil, func(ctx context.Context, batch *Batch) error {
+		batch.Compression = &CompactOptions{All: true, Days: 7, Recent: recent}
+		net, err := batch.AddNetwork(ctx, domain.NetworkConfig{Name: "libera"})
+		if err != nil {
+			return err
+		}
+		room, err := batch.AddBuffer(ctx, BufferDraft{Network: net, Name: "#lounge", Kind: domain.BufferChannel})
+		if err != nil {
+			return err
+		}
+		for i := range lines {
+			if err := batch.Append(ctx, line(room, i, "ivy", fmt.Sprintf("imported line %04d", i))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	var plain, indexed, discarded int
+	if err := store.writer.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM message_log WHERE block_id IS NULL),
+ (SELECT count(*) FROM messages_fts_docsize), (SELECT sum(discarded) FROM search_ranges)`).Scan(&plain, &indexed, &discarded); err != nil {
+		t.Fatal(err)
+	}
+	if plain < recent || plain == lines || indexed != plain || discarded != 0 {
+		t.Errorf("%d of %d messages are outside blocks, the index has %d and dropped %d", plain, lines, indexed, discarded)
+	}
+	for _, text := range []string{"line 0000", "line 1023"} {
+		result, err := store.Reader().Search(ctx, SearchRequest{Text: text, Limit: 10})
+		if err != nil || len(result.Hits) != 1 {
+			t.Errorf("%q found %d messages: %v", text, len(result.Hits), err)
 		}
 	}
 }
