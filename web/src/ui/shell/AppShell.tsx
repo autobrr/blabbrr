@@ -1,7 +1,7 @@
 import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { autobrrDialog, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
+import { autobrrDialog, closePrivateChat, composerPanel, conversationTarget, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, sidebarFor, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -17,7 +17,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { SearchBody, SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
-import { PhoneMenu, Sidebar, SidebarProvider } from "../sidebar"
+import { PhoneMenu, readCollapsed, Sidebar, SidebarProvider } from "../sidebar"
 import { ThemePicker } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
@@ -40,6 +40,10 @@ type Panel =
   | { readonly kind: "channel"; readonly buffer: BufferId }
   | { readonly kind: "delete"; readonly buffer: BufferId }
   | null
+
+const layerOpen = () => document.querySelector(
+  ':is([role="menu"], [role="dialog"], [role="alertdialog"])[data-state="open"], [role="dialog"][aria-modal="true"], [data-lifted]',
+) !== null
 
 const noticeToast = "session-notice"
 const updateToast = "update"
@@ -209,6 +213,38 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
   }, [chatting, travel])
 
+  const showChat = useCallback(() => {
+    setPanel(null)
+    showPane.current?.("chat")
+  }, [])
+  const pick = useCallback(
+    (id: BufferId) => {
+      session.open(id)
+      showChat()
+    },
+    [session, showChat],
+  )
+  const moveConversation = useCallback((backwards: boolean) => {
+    const { networks, buffers, active, preferences } = session.getState()
+    const next = conversationTarget(networks, buffers, active, preferences.gatherMuted, readCollapsed(!wide), backwards)
+    if (next === null) return
+    drafts.keepTyping()
+    pick(next)
+  }, [drafts, pick, session, wide])
+
+  useEffect(() => {
+    const markAllRead = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+      if (!chatting || event.defaultPrevented || event.isComposing || layerOpen()) return
+      event.preventDefault()
+      if (event.repeat) return
+      const { networks, buffers, active, preferences } = session.getState()
+      session.markAllRead(sidebarFor(networks, buffers, active, preferences.gatherMuted).overview.unread)
+    }
+    window.addEventListener("keydown", markAllRead, true)
+    return () => window.removeEventListener("keydown", markAllRead, true)
+  }, [chatting, session])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return
@@ -221,6 +257,13 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (chatting && !event.defaultPrevented && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault()
         moveUnread(event.key === "ArrowUp")
+        return
+      }
+      const unclaimed = !event.defaultPrevented && !event.ctrlKey && !event.metaKey
+      if (unclaimed && event.altKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        if (!chatting || layerOpen()) return
+        event.preventDefault()
+        if (!event.repeat) moveConversation(event.key === "ArrowUp")
         return
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
@@ -246,7 +289,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, confirming, moveUnread, openSearch, operator, searching, travel])
+  }, [chatting, confirming, moveConversation, moveUnread, openSearch, operator, searching, travel])
 
   useEffect(() => {
     if (notice === null) {
@@ -257,17 +300,6 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     toast(notice, { id: noticeToast, duration: layout.sessionNoticeMs, onDismiss: seen, onAutoClose: seen })
   }, [notice, session])
 
-  const showChat = useCallback(() => {
-    setPanel(null)
-    showPane.current?.("chat")
-  }, [])
-  const pick = useCallback(
-    (id: BufferId) => {
-      session.open(id)
-      showChat()
-    },
-    [session, showChat],
-  )
   const jump = useCallback(
     (id: BufferId, message: MessageId) => {
       session.jump(id, message)

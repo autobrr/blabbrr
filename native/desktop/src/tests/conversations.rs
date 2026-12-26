@@ -41,6 +41,19 @@ fn everyday_chat() {
     rt.frame(0.016);
     assert_eq!(rt.state.screen, Screen::Shortcuts);
     compare_widths(rt, &web, "shortcuts");
+    let edge = |key: &str| {
+        let elements = rt.elements();
+        let [_, y, _, height] = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        y + height
+    };
+    assert!(
+        edge("drawer-top") <= edge("drawer"),
+        "Show the last shortcut at desktop size"
+    );
     assert_eq!(
         json!(
             layout::SHORTCUT_ROWS
@@ -261,6 +274,7 @@ fn everyday_chat() {
     });
     click(rt, "close-chat");
     wait_for(rt, |s| s.chat.active != Some(june));
+    navigation_keys(rt, &web["conversations"]["keys"], network, room);
     click(rt, &format!("manage-{network}-trigger"));
     click(rt, "network-action-Join");
     assert_eq!(rt.state.form.get("conversation-key"), "");
@@ -397,6 +411,172 @@ fn everyday_chat() {
     rt.frame(0.016);
     strip::strip(rt, to, query);
     operator_sign_in(rt, &web, network, room);
+}
+
+fn navigation_keys(rt: &mut Runtime<Window>, web: &Value, network: u64, lounge: u64) {
+    let press = |rt: &mut Runtime<Window>, key: Key, mods: rune::Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.016);
+    };
+    let named = |s: &Window, name: &str| {
+        s.chat
+            .channels
+            .iter()
+            .find(|c| c.name == name && !c.closed)
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .id
+    };
+    let order: Vec<_> = items(&web["order"])
+        .iter()
+        .map(|name| named(&rt.state, name.as_str().unwrap()))
+        .collect();
+    assert_eq!(order[0], lounge);
+    let other = rt
+        .state
+        .chat
+        .channels
+        .iter()
+        .find(|c| c.name == "#op-proof")
+        .unwrap()
+        .network;
+    for &room in &order[1..] {
+        click(rt, &format!("room-{room}"));
+        wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+        clear_composer(rt);
+    }
+    click(rt, &format!("room-{lounge}"));
+    wait_for(rt, |s| s.chat.active == Some(lounge) && !s.chat.loading);
+    if !rt.state.folded.contains(&other) {
+        click(rt, &format!("fold-{other}"));
+    }
+    replace_input(rt, "composer", "kept while stepping");
+    let around = order.iter().skip(1).chain(&order[..1]);
+    for (next, mods) in [
+        (Key::Down, rune::Mods::ALT),
+        (Key::PageDown, rune::Mods::CMD),
+    ] {
+        for &room in around.clone() {
+            press(rt, next.clone(), mods);
+            assert_eq!(rt.state.chat.active, Some(room), "{next:?}");
+            assert_focused(rt, "composer");
+            let kept = if room == lounge {
+                "kept while stepping"
+            } else {
+                ""
+            };
+            assert_eq!(rt.state.draft.text, kept, "{next:?} to {room}");
+        }
+    }
+    for (back, mods) in [(Key::Up, rune::Mods::ALT), (Key::PageUp, rune::Mods::CMD)] {
+        rt.update(|_, tx| tx.blur());
+        rt.frame(0.016);
+        assert!(!rt.elements().iter().any(|el| el.focused));
+        press(rt, back, mods);
+        assert_eq!(rt.state.chat.active, order.last().copied());
+        press(rt, Key::Down, rune::Mods::ALT);
+        assert_eq!(rt.state.chat.active, Some(lounge));
+    }
+
+    press(rt, Key::Down, rune::Mods::ALT);
+    for _ in 0..3 {
+        rt.repeat_key(KeyEvent {
+            key: Key::Down,
+            mods: rune::Mods::ALT,
+        });
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.chat.active, Some(order[1]), "held key");
+    press(rt, Key::Up, rune::Mods::ALT);
+    rt.update(move |_, tx| tx.focus(format!("room-{lounge}"), true));
+    rt.frame(0.016);
+    press(rt, Key::Down, rune::Mods::ALT);
+    assert_eq!(rt.state.chat.active, Some(order[1]), "focused sidebar row");
+    press(rt, Key::Up, rune::Mods::ALT);
+
+    room_menu(rt, lounge);
+    press(rt, Key::Down, rune::Mods::ALT);
+    assert_eq!(rt.state.chat.active, Some(lounge), "open menu");
+    press(rt, Key::Escape, rune::Mods::NONE);
+    rt.update(move |_, tx| tx.focus(format!("manage-{network}-trigger"), true));
+    rt.frame(0.016);
+    press(rt, Key::Up, rune::Mods::ALT);
+    assert_eq!(rt.state.chat.active, Some(lounge), "options button");
+    press(rt, Key::Command('k'), rune::Mods::NONE);
+    press(rt, Key::Down, rune::Mods::ALT);
+    assert_eq!(rt.state.screen, Screen::Jump);
+    assert_eq!(rt.state.chat.active, Some(lounge), "open dialog");
+    press(rt, Key::Escape, rune::Mods::NONE);
+
+    clear_composer(rt);
+    choose_reply(rt, Key::Up);
+    assert!(rt.state.reply.is_some());
+    choose_reply(rt, Key::Down);
+    assert!(rt.state.reply.is_none());
+    replace_input(rt, "composer", "a filled box");
+    choose_reply(rt, Key::Up);
+    assert_eq!(rt.state.reply.is_some(), !cfg!(target_os = "macos"));
+    press(rt, Key::Escape, rune::Mods::NONE);
+    assert!(rt.state.reply.is_none());
+
+    let unread = named(&rt.state, web["unread"].as_str().unwrap());
+    let muted = named(&rt.state, web["muted"].as_str().unwrap());
+    assert!(
+        rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|c| c.id == muted && c.muted)
+    );
+    let behind = |s: &Window, (id, message): (u64, u64)| {
+        s.chat
+            .channels
+            .iter()
+            .any(|c| c.id == id && c.read_up_to < message)
+    };
+    let [unread, muted] = [unread, muted].map(|room| {
+        click(rt, &format!("room-{room}"));
+        wait_for(rt, |s| s.chat.active == Some(room) && !s.chat.loading);
+        let message = rt
+            .state
+            .chat
+            .lines
+            .iter()
+            .rev()
+            .find(|m| !m.mine && m.kind == "message")
+            .unwrap()
+            .id;
+        rt.update(|s, _| {
+            s.ticket += 1;
+            s.chat.request(s.ticket, Call::MarkUnread(room, message));
+        });
+        wait_for(rt, |s| behind(s, (room, message)));
+        click(rt, &format!("room-{lounge}"));
+        wait_for(rt, |s| s.chat.active == Some(lounge) && !s.chat.loading);
+        assert!(behind(&rt.state, (room, message)));
+        (room, message)
+    });
+    clear_composer(rt);
+    choose_reply(rt, Key::Up);
+    rt.key(Key::Text("kept reply".into()).into());
+    press(rt, Key::Command('k'), rune::Mods::NONE);
+    press(rt, Key::Escape, rune::Mods::SHIFT);
+    assert_eq!(rt.state.screen, Screen::None);
+    rt.repeat_key(KeyEvent {
+        key: Key::Escape,
+        mods: rune::Mods::SHIFT,
+    });
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+    assert!(behind(&rt.state, unread), "closing a dialog read a room");
+    press(rt, Key::Escape, rune::Mods::SHIFT);
+    wait_for(rt, |s| !behind(s, unread));
+    assert!(behind(&rt.state, muted), "read a muted room");
+    assert!(rt.state.reply.is_some());
+    assert_eq!(rt.state.draft.text, "kept reply");
+    press(rt, Key::Escape, rune::Mods::NONE);
+    clear_composer(rt);
+    click(rt, &format!("fold-{other}"));
 }
 
 fn delete_from_menu(rt: &mut Runtime<Window>, web: &Value) {

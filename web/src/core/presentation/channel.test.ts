@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { buffer, type NetworkStatus } from "@/protocol"
 import { topicEditor } from "./channel"
-import { roomMenu, unreadTarget } from "./sidebar"
+import { conversationTarget, roomMenu, unreadTarget, type Collapsed } from "./sidebar"
 
 it("walks unread conversations in both directions in sidebar order and skips closed and muted chats", () => {
   const network: NetworkStatus = { id: 4, name: "Coast", phase: "ready", nick: "owl", muted: false, revision: 1 }
@@ -13,6 +13,94 @@ it("walks unread conversations in both directions in sidebar order and skips clo
   expect(unreadTarget(networks, buffers, 5, false, true)?.room).toBe(2)
   expect(unreadTarget(networks, buffers, 2, false, true)?.room).toBe(6)
   expect(unreadTarget(networks, buffers.slice(0, 3), 2, false, false)).toBeNull()
+})
+
+describe("conversationTarget", () => {
+  const network: NetworkStatus = { id: 1, name: "Coast", phase: "ready", nick: "owl", muted: false, revision: 1 }
+  const networks = [network, { ...network, id: 2 }, { ...network, id: 3, muted: true }]
+  const chat = buffer.parse({ id: 11, network: 1, name: "#lounge", kind: "channel", readUpTo: 0, newest: 0, unread: 0, mentions: 0 })
+  const rooms = [
+    { ...chat, id: 10, kind: "server" as const }, chat, { ...chat, id: 12, muted: true }, { ...chat, id: 13, closed: true }, { ...chat, id: 14 },
+    { ...chat, id: 20, network: 2, kind: "server" as const }, { ...chat, id: 21, network: 2 }, { ...chat, id: 22, network: 2, pinned: true },
+    { ...chat, id: 23, network: 2, kind: "query" as const },
+    { ...chat, id: 30, network: 3, kind: "server" as const }, { ...chat, id: 31, network: 3 }, { ...chat, id: 32, network: 3 },
+  ]
+  const open: Collapsed = { pinned: false, direct: false, following: false, muted: false, networks: [] }
+  const step = (active: number | null, collapsed: Partial<Collapsed> = {}, backwards = false, buffers = rooms, gather = true) =>
+    conversationTarget(networks, buffers, active, gather, { ...open, ...collapsed }, backwards)
+  const walk = (start: number, collapsed: Partial<Collapsed> = {}, backwards = false, buffers = rooms) => {
+    const visited = [start]
+    for (;;) {
+      const next = step(visited.at(-1)!, collapsed, backwards, buffers)
+      if (next === null || next === start) return visited
+      expect(visited).not.toContain(next)
+      visited.push(next)
+    }
+  }
+  const change = (id: number, patch: Partial<typeof chat>) => rooms.map((room) => room.id === id ? { ...room, ...patch } : room)
+
+  it("visits every visible row in sidebar order, wraps, and never stops at server messages or closed chats", () => {
+    expect(walk(22)).toEqual([22, 23, 11, 12, 14, 21, 31, 32])
+    expect(walk(22, {}, true)).toEqual([22, 32, 31, 21, 14, 12, 11, 23])
+    expect(step(null)).toBe(22)
+    expect(step(null, {}, true)).toBe(32)
+    expect(step(32, {}, false, rooms, false)).toBe(22)
+  })
+
+  it("follows the narrow DMs list even when its network is in the collapsed Muted group", () => {
+    const chats = [...rooms, { ...chat, id: 33, network: 3, kind: "query" as const }]
+    const folded = { pinned: true, direct: true, muted: true, networks: [3] }
+    expect(step(11, folded, true, chats)).toBe(21)
+    const narrow = { ...folded, overview: true }
+    expect(walk(11, narrow, false, chats)).toEqual([11, 12, 14, 21, 22, 23, 33])
+    expect(step(11, narrow, true, chats)).toBe(33)
+    expect(step(33, narrow, false, chats)).toBe(11)
+  })
+
+  it("skips the rows of each collapsed group", () => {
+    expect(walk(11, { pinned: true })).toEqual([11, 12, 14, 21, 31, 32, 23])
+    expect(walk(11, { direct: true })).toEqual([11, 12, 14, 21, 31, 32, 22])
+    expect(walk(22, { following: true })).toEqual([22, 23, 31, 32])
+    expect(walk(22, { muted: true })).toEqual([22, 23, 11, 12, 14, 21])
+  })
+
+  it("stops only at unread rows under a collapsed network", () => {
+    const unread = change(14, { unread: 2, newest: 2 })
+    expect(step(23, { networks: [1] }, false, unread)).toBe(14)
+    expect(step(14, { networks: [1] }, false, unread)).toBe(21)
+    expect(step(21, { networks: [1] }, true)).toBe(23)
+    expect(step(23, { networks: [1] }, false, change(12, { unread: 2, newest: 2 }))).toBe(21)
+    expect(step(23, { networks: [1], following: true }, false, unread)).toBe(31)
+  })
+
+  it("keeps a muted network with the open conversation reachable while its group is collapsed", () => {
+    expect(step(31, { muted: true })).toBe(32)
+    expect(step(32, { muted: true })).toBe(22)
+    expect(step(30, { muted: true })).toBe(31)
+    expect(step(31, { muted: true, networks: [3] })).toBe(22)
+  })
+
+  it("continues from the place of a hidden row, a closed chat or server messages", () => {
+    expect(step(12, { networks: [1] })).toBe(21)
+    expect(step(12, { following: true })).toBe(31)
+    expect(step(12, { following: true }, true)).toBe(23)
+    expect(step(13)).toBe(14)
+    expect(step(13, {}, true)).toBe(12)
+    expect(step(20)).toBe(21)
+    expect(step(20, {}, true)).toBe(14)
+    const parted = change(31, { closed: true })
+    expect(step(31, { muted: true }, false, parted)).toBe(22)
+    expect(step(31, {}, false, parted)).toBe(32)
+  })
+
+  it("has nowhere to go from a single conversation", () => {
+    for (const backwards of [false, true]) {
+      expect(step(11, {}, backwards, [chat])).toBeNull()
+      expect(step(null, {}, backwards, [])).toBeNull()
+      expect(step(22, { direct: true, following: true, muted: true }, backwards)).toBeNull()
+    }
+    expect(step(10, {}, false, rooms.slice(0, 2))).toBe(11)
+  })
 })
 
 describe("roomMenu", () => {

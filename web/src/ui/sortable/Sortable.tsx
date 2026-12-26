@@ -1,7 +1,7 @@
 import { closestCenter, DndContext, MouseSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { createContext, useContext, useRef, useState, type HTMLAttributes, type KeyboardEvent, type KeyboardEventHandler, type MouseEventHandler, type PointerEventHandler, type ReactNode, type TouchEventHandler } from "react"
+import { createContext, useContext, useRef, useState, type HTMLAttributes, type KeyboardEventHandler, type MouseEventHandler, type PointerEventHandler, type ReactNode, type TouchEventHandler } from "react"
 
 import { layout, moved, stepped } from "@/core/presentation"
 
@@ -18,7 +18,7 @@ export type Grip = {
 
 type List = {
   readonly items: readonly Id[]
-  readonly step: (id: Id, by: number, event: KeyboardEvent<HTMLElement>) => void
+  readonly step: (id: Id, by: number) => void
   readonly pressing: Id | null
   readonly press: () => void
   readonly dropped: (id: Id) => boolean
@@ -69,12 +69,11 @@ export function SortableList({ items, name, onMove, children }: ListProps) {
     }
     onMove(moved(items, items.indexOf(asId(active.id)), items.indexOf(asId(over.id))))
   }
-  const step = (id: Id, by: number, event: KeyboardEvent<HTMLElement>) => {
+  const step = (id: Id, by: number) => {
     const order = stepped(items, id, by)
     if (order === null) {
       return
     }
-    event.preventDefault()
     const focused = document.activeElement
     onMove(order)
     setSaid({ id, text: place(id, order) })
@@ -143,11 +142,13 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
     onMouseDown: (event) => sensed.onMouseDown?.(event),
     onTouchStart: (event) => sensed.onTouchStart?.(event),
     onKeyDown: (event) => {
-      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]'))) return
+      if (event.defaultPrevented) return
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) {
         return
       }
-      list?.step(id, event.key === "ArrowUp" ? -1 : 1, event)
+      event.preventDefault()
+      if (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]')) return
+      list?.step(id, event.key === "ArrowUp" ? -1 : 1)
     },
   }
   return (

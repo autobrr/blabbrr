@@ -321,6 +321,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"quiet","room":null}),
         json!({"kind":"quiet","room":2}),
         json!({"kind":"unreadTarget","backwards":false}),
+        json!({"kind":"conversationTarget","collapsed":{"pinned":false,"direct":false,"following":false,"muted":false,"networks":[]},"backwards":false}),
         json!({"kind":"jump","query":"","docking":null}),
         json!({"kind":"jump","query":"help","docking":null}),
         json!({"kind":"jump","query":"zzzz no match","docking":null}),

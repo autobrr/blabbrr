@@ -878,6 +878,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .h(height)
         .fill(bg())
         .on_key_preview(Window::key)
+        .on_key(Window::conversation_key)
         .on_button(|s: &mut Window, button, tx| match button {
             PointerButton::Back => s.travel(true, tx),
             PointerButton::Forward => s.travel(false, tx),

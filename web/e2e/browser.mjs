@@ -18,6 +18,8 @@ export const writeHeaders = { "Content-Type": "application/json", "X-Requested-W
 
 export const nickMenuLabels = ["Mention", "Message", "Search messages", "Whois", "Ignore"]
 
+export const replyKey = direction => (process.platform === "darwin" ? "Meta" : "Control") + "+Arrow" + direction
+
 export async function renderedFonts(page) {
   const session = await page.context().newCDPSession(page)
   await session.send("DOM.enable")

@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{Choice, Destination, Palette};
+use blabbrr_core::{Choice, Collapsed, Destination, Palette};
 
 impl Window {
     pub(super) fn move_unread(&mut self, backwards: bool, tx: &mut Tx) {
@@ -12,6 +12,31 @@ impl Window {
             self.notices.note("No other unread conversations.", tx);
         }
         self.show(Screen::None, tx);
+    }
+
+    pub(super) fn step_conversation(&mut self, backwards: bool, tx: &mut Tx) {
+        if tx.key_repeat() {
+            return;
+        }
+        let closed = |key: &str| self.settings[key] == true;
+        let collapsed = Collapsed {
+            pinned: closed("pinnedClosed"),
+            direct: closed("directClosed"),
+            following: closed("networksClosed"),
+            muted: !closed("showMuted"),
+            networks: self.folded.iter().copied().collect(),
+        };
+        if let Some(room) = self.chat.conversation_target(&collapsed, backwards) {
+            self.open(room, tx);
+        }
+    }
+
+    pub(super) fn conversation_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if !self.travels() || ev.mods != rune::Mods::ALT || !matches!(ev.key, Key::Up | Key::Down) {
+            return false;
+        }
+        self.step_conversation(ev.key == Key::Up, tx);
+        true
     }
 
     pub(super) fn shortcuts(&self) -> El {

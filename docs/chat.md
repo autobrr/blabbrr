@@ -8,9 +8,25 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
-- Press **Alt+Shift+↓** for the next unread conversation. Press **Ctrl+/** (**⌘+/** on Mac) to see the keyboard shortcuts.
 
 See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
+
+## Keyboard shortcuts
+
+Press **Ctrl+/** to see the shortcuts in your browser or Rune. On Mac, use **Option** for **Alt** and **⌘** for **Ctrl**.
+
+| To | Press |
+| --- | --- |
+| Open the conversation above or below | **Alt+↑** or **Alt+↓** |
+| Open the previous or next unread conversation | **Alt+Shift+↑** or **Alt+Shift+↓** |
+| Choose a message to reply to | **Ctrl+↑** or **Ctrl+↓** |
+| Mark all as read | **Shift+Esc** |
+
+**Alt+↑** and **Alt+↓** follow the visible channels and private chats in the sidebar and wrap at either end. They skip server messages and hidden rows. Your draft stays in the conversation where you wrote it.
+
+On Mac, choose a reply with **⌘+↑** or **⌘+↓** while the message box is empty. With text in the box, those keys move the cursor.
+
+**Shift+Esc** leaves muted conversations and server messages unread. If a menu, dialog, image viewer or side panel is open, the shortcut closes it and leaves unread counts alone.
 
 ## Send an IRC command
 
