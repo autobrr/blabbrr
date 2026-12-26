@@ -178,7 +178,8 @@ export function createRoster(
       const { buffer } = change
       const entry = cache.get(buffer)
       const described = change.added ? change.member : change.removed
-      if (entry?.data && described && !own && !(buffer === room && flight)) {
+      const usable = buffer === room ? !flight : entry && entry.expires > now()
+      if (entry?.data && usable && described && !own) {
         entry.names = entry.names.changed(change)
         track(entry, change)
         if (buffer === room) {
