@@ -1123,11 +1123,19 @@ fn warming_a_second_room_loads_history_once_without_selecting_it() {
 
 #[test]
 fn a_search_names_the_time_zone_of_this_computer() {
-    let mut chat = connected();
-    chat.request(8, Call::Search("after:2026-07-04".into(), None, None, 0));
     let zone = dates::time_zone();
     let zone = reqwest::Url::parse_with_params("http://chat.test/", [("zone", zone)]).unwrap();
-    chat.http(zone.query().unwrap());
+    for (features, sent) in [(json!(["search-zone"]), true), (json!([]), false)] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = features;
+        chat.response(version, server);
+        chat.frame("snapshot", snapshot(6));
+        chat.request(8, Call::Search("after:2026-07-04".into(), None, None, 0));
+        assert!(asks_for(&chat, "/search?q=after"));
+        assert_eq!(asks_for(&chat, zone.query().unwrap()), sent);
+    }
 }
 
 #[test]

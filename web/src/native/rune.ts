@@ -226,7 +226,6 @@ type Response = { status: number; payload: unknown }
 const outstanding = new Map<number, (response: Response) => void>()
 const serverApi = createApi({
   site: () => site,
-  zone: () => timeZone(),
   exchange: (method, path, { body, file, size, mediaType, provider, onCancel, session: change }, timeoutMs) => new Promise((resolve, reject) => {
     const id = ++next
     effects.push({ kind: "http", id, method, path, body, file, size, mediaType, provider, session: change, timeoutMs: change === "clear" ? 2_000 : timeoutMs })
@@ -347,7 +346,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
         let reads = 0
         const result = await searchPage(before, cursor => {
           reads++
-          return api.search(text, scope, cursor)
+          return api.search(text, scope, cursor, undefined, timeZone())
         }, () => session.getState().buffers, () => searchVersion !== version, refreshReads)
         const { terms, words } = result.query
         const { buffers, networks } = session.getState()
