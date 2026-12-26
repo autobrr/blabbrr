@@ -1,4 +1,4 @@
-import { sojuJobActive, type NetworkId, type NetworkStatus, type SojuJob, type SojuNetwork } from "@/protocol"
+import { sojuJobActive, sojuMoveActive, type NetworkId, type NetworkStatus, type SojuJob, type SojuMove } from "@/protocol"
 
 import { input } from "./networkSetup"
 import { sojuTitle } from "./trackerPicker"
@@ -16,19 +16,18 @@ const fields = [
 export function sojuLogin(working: boolean, { back }: Wording) {
   return {
     title: sojuTitle, back, kind: "login", fields, tls: initialSojuLogin.tls,
-    hint: "Find your networks, then keep using soju or move one network at a time to direct IRC.",
+    hint: "Sign in to choose which networks to bring into blabbrr.",
     action: working ? "Asking soju" : "Find networks", disabled: working,
   }
 }
 
-const oldMessages = {
+export const oldMessages = {
   label: "Bring old messages",
-  hint: "They appear above the newer ones in each chat, already read and without alerts. You can chat while they arrive.",
+  hint: "Old messages appear as read and send no alerts. You can chat while they load.",
   get: "Get old messages",
-  offline: "Already in blabbrr. To get its old messages, a server admin has to run blabbrr import-soju while blabbrr is stopped.",
 }
 
-function countNetworks(count: number) {
+export function countNetworks(count: number) {
   return `${count} ${count === 1 ? "network" : "networks"}`
 }
 
@@ -37,28 +36,18 @@ export function importedNetworks(count: number) {
 }
 
 export type SojuJobs = ReadonlyMap<NetworkId, SojuJob>
+export type SojuMoves = ReadonlyMap<NetworkId, SojuMove>
 
-export function sojuPicker(networks: readonly SojuNetwork[], username: string, skipped: ReadonlySet<string>, working: boolean, { back }: Wording, jobs: SojuJobs | null = null) {
-  const missing = (network: NetworkId) => jobs !== null && (jobs.get(network)?.state ?? "failed") === "failed"
-  const rows = networks.map(({ name, host, state, added, id, direct, network, history }) => ({
-    name, host, added, id, move: id && !direct ? "Move to direct IRC" : "",
-    network, get: network && history === "available" && missing(network) ? oldMessages.get : "",
-    checked: added || !skipped.has(name),
-    detail: direct ? "Connected directly in blabbrr" : added && jobs && history === "offline" ? oldMessages.offline : added ? "Already in blabbrr" : state !== "connected" ? "soju is not connected to it right now" : "",
-  }))
-  const names = rows.filter((row) => row.checked && !row.added).map((row) => row.name)
-  const hint = rows.length === 0
-    ? "soju has no networks for this user yet."
-    : rows.every((row) => row.added)
-      ? "blabbrr already has every network that soju has."
-      : `Keep using soju by importing the checked networks as ${username.trim()}/network@blabbrr. Or review one to connect directly.`
-  return {
-    title: sojuTitle, back, kind: "picker", rows, names, hint,
-    history: jobs && rows.some((row) => !row.added) ? { label: oldMessages.label, hint: oldMessages.hint } : null,
-    list: "Networks in soju", another: "Use another soju login",
-    action: working ? "Importing" : `Import ${countNetworks(names.length)}`,
-    disabled: working || names.length === 0,
-  }
+export const moveLabels: Record<SojuMove["state"], string> = {
+  waiting: "Waiting for its turn",
+  checking: "Checking the connection and channels",
+  pausing: "Pausing in soju",
+  fetching: "Getting the last messages",
+  connecting: "Connecting to IRC",
+  returning: "Restoring the connection in soju",
+  moved: "Connected directly in blabbrr",
+  failed: "Still using soju",
+  unknown: "",
 }
 
 const thousands = (count: number) => String(count).replace(/\B(?=(?:\d{3})+$)/g, ",")
@@ -82,24 +71,57 @@ function progressOf({ state, reason, chats, chatsFetched, fetched, added, presen
   }
 }
 
-export function startsWithProgress(jobs: SojuJobs): boolean {
+export function startsWithProgress(jobs: SojuJobs, moves: SojuMoves): boolean {
   return [...jobs.values()].some((job) => sojuJobActive(job) || job.state === "failed")
+    || [...moves.values()].some((move) => sojuMoveActive(move) || move.state === "failed")
 }
 
-export function sojuProgress(jobs: SojuJobs, networks: readonly Pick<NetworkStatus, "id" | "name">[], { back }: Wording) {
+function moveDetail({ state, channels, paused, refusedResume }: SojuMove) {
+  if (state === "moved" && channels.length > 0) return `Moved. Couldn’t join ${channels.map(({ name }) => name).join(", ")}.`
+  if (state === "failed" && refusedResume) return "Couldn’t reconnect in soju"
+  if (state === "failed" && paused) return "Still paused in soju"
+  return moveLabels[state]
+}
+
+function progressRow(network: NetworkId, name: string, job: SojuJob | undefined, move: SojuMove | undefined) {
+  const partial = job?.state === "done" && job.partial ? "Some messages could not be fetched." : ""
+  if (!move) {
+    const failed = job?.state === "failed"
+    return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, retry: failed ? "Try again" : "", moves: false }
+  }
+  const active = sojuMoveActive(move)
+  const failed = move.state === "failed"
+  const history = !job || failed || (active && !sojuJobActive(job)) ? "" : progressOf(job)
+  const fetching = active && job !== undefined && sojuJobActive(job) && job.state !== "waiting"
+  return {
+    network, name, detail: fetching ? history : moveDetail(move),
+    notes: [move.reason ?? "", ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), active ? "" : history, partial].filter(Boolean),
+    active, failed, retry: failed ? "Try again" : "", moves: true,
+  }
+}
+
+function summary(rows: readonly ReturnType<typeof progressRow>[]) {
+  const moved = rows.filter((row) => row.moves && !row.active && !row.failed).length
+  const failed = rows.filter((row) => row.failed).length
+  const attention = moved > 0 ? `${failed}` : countNetworks(failed)
+  return [
+    moved > 0 && `${countNetworks(moved)} moved.`,
+    failed > 0 && `${attention} ${failed === 1 ? "needs" : "need"} attention.`,
+  ].filter(Boolean).join(" ")
+}
+
+export function sojuProgress(jobs: SojuJobs, moves: SojuMoves, networks: readonly Pick<NetworkStatus, "id" | "name">[], { back }: Wording) {
   const rows = networks.flatMap(({ id, name }) => {
     const job = jobs.get(id)
-    return job ? [{
-      network: id, name, detail: progressOf(job), note: job.state === "done" && job.partial ? "Some messages could not be fetched." : "",
-      retry: job.state === "failed" ? "Try again" : "",
-    }] : []
+    const move = moves.get(id)
+    return job || move ? [progressRow(id, name, job, move)] : []
   })
-  const states = [...jobs.values()]
-  const arrived = "Channels you left in soju stay out of the sidebar, but Search still finds their messages."
+  const arrived = [...jobs.values()].some((job) => job.state === "done" && job.added > 0)
+  const running = rows.some((row) => row.active)
   return {
-    title: sojuTitle, back, kind: "progress", rows,
-    hint: states.some(sojuJobActive) ? "The server is fetching old messages from soju. You can close this and keep chatting."
-      : states.some((job) => job.state === "done" && job.added > 0) ? arrived : "",
-    list: "Old messages from soju", another: "Import more networks", action: "Close", disabled: false,
+    title: sojuTitle, back, kind: "progress" as const, rows, summary: summary(rows),
+    hint: running ? "You can close this and keep chatting. blabbrr will keep working."
+      : arrived ? "Channels you left in soju stay out of the sidebar, but Search still finds their messages." : "",
+    list: "Networks in soju", another: "Import more networks", action: "Close", disabled: false,
   }
 }

@@ -1,11 +1,9 @@
 import { expect, it } from "vitest"
 
-import type { SojuJob } from "@/protocol"
+import type { SojuJob, SojuMove } from "@/protocol"
 
-import { initialSojuLogin, sojuLogin, sojuPicker, sojuProgress, startsWithProgress, type SojuJobs } from "./soju"
+import { initialSojuLogin, sojuLogin, sojuProgress, startsWithProgress, type SojuJobs, type SojuMoves } from "./soju"
 import { trackerWording } from "./wording"
-
-const network = { name: "Harbor", state: "connected", nick: "silt", host: "irc.example.test", added: false }
 
 it("starts with TLS and masks only the password", () => {
   expect(initialSojuLogin.tls).toBe(true)
@@ -14,61 +12,66 @@ it("starts with TLS and masks only the password", () => {
   expect(sojuLogin(true, trackerWording)).toMatchObject({ action: "Asking soju", disabled: true })
 })
 
-it("only submits checked networks that have yet to be added", () => {
-  const existing = { ...network, name: "Lantern", added: true }
-  const rows = [existing, network]
-  const skipped = new Set(["Lantern"])
-  const choose = sojuPicker(rows, "silt", skipped, false, trackerWording)
-  expect(choose.names).toEqual(["Harbor"])
-  expect(choose.rows[0]).toMatchObject({ checked: true, added: true })
-  expect(sojuPicker(rows, "silt", skipped, true, trackerWording)).toMatchObject({ disabled: true, action: "Importing" })
-  skipped.add("Harbor")
-  expect(sojuPicker(rows, "silt", skipped, false, trackerWording)).toMatchObject({ disabled: true, names: [] })
-  expect(sojuPicker([], "silt", skipped, false, trackerWording)).toMatchObject({ disabled: true, hint: "soju has no networks for this user yet." })
-  expect(sojuPicker([existing], "silt", skipped, false, trackerWording)).toMatchObject({ disabled: true, hint: "blabbrr already has every network that soju has." })
-})
-
 const job = { network: 1, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 } as const
 const jobsOf = (...jobs: Partial<SojuJob>[]): SojuJobs => new Map(jobs.map((change, index) => [index + 1, { ...job, network: index + 1, ...change }]))
 
-it("offers old messages only where they can still come, and only to a server that knows the feature", () => {
-  const added = { ...network, name: "Lantern", added: true, network: 1, history: "available" as const }
-  const pick = (row: Parameters<typeof sojuPicker>[0][number], jobs: SojuJobs | null) => sojuPicker([row, network], "silt", new Set(), false, trackerWording, jobs)
-  expect(pick(added, new Map()).rows[0]).toMatchObject({ network: 1, get: "Get old messages" })
-  expect(pick(added, new Map()).history).not.toBeNull()
-  expect(sojuPicker([added], "silt", new Set(), false, trackerWording, new Map()).history).toBeNull()
-  expect(pick(added, null)).toMatchObject({ history: null, rows: [{ get: "" }, { get: "" }] })
-  expect(pick(added, jobsOf({ state: "failed" })).rows[0]?.get).not.toBe("")
-  for (const state of ["waiting", "fetching", "adding", "done", "unavailable", "unknown"] as const) expect(pick(added, jobsOf({ state })).rows[0]?.get).toBe("")
-  const older = pick({ ...added, history: "offline" }, new Map()).rows[0]
-  expect(older).toMatchObject({ get: "" })
-  expect(older?.detail).toContain("blabbrr import-soju")
-})
+const movesOf = (...moves: Partial<SojuMove>[]): SojuMoves => new Map(moves.map((change, index) => [index + 1, { network: index + 1, state: "waiting", channels: [], ...change }]))
+const networks = ["Harbor", "Lantern", "Meadow", "Shore", "Reef", "Cove"].map((name, index) => ({ id: index + 1, name }))
 
 it("tells how far each network is and offers a retry only after a failure", () => {
-  const networks = ["Harbor", "Lantern", "Meadow", "Shore", "Reef", "Cove"].map((name, index) => ({ id: index + 1, name }))
   const jobs = jobsOf(
     { state: "fetching", chats: 1200, chatsFetched: 41 }, { state: "adding", fetched: 45_000, added: 11_000, present: 1_000 },
     { state: "done", added: 1, partial: true }, { state: "failed", reason: "The connection to soju was lost." },
     { state: "unavailable", reason: "soju does not keep old messages for this network." },
   )
-  const { rows, hint } = sojuProgress(jobs, networks, trackerWording)
+  const { rows, hint } = sojuProgress(jobs, new Map(), networks, trackerWording)
   expect(rows.map((row) => row.name)).toEqual(["Harbor", "Lantern", "Meadow", "Shore", "Reef"])
   expect(rows[0]?.detail).toContain("42 of 1,200")
   expect(rows[1]?.detail).toContain("12,000 of 45,000")
   expect(rows[2]?.detail).toContain("1 message ")
-  expect(rows[2]?.note).not.toBe("")
+  expect(rows[2]?.notes).toHaveLength(1)
   expect(rows[3]?.detail).toBe("The connection to soju was lost.")
   expect(rows.map((row) => row.retry !== "")).toEqual([false, false, false, true, false])
-  expect(hint).toContain("server is fetching")
-  const hintFor = (...states: Parameters<typeof jobsOf>) => sojuProgress(jobsOf(...states), networks, trackerWording).hint
+  expect(hint).toContain("You can close this")
+  const hintFor = (...states: Parameters<typeof jobsOf>) => sojuProgress(jobsOf(...states), new Map(), networks, trackerWording).hint
   expect(hintFor({ state: "failed" }, { state: "done", added: 1 })).toContain("Search")
   for (const nothing of [{ state: "done" }, { state: "failed" }, { state: "unavailable" }] as const) expect(hintFor(nothing)).toBe("")
 })
 
+it("follows five moves where the third fails, and counts what really happened", () => {
+  const { rows, summary, hint } = sojuProgress(jobsOf({ state: "done", added: 12 }, {}, { state: "failed", reason: "Stopped." }, { state: "fetching", chats: 3, chatsFetched: 1 }), movesOf(
+    { state: "moved" }, { state: "moved", channels: [{ name: "#dock", reason: "You need an invite." }, { name: "#pier" }] },
+    { state: "failed", reason: "The IRC password was not accepted." }, { state: "fetching" }, { state: "waiting" },
+  ), networks, trackerWording)
+  expect(rows.map((row) => row.detail)).toEqual([
+    "Connected directly in blabbrr", "Moved. Couldn’t join #dock, #pier.", "Still using soju", "Getting chats, 2 of 3", "Waiting for its turn",
+  ])
+  expect(rows[0]?.notes).toEqual(["Done, 12 messages added"])
+  expect(rows[1]?.notes).toContain("#dock: You need an invite.")
+  expect(rows[2]).toMatchObject({ failed: true, moves: true, retry: "Try again", notes: ["The IRC password was not accepted."] })
+  expect(rows.map((row) => row.retry !== "")).toEqual([false, false, true, false, false])
+  expect(summary).toBe("2 networks moved. 1 needs attention.")
+  expect(hint).toContain("You can close this")
+  const finished = (...states: SojuMove["state"][]) => sojuProgress(new Map(), movesOf(...states.map((state) => ({ state }))), networks, trackerWording).summary
+  expect(finished("moved", "moved", "failed", "moved", "moved")).toBe("4 networks moved. 1 needs attention.")
+  expect(finished("moved")).toBe("1 network moved.")
+  expect(finished("failed", "failed")).toBe("2 networks need attention.")
+  expect(finished("waiting")).toBe("")
+})
+
+it("tells which side a failed network is on", () => {
+  const detail = (move: Partial<SojuMove>) => sojuProgress(new Map(), movesOf({ state: "failed", ...move }), networks, trackerWording).rows[0]?.detail
+  expect(detail({})).toBe("Still using soju")
+  expect(detail({ paused: true })).toBe("Still paused in soju")
+  expect(detail({ paused: true, refusedResume: true })).toBe("Couldn’t reconnect in soju")
+})
+
 it("opens on the progress while something runs or failed", () => {
-  expect(startsWithProgress(new Map())).toBe(false)
-  expect(startsWithProgress(jobsOf({ state: "done" }, { state: "unavailable" }))).toBe(false)
-  expect(startsWithProgress(jobsOf({ state: "done" }, { state: "adding" }))).toBe(true)
-  expect(startsWithProgress(jobsOf({ state: "failed" }))).toBe(true)
+  const starts = (...states: Parameters<typeof jobsOf>) => startsWithProgress(jobsOf(...states), new Map())
+  expect(starts()).toBe(false)
+  expect(starts({ state: "done" }, { state: "unavailable" })).toBe(false)
+  expect(starts({ state: "done" }, { state: "adding" })).toBe(true)
+  expect(starts({ state: "failed" })).toBe(true)
+  for (const state of ["waiting", "returning", "failed"] as const) expect(startsWithProgress(new Map(), movesOf({ state }))).toBe(true)
+  for (const state of ["moved", "unknown"] as const) expect(startsWithProgress(new Map(), movesOf({ state }))).toBe(false)
 })

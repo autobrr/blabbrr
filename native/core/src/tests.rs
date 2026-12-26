@@ -812,10 +812,7 @@ fn only_a_client_with_the_tracker_list_receives_the_catalog_and_its_wording() {
                 _ => None,
             })
             .unwrap();
-        let back = chat
-            .soju_panel(&Value::Null, "", &Default::default(), false)
-            .unwrap()
-            .back;
+        let back = chat.soju_panel(None, false).unwrap().back;
         (received, back)
     };
     let (received, back) = started(Script::DESKTOP);
@@ -863,6 +860,15 @@ fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples()
             password: "disposable".into(),
             tls: true,
         };
+        let mut setup = call(
+            3,
+            Call::RetrySoju(1),
+            "/soju/moves/plan",
+            json!({"network":1,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox","login":"none",
+                "paused":false,"complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],"channels":[]}),
+        )["draft"]
+            .take();
+        setup["fields"]["soju-0-channels"] = json!("yes");
         let mut draft = call(
             2,
             Call::ReviewSoju(login, "1".into(), "Shore".into()),
@@ -886,6 +892,12 @@ fn a_client_with_the_tracker_list_keeps_the_suggested_site_and_invite_examples()
         let website = find(&editor["form"]["fields"], "website").unwrap();
         let direct = ask(json!({"kind":"directMove","draft":draft,"working":false}));
         let examples = find(&direct["controls"], "templates").map(|hint| hint["text"].clone());
+        let panel = ask(json!({"kind":"soju","draft":setup,"working":false}));
+        let channels = &panel["rows"][0]["sections"][1]["controls"];
+        assert_eq!(
+            find(channels, "soju-0-templates").map(|hint| hint["text"].clone()),
+            examples
+        );
         let jump = ask(json!({"kind":"jump","query":"tracker","docking":null}));
         (website, examples, jump.to_string().contains(r#""Add""#))
     };

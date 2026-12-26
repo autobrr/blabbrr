@@ -1,20 +1,28 @@
-import { directMove, importedNetworks, initialSojuLogin, sojuLogin, sojuPicker, sojuProgress, startsWithProgress, trackerWording } from "@/core/presentation"
-import type { SojuLogin } from "@/core/transport"
-import type { SojuJob, SojuNetwork } from "@/protocol"
+import { useEffect, useId, useLayoutEffect, useRef } from "react"
 
-import { SheetForm, useLookups, useSession, useSessionState } from "../kit"
-import { Button, Checkbox, Label, toast } from "../primitives"
-import { DirectMove } from "./DirectMove"
+import { initialSojuLogin, sojuLogin, sojuProgress, sojuSetup, startsWithProgress, trackerWording } from "@/core/presentation"
+import type { SojuLogin } from "@/core/transport"
+import type { NetworkId, SojuJob, SojuMove } from "@/protocol"
+
+import { CertificateNotice, SheetForm, useLookups, useSession, useSessionState } from "../kit"
+import { Button, Checkbox, Label, toast, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { SetupField } from "./SetupField"
 
-type Work = { kind: "idle" | "working" | "checking" | "switching" } | { kind: "failed"; reason: string }
-type Picker = { networks: readonly SojuNetwork[]; skipped: ReadonlySet<string>; history: boolean; draft?: directMove.Draft }
-export type SojuState = { login: SojuLogin; work: Work; picker?: Picker; progress?: true }
+type Work = { kind: "idle" | "working" } | { kind: "failed"; reason: string } | { kind: "refused"; reason: string; field: string }
+type Step =
+  | { kind: "login" | "progress" }
+  | { kind: "picker"; draft: sojuSetup.Draft }
+export type SojuState = { login: SojuLogin; work: Work; step: Step }
 
 const idle: Work = { kind: "idle" }
-export function startSoju(jobs: ReadonlyMap<number, SojuJob>): SojuState {
-  const start: SojuState = { login: initialSojuLogin, work: idle }
-  return startsWithProgress(jobs) ? { ...start, progress: true } : start
+const progressAfter = (login: SojuLogin): SojuState => ({ login: { ...login, password: "" }, work: idle, step: { kind: "progress" } })
+
+export function startSoju(jobs: ReadonlyMap<NetworkId, SojuJob>, moves: ReadonlyMap<NetworkId, SojuMove>): SojuState {
+  return { login: initialSojuLogin, work: idle, step: { kind: startsWithProgress(jobs, moves) ? "progress" : "login" } }
+}
+
+export function sojuBack({ login, step }: SojuState): SojuState | null {
+  return step.kind === "picker" && step.draft.source === "retry" ? progressAfter(login) : null
 }
 
 type Props = { state: SojuState; onChange: (state: SojuState) => void; onDone: () => void }
@@ -23,160 +31,201 @@ export function SojuImport({ state, onChange, onDone }: Props) {
   const session = useSession()
   const lookups = useLookups()
   const jobs = useSessionState((state) => state.sojuJobs)
-  const supported = useSessionState((state) => state.support["soju-history"])
-  const { login, picker, work } = state
-  const working = work.kind !== "idle" && work.kind !== "failed"
-  const error = work.kind === "failed" ? work.reason : null
+  const moves = useSessionState((state) => state.sojuMoves)
+  const support = useSessionState((state) => state.support)
+  const { login, step, work } = state
+  const working = work.kind === "working"
+  const error = work.kind === "failed" || work.kind === "refused" ? work.reason : null
+  const status = { jobs, moves, bringsHistory: support["soju-history"] }
 
-  const run = async (kind: "working" | "checking" | "switching", perform: () => Promise<void>) => {
+  const run = async (perform: () => Promise<void>) => {
     if (working) return
-    onChange({ ...state, work: { kind } })
+    onChange({ ...state, work: { kind: "working" } })
     try {
       await perform()
     } catch (reason) {
       onChange({ ...state, work: { kind: "failed", reason: reason instanceof Error ? reason.message : "Check the connection and try again." } })
     }
   }
+  const pick = (draft: sojuSetup.Draft) => onChange({ login, work: idle, step: { kind: "picker", draft } })
 
-  const getOldMessages = (network: number) => run("working", async () => {
+  const getOldMessages = (network: NetworkId) => run(async () => {
     await session.submitForm(session.bringOldMessages(network))
-    onChange({ login, work: idle, progress: true })
+    onChange(progressAfter(login))
+  })
+  const tryAgain = (network: NetworkId) => run(async () => {
+    const plan = await lookups.planMove(network)
+    const { sojuMoves, sojuAttempts } = session.getState()
+    pick(sojuSetup.tryAgain(plan, sojuMoves.get(network), sojuAttempts.get(network)))
   })
 
-  if (state.progress) {
-    return <SojuProgress jobs={jobs} working={working} error={error} onRetry={(network) => void getOldMessages(network)}
-      onAnother={() => onChange({ login, work: idle })} onDone={onDone} />
+  switch (step.kind) {
+    case "progress":
+      return <SojuProgress working={working} error={error} onRetry={(network, move) => void (move ? tryAgain(network) : getOldMessages(network))}
+        onAnother={() => onChange({ login, work: idle, step: { kind: "login" } })} onDone={onDone} />
+    case "login":
+      return <SojuLoginForm login={login} working={working} error={error}
+        onChange={(login) => onChange({ login, work: idle, step })}
+        onSubmit={() => void run(async () => {
+          pick(sojuSetup.initial(await lookups.previewSoju(login)))
+        })} />
+    case "picker":
+      return <SojuPicker draft={step.draft} status={status} work={work} error={error} onChange={pick}
+        onRefuse={(draft, reason, field) => onChange({ login, work: { kind: "refused", reason, field }, step: { kind: "picker", draft } })}
+        onGet={(network) => void getOldMessages(network)}
+        onAnother={() => onChange({ login, work: idle, step: { kind: "login" } })}
+        onSubmit={() => void run(async () => {
+          const { note } = await session.submitForm(sojuSetup.submit(sojuSetup.request(step.draft, status), login, session))
+          if (!note) {
+            onChange(progressAfter(login))
+            return
+          }
+          toast(note)
+          onDone()
+        })} />
   }
+}
 
-  if (!picker) {
-    return <SojuLoginForm login={login} working={working} error={error}
-      onChange={(login) => onChange({ login, work: idle })}
-      onSubmit={() => void run("working", async () => {
-        const networks = await lookups.sojuNetworks(login)
-        onChange({ login, work: idle, picker: { networks, skipped: new Set(), history: true } })
-      })} />
-  }
+type PickerProps = {
+  draft: sojuSetup.Draft; status: sojuSetup.Status; work: Work; error: string | null
+  onChange: (draft: sojuSetup.Draft) => void; onRefuse: (draft: sojuSetup.Draft, reason: string, field: string) => void
+  onGet: (network: NetworkId) => void; onAnother: () => void; onSubmit: () => void
+}
 
-  const { draft, networks, skipped } = picker
-  const choose = (picker: Picker) => onChange({ login, work: idle, picker })
-  if (draft) {
-    return <DirectMove draft={draft} working={working} error={error}
-      onChange={(draft) => choose({ ...picker, draft })}
-      onSubmit={() => void run("switching", async () => {
-        const result = await directMove.submit(draft, body => session.submitForm(session.moveSoju(body)))
-        if (result.draft) {
-          choose({ ...picker, draft: result.draft })
-          return
-        }
-        toast(result.note)
-        onDone()
-      })} />
+function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onAnother, onSubmit }: PickerProps) {
+  const id = useId()
+  const form = useRef<HTMLFormElement>(null)
+  const working = work.kind === "working"
+  const panel = sojuSetup.panel(draft, status, working, trackerWording)
+  const { ways, history } = panel
+  const set = (key: string, value: string) => {
+    onChange({ ...draft, fields: { ...draft.fields, [key]: value } })
   }
+  const refused = work.kind === "refused" && panel.issue?.reason === work.reason ? work : null
+  useLayoutEffect(() => {
+    const field = refused && form.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(refused.field)}"]`)
+    field?.focus()
+    field?.scrollIntoView({ block: "nearest" })
+  }, [refused])
 
-  const { rows, names, hint, history, action, disabled, list, another } = sojuPicker(networks, login.username, skipped, working, trackerWording, supported ? jobs : null)
-  const inspect = (id: string, name: string) => run("checking", async () => {
-    const review = await lookups.reviewSoju(login, id, name)
-    choose({ ...picker, draft: directMove.initial(review) })
-  })
-  const submit = () => {
-    if (disabled) return
-    void run("working", async () => {
-      const old = history !== null && picker.history
-      const count = await session.submitForm(session.importSoju(login, names, old || undefined))
-      if (old) {
-        onChange({ login, work: idle, progress: true })
-        return
-      }
-      toast(importedNetworks(count))
-      onDone()
-    })
-  }
-  const toggle = (name: string, on: boolean) => {
-    const next = new Set(skipped)
-    if (!on) {
-      next.add(name)
-    } else {
-      next.delete(name)
+  const submit = (element: HTMLFormElement) => {
+    if (panel.disabled) return
+    if (!panel.issue) {
+      onSubmit()
+      return
     }
-    choose({ ...picker, skipped: next })
+    form.current = element
+    const { field, reason, section } = panel.issue
+    onRefuse(section ? { ...draft, fields: { ...draft.fields, [section]: "yes" } } : draft, reason, field)
+  }
+
+  const check = (key: string, label: string, checked: boolean, hint: string) => (
+    <div key={key} className="soju-check">
+      <Label className="form-check">
+        <Checkbox data-field={key} checked={checked} disabled={working} aria-describedby={hint ? id + key : undefined} onCheckedChange={(on) => set(key, on === true ? "yes" : "")} />
+        <span>{label}</span>
+      </Label>
+      {hint && <small id={id + key}>{hint}</small>}
+    </div>
+  )
+  const control = (field: sojuSetup.Control) => {
+    switch (field.kind) {
+      case "hint": return <p className="setup-hint direct-hint text-pretty" key={field.key}>{field.text}</p>
+      case "certificate": return <p className="setup-hint" key={field.key}><CertificateNotice text={field.text} /></p>
+      case "check": return check(field.key, field.label, field.checked, field.hint)
+      case "input": return <SetupField key={field.key} field={field} value={draft.fields[field.key] ?? ""} disabled={working} onChange={(value) => set(field.key, value)} />
+    }
   }
 
   return (
-    <SheetForm
-      onSubmit={submit}
-      error={error}
-      actions={
-        <Button type="submit" disabled={disabled}>{work.kind === "checking" ? "Checking network…" : action}</Button>
-      }
-    >
-      <p className="setup-hint">{hint}</p>
-      {history && (
-        <div className="soju-history">
-          <Label className="form-check">
-            <Checkbox checked={picker.history} disabled={working} aria-describedby="soju-history" onCheckedChange={(checked) => choose({ ...picker, history: checked === true })} />
-            <span>{history.label}</span>
-          </Label>
-          <small id="soju-history">{history.hint}</small>
+    <SheetForm onSubmit={submit} error={work.kind === "refused" && !refused ? null : error}
+      actions={<Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
+      {panel.hint && <p className="setup-hint">{panel.hint}</p>}
+      {ways && (
+        <div className="form-field">
+          <ToggleGroup type="single" variant="outline" className="w-full" data-field={ways.key} aria-label={ways.label} aria-describedby={id + "way"} disabled={working}
+            value={ways.choices.find((choice) => choice.checked)?.value ?? ""} onValueChange={(value) => { if (value) set(ways.key, value) }}>
+            {ways.choices.map((choice) => <ToggleGroupItem key={choice.value} value={choice.value} className="min-w-0 flex-1 px-1.5">{choice.label}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <small id={id + "way"} className="direct-hint">{ways.hint}</small>
         </div>
       )}
-      <ul className="soju-list" aria-label={list}>
-        {rows.map((network) => (
-          <li key={network.id ?? network.name} className="soju-choice">
-            <label className="soju-network" data-added={network.added ? "" : undefined}>
-              <Checkbox checked={network.checked} disabled={working || network.added} onCheckedChange={(checked) => toggle(network.name, checked === true)} />
-              <span className="soju-name">{network.name}</span>
-              <span className="soju-detail">{network.host}</span>
-              {network.detail && <span className="soju-detail">{network.detail}</span>}
-            </label>
-            {(network.get || network.move) && (
-              <div className="soju-links">
-                {network.get && network.network && (
+      {history && check(history.key, history.label, history.checked, history.hint)}
+      {panel.historyNote && <p className="setup-hint">{panel.historyNote}</p>}
+      {panel.rows.length > 0 && (
+        <ul className="soju-list" aria-label={panel.list}>
+          {panel.rows.map((row) => (
+            <li key={row.key} className="soju-choice">
+              <label className="soju-network" data-added={row.selectable ? undefined : ""} data-plain={row.choice ? undefined : ""}>
+                {row.choice && <Checkbox data-field={row.key} checked={row.checked} disabled={working || !row.selectable} onCheckedChange={(on) => set(row.key, on === true ? "yes" : "")} />}
+                <span className="soju-name">{row.name}</span>
+                {[row.detail, row.status, row.note].map((text, index) => text && <span key={index} className="soju-detail">{text}</span>)}
+              </label>
+              {row.get && (
+                <div className="soju-links">
                   <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
-                    aria-label={network.get + " · " + network.name} onClick={() => void getOldMessages(network.network ?? 0)}>
-                    {network.get}
+                    aria-label={row.get + " · " + row.name} onClick={() => onGet(row.network)}>
+                    {row.get}
                   </Button>
-                )}
-                {network.move && network.id && (
-                  <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
-                    aria-label={network.move + " · " + network.name} onClick={() => void inspect(network.id ?? "", network.name)}>
-                    {network.move}
-                  </Button>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-      <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" disabled={working} onClick={() => onChange({ login, work: idle })}>
-        {another}
-      </Button>
+                </div>
+              )}
+              {(row.controls.length > 0 || row.sections.length > 0) && (
+                <div className="soju-setup" role="group" aria-label={row.name}>
+                  {row.controls.map(control)}
+                  {row.sections.map((section) => (
+                    <details key={section.key} open={section.open} onToggle={(event) => {
+                      if (event.currentTarget.open !== section.open) set(section.key, section.open ? "" : "yes")
+                    }}>
+                      <summary aria-label={section.label + " · " + row.name}>{section.label}</summary>
+                      {section.open && section.controls.map(control)}
+                    </details>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {panel.another && (
+        <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
+          {panel.another}
+        </Button>
+      )}
     </SheetForm>
   )
 }
 
 type ProgressProps = {
-  jobs: ReadonlyMap<number, SojuJob>; working: boolean; error: string | null
-  onRetry: (network: number) => void; onAnother: () => void; onDone: () => void
+  working: boolean; error: string | null
+  onRetry: (network: NetworkId, move: boolean) => void; onAnother: () => void; onDone: () => void
 }
 
-function SojuProgress({ jobs, working, error, onRetry, onAnother, onDone }: ProgressProps) {
+function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressProps) {
+  const session = useSession()
+  useEffect(() => {
+    session.watchSoju(true)
+    return () => session.watchSoju(false)
+  }, [session])
+  const jobs = useSessionState((state) => state.sojuJobs)
+  const moves = useSessionState((state) => state.sojuMoves)
   const networks = useSessionState((state) => state.networks)
-  const { rows, hint, list, another, action } = sojuProgress(jobs, networks, trackerWording)
+  const { rows, hint, summary, list, another, action } = sojuProgress(jobs, moves, networks, trackerWording)
   return (
     <SheetForm onSubmit={onDone} error={error} actions={<Button type="submit">{action}</Button>}>
+      {summary && <p className="soju-summary" role="status">{summary}</p>}
       {hint && <p className="setup-hint">{hint}</p>}
       <ul className="soju-list" aria-label={list}>
         {rows.map((row) => (
           <li key={row.network} className="soju-choice">
             <div className="soju-progress">
               <span className="soju-name">{row.name}</span>
-              <span className="soju-detail" data-failed={row.retry ? "" : undefined}>{row.detail}</span>
-              {row.note && <span className="soju-detail">{row.note}</span>}
+              <span className="soju-detail" data-failed={row.failed ? "" : undefined}>{row.detail}</span>
+              {row.notes.map((note) => <span key={note} className="soju-detail">{note}</span>)}
             </div>
             {row.retry && (
               <div className="soju-links">
                 <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
-                  aria-label={row.retry + " · " + row.name} onClick={() => onRetry(row.network)}>
+                  aria-label={row.retry + " · " + row.name} onClick={() => onRetry(row.network, row.moves)}>
                   {row.retry}
                 </Button>
               </div>

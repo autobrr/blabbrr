@@ -49,6 +49,8 @@ import {
   type SojuMove,
   sojuReview,
   sojuNetworks,
+  sojuPreview,
+  sojuSetup,
   uploaded,
   type Account,
   type Attachment,
@@ -80,6 +82,7 @@ import {
   type ServerVersion,
   type SetupState,
   type SojuNetwork,
+  type SojuOffer,
   type SojuReview,
   type Uploaded,
 } from "@/protocol"
@@ -197,6 +200,10 @@ export type MoveRequest = {
   readonly oldMessages: boolean
 }
 
+export type SojuAttempt = Required<Pick<MoveRequest, "account">> & Pick<MoveRequest, "address" | "tls" | "pins" | "nick" | "username" | "realname" | "oldMessages"> & { readonly channels: readonly string[] }
+
+export type SojuChoice = MoveRequest & { readonly soju: string }
+
 export type SojuLogin = {
   address: string
   tls: boolean
@@ -264,6 +271,8 @@ export type Api = {
   readonly bringOldMessages: (network: NetworkId) => Promise<SojuJob>
   readonly planMove: (network: NetworkId, signal?: AbortSignal) => Promise<MovePlan>
   readonly startMove: (move: MoveRequest) => Promise<SojuMove>
+  readonly previewSoju: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuOffer[]>
+  readonly moveFromSoju: (login: SojuLogin, networks: readonly SojuChoice[]) => Promise<SojuMove[]>
   readonly pushKey: () => Promise<PushKey>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
@@ -287,7 +296,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "planMove" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "planMove" | "previewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown, options: { reportInput: true }): T }
 
@@ -581,6 +590,8 @@ export function createApi(options: ApiOptions = {}): Api {
     bringOldMessages: (network) => request("POST", "/api/soju/history", sojuJob, { body: { network } }),
     planMove: (network, signal) => request("POST", "/api/soju/moves/plan", movePlan, { body: { network }, signal, timeoutMs: 45_000 }),
     startMove: (move) => request("POST", "/api/soju/moves", sojuMove, { body: move }),
+    previewSoju: async (login, signal) => (await request("POST", "/api/soju/preview", sojuPreview, { body: sojuCredentials(login), signal, timeoutMs: 45_000 })).networks,
+    moveFromSoju: async (login, networks) => (await request("POST", "/api/soju/setup", sojuSetup, { body: { ...sojuCredentials(login), networks }, timeoutMs: 35_000 })).moves,
     pushKey: () => request("GET", "/api/push", pushKey),
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),

@@ -27,7 +27,7 @@ const web = presentation(await build({
 const rune = presentation(await bundleRune())
 const bindings = presentation(await build({ ...options, build: { write: false, ssr: "scripts/rune.mjs" } }))
 
-const nativeOnly = ["src/core/presentation/outdated.ts"]
+const nativeOnly = ["src/core/presentation/outdated.ts", "src/core/presentation/directMove.ts"]
 const isNativeOnly = (name) => nativeOnly.includes(name.split("#")[0])
 
 const problems = [

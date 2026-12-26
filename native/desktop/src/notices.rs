@@ -17,6 +17,7 @@ struct Notice {
 
 #[derive(Default)]
 pub(super) struct Notices {
+    watching_soju: bool,
     stack: ToastStack<Notice>,
     swipe: Option<(u64, f32)>,
 }
@@ -209,6 +210,11 @@ fn surface(rem: f32) -> El {
 impl Window {
     pub(super) fn poll_notices(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let watching = self.screen == Screen::Soju && self.form.data["progress"].is_boolean();
+        if watching != self.notices.watching_soju {
+            self.notices.watching_soju = watching;
+            self.chat.watch_soju(watching);
+        }
         if !self.chat.problem.is_empty() {
             self.notices
                 .show(Kind::Error, std::mem::take(&mut self.chat.problem), tx);

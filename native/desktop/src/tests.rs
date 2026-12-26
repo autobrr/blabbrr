@@ -1718,7 +1718,7 @@ fn replace_input(rt: &mut Runtime<Window>, key: &str, value: &str) {
 }
 
 fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
-    use blabbrr_core::{SojuBody, SojuField};
+    use blabbrr_core::{SojuBody, SojuField, SojuPicker};
     rt.settle_all();
     rt.frame(0.016);
     let elements = rt.elements();
@@ -1732,7 +1732,13 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
         find("panel-title").text.as_deref(),
         expected["title"].as_str()
     );
-    assert_eq!(find("soju-hint").text.as_deref(), expected["hint"].as_str());
+    let hint = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("soju-hint"));
+    assert_eq!(
+        hint.and_then(|e| e.text.as_deref()),
+        expected["hint"].as_str()
+    );
     let action = match rt.state.soju_panel().unwrap().body {
         SojuBody::Login { fields, .. } => {
             let mut i = 0;
@@ -1754,35 +1760,40 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
             "discover"
         }
         SojuBody::Progress { .. } => panic!("the progress has its own comparison"),
-        SojuBody::Picker {
-            rows,
-            list,
-            history,
-            ..
-        } => {
+        SojuBody::Picker(picker) => {
+            let SojuPicker {
+                rows,
+                list,
+                history,
+                ..
+            } = *picker;
             let history = history.unwrap();
             assert_eq!(json!([history.label, history.hint]), expected["history"]);
-            let choice = find("history");
-            assert_eq!(choice.role, "checkbox");
-            assert!(rt.state.form.on("history"));
+            assert_eq!(find("soju-history").role, "checkbox");
+            assert!(history.checked && ticked(rt, "soju-history"));
             assert_eq!(find("soju-list").label.as_deref(), Some(list.as_str()));
             assert_eq!(rows.len(), items(&expected["rows"]).len());
             for (row, want) in rows.iter().zip(items(&expected["rows"])) {
-                let name = &row.name;
-                let option = find(&format!("soju-{name}"));
+                let key = &row.key;
+                let option = find(key);
                 assert_eq!(option.role, "checkbox");
                 assert_eq!(option.label.as_deref(), want["name"].as_str());
                 assert_eq!(row.checked, want["checked"]);
+                assert_eq!(ticked(rt, key), row.checked);
+                let shown = [&row.detail, &row.status, &row.note];
                 assert_eq!(
-                    find(&format!("host-{name}")).text.as_deref(),
+                    json!(
+                        shown
+                            .iter()
+                            .filter(|text| !text.is_empty())
+                            .collect::<Vec<_>>()
+                    ),
+                    want["detail"]
+                );
+                assert_eq!(
+                    find(&format!("detail-{key}")).text.as_deref(),
                     want["detail"][0].as_str()
                 );
-                if let Some(detail) = want["detail"][1].as_str() {
-                    assert_eq!(
-                        find(&format!("detail-{name}")).text.as_deref(),
-                        Some(detail)
-                    );
-                }
             }
             "import"
         }
@@ -1824,14 +1835,14 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     click(rt, "discover");
     settled(rt);
     compare_soju(rt, &web["picker"], width);
-    click(rt, "soju-Harbor");
+    click(rt, "soju-0-pick");
     click(rt, "another-login");
     assert_eq!(rt.state.form.get("address"), address);
     assert_eq!(rt.state.form.get("username"), "silt");
     assert!(!rt.state.form.on("tls"));
     assert!(!rt.state.form.fields["password"].is_revealed());
     assert!(!rt.state.form.get("password").is_empty());
-    assert!(rt.state.form.skipped.is_empty());
+    assert!(!rt.state.form.fields.contains_key("soju-0-pick"));
 }
 
 fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
@@ -4849,12 +4860,26 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     click(rt, "close");
 }
 
+fn ticked(rt: &Runtime<Window>, key: &str) -> bool {
+    let tree = rt.accessibility_tree();
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key))
+        .unwrap();
+    node.toggled() == Some(rune::accesskit::Toggled::True)
+}
+
 fn discover_soju(rt: &mut Runtime<Window>) {
     click(rt, "add-network");
     settled(rt);
     click(rt, "soju");
-    assert!(rt.state.form.on("tls"));
-    click(rt, "tls");
+    if rt.state.form.data["progress"].is_boolean() {
+        click(rt, "another-login");
+    }
+    if rt.state.form.on("tls") {
+        click(rt, "tls");
+    }
     let port = env::var("BLABBRR__SIM_PORT")
         .unwrap()
         .parse::<u16>()
@@ -4864,9 +4889,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
         ("username", "silt".into()),
         ("password", "correct horse".into()),
     ] {
-        click(rt, key);
-        rt.key(Key::Text(value).into());
-        rt.frame(0.016);
+        replace_input(rt, key, &value);
     }
     click(rt, "discover");
     settled(rt);
@@ -4876,7 +4899,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
 fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
     discover_soju(rt);
     assert_eq!(items(web).len(), 3);
-    for (step, key) in [None, Some("soju-Harbor"), Some("soju-Lantern")]
+    for (step, key) in [None, Some("soju-0-pick"), Some("soju-1-pick")]
         .into_iter()
         .enumerate()
     {
@@ -4891,9 +4914,9 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
         assert_eq!(button.label.as_deref(), web[step]["label"].as_str());
         assert_eq!(button.disabled, web[step]["disabled"]);
     }
-    click(rt, "soju-Lantern");
-    click(rt, "history");
-    assert!(!rt.state.form.on("history"));
+    click(rt, "soju-1-pick");
+    click(rt, "soju-history");
+    assert!(!rt.state.form.on("soju-history"));
     click(rt, "import");
     settled(rt);
     assert_eq!(rt.state.screen, Screen::None);
@@ -4909,8 +4932,9 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
     assert!(
         elements
             .iter()
-            .any(|e| e.key.as_deref() == Some("soju-Lantern") && e.disabled)
+            .any(|e| e.key.as_deref() == Some("soju-1-pick") && e.disabled)
     );
+    assert!(!ticked(rt, "soju-1-pick"));
     assert!(
         elements
             .iter()

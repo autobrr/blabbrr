@@ -49,7 +49,7 @@ export const questions = {
   moderation: { room: "u64", nick: "String", draft: "Value?" },
   directMove: { draft: "Value", working: "bool" },
   directStep: { draft: "Value", stage: "String" },
-  soju: { networks: "Value", username: "String", skipped: "Vec<String>", working: "bool" },
+  soju: { draft: "Value", working: "bool" },
   sojuProgress: {},
   initialSetup: { preset: "Value" },
   setup: { draft: "Value", saving: "bool" },

@@ -428,7 +428,7 @@ await setup.getByLabel("Password", { exact: true }).fill("correct horse")
 await setup.getByRole("button", { name: "Find networks" }).click()
 await sojuList.waitFor({ timeout: 15_000 })
 const again = sojuList.locator(".soju-network", { hasText: "Lantern" })
-check((await again.textContent()).includes("Already in blabbrr") && (await again.getByRole("checkbox").isDisabled()), "a network blabbrr already has is shown as added and cannot be picked again")
+check((await again.textContent()).includes("Already using soju in blabbrr") && (await again.getByRole("checkbox").isDisabled()) && !(await again.getByRole("checkbox").isChecked()), "a network blabbrr already has is shown as added and cannot be picked again")
 if (shots !== null) {
   await setup.screenshot({ path: `${shots}/soju.png` })
 }

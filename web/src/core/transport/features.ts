@@ -3,6 +3,7 @@ export type Needs = Readonly<Record<string, readonly string[]>>
 export const featureNeeds = {
   "soju-history": ["importSoju.2", "bringOldMessages"],
   "soju-move": ["planMove", "startMove"],
+  "soju-setup": ["previewSoju", "moveFromSoju"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

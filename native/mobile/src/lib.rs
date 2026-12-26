@@ -741,6 +741,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
         thread::spawn(move || {
+            let mut open = Vec::new();
             for mut stream in listener.incoming().flatten() {
                 let mut request = Vec::new();
                 let mut buf = [0; 4096];
@@ -772,6 +773,14 @@ mod tests {
                 }
                 let line = head.lines().next().unwrap_or_default();
                 let (status, body) = answer(line, &request[head.len()..]);
+                if body.starts_with("event: ") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n\r\n{body}\n\n"
+                    );
+                    open.push(stream);
+                    continue;
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1092,6 +1101,26 @@ mod tests {
     }
 
     #[test]
+    fn choosing_soju_networks_shows_no_invite_examples_on_the_phone() {
+        let (_, client, call) = phone_beside_a_catalog();
+        let login = json!({"address":"soju.example:6697","tls":true,"username":"fox","password":"disposable"});
+        let found = call("findSoju", json!([login]));
+        let again = call("retrySoju", json!([1]));
+        for mut draft in [found["draft"].clone(), again["draft"].clone()] {
+            assert_eq!(draft["offers"][0]["templates"], json!([]));
+            draft["fields"]["soju-way"] = json!("move");
+            draft["fields"]["soju-0-channels"] = json!("yes");
+            draft["offers"][0]["templates"] = json!(["Gatekeeper enter #pine USERNAME IRCKEY"]);
+            let panel = client.ask(json!({"kind":"soju","draft":draft,"working":false}));
+            let channels = &panel["rows"][0]["sections"][1]["controls"];
+            let shown = |key: &str| channels.as_array().unwrap().iter().any(|c| c["key"] == key);
+            assert!(shown("soju-0-invite-0"));
+            assert!(!shown("soju-0-templates"));
+            assert_no_catalog(&panel);
+        }
+    }
+
+    #[test]
     fn the_phone_bundle_has_no_tracker_search_and_ignores_invite_examples_in_a_draft() {
         let (_, client, call) = phone_beside_a_catalog();
         let list = json!([{"id":"pine","name":"Pine","network":"West Shore"}]);
@@ -1193,6 +1222,25 @@ mod tests {
                 r##"{"token":"t","name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox",
                     "complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],
                     "targets":[{"id":1,"name":"Shore","channels":[{"name":"#chat","state":"joined","detached":false,"hidden":false,"join":true}]}]}"##,
+            ),
+            _ if line.starts_with("GET /api/version ") => (
+                "200 OK",
+                r#"{"version":"1.4.0","minimumClientVersion":"1.0.0","features":["soju-history","soju-move","soju-setup"]}"#,
+            ),
+            _ if line.starts_with("GET /api/events") => (
+                "200 OK",
+                "event: snapshot\ndata: {\"head\":0,\"networks\":[],\"buffers\":[]}",
+            ),
+            _ if line.starts_with("POST /api/soju/preview ") => (
+                "200 OK",
+                r##"{"networks":[{"soju":"7","state":"connected","network":0,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox",
+                    "username":"fox","realname":"Fox","login":"none","paused":false,"history":"available","complete":true,
+                    "templates":["Gatekeeper enter #pine USERNAME IRCKEY"],"channels":[]}]}"##,
+            ),
+            _ if line.starts_with("POST /api/soju/moves/plan ") => (
+                "200 OK",
+                r##"{"network":1,"name":"Shore","address":"irc.shore.example:6697","tls":true,"nick":"fox","username":"fox","realname":"Fox","login":"none",
+                    "paused":false,"history":"available","complete":true,"templates":["Gatekeeper enter #pine USERNAME IRCKEY"],"channels":[]}"##,
             ),
             _ if line.contains(" /api/storage") || line.starts_with("PUT /api/buffers/2/type ") => {
                 ("200 OK", STORAGE)

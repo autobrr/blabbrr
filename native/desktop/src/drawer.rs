@@ -140,7 +140,6 @@ pub struct Form {
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub jump_choice: String,
-    pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub(super) search_load: search::Load,
     pub refresh_at: Option<f64>,

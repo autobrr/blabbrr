@@ -120,23 +120,8 @@ impl Window {
             body = body.child(self.setup_control(control, small));
         }
         let more = panel.keep_open || self.form.on("more");
-        let mut summary = row()
-            .center_y()
-            .key("more")
-            .role("button")
-            .label(&panel.summary)
-            .focusable(true)
-            .expanded(more)
-            .aria_disabled(panel.keep_open)
-            .gap(0.)
-            .child(
-                rune::icon(
-                    if more { &chrome::DOWN } else { &chrome::RIGHT },
-                    0.9375 * rem,
-                )
-                .color(foreground()),
-            )
-            .child(body_text(&panel.summary, 0.875 * rem, 400., foreground()));
+        let mut summary =
+            disclosure("more", &panel.summary, more, rem).aria_disabled(panel.keep_open);
         if !panel.keep_open {
             summary = summary
                 .cursor(Cursor::Pointer)
@@ -261,6 +246,25 @@ impl Window {
         }
         body
     }
+}
+
+pub(super) fn disclosure(key: &str, name: &str, open: bool, rem: f32) -> El {
+    row()
+        .center_y()
+        .key(key.to_owned())
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .expanded(open)
+        .gap(0.)
+        .child(
+            rune::icon(
+                if open { &chrome::DOWN } else { &chrome::RIGHT },
+                0.9375 * rem,
+            )
+            .color(foreground()),
+        )
+        .child(body_text(name, 0.875 * rem, 400., foreground()))
 }
 
 pub(super) fn explanation(value: &str, size: f32) -> El {

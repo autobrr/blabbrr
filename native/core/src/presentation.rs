@@ -483,25 +483,79 @@ pub enum SojuBody {
         fields: Vec<SojuField>,
         tls: bool,
     },
-    Picker {
-        list: String,
-        rows: Vec<SojuRow>,
-        names: Vec<String>,
-        another: String,
-        history: Option<SojuHistory>,
-    },
+    Picker(Box<SojuPicker>),
     Progress {
         list: String,
         rows: Vec<SojuProgress>,
         another: String,
+        summary: String,
         starts: bool,
     },
 }
 
 #[derive(Deserialize)]
-pub struct SojuHistory {
+#[serde(rename_all = "camelCase")]
+pub struct SojuPicker {
+    pub list: String,
+    pub rows: Vec<SojuRow>,
+    pub another: String,
+    pub ways: Option<SojuWays>,
+    pub history: Option<SojuCheck>,
+    pub history_note: String,
+    pub issue: Option<SojuIssue>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuCheck {
+    pub key: String,
     pub label: String,
     pub hint: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuWays {
+    pub key: String,
+    pub label: String,
+    pub hint: String,
+    pub choices: Vec<SojuWay>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuWay {
+    pub value: String,
+    pub label: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuIssue {
+    pub field: String,
+    pub section: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuControl {
+    Input(SetupInput),
+    Check(SojuCheck),
+    Hint { key: String, text: String },
+    Certificate { key: String, text: String },
+}
+
+#[derive(Deserialize)]
+pub struct SojuSection {
+    pub key: String,
+    pub label: String,
+    pub open: bool,
+    pub controls: Vec<SojuControl>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuReview {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Deserialize)]
@@ -509,8 +563,10 @@ pub struct SojuProgress {
     pub network: u64,
     pub name: String,
     pub detail: String,
-    pub note: String,
+    pub notes: Vec<String>,
+    pub failed: bool,
     pub retry: String,
+    pub moves: bool,
 }
 
 #[derive(Deserialize)]
@@ -522,16 +578,26 @@ pub enum SojuField {
 
 #[derive(Deserialize)]
 pub struct SojuRow {
-    pub id: Option<String>,
-    #[serde(rename = "move")]
-    pub move_label: String,
-    pub network: Option<u64>,
-    pub get: String,
+    pub key: String,
     pub name: String,
-    pub host: String,
+    pub network: u64,
     pub checked: bool,
-    pub added: bool,
+    pub selectable: bool,
+    pub choice: bool,
     pub detail: String,
+    pub status: String,
+    pub note: String,
+    pub get: String,
+    pub review: Option<SojuReview>,
+    pub controls: Vec<SojuControl>,
+    pub sections: Vec<SojuSection>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct SojuDraft {
+    pub source: String,
+    pub offers: Value,
+    pub fields: std::collections::HashMap<String, String>,
 }
 
 #[derive(Default, Deserialize, Clone)]
@@ -602,14 +668,8 @@ impl Chat {
         self.query(json!({"kind":"sojuProgress"}))
     }
 
-    pub fn soju_panel(
-        &self,
-        networks: &Value,
-        username: &str,
-        skipped: &std::collections::HashSet<String>,
-        working: bool,
-    ) -> Option<SojuPanel> {
-        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped,"working":working}))
+    pub fn soju_panel(&self, draft: Option<&SojuDraft>, working: bool) -> Option<SojuPanel> {
+        self.query(json!({"kind":"soju","draft":draft,"working":working}))
     }
 }
 

@@ -3700,11 +3700,12 @@ function newerStream() {
       id: 1, name: "North", address: "irc.example.invalid:6697", tls: true, nick: "fox", account: "fox", connected: true,
       hasAccountPassword: true, hasServerPassword: false, accountPasswordState: "vaulted", serverPasswordState: "none",
     },
-    "/api/soju/networks": { networks: [{ id: "7", name: "Harbor", host: "irc.example.invalid", nick: "fox", state: "connected", added: false }] },
-    "/api/soju/review": {
-      token: "review", name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "", complete: true,
-      targets: [{ id: 0, name: "Harbor", channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true }] }],
-    },
+    "/api/version": { version: "dev", minimumClientVersion: "1.0.0", features: ["soju-history", "soju-move", "soju-setup", "time-travel"] },
+    "/api/soju/preview": { networks: [{
+      soju: "7", state: "resting", network: 0, name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "",
+      login: "token", paused: false, history: "archived", complete: true,
+      channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true, inviteOnly: false, key: "none", checked: true }],
+    }] },
     "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79], { ...messages[77], buffer: moved.id, text: "Line in #zone" }], empty: false },
     "/api/storage": {
       revision: 0, default: { days: 0, count: 0, includeEarlier: false }, pressure: "tight",
@@ -3757,8 +3758,8 @@ async function newerServer(url) {
       await setup.getByLabel(name, { exact: true }).fill(value)
     }
     await setup.getByRole("button", { name: "Find networks" }).click()
-    await setup.getByRole("button", { name: /^Move to direct IRC/ }).click()
-    await setup.getByRole("button", { name: "Choose channels" }).click()
+    await setup.getByRole("radio", { name: "Move to blabbrr" }).click()
+    await setup.locator("summary", { hasText: "Channels and invites" }).click()
     const dock = await setup.locator("label", { hasText: "#dock" }).innerText()
     assert.equal(dock, "#dock · Unknown")
     await dismissPanel(page, "setup")

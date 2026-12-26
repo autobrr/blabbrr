@@ -9,6 +9,8 @@ use std::{
     },
 };
 
+const FINGERPRINT: &str = "3f1c0b7de29a4456c1870f9b2ad35e6688f4170cbd92e5a34b6d08f17c2e9a5b";
+
 struct Account {
     version: Option<&'static str>,
     minimum_client: &'static str,
@@ -127,6 +129,27 @@ impl Server {
                 ),
                 None => (404, json!({"error":"no such endpoint"})),
             },
+            "GET /api/presets" => (
+                200,
+                json!({"source":"test","presets":[],"custom":{"id":"custom","name":"Another network","network":"Any IRC server","address":"","tls":true,"fields":[],"announce":[]}}),
+            ),
+            "POST /api/soju/networks" => (
+                200,
+                json!({"networks":[
+                    {"id":"7","name":"Harbor","host":"irc.harbor.test","nick":"fox","state":"connected","added":false},
+                    {"id":"8","name":"Lantern","host":"irc.lantern.test","nick":"fox","state":"connected","added":true,"direct":true}]}),
+            ),
+            "POST /api/soju/review" => (
+                200,
+                json!({"token":"once","name":"Harbor","address":"irc.harbor.test:6697","tls":true,"nick":"fox","username":"fox","realname":"","complete":true,
+                    "targets":[{"id":21,"name":"West","channels":[]},{"id":22,"name":"East","channels":[
+                        {"name":"#dock","state":"joined","detached":false,"hidden":false,"join":true}]}]}),
+            ),
+            "POST /api/soju/move" => (400, json!({"error":"not trusted","untrusted":FINGERPRINT})),
+            "POST /api/soju/move/pinned" => (
+                200,
+                json!({"id":22,"name":"East","nick":"fox","phase":"ready","revision":2}),
+            ),
             "GET /api/mention-words" => (200, json!({"words":[]})),
             "POST /api/buffers/3/messages" if !account.accepts_messages => {
                 (503, json!({"error":"restarting"}))
@@ -252,6 +275,84 @@ fn an_older_server_shows_what_it_needs_until_it_is_updated() {
     wait_for(&mut rt, |s| s.chat.synced);
     assert_eq!(rt.state.chat.auth, Auth::Open);
     assert_eq!(rt.state.chat.username.as_deref(), Some("fox"));
+}
+
+#[test]
+fn a_server_without_the_soju_screen_keeps_its_own_steps() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    replace_input(rt, "address", "soju.example.invalid:6697");
+    replace_input(rt, "username", "fox");
+    replace_input(rt, "password", "temporary");
+    click(rt, "discover");
+    settled(rt);
+    assert!(rt.find("soju-way").is_none());
+    assert_eq!(
+        shown(rt, "status-soju-1-pick"),
+        "Connected directly in blabbrr"
+    );
+    assert!(rt.find("move-soju-8").is_none());
+    named_control(
+        &rt.elements(),
+        "import",
+        "button",
+        &json!("Import 1 network"),
+    );
+
+    edit_click(rt, "move-soju-7");
+    settled(rt);
+    click(rt, "direct-choice-21");
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    compare_radios(
+        &rt.elements(),
+        "direct-target",
+        &json!("Choose the connection to replace"),
+        &json!("East"),
+    );
+    click(rt, "direct-next");
+    assert_eq!(rt.state.form.get("direct-stage"), "login");
+    assert_eq!(rt.state.form.get("direct-password"), "");
+    replace_input(rt, "direct-user", "fox-user");
+    click(rt, "back");
+    click(rt, "back");
+    assert!(rt.find("move-soju-7").is_some());
+    assert!(!rt.state.form.fields.contains_key("direct-user"));
+
+    edit_click(rt, "move-soju-7");
+    settled(rt);
+    click(rt, "direct-choice-22");
+    click(rt, "direct-next");
+    click(rt, "direct-next");
+    edit_click(rt, "direct-keys");
+    replace_input(rt, "direct-key-#dock", "ticket");
+    click(rt, "direct-next");
+    for key in ["direct-backup", "direct-paused"] {
+        let waits = |e: &rune::ElementInfo| e.key.as_deref() == Some("direct-next") && e.disabled;
+        assert!(rt.elements().iter().any(waits));
+        edit_click(rt, key);
+    }
+    click(rt, "direct-next");
+    settled(rt);
+    assert_eq!(rt.state.form.get("direct-certificate"), FINGERPRINT);
+    assert_eq!(shown(rt, "certificate-pin").replace('\n', ""), FINGERPRINT);
+    click(rt, "direct-next");
+    click(rt, "direct-next");
+    settled(rt);
+    assert_eq!(rt.state.screen, Screen::None);
+
+    let sent = server.requests("/api/soju/move/pinned");
+    let move_: Value = serde_json::from_str(sent[0].split_once('\n').unwrap().1).unwrap();
+    assert_eq!(move_["pins"], json!([FINGERPRINT]));
+    assert_eq!(move_["target"], 22);
+    assert_eq!(move_["channels"], json!([{"name":"#dock","key":"ticket"}]));
+    assert!(server.requests("/api/soju/preview").is_empty());
 }
 
 #[test]
