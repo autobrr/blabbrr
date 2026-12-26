@@ -252,6 +252,9 @@ func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name s
 	if _, err := writeNetwork(ctx, tx, s.keys, network.ID, network.Config, confirmed); err != nil {
 		return domain.Buffer{}, err
 	}
+	if err := leaveMove(ctx, tx, network.ID, name); err != nil {
+		return domain.Buffer{}, err
+	}
 	var id domain.BufferID
 	var buffer domain.Buffer
 	err = tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1, imported = 0

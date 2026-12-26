@@ -447,11 +447,17 @@ func channelNames(channels []domain.ChannelConfig) []string {
 }
 
 // followChannels adds what the person joined and leaves out what they left
-// since the move was asked for.
-func (w *sojuMove) followChannels(config domain.NetworkConfig) (changed bool) {
+// since the move was asked for. It runs in the queue, so neither can happen meanwhile.
+func (w *sojuMove) followChannels(ctx context.Context, config domain.NetworkConfig) (changed bool, err error) {
+	saved, err := w.bouncer.store.SojuMovePlan(ctx, w.network)
+	if err != nil {
+		return false, err
+	}
+	w.plan.Left = saved.Left
 	plan, was := &w.plan.Config, w.plan.Known
-	for _, name := range was {
-		if slices.ContainsFunc(config.Channels, sameChannel(name)) {
+	for _, name := range w.plan.Left {
+		// A channel that was left and joined again is in the settings.
+		if slices.ContainsFunc(config.Channels, sameChannel(name)) || !slices.ContainsFunc(plan.Channels, sameChannel(name)) {
 			continue
 		}
 		plan.Channels, changed = slices.DeleteFunc(slices.Clone(plan.Channels), sameChannel(name)), true
@@ -471,7 +477,7 @@ func (w *sojuMove) followChannels(config domain.NetworkConfig) (changed bool) {
 		plan.Secrets.Put(domain.ChannelKeyField(channel.Name), config.Secrets.ChannelKeys[channel.Name])
 	}
 	w.plan.Known = channelNames(config.Channels)
-	return changed
+	return changed, nil
 }
 
 // check finds out whether the move can work, before anything changes. It
@@ -498,7 +504,10 @@ func (w *sojuMove) check(ctx context.Context) error {
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
 		running, err := w.unchanged()
-		if err != nil || w.followChannels(w.bouncer.configOf(running)) {
+		if err != nil {
+			return struct{}{}, err
+		}
+		if changed, err := w.followChannels(ctx, w.bouncer.configOf(running)); err != nil || changed {
 			return struct{}{}, err
 		}
 		err = w.save(ctx, &w.plan, func(move *history.MoveRecord) {
@@ -549,7 +558,7 @@ func (w *sojuMove) inspect(ctx context.Context) (ircconn.SojuLink, error) {
 			return ircconn.SojuLink{}, err
 		}
 	}
-	if _, err := perform(ctx, w.bouncer, func(context.Context) (bool, error) { return w.followChannels(w.bouncer.configOf(running)), nil }); err != nil {
+	if _, err := perform(ctx, w.bouncer, func(ctx context.Context) (bool, error) { return w.followChannels(ctx, w.bouncer.configOf(running)) }); err != nil {
 		return ircconn.SojuLink{}, err
 	}
 	modes, err := control.Modes(ctx, channelNames(w.plan.Config.Channels))

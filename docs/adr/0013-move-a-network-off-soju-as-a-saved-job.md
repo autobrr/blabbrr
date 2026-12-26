@@ -25,7 +25,7 @@ It ends as moved or failed. One transaction saves the direct settings and moved 
 
 The login for the direct connection is encrypted in the job and is wiped when the job moves, fails or starts its way back. It is never returned, and a new attempt needs it again. Channel keys that soju shares are used without being shown.
 
-A channel that you join or leave while the move waits or checks counts for the move, too. A new one goes through the same checks, so a key or an invite that is missing stops the move before the pause. After that, joins and parts wait like messages do.
+A channel that you join or leave in blabbrr while the move waits or checks counts for the move, too. Leaving is saved with the move, because the settings of a network from soju do not name the channels that only soju joins. A new channel goes through the same checks, so a key or an invite that is missing stops the move before the pause. After that, joins and parts wait like messages do.
 
 One network moves at a time. A network on its way back does not hold up the next one, and does not wait for it either.
 

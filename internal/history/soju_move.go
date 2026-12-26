@@ -28,6 +28,8 @@ type MovePlan struct {
 	OldMessages bool
 	// Known names the channels of the network when it was last compared with this plan.
 	Known []string
+	// Left names the channels that the person left since they asked for the move.
+	Left []string
 }
 
 type MoveRecord struct {
@@ -43,6 +45,7 @@ type storedMove struct {
 	Sealed map[domain.SecretField]string `json:"sealed,omitempty"`
 	Losing []string                      `json:"losing,omitempty"`
 	Known  []string                      `json:"known,omitempty"`
+	Left   []string                      `json:"left,omitempty"`
 
 	OldMessages bool `json:"oldMessages,omitzero"`
 }
@@ -63,7 +66,7 @@ func moveScope(network domain.NetworkID, field domain.SecretField) encryption.Sc
 }
 
 func sealMove(keys *encryption.Keyring, network domain.NetworkID, plan MovePlan) (string, error) {
-	stored := storedMove{Config: plan.Config, Losing: plan.Losing, Known: plan.Known, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
+	stored := storedMove{Config: plan.Config, Losing: plan.Losing, Known: plan.Known, Left: plan.Left, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
 	fields := plan.Config.Secrets.Fields()
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		sealed, err := keys.Seal(moveScope(network, field), fields[field])
@@ -143,7 +146,7 @@ func (s *Store) SojuMovePlan(ctx context.Context, network domain.NetworkID) (Mov
 	if err != nil {
 		return MovePlan{}, err
 	}
-	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, Known: stored.Known, OldMessages: stored.OldMessages}
+	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, Known: stored.Known, Left: stored.Left, OldMessages: stored.OldMessages}
 	for field, sealed := range stored.Sealed {
 		plain, err := s.keys.Open(moveScope(network, field), sealed)
 		if err != nil {
@@ -189,6 +192,16 @@ func (s *Store) QueueSojuMove(ctx context.Context, network domain.NetworkID, sou
 		return domain.SojuMove{}, fmt.Errorf("commit a move off soju: %w", err)
 	}
 	return move.SojuMove, nil
+}
+
+// leaveMove tells a move that has not paused the network yet that the person left a channel.
+func leaveMove(ctx context.Context, tx *sql.Tx, network domain.NetworkID, channel string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE soju_moves SET plan=json_set(plan,'$.left',json_insert(coalesce(plan->'$.left','[]'),'$[#]',?)) WHERE network_id=? AND state IN (?,?)`,
+		channel, network, domain.MoveWaiting, domain.MoveChecking)
+	if err != nil {
+		return fmt.Errorf("leave channel %q in the move of network %d: %w", channel, network, err)
+	}
+	return nil
 }
 
 // ChangeSojuMove saves the next step of a move. Its login is gone from the
