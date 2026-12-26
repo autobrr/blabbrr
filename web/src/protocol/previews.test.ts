@@ -16,3 +16,11 @@ it("accepts only a boolean animation flag and keeps older pictures", () => {
     expect(linkPreview.parse({ ...page, picture }).picture).toEqual({ ...picture, animated: animated === true })
   }
 })
+
+it("reads a sideways photo at its upright size and keeps the size from older servers", () => {
+  const page = { link: "https://gallery.test/photo.jpg", site: "gallery.test", kind: "image" }
+  const picture = { token: "photo", width: 1200, height: 900, animated: false }
+  const read = (sideways: unknown) => linkPreview.parse({ ...page, picture: { ...picture, sideways } }).picture
+  expect(read(true)).toEqual({ ...picture, width: 900, height: 1200 })
+  for (const sideways of [undefined, null, false, "true", 1]) expect(read(sideways)).toEqual(picture)
+})
