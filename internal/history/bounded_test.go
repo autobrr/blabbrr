@@ -72,6 +72,21 @@ func TestShortSearchMakesProgressThroughEmptyWindows(t *testing.T) {
 	}
 }
 
+func TestAShortSearchReachesOldMessagesInOneCall(t *testing.T) {
+	r := openRooms(t)
+	first := r.say(t, line(r.lounge, 0, "ivy", "gg"))[0]
+	fillSearchHistory(t, r.store, r.lounge, "ivy", "the quick brown fox")
+	result, err := r.reader.SearchBack(t.Context(), SearchRequest{Text: "gg", Limit: 4})
+	if err != nil || !slices.Equal(ids(result.Hits), []domain.MessageID{first.ID}) {
+		t.Fatalf("found %v and more from %d, want %d: %v", ids(result.Hits), result.Next, first.ID, err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.reader.SearchBack(canceled, SearchRequest{Text: "gg"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel returned %v", err)
+	}
+}
+
 func TestShortSearchFindsSparseMatchesWithoutPagingPastUnrelatedRooms(t *testing.T) {
 	r := openRooms(t)
 	first := r.say(t, line(r.lounge, 0, "ivy", "xy"))[0]

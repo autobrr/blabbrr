@@ -39,7 +39,6 @@ import (
 const (
 	requestTimeout = 15 * time.Second
 	searchTimeout  = 3 * time.Second
-	searchStretch  = 500 * time.Millisecond
 	maxBodyBytes   = 64 << 10
 	SessionCookie  = "snug_user_session"
 )
@@ -563,25 +562,12 @@ func (s *Server) replyPlan(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, plan)
 }
 
-// searchBack goes on through older history until a message matches, so a search
-// that finds nothing recent does not need a request for each stretch of it.
-func (s *Server) searchBack(ctx context.Context, request history.SearchRequest) (history.SearchResult, error) {
-	end := time.Now().Add(searchStretch)
-	for {
-		result, err := s.history.Search(ctx, request)
-		if err != nil || len(result.Hits) > 0 || result.Next == 0 || time.Now().After(end) {
-			return result, err
-		}
-		request.Before = result.Next
-	}
-}
-
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
 	query := r.URL.Query()
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	result, err := s.searchBack(ctx, history.SearchRequest{
+	result, err := s.history.SearchBack(ctx, history.SearchRequest{
 		Text:   query.Get("q"),
 		Scope:  queryID[domain.BufferID](query.Get("buffer")),
 		Before: queryID[domain.MessageID](query.Get("before")),
