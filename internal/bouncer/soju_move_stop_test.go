@@ -243,7 +243,12 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		t.Errorf("the login is still saved for %s", record.Config.Address)
 	}
 	mostTwice := 0
-	if how == syscall.SIGKILL {
+	switch {
+	case store == "fs" && point.state == domain.MoveWaiting:
+		// Equal messages from one second can swap places when blabbrr comes back before the old ones are here.
+		// What arrived both ways before them then shows twice, see ADR 0012.
+		mostTwice = 100
+	case how == syscall.SIGKILL:
 		// soju repeats what was saved but not confirmed, which is a few milliseconds of talk.
 		mostTwice = 5
 	}
