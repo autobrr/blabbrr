@@ -321,13 +321,13 @@ func TestOpeningHidesWhatAnEarlierVersionAddedToTheRemovedNetworks(t *testing.T)
 }
 
 const (
-	killedDeletion = "BLABBRR_TEST_KILLED_DELETION"
+	killedDeletion = "BLABBRR__TEST_KILLED_DELETION"
 	insideStep     = "inside a step"
 )
 
 func TestANetworkDeletionKilledInsideAStepFinishesAfterTheRestart(t *testing.T) {
 	ctx := t.Context()
-	if path := os.Getenv(killedDeletion); path != "" {
+	if os.Getenv(killedDeletion) != "" {
 		removed := 0
 		if err := sqlite.RegisterScalarFunction("hold_the_step", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
 			if removed++; removed == 300 {
@@ -338,7 +338,7 @@ func TestANetworkDeletionKilledInsideAStepFinishesAfterTheRestart(t *testing.T) 
 		}); err != nil {
 			t.Fatal(err)
 		}
-		store, err := Open(ctx, path)
+		store, err := Open(ctx, "history.db")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +369,8 @@ func TestANetworkDeletionKilledInsideAStepFinishesAfterTheRestart(t *testing.T) 
 	limited, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	child := exec.CommandContext(limited, os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // G204: the test runs its own binary again
-	child.Env = append(os.Environ(), killedDeletion+"="+path)
+	child.Env = append(os.Environ(), killedDeletion+"=1")
+	child.Dir = filepath.Dir(path)
 	output, err := child.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
