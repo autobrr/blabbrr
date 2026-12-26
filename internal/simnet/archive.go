@@ -173,7 +173,11 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 		if domain.Fold(line.Nick) == domain.Fold(to) {
 			to = c.nick
 		}
-		message := ircmsg.MakeMessage(tags, line.Nick+"!sim@sim", cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
+		source := line.Nick
+		if !archive.TextLogs {
+			source = sourceOf(line.Nick)
+		}
+		message := ircmsg.MakeMessage(tags, source, cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
 		if raw, err := message.Line(); err == nil {
 			s.rawLocked(c, strings.TrimRight(raw, "\r\n"))
 		}

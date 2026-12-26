@@ -780,8 +780,10 @@ func (s networkSink) registered(generation uint64, history bool) {
 	s.enqueue(func(ctx context.Context, _ *network) { s.catchUp.registered(ctx, generation, history) })
 }
 
-func (s networkSink) hidden(target string, at time.Time) {
-	s.enqueue(func(context.Context, *network) { s.catchUp.hides(target, at) })
+func (s networkSink) hidden(target, text string, at time.Time) {
+	s.enqueue(func(context.Context, *network) {
+		s.catchUp.hides(target, history.HiddenMessage{At: domain.UnixMilli(at.UnixMilli()), Length: len(text)})
+	})
 }
 
 func (s networkSink) Line(line ircconn.Line) {

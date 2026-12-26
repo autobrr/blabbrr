@@ -92,6 +92,7 @@ What live chat would not show stays out: people who are ignored here or blocked 
 Some messages can still show twice or stay in soju:
 
 - In text logs, a message to only the channel operators can show twice, because the log does not say who it was for.
+- Text logs hold no host names. A missed message from someone who is ignored by host shows if that person is in no channel with you when blabbrr comes back.
 - In text logs, soju lists a conversation by the time its file was written. When soju's clock is more than an hour behind the network's, a missed conversation can stay off the list until its next message.
 - When the network's clock goes back by more than a minute while blabbrr is away, messages from after the step stay in soju if their time is before the mark.
 - If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.

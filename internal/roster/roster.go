@@ -214,9 +214,20 @@ func (r *Roster) Shared(nick string) []string {
 func (r *Roster) Self() domain.Member {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.known(r.me)
+}
+
+// Who returns what the joined channels tell about someone.
+func (r *Roster) Who(nick string) domain.Member {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.known(domain.Fold(nick))
+}
+
+func (r *Roster) known(folded string) domain.Member {
 	var known domain.Member
 	for _, key := range slices.Sorted(maps.Keys(r.channels)) {
-		each := r.channels[key].members[r.me]
+		each := r.channels[key].members[folded]
 		if each == nil {
 			continue
 		}

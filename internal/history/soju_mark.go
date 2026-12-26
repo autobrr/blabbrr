@@ -35,8 +35,15 @@ type MarkedChats struct {
 	Seen map[string]int `json:"seen,omitempty"`
 	// Gone has the time up to which messages of a chat were deleted here.
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
-	// Hidden has the times of own messages that live chat hides.
-	Hidden map[string][]domain.UnixMilli `json:"hidden,omitempty"`
+	// Hidden has the own messages that live chat hides.
+	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
+}
+
+// HiddenMessage tells a hidden message apart without keeping its text, which
+// can hold a key.
+type HiddenMessage struct {
+	At     domain.UnixMilli `json:"at"`
+	Length int              `json:"length"`
 }
 
 func (r *Reader) SojuMark(ctx context.Context, network domain.NetworkID) (SojuMark, error) {
@@ -152,8 +159,10 @@ func (c *Copies) sighting(draft Draft) sighting {
 }
 
 // Older counts the messages from a time that soju has before the ones that are
-// saved from then on. Without one of those, all of them are older.
-func (c *Copies) Older(drafts []Draft, at domain.UnixMilli) int {
+// saved from then on. Without one of those, all of them are older. When soju
+// had the first seen of them before live chat went on, every later one up to
+// there has to be saved.
+func (c *Copies) Older(drafts []Draft, at domain.UnixMilli, seen int) int {
 	var here, there []sighting
 	for _, line := range c.lines[:c.saved] {
 		if line.at == at || c.whole && wholeSecond(line.at) == at {
@@ -166,13 +175,16 @@ func (c *Copies) Older(drafts []Draft, at domain.UnixMilli) int {
 		}
 		there = append(there, c.sighting(draft))
 	}
-	older, longest := len(there), 0
-	for start := range there {
+	older, longest, starts := len(there), 0, there
+	if seen = min(seen, len(there)); seen > 0 {
+		older, starts = seen, there[:min(seen+1, len(there))]
+	}
+	for start := range starts {
 		same := 0
 		for same < min(len(here), len(there)-start) && here[same].said == there[start+same].said {
 			same++
 		}
-		if same > longest {
+		if same > longest && same >= seen-start {
 			older, longest = start, same
 		}
 	}

@@ -106,7 +106,7 @@ type Config struct {
 	// it, and whether the server hands out older messages.
 	OnRegistered func(generation uint64, history bool)
 	// OnHidden hears when the server received something that live chat hides.
-	OnHidden func(target string, at time.Time)
+	OnHidden func(target, text string, at time.Time)
 }
 
 type Support struct {

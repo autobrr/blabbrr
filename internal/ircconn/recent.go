@@ -1,7 +1,6 @@
 package ircconn
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -31,40 +30,51 @@ func Since(at domain.UnixMilli) (string, error) {
 	return string(encoded), nil
 }
 
-// Recent lists chats with a message since a time, those that went quiet first,
-// and the time to go on from. A list without a new chat is the last one.
-func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) ([]OldChat, domain.UnixMilli, error) {
+// RecentPage lists chats, those that went quiet first. Next is the time to go
+// on from, unless this was the last page.
+type RecentPage struct {
+	Chats []OldChat
+	Next  domain.UnixMilli
+	Last  bool
+}
+
+// Recent lists chats with a message since a time. soju counts detached channels
+// and leaves them out, so half a page can be a full one.
+func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) (RecentPage, error) {
 	chats, err := o.targets(ctx, since)
-	if err != nil || len(chats) == 0 {
-		return nil, since, err
+	if err != nil {
+		return RecentPage{}, err
 	}
-	newest := slices.MaxFunc(chats, func(a, b OldChat) int { return cmp.Compare(a.Latest, b.Latest) }).Latest
-	if newest == since {
-		newest++
+	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < o.page/2}
+	for _, chat := range chats {
+		page.Next = max(page.Next, chat.Latest)
 	}
-	return chats, newest, nil
+	return page, nil
 }
 
 func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
+	now := time.Now()
 	latest := make(map[string]domain.UnixMilli)
-	for since := historyStart; ; {
-		chats, next, err := o.Recent(ctx, since)
+	for since, last := historyStart, false; !last; {
+		page, err := o.Recent(ctx, since)
 		if err != nil {
 			return Edge{}, err
 		}
-		known := len(latest)
-		for _, chat := range chats {
+		for _, chat := range page.Chats {
 			latest[chat.Name] = chat.Latest
 		}
-		if len(latest) == known {
-			break
-		}
-		since = next
+		since, last = page.Next, page.Last
 	}
+	if len(latest) == 0 {
+		return Edge{}, nil
+	}
+	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	var newest domain.UnixMilli
 	files := true
 	for _, at := range latest {
-		newest = max(newest, at)
+		if at <= ahead {
+			newest = max(newest, at)
+		}
 		files = files && at%1000 == 0
 	}
 	if files {
@@ -77,20 +87,24 @@ func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 		if at < newest {
 			continue
 		}
-		tail, err := o.between(ctx, name, tomorrow(), historyStart-1, recentTail)
+		tail, err := o.between(ctx, name, ahead, historyStart-1, recentTail)
 		if err != nil {
 			return Edge{}, err
 		}
-		tails[name] = slices.DeleteFunc(tail, func(line oldLine) bool { return line.at > Trusted(line.at, time.Now()) })
-		for _, line := range tails[name] {
+		tails[name] = tail
+		for _, line := range tail {
 			edge.At = max(edge.At, line.at)
 		}
+	}
+	if edge.At == 0 {
+		// The reader of the text logs gives up after 100 days without a file.
+		return Edge{At: domain.UnixMilli(now.Add(-quietStretch).UnixMilli())}, nil
 	}
 	for name, tail := range tails {
 		older := func(line oldLine) bool { return line.at != edge.At }
 		if len(tail) >= recentTail && !slices.ContainsFunc(tail, older) {
 			var err error
-			if tail, err = o.between(ctx, name, tomorrow(), edge.At-1, historyPage); err != nil {
+			if tail, err = o.between(ctx, name, ahead, edge.At-1, historyPage); err != nil {
 				return Edge{}, err
 			}
 		}
@@ -161,6 +175,11 @@ func (o *OldChats) Blocked(ctx context.Context) (map[string]bool, error) {
 // Missed turns a line of an old chat into the one that live chat would have
 // had. It reports false for a line that live chat hides.
 func (s *Session) Missed(line Line) (Line, bool) {
+	if line.User == "" {
+		if known := s.roster.Who(line.Nick); known.Host != "" {
+			line.User = known.User + "@" + known.Host
+		}
+	}
 	if s.Ignores(line) || line.Self && s.commands(line) {
 		return Line{}, false
 	}

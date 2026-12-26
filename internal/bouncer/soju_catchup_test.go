@@ -458,7 +458,7 @@ func TestWhatLiveChatHidesStaysHiddenAfterAnAbsence(t *testing.T) {
 	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 		archive.Blocked = []string{"rook"}
 		s := sojuThatKeeps(t, archive, func(network *domain.NetworkConfig) {
-			network.Ignored = []string{"finch!*@*"}
+			network.Ignored = []string{"*!*@finch.sim"}
 			network.Invites = []domain.InviteCommand{{ID: "gate", Template: "wren invite silt ${secret:key}"}}
 			network.Secrets.InviteSecrets = map[string]string{"key": "abc123"}
 		})
@@ -703,5 +703,90 @@ func TestTheSameWordsFromTheSecondOfTheMarkAreNotLost(t *testing.T) {
 		s.start(t)
 		s.catchesUp(t)
 		s.reads(t, "#lounge", step.want...)
+	}
+}
+
+func TestAnEqualMessageThatArrivesMeanwhileAsksForAnotherLook(t *testing.T) {
+	at := time.Now().Truncate(time.Second)
+	line := func(text string) ircconn.Line {
+		return ircconn.Line{Kind: domain.KindMessage, Target: "#lounge", Nick: "zeph", Text: text, Time: at}
+	}
+	first, later := line("ok"), line("ok")
+	held := []heldEntry{{operation: operation{line: &first}}, {operation: operation{line: &later}, number: 1}}
+	for _, test := range []struct {
+		page []string
+		sure bool
+	}{{[]string{"ok", "ok"}, false}, {[]string{"missed", "ok"}, true}} {
+		copies := new(history.Copies)
+		var lines []ircconn.Line
+		for _, entry := range held {
+			copies.Hold(said(*entry.line))
+		}
+		for _, text := range test.page {
+			lines = append(lines, line(text))
+		}
+		if _, sure := new(catchUp).compare(copies, lines, 0, held, missedPage{number: 1}); sure != test.sure {
+			t.Errorf("%q is sure: %v", test.page, sure)
+		}
+	}
+}
+
+func TestMissedChatsAfterAThousandFromOneMomentArrive(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	moment := time.Now().Add(-time.Hour)
+	s.server.Keep("#lounge", simnet.Archived{At: moment, Nick: "zeph", Text: "old"})
+	s.start(t)
+	s.catchesUp(t)
+	s.stop()
+	for i := range 1000 {
+		s.server.Keep(fmt.Sprint("friend", i), simnet.Archived{At: moment, Nick: "zeph", Text: "old"})
+	}
+	s.server.Say("zeph", "#lounge", "missed")
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "missed")
+}
+
+func TestYourOwnMissedMessageKeepsItsWords(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.stop()
+	s.server.Keep("#lounge", simnet.Archived{At: time.Now(), Nick: "silt", Text: "release 2.0 is ready"})
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "release 2.0 is ready")
+}
+
+func TestAHiddenMessageHidesNoOther(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	moment := time.Now().Truncate(time.Second)
+	s.do(t, func(c *catchUp) {
+		c.hides("wren", history.HiddenMessage{At: domain.UnixMilli(moment.UnixMilli()), Length: len("a secret")})
+	})
+	s.stop()
+	s.server.Keep("wren", simnet.Archived{At: moment, Nick: "silt", Text: "a secret"})
+	s.server.Keep("wren", simnet.Archived{At: moment, Nick: "silt", Text: "hello wren"})
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "wren", "hello wren")
+}
+
+func TestADeletedChatStaysGoneUnderTheNameOfItsLog(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	moment := time.Now()
+	s.server.Say("zeph", "#lounge", "one")
+	s.reads(t, "#lounge", "one")
+	s.do(t, func(c *catchUp) { c.forget("#a/b") })
+	s.stop()
+	s.server.Keep("#a-b", simnet.Archived{At: moment, Nick: "zeph", Text: "deleted"})
+	s.start(t)
+	s.catchesUp(t)
+	if left := s.room(t, "#a-b"); len(left) > 0 {
+		t.Errorf("the deleted chat came back with %q", textsOf(left))
 	}
 }

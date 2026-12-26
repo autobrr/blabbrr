@@ -39,6 +39,15 @@ func TestTheEdgeCountsWhatSojuHadFromTheLastMoment(t *testing.T) {
 			}
 		})
 	}
+	quiet, ahead := time.Now().Add(-200*24*time.Hour), time.Now().Add(48*time.Hour)
+	edge, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{"oak": {{At: quiet, Nick: "oak", Text: "a"}}}})).Edge(t.Context())
+	if err != nil || !time.UnixMilli(int64(edge.At)).After(quiet) {
+		t.Errorf("a soju that was quiet for long ends at %+v, %v", edge, err)
+	}
+	edge, err = openOldChatsOn(t, upstreamWith(&simnet.Archive{Chats: map[string][]simnet.Archived{"oak": {{At: ahead, Nick: "oak", Text: "a"}}, "elm": {{At: last, Nick: "elm", Text: "a"}}}})).Edge(t.Context())
+	if err != nil || edge.At != domain.UnixMilli(last.UnixMilli()) {
+		t.Errorf("a message from the future moves the end to %+v, %v", edge, err)
+	}
 	empty, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{})).Edge(t.Context())
 	if err != nil || empty.At != 0 || len(empty.Seen) != 0 {
 		t.Errorf("an empty soju ends at %+v, %v", empty, err)

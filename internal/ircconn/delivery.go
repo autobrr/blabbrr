@@ -178,7 +178,7 @@ func (s *Session) claim(message ircmsg.Message) bool {
 
 func (s *Session) hid(message ircmsg.Message) {
 	if s.config.OnHidden != nil {
-		s.config.OnHidden(message.Params[0], sentAt(message))
+		s.config.OnHidden(message.Params[0], Plain(message.Params[len(message.Params)-1]), sentAt(message))
 	}
 }
 

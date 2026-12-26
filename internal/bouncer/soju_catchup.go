@@ -79,8 +79,8 @@ type missedChat struct {
 	name    string
 	through string
 	last    []ircconn.Line
-	// seen counts the messages at the start of the first page that soju already
-	// had when blabbrr first looked.
+	// seen counts the next messages that soju already had when blabbrr first
+	// looked.
 	seen    int
 	skipped bool
 }
@@ -285,13 +285,13 @@ func (c *catchUp) write() {
 	}
 	now := time.Now()
 	c.mark.Saved = domain.UnixMilli(now.UnixMilli())
-	old := c.mark.At - 2*catchUpOverlap
+	old := c.outdated()
 	if c.mark.Floor < old {
 		c.mark.Chats.Seen, c.mark.Chats.First = nil, nil
 	}
 	maps.DeleteFunc(c.mark.Chats.Gone, func(_ string, until domain.UnixMilli) bool { return until < old })
-	maps.DeleteFunc(c.mark.Chats.Hidden, func(chat string, times []domain.UnixMilli) bool {
-		c.mark.Chats.Hidden[chat] = slices.DeleteFunc(times, func(at domain.UnixMilli) bool { return at < old })
+	maps.DeleteFunc(c.mark.Chats.Hidden, func(chat string, all []history.HiddenMessage) bool {
+		c.mark.Chats.Hidden[chat] = slices.DeleteFunc(all, func(each history.HiddenMessage) bool { return each.At < old })
 		return len(c.mark.Chats.Hidden[chat]) == 0
 	})
 	if err := c.bouncer.store.SaveSojuMark(c.ctx, c.network, c.mark); err != nil {
@@ -301,14 +301,17 @@ func (c *catchUp) write() {
 	c.written = now
 }
 
+// outdated is the time before which nothing is fetched again.
+func (c *catchUp) outdated() domain.UnixMilli { return c.mark.At - 2*catchUpOverlap }
+
 // hides remembers when soju got something from blabbrr that live chat never
 // shows, such as an invite command with its key.
-func (c *catchUp) hides(target string, at time.Time) {
+func (c *catchUp) hides(target string, hidden history.HiddenMessage) {
 	if c.mark.Chats.Hidden == nil {
-		c.mark.Chats.Hidden = make(map[string][]domain.UnixMilli)
+		c.mark.Chats.Hidden = make(map[string][]history.HiddenMessage)
 	}
 	chat := domain.Fold(target)
-	c.mark.Chats.Hidden[chat] = append(c.mark.Chats.Hidden[chat], domain.UnixMilli(at.UnixMilli()))
+	c.mark.Chats.Hidden[chat] = append(c.mark.Chats.Hidden[chat], hidden)
 	c.write()
 }
 
@@ -330,15 +333,31 @@ func (c *catchUp) forget(chat string) {
 		})
 	}
 	c.gone(chat, until)
-	c.write()
 }
 
 func (c *catchUp) gone(chat string, until domain.UnixMilli) {
 	if c.mark.Chats.Gone == nil {
 		c.mark.Chats.Gone = make(map[string]domain.UnixMilli)
 	}
-	chat = domain.Fold(chat)
-	c.mark.Chats.Gone[chat] = max(c.mark.Chats.Gone[chat], until)
+	if chat = domain.Fold(chat); until >= max(c.outdated(), c.mark.Chats.Gone[chat]+1) {
+		c.mark.Chats.Gone[chat] = until
+		c.write()
+	}
+}
+
+// leavesOut reports whether a message from soju stays there, because it was
+// removed here or live chat hid it.
+func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool) bool {
+	at := domain.UnixMilli(line.Time.UnixMilli())
+	for gone, until := range c.mark.Chats.Gone {
+		if at <= until && ircconn.SameChat(gone, chat) {
+			return true
+		}
+	}
+	if !line.Self {
+		return blocked[domain.Fold(line.Nick)]
+	}
+	return slices.Contains(c.mark.Chats.Hidden[domain.Fold(chat)], history.HiddenMessage{At: at, Length: len(line.Text)})
 }
 
 func (c *catchUp) close() {
@@ -530,11 +549,11 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 				return err
 			})
 		}
-		var more []ircconn.OldChat
+		var more ircconn.RecentPage
 		if !listed {
 			asking.Go(askBlocked)
 			asking.Go(func() (err error) {
-				more, since, err = old.Recent(asked, since)
+				more, err = old.Recent(asked, since)
 				return err
 			})
 		}
@@ -557,10 +576,12 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 			}
 		}
 		if !listed {
-			whole = whole && !slices.ContainsFunc(more, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
-			fresh := slices.DeleteFunc(more, func(chat ircconn.OldChat) bool { return named[chat.Name] })
-			listed = len(fresh) == 0
-			for _, chat := range fresh {
+			whole = whole && !slices.ContainsFunc(more.Chats, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
+			since, listed = more.Next, more.Last
+			for _, chat := range more.Chats {
+				if named[chat.Name] {
+					continue
+				}
 				named[chat.Name] = true
 				if !whole && chat.Latest < plan.since {
 					continue
@@ -640,7 +661,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		return false, err
 	}
 	name := running.nameOf(page.OldPage)
-	lines, before := slices.Concat(chat.last, page.Lines), len(chat.last)
+	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
 	var held []heldEntry
 	if len(lines) > 0 {
 		page.whole = page.whole && allWhole(lines)
@@ -656,16 +677,17 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 				}
 			}
 		}
-		if first := slices.ContainsFunc(c.mark.Chats.First, isChat(name)); before == 0 && (first || chat.seen > 0) {
+		seen = min(chat.seen, sentAt(page.Lines, c.mark.Floor))
+		switch first := slices.ContainsFunc(c.mark.Chats.First, func(each string) bool { return ircconn.SameChat(each, name) }); {
+		case before > 0:
+			before += seen
+		case first || seen > 0:
 			drafts := make([]history.Draft, 0, len(lines))
 			for _, line := range lines {
 				drafts = append(drafts, said(line))
 			}
-			older := copies.Older(drafts, c.mark.Floor)
-			if !first {
-				older = min(older, chat.seen)
-			}
-			lines, before = lines[older:], max(0, chat.seen-older)
+			older := copies.Older(drafts, c.mark.Floor, seen)
+			lines, before = lines[older:], max(0, seen-older)
 		}
 		steps, sure := c.compare(copies, lines, before, held, page)
 		if !sure {
@@ -675,7 +697,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	}
 	last := page.Last || page.Through == chat.through
 	chat.through, chat.skipped = page.Through, chat.skipped || page.Skipped
-	chat.last, chat.seen = sameTimeAsLast(lines), 0
+	chat.last, chat.seen = sameTimeAsLast(lines), chat.seen-seen
 	if page.Skipped {
 		c.log.Warn().Str("chat", name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
 	}
@@ -694,16 +716,25 @@ type placing struct {
 	held *heldEntry
 }
 
-// compare finds what is missing. The first line that soju sent live since the
-// sign-in can have an equal one before it that was missed. When it arrived
-// after the page was asked for, only another look at the page can tell.
+type wording struct {
+	at                domain.UnixMilli
+	nick, text, msgid string
+}
+
+// compare finds what is missing. A line that soju sent live since the sign-in
+// can have an equal one before it that was missed. When it arrived after the
+// page was asked for, only another look at the page can tell.
 func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before int, held []heldEntry, page missedPage) (steps []placing, sure bool) {
 	live := false
+	equals := make(map[wording]int)
 	for i, line := range lines {
-		known, found := copies.Take(said(line))
+		draft := said(line)
+		twin := wording{at: draft.Time, nick: domain.Fold(draft.Nick), text: draft.Text, msgid: draft.MsgID}
+		equals[twin]++
+		known, found := copies.Take(draft)
 		if masked := withoutSecrets(line.Text); !found && line.Self && masked != line.Text {
-			line.Text, line.Style = masked, nil
-			known, found = copies.Take(said(line))
+			draft.Text = masked
+			known, found = copies.Take(draft)
 		}
 		if i < before {
 			continue
@@ -720,7 +751,7 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 			fresh = since && entry.number >= page.number
 			steps = append(steps, placing{line: line, held: entry})
 		}
-		if fresh && !live {
+		if fresh && (!live || equals[twin] > 1) {
 			return nil, false
 		}
 		live = live || since
@@ -730,12 +761,11 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 
 func (c *catchUp) place(running *network, name string, steps []placing, blocked map[string]bool) {
 	b, added := c.bouncer, 0
-	folded := domain.Fold(name)
 	for _, next := range steps {
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
 		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		if next.held == nil || next.held.line.Repeated {
-			if at <= c.mark.Chats.Gone[folded] || line.Self && slices.Contains(c.mark.Chats.Hidden[folded], at) || !line.Self && blocked[domain.Fold(line.Nick)] {
+			if c.leavesOut(name, line, blocked) {
 				continue
 			}
 		}
@@ -759,6 +789,15 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 	if added > 0 {
 		c.log.Info().Str("chat", name).Int("messages", added).Msg("added messages that were missed")
 	}
+}
+
+func sentAt(lines []ircconn.Line, at domain.UnixMilli) int {
+	for i, line := range lines {
+		if domain.UnixMilli(line.Time.UnixMilli()) != at {
+			return i
+		}
+	}
+	return len(lines)
 }
 
 func sameTimeAsLast(lines []ircconn.Line) []ircconn.Line {

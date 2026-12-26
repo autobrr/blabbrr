@@ -22,7 +22,7 @@ func TestASojuMarkStaysWithItsNetwork(t *testing.T) {
 	if _, err := r.reader.SojuMark(ctx, room.Network); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a new network has a mark: %v", err)
 	}
-	want := SojuMark{Source: "silt/sim", At: 3000, Floor: 1000, Saved: 4000, Chats: MarkedChats{First: []string{"ivy"}, Seen: map[string]int{"#lounge": 2}, Gone: map[string]domain.UnixMilli{"oak": 2000}, Hidden: map[string][]domain.UnixMilli{"gate": {1500}}}}
+	want := SojuMark{Source: "silt/sim", At: 3000, Floor: 1000, Saved: 4000, Chats: MarkedChats{First: []string{"ivy"}, Seen: map[string]int{"#lounge": 2}, Gone: map[string]domain.UnixMilli{"oak": 2000}, Hidden: map[string][]HiddenMessage{"gate": {{At: 1500, Length: 7}}}}}
 	for _, mark := range []SojuMark{{Source: "silt/other", At: 1}, want} {
 		if err := r.store.SaveSojuMark(ctx, room.Network, mark); err != nil {
 			t.Fatal(err)
@@ -68,8 +68,15 @@ func TestAnUpgradeMarksWhatEachNetworkAlreadyHas(t *testing.T) {
  INSERT INTO buffers(id,network_id,name,folded,kind) VALUES(1,1,'#lounge','#lounge','channel'),(2,1,'oak','oak','query'),(3,2,'#quiet','#quiet','channel'),(4,3,'#ahead','#ahead','channel')`); err != nil {
 		t.Fatal(err)
 	}
-	for _, said := range [][2]int64{{1, 5000}, {1, 9000}, {2, 2000}, {2, 7000}, {4, ahead}} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO message_log(buffer_id,ts,kind,nick,nick_folded,text,flags) VALUES(?,?,'message','ivy','ivy','hi',0)`, said[0], said[1]); err != nil {
+	for _, said := range []struct {
+		room, at int64
+		flags    int
+	}{
+		{1, 5000, flagConversational}, {1, 9000, flagConversational}, {2, 2000, flagConversational}, {2, 7000, flagConversational},
+		{1, 60_000, 0}, {2, 50_000, flagConversational | flagSelf | flagUnconfirmed}, {3, 60_000, 0},
+		{4, 4000, flagConversational}, {4, ahead, flagConversational},
+	} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO message_log(buffer_id,ts,kind,nick,nick_folded,text,flags) VALUES(?,?,'message','ivy','ivy','hi',?)`, said.room, said.at, said.flags); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,7 +90,7 @@ func TestAnUpgradeMarksWhatEachNetworkAlreadyHas(t *testing.T) {
 	if mark, err := reader.SojuMark(ctx, 2); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a network without messages has %+v, %v", mark, err)
 	}
-	if mark, err := reader.SojuMark(ctx, 3); err != nil || int64(mark.At) >= ahead {
+	if mark, err := reader.SojuMark(ctx, 3); err != nil || mark.At != 4000 {
 		t.Errorf("a clock that ran ahead leaves %+v, %v", mark, err)
 	}
 }
@@ -139,20 +146,25 @@ func TestTheSavedOnesShowWhereTheOldOnesOfASecondEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		texts []string
-		older int
+		texts       []string
+		seen, older int
 	}{
-		{[]string{"ok", "old", "ok", "live", "ok", "missed"}, 2},
-		{[]string{"ok", "live"}, 0},
-		{[]string{"old", "older"}, 2},
+		{[]string{"ok", "old", "ok", "live", "ok", "missed"}, 0, 2},
+		{[]string{"ok", "live"}, 0, 0},
+		{[]string{"old", "older"}, 0, 2},
+		{[]string{"ok", "old", "ok", "live", "ok", "missed"}, 2, 2},
+		{[]string{"ok", "old", "ok", "live", "ok", "missed"}, 4, 2},
+		{[]string{"ok", "missed"}, 1, 0},
+		{[]string{"old", "missed"}, 1, 1},
+		{[]string{"old"}, 5, 1},
 	} {
 		var drafts []Draft
 		for _, text := range test.texts {
 			drafts = append(drafts, said(0, 1000, "ivy", text))
 		}
 		drafts = append(drafts, said(0, 2000, "ivy", "ok"))
-		if older := copies.Older(drafts, at); older != test.older {
-			t.Errorf("%q starts at %d", test.texts, older)
+		if older := copies.Older(drafts, at, test.seen); older != test.older {
+			t.Errorf("%q with %d seen starts at %d", test.texts, test.seen, older)
 		}
 	}
 }
