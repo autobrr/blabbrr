@@ -31,7 +31,7 @@ type rawRequest struct {
 
 var lastReplies = map[string]string{
 	"WHO": ircevent.RPL_ENDOFWHO, "NAMES": ircevent.RPL_ENDOFNAMES, "WHOIS": ircevent.RPL_ENDOFWHOIS,
-	"WHOWAS": ircevent.RPL_ENDOFWHOWAS, "LUSERS": "266",
+	"WHOWAS": ircevent.RPL_ENDOFWHOWAS, "LUSERS": "266", "HELP": "706",
 }
 
 var lastListReplies = map[string]string{
@@ -91,6 +91,9 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	}
 	replies := newRelay(message, nil)
 	replies.labeled, replies.fence = false, "blabbrr-"+rand.Text()
+	if message.Command == "HELP" {
+		replies.shape, replies.known = replyShape{codes: []string{"704", "705", "706"}}, true
+	}
 	if s.conn.Send("PING", replies.fence) != nil {
 		return
 	}

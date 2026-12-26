@@ -117,7 +117,7 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 		Answers: map[string][]string{
 			"NAMES":  script("353 silt = #lounge :@mira silt", "366 silt #lounge :End of /NAMES list."),
 			"LUSERS": script("251 silt :There are 12 users", "265 silt 12 40 :Current local users 12, max 40"),
-			"HELP":   script("704 silt index :Commands", "705 silt index :JOIN PART", "706 silt index :End of /HELP."),
+			"HELP":   script("704 silt index :Commands", "396 silt new.host :is now your displayed host", "705 silt index :JOIN PART", "706 silt index :End of /HELP."),
 			"KNOCK":  script("711 silt #attic :Your KNOCK has been delivered."),
 			"WHOWAS": script("314 silt mira mira host.example * :Mira", "312 silt mira sim.blabbrr.test :yesterday", "369 silt mira :End of WHOWAS"),
 		},
@@ -380,6 +380,9 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"whowas", []string{"WHOWAS mira"}, []string{"314 tester mira m host * :Mira", "312 tester mira server :yesterday", "369 tester mira :End of WHOWAS"}, []string{"mira m host * Mira", "mira server yesterday", "mira End of WHOWAS"}},
 		{"a ban list", []string{"MODE #other +b"}, []string{"367 tester #other bad!*@* mira 1700000000", "368 tester #other :End of channel ban list"}, []string{"#other bad!*@* mira 1700000000", "#other End of channel ban list"}},
 		{"counts", []string{"LUSERS"}, []string{"251 tester :There are 12 users", "266 tester 12 40 :Current global users 12, max 40"}, []string{"There are 12 users", "12 40 Current global users 12, max 40"}},
+		{"help among replies to nothing typed", []string{"HELP"}, []string{"305 tester :You are no longer marked as away", "704 tester start :Help System", "396 tester new.host :is now your displayed host", "705 tester start :JOIN PART", "324 tester #other +k dummy-channel-key", "706 tester start :End of /HELP.", "705 tester start :Stray", "305 tester :You are no longer marked as away"}, []string{"start Help System", "start JOIN PART", "start End of /HELP."}},
+		{"help and names", []string{"HELP join", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "704 tester join :JOIN <channel>", "706 tester join :End of /HELP."}, []string{"= #other tester mira", "#other End of /NAMES list.", "join JOIN <channel>", "join End of /HELP."}},
+		{"no such help", []string{"HELP attic"}, []string{"524 tester attic :Help not found", "705 tester attic :Stray"}, []string{"attic Help not found"}},
 		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, nil},
 	} {
 		t.Run(each.name, func(t *testing.T) {
