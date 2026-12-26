@@ -9,7 +9,6 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -231,9 +230,9 @@ func stamped(at domain.UnixMilli) string {
 
 // List returns every chat that soju saved. soju counts detached channels in a
 // page and then leaves them out, and any channel can detach while the list is
-// read. So a page is only known to be the last one when it had room for every
-// channel that it does not name. Channels that no page names are added at the
-// end, because soju still hands out their messages by name.
+// read. So a page is only known to be the last one when it had room for all
+// channels. Those that no page names are added at the end, because soju still
+// hands out their messages by name.
 func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, err error) {
 	rooms := &BouncerChannels{}
 	for range discoveryAttempts {
@@ -248,8 +247,7 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 		if err != nil {
 			return nil, false, err
 		}
-		newest := since
-		var page []string
+		newest, targets := since, 0
 		stale++
 		for _, item := range batches[0].Items {
 			if len(item.Params) < 3 {
@@ -260,18 +258,18 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 				return nil, false, fmt.Errorf("%w: it lists a chat with the time %q", ErrHistoryFailed, item.Params[2])
 			}
 			chat := OldChat{Name: item.Params[1], Latest: domain.UnixMilli(at.UnixMilli())}
-			page = append(page, chat.Name)
+			targets++
 			newest = max(newest, chat.Latest)
 			if !seen[chat.Name] {
 				seen[chat.Name], stale = true, 0
 				chats = append(chats, chat)
 			}
 		}
-		room := len(page)+len(unnamed(rooms.Rooms, page)) < o.page
+		room := targets+len(rooms.Rooms) < o.page
 		if room && rooms.Complete {
 			break
 		}
-		if len(page) == 0 || stale == staleLists {
+		if targets == 0 || stale == staleLists {
 			complete = complete && room
 			break
 		}
@@ -281,10 +279,7 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 		}
 		since = newest
 	}
-	for _, room := range unnamed(rooms.Rooms, slices.Collect(maps.Keys(seen))) {
-		chats = append(chats, OldChat{Name: room.Name})
-	}
-	return chats, complete, context.Cause(ctx)
+	return append(chats, o.unnamed(rooms.Rooms, chats)...), complete, context.Cause(ctx)
 }
 
 var inFileName = strings.NewReplacer("/", "-", `\`, "-")
@@ -294,30 +289,25 @@ func SameChat(name, listed string) bool {
 	return domain.Fold(name) == folded || domain.Fold(inFileName.Replace(name)) == folded
 }
 
-// unnamed returns the channels that none of the names stands for. Each name
-// stands for one channel, because #a/b and #a-b can be two.
-func unnamed(rooms []BouncerChannel, names []string) []BouncerChannel {
-	free := make(map[string]int, len(names))
-	exact := make(map[string]bool, len(names))
-	for _, name := range names {
-		exact[name] = true
-		free[domain.Fold(name)]++
+// unnamed returns the channels that are not among the listed chats. Only text
+// logs, which have whole seconds, list a channel by the name of its file.
+func (o *OldChats) unnamed(rooms []BouncerChannel, listed []OldChat) []OldChat {
+	fold := domain.Fold
+	if o.conn.ISupport()["CASEMAPPING"] == "ascii" {
+		fold = strings.ToLower
 	}
-	left := slices.DeleteFunc(slices.Clone(rooms), func(room BouncerChannel) bool {
-		if exact[room.Name] {
-			free[domain.Fold(room.Name)]--
+	names, files := make(map[string]bool, len(listed)), true
+	for _, chat := range listed {
+		names[fold(chat.Name)] = true
+		files = files && chat.Latest%1000 == 0
+	}
+	var left []OldChat
+	for _, room := range rooms {
+		if !names[fold(room.Name)] && !(files && names[fold(inFileName.Replace(room.Name))]) {
+			left = append(left, OldChat{Name: room.Name})
 		}
-		return exact[room.Name]
-	})
-	return slices.DeleteFunc(left, func(room BouncerChannel) bool {
-		for _, name := range []string{domain.Fold(room.Name), domain.Fold(inFileName.Replace(room.Name))} {
-			if free[name] > 0 {
-				free[name]--
-				return true
-			}
-		}
-		return false
-	})
+	}
+	return left
 }
 
 func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, error) {

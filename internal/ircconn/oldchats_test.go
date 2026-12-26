@@ -18,10 +18,13 @@ import (
 
 func openOldChats(t *testing.T, archive *simnet.Archive, channels ...string) *ircconn.OldChats {
 	t.Helper()
-	server := startNetwork(t, simnet.Options{
-		Accounts:  map[string]string{"silt": "disposable"},
-		Upstreams: []simnet.Upstream{{Name: "sim", Host: "sim.test", Channels: channels, Archive: archive}},
-	})
+	return openOldChatsOn(t, simnet.Options{Upstreams: []simnet.Upstream{{Name: "sim", Host: "sim.test", Channels: channels, Archive: archive}}})
+}
+
+func openOldChatsOn(t *testing.T, options simnet.Options) *ircconn.OldChats {
+	t.Helper()
+	options.Accounts = map[string]string{"silt": "disposable"}
+	server := startNetwork(t, options)
 	chats, err := ircconn.OpenOldChats(t.Context(), ircconn.HistoryLogin{Address: server.Addr(), Account: "silt/sim@blabbrr-history", Password: "disposable", Nick: "silt", Network: "sim"})
 	if err != nil {
 		t.Fatal(err)
@@ -339,15 +342,40 @@ func TestAListedChannelThatDetachesHidesNothing(t *testing.T) {
 }
 
 func TestAlikeChannelNamesHideNothing(t *testing.T) {
-	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -1)
-	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#a-b": {{At: at, Nick: "zeph", Text: "hi"}}, "#a/b": {{At: at, Nick: "zeph", Text: "hi"}}, "later": {{At: at.Add(time.Hour), Nick: "later", Text: "hi"}}}, Detached: []string{"#a/b"}}
-	for i := range 998 {
-		name := "nick" + strconv.Itoa(i)
-		archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i) * time.Second), Nick: name, Text: "hi"}}
-	}
-	chats, complete, err := openOldChats(t, archive, "#a-b [joined]", "#a/b [joined, detached]").List(t.Context())
-	if err != nil || !complete || len(chats) != len(archive.Chats) {
-		t.Fatalf("listed %d of %d chats, complete=%v: %v", len(chats), len(archive.Chats), complete, err)
+	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -1).Add(7 * time.Millisecond)
+	for name, test := range map[string]struct {
+		saved, detached, rooms, want []string
+		casemap                      string
+		textLogs                     bool
+	}{
+		"a database, one was left":   {saved: []string{"#a-b", "#a/b"}, detached: []string{"#a/b"}, rooms: []string{"#a/b [joined, detached]"}, want: []string{"#a-b", "#a/b"}},
+		"a database, both are known": {saved: []string{"#a-b", "#a/b"}, detached: []string{"#a/b"}, rooms: []string{"#a/b [joined, detached]", "#A-B [joined]"}, want: []string{"#a-b", "#a/b"}},
+		"brackets that differ":       {saved: []string{"#a{b}", "#a[b]"}, detached: []string{"#a[b]"}, rooms: []string{"#a[b] [joined, detached]"}, want: []string{"#a[b]", "#a{b}"}, casemap: "ascii"},
+		"brackets that are the same": {saved: []string{"#a{b}"}, rooms: []string{"#a[b] [joined]"}, want: []string{"#a{b}"}},
+		"text logs share a file":     {saved: []string{"#a-b"}, rooms: []string{"#a/b [joined, detached]", "#a-b [joined]"}, want: []string{"#a-b"}, textLogs: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"later": {{At: at.Add(time.Hour), Nick: "later", Text: "hi"}}}, Detached: test.detached, TextLogs: test.textLogs}
+			want := append([]string{"later"}, test.want...)
+			for _, chat := range test.saved {
+				archive.Chats[chat] = []simnet.Archived{{At: at, Nick: "zeph", Text: "hi"}}
+			}
+			for i := range 1000 - len(test.saved) {
+				name := "nick" + strconv.Itoa(i)
+				want = append(want, name)
+				archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i) * time.Second), Nick: name, Text: "hi"}}
+			}
+			listed, complete, err := openOldChatsOn(t, simnet.Options{CaseMapping: test.casemap, Upstreams: []simnet.Upstream{{Name: "sim", Host: "sim.test", Channels: test.rooms, Archive: archive}}}).List(t.Context())
+			got := make([]string, 0, len(listed))
+			for _, chat := range listed {
+				got = append(got, chat.Name)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if err != nil || !complete || !slices.Equal(got, want) {
+				t.Fatalf("listed %d of %d chats, complete=%v: %v", len(got), len(want), complete, err)
+			}
+		})
 	}
 }
 
