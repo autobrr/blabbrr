@@ -1,6 +1,6 @@
 import type { Buffer, BufferId, Member, MemberList, MembersChanged } from "@/protocol"
 
-import { ChannelNames, folded, type NickIndex } from "../roster"
+import { byRankAndNick, ChannelNames, folded, type NickIndex } from "../roster"
 import type { Fetch } from "../timeline"
 import type { Api } from "../transport"
 import type { Cancel } from "./session"
@@ -80,9 +80,18 @@ export function createRoster(
   function listed(entry: Cached | undefined) {
     if (!entry?.data || !entry.moves) return entry?.data
     const { data, moves } = entry
-    const present = data.members.filter(({ nick }) => !moves.has(folded(nick)))
-    for (const member of moves.values()) if (member) present.push(member)
-    entry.data = { ...data, members: present }
+    const arrivals = [...moves.values()].filter((member) => member !== undefined).sort(byRankAndNick)
+    const members: Member[] = []
+    let next = arrivals.shift()
+    for (const member of data.members) {
+      if (moves.has(folded(member.nick))) continue
+      while (next && byRankAndNick(next, member) < 0) {
+        members.push(next)
+        next = arrivals.shift()
+      }
+      members.push(member)
+    }
+    entry.data = { ...data, members: next ? [...members, next, ...arrivals] : members }
     entry.moves = undefined
     return entry.data
   }

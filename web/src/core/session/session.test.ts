@@ -559,7 +559,7 @@ describe("channel members", () => {
     emit({ type: "members", buffer: 1, removed: "Fern" })
     emit({ type: "members", buffer: 1, removed: "ash", added: "Ash_", member: { nick: "Ash_", role: "op", host: "tree" } })
     runTimers()
-    const present = [{ nick: "Birch", host: "bark", account: "birch" }, { nick: "Ash_", role: "op", host: "tree" }]
+    const present = [{ nick: "Ash_", role: "op", host: "tree" }, { nick: "Birch", host: "bark", account: "birch" }]
     expect(current()).toMatchObject({ state: "ready", data: { members: present, may: ["kick"] } })
     expect(current().names?.get("birch")).toBe("Birch")
     expect(current().names?.get("fern")).toBeUndefined()
@@ -572,10 +572,25 @@ describe("channel members", () => {
     expect(reads.map((read) => read.id)).toEqual([1, 2])
   })
 
+  it("keeps the order of a fresh list when people join and change nick", async () => {
+    const { emit, reads, flush, current, runTimers } = await watching()
+    const nicks = () => current().data?.members.map(({ nick }) => nick)
+    reads[0]?.resolve({ ...roster(""), members: [{ nick: "alto", role: "voice" }, { nick: "alex" }, { nick: "zed" }] })
+    await flush()
+    emit({ type: "members", buffer: 1, added: "alan", member: { nick: "alan" } })
+    expect(nicks()).toEqual(["alto", "alan", "alex", "zed"])
+    emit({ type: "members", buffer: 1, added: "Alvin", member: { nick: "Alvin", role: "op" } })
+    emit({ type: "members", buffer: 1, removed: "alto", added: "Alba", member: { nick: "Alba", role: "voice" } })
+    emit({ type: "members", buffer: 1, removed: "alan", added: "Zoe", member: { nick: "Zoe" } })
+    runTimers()
+    expect(nicks()).toEqual(["Alvin", "Alba", "alex", "zed", "Zoe"])
+    expect(reads).toHaveLength(1)
+  })
+
   it("rebuilds the list once a second while half of a large channel splits off and returns", async () => {
     const { session, emit, reads, flush, current, runTimers } = await watching()
-    const everyone: Member[] = Array.from({ length: 3000 }, (_, n) => ({ nick: `Guest${n}`, host: `host${n}`, ...(n % 100 === 0 && { role: "voice" as const }) }))
-    const leavers = everyone.slice(0, 1500)
+    const everyone: Member[] = Array.from({ length: 3000 }, (_, n) => ({ nick: `Guest${String(n).padStart(4, "0")}`, host: `host${n}`, ...(n < 30 && { role: "voice" as const }) }))
+    const leavers = everyone.filter((_, n) => n % 2 === 0)
     for (const read of [1, 2]) {
       session.open(read)
       reads[read - 1]?.resolve({ ...roster(""), members: everyone })
@@ -587,20 +602,18 @@ describe("channel members", () => {
       for (const buffer of [1, 2]) emit({ type: "members", buffer, ...change })
       lists.add(current().data)
     }
-    const nicks = () => new Set(current().data?.members.map(({ nick }) => nick))
     for (const { nick } of leavers) both({ removed: nick })
     expect(lists.size).toBe(2)
-    expect(current().names?.get("guest1499")).toBeUndefined()
+    expect(current().names?.get("guest1498")).toBeUndefined()
     runTimers()
-    expect(nicks()).toEqual(new Set(everyone.slice(1500).map(({ nick }) => nick)))
-    for (const member of leavers) both({ added: member.nick, member })
+    expect(current().data?.members).toEqual(everyone.filter((_, n) => n % 2 === 1))
+    for (const member of leavers.toReversed()) both({ added: member.nick, member })
     expect(lists.size).toBe(3)
-    expect(current().names?.get("guest1499")).toBe("Guest1499")
+    expect(current().names?.get("guest1498")).toBe("Guest1498")
     runTimers()
-    const byNick = (a: Member, b: Member) => a.nick < b.nick ? -1 : 1
     for (const room of [1, 2]) {
       session.open(room)
-      expect(current().data?.members.toSorted(byNick)).toEqual(everyone.toSorted(byNick))
+      expect(current().data?.members).toEqual(everyone)
     }
     expect(reads.map((read) => read.id)).toEqual([1, 2])
   })

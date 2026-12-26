@@ -1000,6 +1000,27 @@ fn unrelated_network_updates_reuse_the_active_member_list() {
 }
 
 #[test]
+fn nick_completion_offers_someone_who_joins_in_the_order_of_the_full_list() {
+    let mut chat = in_channel();
+    let members = chat.http("/members");
+    chat.response(
+        members,
+        json!({"members":[{"nick":"alto","role":"voice"},{"nick":"alex"}],"may":[]}),
+    );
+    chat.frame(
+        "members",
+        json!({"buffer":3,"added":"alan","member":{"nick":"alan"}}),
+    );
+    let mut text = "al".to_owned();
+    let mut cycle = Value::Null;
+    for expected in ["alto: ", "alan: ", "alex: "] {
+        let next = chat.complete(&text, text.len(), None, &cycle).unwrap();
+        assert_eq!(next.text, expected);
+        (text, cycle) = (next.text, next.cycle);
+    }
+}
+
+#[test]
 fn roster_follows_changes_during_a_read_and_ignores_late_results_after_returning() {
     let mut chat = in_channel();
     let first = chat.http("/members");

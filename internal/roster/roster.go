@@ -186,7 +186,6 @@ func (r *Roster) Members(name string) []domain.Member {
 	return members
 }
 
-// Member describes one person in a joined channel.
 func (r *Roster) Member(channel, nick string) (domain.Member, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

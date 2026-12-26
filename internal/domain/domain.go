@@ -361,8 +361,6 @@ type BuffersOrdered struct {
 
 type NetworksOrdered struct{ Networks []NetworkID }
 
-// NickChange says who joined or left a channel. Member describes the person
-// added, so that a client need not load the list again.
 type NickChange struct {
 	Added   string  `json:"added,omitempty"`
 	Removed string  `json:"removed,omitempty"`

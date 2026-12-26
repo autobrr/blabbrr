@@ -39,6 +39,15 @@ export function sameNick(a: string, b: string): boolean {
   return folded(a) === folded(b)
 }
 
+function rankOf({ role }: Member): number {
+  return role === undefined ? roles.length : roles.indexOf(role)
+}
+
+export function byRankAndNick(a: Member, b: Member): number {
+  const [left, right] = [a.nick.toLowerCase(), b.nick.toLowerCase()]
+  return rankOf(a) - rankOf(b) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 type RankedMember = { member: Member; key: string }
 
 function byNick(a: RankedMember, b: RankedMember): number {
