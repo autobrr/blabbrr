@@ -13,6 +13,7 @@ import (
 type BouncerChannels struct {
 	Rooms    []BouncerChannel
 	Complete bool
+	err      error
 }
 
 type BouncerChannel struct {
@@ -62,6 +63,10 @@ func discoverChannels(parent context.Context, conn *ircevent.Connection, name st
 		seen[key] = len(list.Rooms)
 		list.Rooms = append(list.Rooms, BouncerChannel{Name: room, State: state, Detached: detached})
 	}
+	if err == nil && len(lines) == 0 {
+		err = ErrNoAnswer
+	}
+	list.err = err
 	list.Complete = err == nil && !partial && empty == (len(list.Rooms) == 0)
 	return &list
 }

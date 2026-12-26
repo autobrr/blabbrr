@@ -254,8 +254,8 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 }
 
 // Detached names the channels that soju saves messages of and never sends. It
-// reports whether soju named all of its channels.
-func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool) {
+// reports whether every channel in soju's answer was readable.
+func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool, err error) {
 	rooms := &BouncerChannels{}
 	for range discoveryAttempts {
 		if rooms = discoverChannels(ctx, o.conn, o.network); rooms.Complete || ctx.Err() != nil {
@@ -267,7 +267,7 @@ func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool)
 			names = append(names, room.Name)
 		}
 	}
-	return names, rooms.Complete
+	return names, rooms.Complete, rooms.err
 }
 
 func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {

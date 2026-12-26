@@ -46,7 +46,7 @@ After the reply that a network is off, soju ignores what still arrives from its 
 The wait shows how many messages it has read, and it ends:
 
 - A soju that stores no history has nothing to fetch, so the move goes on.
-- When soju cannot be reached or cannot read its messages, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once.
+- When soju cannot be reached, cannot read its messages or does not say which channels are detached, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once.
 - When the connection breaks more than five times before everything is here, the step ends and says that the connection keeps breaking.
 
 Before the pause this changes nothing in soju. After it, the network goes back. If the wait fails on the way back, the reason says that messages can be missing here and are still in soju.

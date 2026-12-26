@@ -68,8 +68,9 @@ func (m *awayMove) moves(t *testing.T) {
 func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 	for name, textLogs := range map[string]bool{"database": false, "text logs": true} {
 		t.Run(name, func(t *testing.T) {
-			m := startAway(t, &simnet.Archive{TextLogs: textLogs}, waitLimit)
+			m := startAway(t, &simnet.Archive{TextLogs: textLogs, Blocked: []string{"rook"}}, waitLimit)
 			m.server.Detach("#quiet")
+			m.server.Say("rook", "#quiet", "unwanted")
 			for i := range 1500 {
 				m.server.ShiftClock(10 * time.Millisecond)
 				m.server.Say("fern", "#quiet", "silt: "+strconv.Itoa(i))
@@ -109,6 +110,15 @@ func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 				t.Errorf("clients heard of %d messages while the move fetched them", read)
 			}
 		})
+	}
+}
+
+func TestAMoveStopsWhenSojuDoesNotNameItsDetachedChannels(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{HidesChannels: func() bool { return true }, Archive: &simnet.Archive{Live: true}}, simnet.Options{}, quickMoves(300*time.Millisecond))
+	l.start(t)
+	l.reaches(t, domain.MoveFailed)
+	if l.soju.Paused("sim") {
+		t.Error("the network is paused in soju")
 	}
 }
 

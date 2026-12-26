@@ -61,6 +61,9 @@ func channelStatus(upstream Upstream) []string {
 func (s *Server) serviceAnswerLocked(c *client, command string) []string {
 	for _, upstream := range s.options.Upstreams {
 		if command == "channel status -network "+strconv.Quote(upstream.Name) {
+			if upstream.HidesChannels != nil && upstream.HidesChannels() {
+				return nil
+			}
 			return channelStatus(upstream)
 		}
 	}

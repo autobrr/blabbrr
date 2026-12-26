@@ -89,6 +89,8 @@ type Upstream struct {
 	Modes map[string]string
 	// RefusesPause and RefusesResume are the errors that BouncerServ answers with.
 	RefusesPause, RefusesResume string
+	// HidesChannels leaves a question about the channels without an answer.
+	HidesChannels func() bool
 }
 
 type Heard struct {

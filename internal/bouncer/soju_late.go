@@ -125,12 +125,19 @@ func (w *sojuMove) fetchDetached(ctx context.Context) error {
 		return err
 	}
 	defer old.Close()
-	detached, complete := old.Detached(ctx)
+	detached, complete, err := old.Detached(ctx)
 	if !complete {
-		w.log.Warn().Msg("soju did not list all of its channels")
+		w.log.Warn().Err(err).Msg("could not read the names of all channels in soju")
+	}
+	if err != nil || len(detached) == 0 {
+		return err
+	}
+	blocked, err := old.Blocked(ctx)
+	if err != nil {
+		return err
 	}
 	for _, name := range detached {
-		if err := w.fetchChannel(ctx, old, name); errors.Is(err, ircconn.ErrNoHistory) {
+		if err := w.fetchChannel(ctx, old, name, blocked); errors.Is(err, ircconn.ErrNoHistory) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -139,7 +146,7 @@ func (w *sojuMove) fetchDetached(ctx context.Context) error {
 	return nil
 }
 
-func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name string) error {
+func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name string, blocked map[string]bool) error {
 	complete, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.completeUntil(ctx, name) })
 	if err != nil {
 		return err
@@ -155,7 +162,9 @@ func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name
 		if err != nil {
 			return err
 		}
-		finished, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (bool, error) { return w.placeDetached(ctx, chat, page) })
+		finished, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (bool, error) {
+			return w.placeDetached(ctx, chat, missedPage{OldPage: page, whole: true, blocked: blocked})
+		})
 		if finished || err != nil {
 			return err
 		}
@@ -196,13 +205,13 @@ func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixM
 
 // placeDetached adds a page without showing the channel, because the person
 // left it out of their chats in soju.
-func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page ircconn.OldPage) (finished bool, err error) {
+func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page missedPage) (finished bool, err error) {
 	b := w.bouncer
 	running, err := w.unchanged()
 	if err != nil {
 		return false, err
 	}
-	name := running.nameOf(page)
+	name := running.nameOf(page.OldPage)
 	folded := domain.Fold(name)
 	if _, deleted := running.deleted[folded]; deleted || running.catchUp == nil {
 		return true, nil
@@ -217,16 +226,16 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page irc
 			defer delete(running.buffers, folded)
 		}
 	}
-	head, err := b.reader.Head(ctx)
-	if err != nil {
+	if page.head, err = b.reader.Head(ctx); err != nil {
 		return false, err
 	}
 	var failed atomic.Bool
-	finished, err = running.catchUp.deliver(chat, missedPage{OldPage: page, whole: true, head: head, quiet: func(kept bool) {
+	page.quiet = func(kept bool) {
 		if !kept {
 			failed.Store(true)
 		}
-	}})
+	}
+	finished, err = running.catchUp.deliver(chat, page)
 	b.intake.flush()
 	switch {
 	case err != nil:
@@ -236,7 +245,8 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page irc
 	case !room.Closed:
 		return finished, nil
 	}
-	if head, err = b.reader.Head(ctx); err != nil {
+	head, err := b.reader.Head(ctx)
+	if err != nil {
 		return false, err
 	}
 	state, err := b.store.SetRead(ctx, room.ID, domain.ReadChange{UpTo: head})
