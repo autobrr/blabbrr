@@ -192,6 +192,7 @@ type Session struct {
 
 	mu            guard.Mutex
 	transport     net.Conn
+	who           whoQueue
 	channels      []Channel
 	refused       []string
 	lostNick      lostNick
@@ -461,7 +462,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("AWAY", s.onPerson)
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
-	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
+	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onEndOfWho)
 	conn.AddRawCallback(s.onAnswer)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onNamesEnd)
 	conn.AddCallback(ircevent.RPL_TOPIC, s.onTopicReply)
@@ -611,6 +612,8 @@ func (s *Session) onDisconnected() {
 	}
 	s.connectReplies = nil
 	s.refused, s.retrying = nil, nil
+	s.dropWhoLocked()
+	s.who.waiting = nil
 	s.connection, s.operator = "", false
 	s.finishOperLocked(ErrOffline)
 	s.caps = nil
@@ -693,15 +696,16 @@ func (s *Session) joinChannels(confirmed bool) {
 	if once {
 		s.sendOnce(s.whisper)
 	}
-	var deferred []Channel
+	var direct, deferred []Channel
 	run := confirmed && len(s.config.OnConnect) > 0
 	for _, channel := range channels {
 		if run && s.joinsOnConnect(channel.Name) {
 			deferred = append(deferred, channel)
 			continue
 		}
-		_ = s.join(channel)
+		direct = append(direct, channel)
 	}
+	s.joinAll(direct)
 	if len(channels) == len(deferred) {
 		s.report(domain.PhaseReady, "")
 	}
@@ -944,7 +948,7 @@ func (s *Session) onJoin(message ircmsg.Message) {
 		s.awaitTopic(line.Target)
 		s.report(domain.PhaseReady, "")
 		if _, whox := s.conn.ISupport()["WHOX"]; whox {
-			_ = s.conn.Send("WHO", roster.WhoAsk(line.Target)...)
+			s.askWho(line.Target)
 		}
 	}
 	s.sink.Line(line)
