@@ -283,6 +283,18 @@ describe("timeline window", () => {
     expect(kept.length).toBeLessThanOrEqual(limits.chunk * limits.chunks)
   })
 
+  it("keeps the line being read when talk fills up a chunk of joins", () => {
+    const size = limits.chunk * limits.chunks
+    const log = history(size).map((line) => (line.id > size - 43 ? { ...line, kind: "join" as const } : line))
+    let timeline = settle(run(opened(log, size), { type: "near", edge: "older", near: true }), log, size)
+    timeline = run(timeline, { type: "near", edge: "older", near: false }, { type: "follow", following: false })
+    const oldest = messagesOf(timeline)[0]?.id
+    for (let id = size + 1; id <= size + 60; id++) timeline = run(timeline, { type: "live", message: message(id) })
+    expect(oldest).toBe(1)
+    expect(messagesOf(timeline)[0]?.id).toBe(1)
+    expect(timeline.edge.kind).toBe("detached")
+  })
+
   it("stops growing when the reader is scrolled up and the room is busy", () => {
     const log = history(limits.chunk * limits.chunks)
     let timeline = createTimeline(log.length, null)

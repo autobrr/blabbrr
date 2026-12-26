@@ -341,11 +341,12 @@ function applyLive(timeline: Timeline, message: Message): Timeline {
   if (message.id <= (newestId(counted) ?? 0)) {
     return counted
   }
-  if (!counted.following && full(counted)) {
+  const chunks = appended(counted.chunks, [message])
+  if (!counted.following && windowUsed(chunks) > limits.chunks) {
     const detached = detachedEdge(counted)
     return { ...counted, edge: cappedTail({ ...detached, tail: [...detached.tail, message], behind: true }) }
   }
-  return trimOldest({ ...counted, chunks: appended(counted.chunks, [message]) })
+  return trimOldest({ ...counted, chunks })
 }
 
 function revised(timeline: Timeline, messages: readonly Message[]): Timeline {
@@ -431,10 +432,6 @@ function cappedTail(edge: Extract<Edge, { kind: "detached" }>): Edge {
   }
   const dropped = edge.tail[overflow - 1]
   return { ...edge, floor: dropped?.id ?? edge.floor, tail: edge.tail.slice(overflow) }
-}
-
-function full(timeline: Timeline): boolean {
-  return windowUsed(timeline.chunks) >= limits.chunks && (timeline.chunks.at(-1)?.messages.length ?? 0) >= limits.chunk
 }
 
 function replaceChunks(timeline: Timeline, chunks: readonly Chunk[]): Timeline {
