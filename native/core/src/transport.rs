@@ -320,7 +320,12 @@ fn upload_client() -> reqwest::ClientBuilder {
         .connect_timeout(Duration::from_secs(6))
 }
 
-fn server_client(name: &HeaderValue, jar: &Arc<Jar>) -> reqwest::Result<Client> {
+/// How long an event stream may stay silent before its read ends and lets go of
+/// the connection. The shared client gives up on a silent stream after 40 s.
+const STREAM_SILENCE: Duration = Duration::from_secs(45);
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn server_client(name: &HeaderValue, jar: &Arc<Jar>, silence: Duration) -> reqwest::Result<Client> {
     Client::builder()
         .default_headers(HeaderMap::from_iter([(
             HeaderName::from_static(CLIENT_HEADER),
@@ -330,7 +335,7 @@ fn server_client(name: &HeaderValue, jar: &Arc<Jar>) -> reqwest::Result<Client> 
         .redirect(reqwest::redirect::Policy::none())
         .cookie_provider(jar.clone())
         .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(15))
+        .timeout(silence)
         .build()
 }
 
@@ -344,7 +349,8 @@ impl Connection {
         let jar = Arc::new(Jar::default());
         let name = HeaderValue::from_str(&format!("{}/{}", login.client, login.build.version))
             .map_err(|_| "Couldn’t read this build’s version")?;
-        let client = server_client(&name, &jar).map_err(|_| "Couldn’t start the HTTP client")?;
+        let client = server_client(&name, &jar, STREAM_SILENCE)
+            .map_err(|_| "Couldn’t start the HTTP client")?;
         let notify: Arc<Notify> = Arc::new(notify);
         let (timer, rx) = mpsc::channel();
         let target = Arc::downgrade(&notify);
@@ -413,6 +419,7 @@ impl Connection {
         let client = self.client.clone();
         thread::spawn(move || {
             let result = req
+                .timeout(PICTURE_TIMEOUT)
                 .send()
                 .and_then(Response::error_for_status)
                 .ok()
@@ -540,8 +547,7 @@ impl Connection {
                 let req = self
                     .client
                     .get(self.url(&path))
-                    .header(ACCEPT_ENCODING, "identity")
-                    .timeout(Duration::from_secs(86400));
+                    .header(ACCEPT_ENCODING, "identity");
                 thread::spawn(move || {
                     let inbox = Inbox::default();
                     let mut deliver = |kind, data| {
@@ -730,7 +736,7 @@ impl Connection {
         if !self.pool_suspect {
             return;
         }
-        if let Ok(client) = server_client(&self.name, &self.jar) {
+        if let Ok(client) = server_client(&self.name, &self.jar, STREAM_SILENCE) {
             let retired = std::mem::replace(&mut self.client, client);
             thread::spawn(move || drop(retired));
             self.pool_suspect = false;
@@ -1014,6 +1020,72 @@ mod tests {
         answer(&slow, "");
         assert_eq!(status(), (2, 200));
         assert!(requests.try_recv().is_err());
+    }
+
+    fn open_stream(connection: &mut Connection, id: u64) {
+        connection.perform(Effect::Stream {
+            id,
+            path: "/api/events".into(),
+        });
+    }
+
+    #[test]
+    fn a_new_event_stream_leaves_the_old_connections() {
+        let (mut connection, received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        let request = || requests.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        connection.perform(get(1, "/api/first", None));
+        let (first, _, stream) = request();
+        answer(&stream, "Set-Cookie: session=kept; Path=/\r\n");
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap().1,
+            200
+        );
+        connection.perform(Effect::Hangup);
+        open_stream(&mut connection, 2);
+        let (fresh, head, _stream) = request();
+        assert_ne!(fresh, first);
+        assert!(head.to_lowercase().contains("cookie: session=kept"));
+    }
+
+    #[test]
+    fn a_silent_event_stream_lets_go_and_a_live_one_stays() {
+        use std::io::{Read, Write};
+        let (mut connection, _received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        connection.client = server_client(
+            &connection.name,
+            &connection.jar,
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        let mut open = |id| {
+            open_stream(&mut connection, id);
+            let (_, _, mut stream) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+            )
+            .unwrap();
+            stream
+        };
+
+        let mut live = open(1);
+        for _ in 0..15 {
+            live.write_all(b"event: ping\ndata: {}\n\n").unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+        live.set_nonblocking(true).unwrap();
+        assert_eq!(
+            live.read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        live.set_nonblocking(false).unwrap();
+        live.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(live.read(&mut [0]).unwrap(), 0);
     }
 
     #[test]
