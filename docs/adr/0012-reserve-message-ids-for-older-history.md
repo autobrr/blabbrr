@@ -61,7 +61,7 @@ The fetch uses a second connection with its own client name. Asking for `draft/c
 
 soju asks for a receipt after every live message and repeats what has none after a reconnect. blabbrr answers once the message is saved, so a stop or a crash in between leaves it to be repeated. A stop asks soju for one last answer, saves everything before it, sends the receipts and takes nothing more, for at most two seconds. After a lost connection blabbrr still knows which saved messages have no receipt and skips them when soju repeats them. After a crash it does not, so messages from the last few milliseconds can show twice. A receipt that was sent but never reached soju has the same effect.
 
-soju asks for no receipt for what it repeats and takes it for delivered as it sends it. A crash or a lost connection during the repeat loses the rest of it from live chat, and it stays in soju. The job reads the network's own encrypted login each time it connects and keeps no copy.
+soju asks for no receipt for what it repeats and takes it for delivered as it sends it. The IRC library hands over a conversation's repeat once it is complete. A crash or a lost connection before that can lose the whole repeat from live chat, although soju still holds it. The job reads the network's own encrypted login each time it connects and keeps no copy.
 
 A lost connection is tried again for five minutes. After that the job fails with a reason and keeps what it fetched, so Try again continues there. A soju that keeps messages in memory answers that it does not know the command, and that ends the job as unavailable. One conversation that soju cannot read fails the whole network, because the messages of a network are placed together. The reason names it.
 
