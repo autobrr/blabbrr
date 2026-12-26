@@ -5,8 +5,6 @@ import (
 	"errors"
 
 	"github.com/ergochat/irc-go/ircmsg"
-
-	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
 var ErrChannelConflict = errors.New("this channel name conflicts with another conversation on this network")
@@ -65,7 +63,7 @@ func (s *Session) Follow(ctx context.Context, name string) (uint64, error) {
 func refusedJoin(m ircmsg.Message) (channel string, ok bool) {
 	switch m.Command {
 	case "403", "405", "407", "437", "470", "471", "473", "474", "475", "476", "477", "479", "480", "485", "489", "520":
-		if len(m.Params) >= 3 && domain.IsChannelName(m.Params[1]) {
+		if len(m.Params) >= 3 {
 			return m.Params[1], true
 		}
 	case "FAIL":
