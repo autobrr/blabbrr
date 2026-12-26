@@ -3,12 +3,15 @@ package history
 import (
 	"cmp"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -334,5 +337,56 @@ func TestActiveLooksUpEachConversationOnceInsteadOfJoiningEveryLine(t *testing.T
 			steps["SEARCH message_log USING COVERING "+lookup] != 1 || steps["SEARCH message_log USING "+lookup] != 2 {
 			t.Errorf("wanted one probe and one read of the rest for each conversation, SQLite used %v", plan)
 		}
+	}
+}
+
+func TestActiveDoesNotReadTheChatBeforeTheNewestLines(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	lounge, err := r.reader.BufferMeta(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.store.reader.SetMaxOpenConns(1)
+	pages := func() (total int) {
+		t.Helper()
+		conn, err := r.store.reader.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.Raw(func(raw any) error {
+			for _, counter := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+				n, _, err := raw.(sqlite.DBStatus).Status(counter, false)
+				if err != nil {
+					return err
+				}
+				total += n
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return total
+	}
+	said := 0
+	read := func(count int) int {
+		t.Helper()
+		drafts := make([]Draft, count)
+		for i := range drafts {
+			drafts[i] = line(r.lounge, said, "ivy", "a line of chat")
+			said++
+		}
+		r.say(t, drafts...)
+		before := pages()
+		active, err := r.reader.Active(ctx, lounge.Network, 0, domain.UnixMilli(math.MaxInt64), 10, false)
+		if err != nil || len(active) != 1 {
+			t.Fatalf("active conversations are %+v: %v", active, err)
+		}
+		return pages() - before
+	}
+	few := read(2 * activeProbe)
+	if many := read(5000); many > few+20 {
+		t.Fatalf("listing the active conversations read %d pages for %d messages and %d for %d", few, 2*activeProbe, many, said)
 	}
 }
