@@ -355,6 +355,34 @@ func TestSessionJoinsAChannelWhileRunningAndKeepsItAfterAReconnect(t *testing.T)
 	sink.waitFor(t, "join of #later again after the reconnect", func(lines []ircconn.Line, _ []ircconn.Status) bool { return joins(lines) == 2 })
 }
 
+func TestTheUsernameStartsTheWayServersAccept(t *testing.T) {
+	for _, row := range []struct{ nick, username, want string }{
+		{"silt", "", "silt"},
+		{"_silt_", "", "silt_"},
+		{"`silt", "", "silt"},
+		{"[silt]", "", "[silt]"},
+		{"___", "", "blabbrr"},
+		{"_silt_", "_ident", "_ident"},
+	} {
+		t.Run(row.nick+" "+row.username, func(t *testing.T) {
+			sent := make(chan string, 1)
+			server := startNetwork(t, simnet.Options{Registration: func(command string, params []string) {
+				if command == "USER" {
+					select {
+					case sent <- params[0]:
+					default:
+					}
+				}
+			}})
+			_, sink := startSession(t, server, ircconn.Config{Nick: row.nick, Username: row.username})
+			sink.waitFor(t, "ready", lastNick(row.nick))
+			if got := <-sent; got != row.want {
+				t.Fatalf("the username is %q, want %q", got, row.want)
+			}
+		})
+	}
+}
+
 func TestSessionLeavesAChannelAndDoesNotRejoinItAfterAReconnect(t *testing.T) {
 	server := startNetwork(t, simnet.Options{})
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#chat"}, {Name: "#stay"}}})

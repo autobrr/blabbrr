@@ -386,11 +386,18 @@ func (s *Session) onRoster(message ircmsg.Message) {
 	s.membersChanged(s.track(message), domain.NickChange{})
 }
 
+// usernameFor is the username that goes with a nick. Some servers, among them
+// Libera.Chat, refuse one that starts with an underscore or a backtick, which
+// a nick may.
+func usernameFor(nick string) string {
+	return cmp.Or(strings.TrimLeft(nick, "_`-"), "blabbrr")
+}
+
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
-		User:          cmp.Or(s.config.Username, s.config.Nick),
+		User:          cmp.Or(s.config.Username, usernameFor(s.config.Nick)),
 		RealName:      cmp.Or(s.config.Realname, s.config.Nick),
 		Password:      s.config.ServerPassword,
 		RequestCaps:   []string{"cap-notify", "server-time", tagsCap, "multi-prefix", "userhost-in-names", "chghost", "extended-join", "account-notify", "account-tag", "away-notify", "setname", "invite-notify", batchCap, echoCap, labelCap},
