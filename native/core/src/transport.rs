@@ -1,5 +1,5 @@
 use crate::images::{self, Prepared};
-use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Input, Script};
+use crate::{Attachment, Auth, Chat, Effect, Event, GateProblem, Inbox, Input, Script};
 use bytes::Bytes;
 use reqwest::{
     Url,
@@ -530,25 +530,24 @@ impl Connection {
                     .header(ACCEPT_ENCODING, "identity")
                     .timeout(Duration::from_secs(86400));
                 thread::spawn(move || {
+                    let inbox = Inbox::default();
+                    let mut deliver = |kind, data| {
+                        let Some(send) = notify.upgrade() else {
+                            return false;
+                        };
+                        if inbox.push(kind, data) {
+                            let inbox = inbox.clone();
+                            send(Event::Input(Input::Frames { id, inbox }));
+                        }
+                        true
+                    };
                     let response = req.send().and_then(Response::error_for_status);
                     if let Ok(stream) = response {
                         let reader = BufReader::with_capacity(64 * 1024, stream);
-                        read_stream(reader, &token, |kind, data| {
-                            let Some(send) = notify.upgrade() else {
-                                return false;
-                            };
-                            send(Event::Input(Input::Frames { id, kind, data }));
-                            true
-                        });
+                        read_stream(reader, &token, &mut deliver);
                     }
-                    if token.strong_count() > 0
-                        && let Some(send) = notify.upgrade()
-                    {
-                        send(Event::Input(Input::Frames {
-                            id,
-                            kind: "error".into(),
-                            data: vec![String::new()],
-                        }));
+                    if token.strong_count() > 0 {
+                        deliver("error".into(), String::new());
                     }
                 });
             }
@@ -819,28 +818,15 @@ async fn send_file(
 fn read_stream(
     mut reader: BufReader<impl Read>,
     lease: &Weak<()>,
-    mut send: impl FnMut(String, Vec<String>) -> bool,
+    mut send: impl FnMut(String, String) -> bool,
 ) {
     let mut kind = String::new();
     let mut data: Option<String> = None;
-    let mut messages = Vec::new();
     let mut line = String::new();
     while lease.strong_count() > 0 {
-        if !messages.is_empty()
-            && (messages.len() == 64 || !reader.buffer().contains(&b'\n'))
-            && !send("message".into(), std::mem::take(&mut messages))
-        {
-            return;
-        }
         line.clear();
         let read = reader.read_line(&mut line);
-        if lease.strong_count() == 0 {
-            return;
-        }
-        if matches!(read, Ok(0) | Err(_)) {
-            if !messages.is_empty() {
-                send("message".into(), messages);
-            }
+        if lease.strong_count() == 0 || matches!(read, Ok(0) | Err(_)) {
             return;
         }
         let line = line.trim_end_matches(['\r', '\n']);
@@ -856,18 +842,9 @@ fn read_stream(
             }
         } else if line.is_empty()
             && let Some(data) = data.take()
+            && !send(std::mem::take(&mut kind), data)
         {
-            if kind == "message" {
-                messages.push(data);
-                kind.clear();
-            } else {
-                if !messages.is_empty() && !send("message".into(), std::mem::take(&mut messages)) {
-                    return;
-                }
-                if !send(std::mem::take(&mut kind), vec![data]) {
-                    return;
-                }
-            }
+            return;
         }
     }
 }
@@ -1260,7 +1237,7 @@ mod tests {
         let event = next();
         reply.join().unwrap();
         assert!(
-            matches!(event, Event::Input(Input::Frames { id: 7, kind, .. }) if kind == "error")
+            matches!(event, Event::Input(Input::Frames { id: 7, inbox }) if inbox.take()[0].0 == "error")
         );
     }
 
@@ -1527,31 +1504,39 @@ mod tests {
     }
 
     #[test]
-    fn messages_batch_only_between_other_events_and_never_wait_on_the_socket() {
-        let lease = Arc::new(());
-        let mut stream = "event: message\r\ndata: 1\r\n\r\nevent: message\ndata: 2\n\n".to_string();
-        stream.push_str("event: read\ndata: first\ndata: second\n\n");
-        for id in 3..70 {
-            stream.push_str(&format!("event: message\ndata: {id}\n\n"));
-        }
-        stream.push_str("event: message\ndata: unfinished");
+    fn events_wait_together_in_order_while_the_window_is_busy() {
         let mut events = vec![];
+        for id in 0..747 {
+            events.push(("message".to_string(), format!("{{\"id\":{id}}}")));
+            events.push(("members".to_string(), "first\nsecond".to_string()));
+        }
+        let mut body = "event: message\r\ndata: hello\r\n\r\n".to_string();
+        for (kind, data) in &events {
+            body.push_str(&format!("event: {kind}\n"));
+            for line in data.lines() {
+                body.push_str(&format!("data: {line}\n"));
+            }
+            body.push('\n');
+        }
+        let inbox = Inbox::default();
+        let lease = Arc::new(());
+        let mut wakes = 0;
+        let mut received = vec![];
         read_stream(
-            BufReader::new(stream.as_bytes()),
+            BufReader::new(body.as_bytes()),
             &Arc::downgrade(&lease),
             |kind, data| {
-                events.push((kind, data));
+                wakes += usize::from(inbox.push(kind, data));
+                if received.is_empty() {
+                    received = inbox.take();
+                }
                 true
             },
         );
-        assert_eq!(events.len(), 4);
-        assert_eq!(events[0], ("message".into(), vec!["1".into(), "2".into()]));
-        assert_eq!(events[1], ("read".into(), vec!["first\nsecond".into()]));
-        assert_eq!(
-            events[2].1,
-            (3..67).map(|i| i.to_string()).collect::<Vec<_>>()
-        );
-        assert_eq!(events[3].1, ["67", "68", "69"]);
+        assert_eq!(received, [("message".to_string(), "hello".to_string())]);
+        assert_eq!(wakes, 2, "one wake for each time the inbox was emptied");
+        assert_eq!(inbox.take(), events);
+        assert!(inbox.take().is_empty());
     }
 
     #[test]
@@ -1563,7 +1548,7 @@ mod tests {
             &Arc::downgrade(&lease),
             |kind, data| {
                 assert_eq!(kind, "message");
-                delivered.extend(data);
+                delivered.push(data);
                 true
             },
         );
@@ -1590,7 +1575,7 @@ mod tests {
             &Arc::downgrade(&lease),
             |kind, data| {
                 assert_eq!(kind, "message");
-                assert_eq!(data, ["first"]);
+                assert_eq!(data, "first");
                 delivered = true;
                 false
             },

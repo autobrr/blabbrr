@@ -18,6 +18,14 @@ fn page(messages: Vec<Value>, head: u64, newer: bool) -> Value {
     json!({"head":head,"messages":messages,"hasOlder":true,"hasNewer":newer})
 }
 
+fn waiting<'a>(events: impl IntoIterator<Item = (&'a str, String)>) -> Inbox {
+    let inbox = Inbox::default();
+    for (kind, data) in events {
+        inbox.push(kind.into(), data);
+    }
+    inbox
+}
+
 impl Chat {
     fn input(&mut self, input: impl Into<Input>) {
         assert!(self.apply(input).is_some(), "{}", self.problem);
@@ -58,8 +66,7 @@ impl Chat {
         let id = self.stream_id();
         self.apply(Input::Frames {
             id,
-            kind: kind.into(),
-            data: vec![value.to_string()],
+            inbox: waiting([(kind, value.to_string())]),
         })
         .expect("accepted frame")
     }
@@ -1980,8 +1987,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     assert_ne!(chat.stream_id(), old);
     chat.input(Input::Frames {
         id: old,
-        kind: "snapshot".into(),
-        data: vec![snapshot(6).to_string()],
+        inbox: waiting([("snapshot", snapshot(6).to_string())]),
     });
     assert_eq!(
         chat.link,
@@ -1991,8 +1997,7 @@ fn resume_checks_the_stream_without_reopening_a_fresh_connection() {
     chat.frame("snapshot", snapshot(6));
     chat.input(Input::Frames {
         id: old,
-        kind: "error".into(),
-        data: vec![String::new()],
+        inbox: waiting([("error", String::new())]),
     });
     assert_eq!(chat.link, Link::Live, "discard the prior stream error");
 }
@@ -2225,14 +2230,14 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
         let history = chat.http("/messages?");
         chat.response(history, page(vec![line(6)], 6, false));
         chat.read(true, true);
-        let mut data = vec![];
+        let mut events = vec![];
         for id in 7..70 {
             let mut message = line(id);
             if id % 3 == 0 {
                 message["buffer"] = json!(1);
             }
             if batched {
-                data.push(message.to_string());
+                events.push(("message", message.to_string()));
             } else {
                 chat.frame("message", message);
             }
@@ -2240,8 +2245,7 @@ fn buffered_messages_match_individual_delivery_in_every_room() {
         if batched {
             chat.input(Input::Frames {
                 id: chat.stream_id(),
-                kind: "message".into(),
-                data,
+                inbox: waiting(events),
             });
         }
         chat

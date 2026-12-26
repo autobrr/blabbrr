@@ -397,8 +397,8 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
   }
 }
 
-export function frames(id: number, type: string, batch: string[]) {
-  for (const data of batch) {
+export function frames(id: number, batch: [type: string, data: string][]) {
+  for (const [type, data] of batch) {
     if (id !== streamId) return
     listeners.get(type)?.({ type, data })
   }
