@@ -78,7 +78,9 @@ func wholeIndex(haystack, needle string) (int, bool) {
 			return 0, false
 		}
 		start, end := offset+index, offset+index+len(needle)
-		if (start == 0 || !wordByte(haystack[start-1])) && (end == len(haystack) || !wordByte(haystack[end])) {
+		before, _ := utf8.DecodeLastRuneInString(haystack[:start])
+		after, _ := utf8.DecodeRuneInString(haystack[end:])
+		if !wordRune(before) && !wordRune(after) {
 			return start, true
 		}
 		offset = start + 1
@@ -86,8 +88,8 @@ func wholeIndex(haystack, needle string) (int, bool) {
 	return 0, false
 }
 
-func wordByte(char byte) bool {
-	return char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || strings.IndexByte("-_{}|^`", char) >= 0 || char >= utf8.RuneSelf
+func wordRune(char rune) bool {
+	return unicode.IsLetter(char) || unicode.IsNumber(char) || unicode.IsMark(char) || strings.ContainsRune("-_{}|^`", char)
 }
 
 func fold(text string) string {
