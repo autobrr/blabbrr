@@ -1,10 +1,12 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
@@ -74,6 +76,27 @@ func (b *Bouncer) Powers(ctx context.Context, buffer domain.BufferID) (Powers, e
 		return none, nil
 	}
 	return Powers{May: may, ByAccount: session.AccountMasks()}, nil
+}
+
+// moderateEach changes the rank of each nick in a list separated by spaces. A
+// nick that is refused does not keep the others from their turn.
+func (b *Bouncer) moderateEach(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
+	nicks := strings.Fields(action.Nick)
+	if !slices.Contains([]moderation.Kind{moderation.Op, moderation.Deop, moderation.Voice, moderation.Devoice}, action.Kind) || len(nicks) < 2 {
+		return b.moderate(ctx, network, channel, action)
+	}
+	all := Moderated{Confirmed: true}
+	var refused error
+	for _, nick := range nicks {
+		action.Nick = nick
+		one, err := b.moderate(ctx, network, channel, action)
+		if refused == nil {
+			refused = err
+		}
+		all.Confirmed = all.Confirmed && one.Confirmed
+		all.Note = cmp.Or(all.Note, one.Note)
+	}
+	return all, refused
 }
 
 func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
