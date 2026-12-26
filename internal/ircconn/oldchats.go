@@ -7,9 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"io"
-	"log"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,30 +98,9 @@ type historyPlace struct {
 }
 
 func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
-	conn := &ircevent.Connection{
-		Server:            login.Address,
-		Nick:              cmp.Or(login.Nick, nickFrom(login.Account)),
-		User:              login.Account,
-		RealName:          "blabbrr",
-		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, "soju.im/no-implicit-names"},
-		UseSASL:           true,
-		SASLLogin:         login.Account,
-		SASLPassword:      login.Password,
-		Timeout:           listingWait,
-		KeepAlive:         time.Minute,
-		ReconnectFreq:     time.Hour,
-		QuitMessage:       "blabbrr",
-		Version:           "blabbrr",
-		MaxTotalBatchSize: historyBatchBytes,
-		Log:               log.New(io.Discard, "", 0),
-		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dial(ctx, listingWait, network, address, login.TLS, login.Pins)
-		},
-	}
+	conn := bouncerConnection(ctx, login)
 	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{})}
 	lost := sync.OnceFunc(func() { close(chats.lost) })
-	var refused atomic.Bool
-	conn.AddCallback(ircevent.ERR_SASLFAIL, func(ircmsg.Message) { refused.Store(true) })
 	conn.AddDisconnectCallback(func(ircmsg.Message) { lost() })
 	conn.AddBatchCallback(func(batch *ircevent.Batch) bool {
 		if len(batch.Params) < 2 || batch.Params[1] != historyBatch && batch.Params[1] != historyListBatch {
@@ -143,26 +119,8 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 			chats.answer(historyAnswer{err: ErrNoHistory})
 		}
 	})
-	connected := make(chan error, 1)
-	go func() {
-		err := conn.Connect()
-		select {
-		case connected <- err:
-		default:
-		}
-	}()
-	select {
-	case err := <-connected:
-		if err != nil {
-			return nil, connectError(err, refused.Load())
-		}
-	case <-ctx.Done():
-		go func() {
-			if <-connected == nil {
-				conn.Quit()
-			}
-		}()
-		return nil, context.Cause(ctx)
+	if err := signIn(ctx, conn); err != nil {
+		return nil, err
 	}
 	if _, acked := conn.AcknowledgedCaps()[historyCap]; !acked {
 		chats.Close()
@@ -392,6 +350,15 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 		}
 	}
 	return page, nil
+}
+
+// Since is the place to ask for everything from a time onwards.
+func Since(at domain.UnixMilli) (string, error) {
+	encoded, err := json.Marshal(historyPlace{At: at})
+	if err != nil {
+		return "", fmt.Errorf("record where to continue a chat: %w", err)
+	}
+	return string(encoded), nil
 }
 
 func (p *OldPage) name(message ircmsg.Message) {

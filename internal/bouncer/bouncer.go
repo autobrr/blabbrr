@@ -71,6 +71,7 @@ type Snapshot struct {
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
 	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
+	SojuMoves   []domain.SojuMove      `json:"sojuMoves"`
 }
 
 type Options struct {
@@ -78,6 +79,7 @@ type Options struct {
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
 	SojuPatience    time.Duration
+	Move            MoveTiming
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
@@ -129,9 +131,14 @@ type network struct {
 	session     *ircconn.Session
 	generation  uint64
 	sendingOnce bool
-	position    int
-	status      domain.NetworkStatus
-	buffers     map[string]domain.BufferID
+	// held is closed when sending may go on. It is nil while nothing holds the sends back.
+	held    chan struct{}
+	sending int
+	// returning is set while soju takes the network back, when the network can be edited again.
+	returning bool
+	position  int
+	status    domain.NetworkStatus
+	buffers   map[string]domain.BufferID
 	// deleted holds the folded names of channels deleted since blabbrr last
 	// joined them. Their late lines, such as the echo of our own PART, are
 	// dropped so they cannot start a new conversation.
@@ -201,7 +208,7 @@ func (b *Bouncer) Run(ctx context.Context) error {
 	}
 	var importing sync.WaitGroup
 	defer importing.Wait()
-	importing.Go(func() { b.runSojuJobs(ctx) })
+	importing.Go(func() { b.runSoju(ctx) })
 	return b.process(ctx)
 }
 
@@ -210,8 +217,16 @@ func (b *Bouncer) startSavedNetworks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	moves, err := b.reader.SojuMoves(ctx)
+	if err != nil {
+		return err
+	}
+	held := make(map[domain.NetworkID]domain.SojuMoveState, len(moves))
+	for _, move := range moves {
+		held[move.Network] = move.State
+	}
 	for _, entry := range saved {
-		if err := b.startNetwork(ctx, entry); err != nil {
+		if err := b.startNetwork(ctx, entry, held[entry.ID]); err != nil {
 			return err
 		}
 	}
@@ -235,7 +250,7 @@ func (b *Bouncer) AddNetwork(ctx context.Context, config domain.NetworkConfig) (
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
-		if err := b.startNetwork(ctx, saved); err != nil {
+		if err := b.startNetwork(ctx, saved, ""); err != nil {
 			return domain.NetworkStatus{}, err
 		}
 		b.mu.RLock()
@@ -288,7 +303,14 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs}
+	moves, err := b.reader.SojuMoves(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, SojuMoves: make([]domain.SojuMove, 0, len(moves))}
+	for _, move := range moves {
+		snapshot.SojuMoves = append(snapshot.SojuMoves, move.SojuMove)
+	}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -443,8 +465,11 @@ func newNetwork(saved domain.Network) *network {
 	}
 }
 
-func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
+func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network, moving domain.SojuMoveState) error {
 	running := newNetwork(saved)
+	if moving.Holds() {
+		running.held, running.returning = make(chan struct{}), moving == domain.MoveReturning
+	}
 	var created []domain.Event
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)

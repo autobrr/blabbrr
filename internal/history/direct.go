@@ -36,6 +36,17 @@ func (s *Store) SaveDirect(ctx context.Context, id domain.NetworkID, config doma
 		return domain.Network{}, nil, fmt.Errorf("begin connection change: %w", err)
 	}
 	defer rollback(tx)
+	saved, changed, err := s.saveDirect(ctx, tx, id, config)
+	if err != nil {
+		return domain.Network{}, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Network{}, nil, fmt.Errorf("commit direct connection: %w", err)
+	}
+	return saved, changed, nil
+}
+
+func (s *Store) saveDirect(ctx context.Context, tx *sql.Tx, id domain.NetworkID, config domain.NetworkConfig) (domain.Network, []domain.Buffer, error) {
 	if id != 0 {
 		var name string
 		err := tx.QueryRowContext(ctx, `SELECT name FROM networks WHERE id=?`, id).Scan(&name)
@@ -88,9 +99,6 @@ func (s *Store) SaveDirect(ctx context.Context, id domain.NetworkID, config doma
 		if err := open(ch.Name, domain.BufferChannel); err != nil {
 			return domain.Network{}, nil, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Network{}, nil, fmt.Errorf("commit direct connection: %w", err)
 	}
 	return saved, changed, nil
 }

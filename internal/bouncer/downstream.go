@@ -208,6 +208,9 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 	case len(speech.ReplyTo) > maxReplyMsgIDLength || strings.ContainsAny(speech.ReplyTo, " ;\r\n\x00"):
 		return nil, fmt.Errorf("%w: the reply target is not a message id", ErrInvalid)
 	}
+	if err := b.awaitGate(ctx, id, gateWaitIRC); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	kept := func(text string) string { return text }

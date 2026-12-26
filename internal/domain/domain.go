@@ -393,6 +393,50 @@ func (j SojuJob) Active() bool {
 
 type SojuJobChanged struct{ Job SojuJob }
 
+type SojuMoveState string
+
+const (
+	MoveWaiting    SojuMoveState = "waiting"
+	MoveChecking   SojuMoveState = "checking"
+	MovePausing    SojuMoveState = "pausing"
+	MoveFetching   SojuMoveState = "fetching"
+	MoveConnecting SojuMoveState = "connecting"
+	MoveReturning  SojuMoveState = "returning"
+	MoveMoved      SojuMoveState = "moved"
+	MoveFailed     SojuMoveState = "failed"
+)
+
+func (s SojuMoveState) Active() bool { return s != MoveMoved && s != MoveFailed }
+
+// Holds reports whether soju may be paused, so that nothing can be sent.
+func (s SojuMoveState) Holds() bool {
+	return s == MovePausing || s == MoveFetching || s == MoveConnecting || s == MoveReturning
+}
+
+type MoveNeed string
+
+const (
+	NeedsInvite MoveNeed = "invite"
+	NeedsKey    MoveNeed = "key"
+)
+
+type MoveRoom struct {
+	Name   string   `json:"name"`
+	Reason string   `json:"reason,omitzero"`
+	Needs  MoveNeed `json:"needs,omitzero"`
+}
+
+type SojuMove struct {
+	Network   NetworkID     `json:"network"`
+	State     SojuMoveState `json:"state"`
+	Reason    string        `json:"reason,omitzero"`
+	Untrusted string        `json:"untrusted,omitzero"`
+	Paused    bool          `json:"paused,omitzero"`
+	Channels  []MoveRoom    `json:"channels"`
+}
+
+type SojuMoveChanged struct{ Move SojuMove }
+
 type NickChange struct {
 	Added   string `json:"added,omitempty"`
 	Removed string `json:"removed,omitempty"`
@@ -540,6 +584,7 @@ func (NetworkRemoved) event()            {}
 func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
 func (SojuJobChanged) event()            {}
+func (SojuMoveChanged) event()           {}
 func (NetworksOrdered) event()           {}
 func (MembersChanged) event()            {}
 func (PersonChanged) event()             {}

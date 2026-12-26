@@ -140,10 +140,7 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 		}
 		for _, m := range page {
 			after = m.ID
-			person := m.Nick
-			if to, text, sent := strings.Cut(m.Text, ": "); m.Self && sent {
-				person, m.Text = to, text
-			}
+			person := noticeWith(&m)
 			if room, fetched := people[domain.Fold(person)]; fetched {
 				notices[room] = append(notices[room], m)
 			}
@@ -153,6 +150,16 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 		}
 	}
 	return notices, nil
+}
+
+// noticeWith names the other side of a private notice, which live chat keeps
+// in the server conversation, and brings its text back to what was said.
+func noticeWith(m *domain.Message) string {
+	if to, text, sent := strings.Cut(m.Text, ": "); m.Self && sent {
+		m.Text = text
+		return to
+	}
+	return m.Nick
 }
 
 func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved domain.MessageID, notices []domain.Message) (overlap, error) {

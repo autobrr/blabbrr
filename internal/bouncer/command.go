@@ -31,6 +31,9 @@ const (
 	commandCloseQuery
 )
 
+// speaks reports whether a command changes something on the IRC network.
+func (k commandKind) speaks() bool { return k <= commandNick }
+
 type command struct {
 	kind   commandKind
 	target string

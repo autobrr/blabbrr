@@ -31,6 +31,62 @@ type directTrial struct {
 	live       *networkSink
 	forwarding atomic.Pointer[networkSink]
 	released   chan struct{}
+	// refused is set for a trial that goes on without the channels that keep us out.
+	refused map[string]domain.MoveRoom
+	overdue bool
+}
+
+const (
+	heldEvents    = 4096
+	maxHeldEvents = 16 * heldEvents
+)
+
+type refusedLoginError string
+
+func (e refusedLoginError) Error() string { return string(e) }
+
+type lostTrialError string
+
+func (e lostTrialError) Error() string { return string(e) }
+
+func newLenientTrial(config domain.NetworkConfig, wait time.Duration, cancelSave context.CancelCauseFunc) *directTrial {
+	trial := newDirectTrial(config, wait, cancelSave)
+	trial.refused = make(map[string]domain.MoveRoom)
+	return trial
+}
+
+func (t *directTrial) lenient() bool { return t.refused != nil }
+
+func (t *directTrial) settledLocked() bool {
+	if !t.lenient() {
+		return t.ready.Phase == domain.PhaseReady && len(t.pending) == 0
+	}
+	if !t.signedIn {
+		return false
+	}
+	if t.overdue {
+		return true
+	}
+	for key := range t.pending {
+		if room, refused := t.refused[key]; !refused || room.Needs == domain.NeedsInvite && t.invites {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *directTrial) leftOutLocked() []domain.MoveRoom {
+	rooms := make([]domain.MoveRoom, 0, len(t.pending))
+	for key, name := range t.pending {
+		room, refused := t.refused[key]
+		if !refused {
+			room.Reason = "The server did not answer in time."
+		}
+		room.Name = name
+		rooms = append(rooms, room)
+	}
+	slices.SortFunc(rooms, func(a, b domain.MoveRoom) int { return strings.Compare(a.Name, b.Name) })
+	return rooms
 }
 
 func newDirectTrial(config domain.NetworkConfig, wait time.Duration, cancelSave context.CancelCauseFunc) *directTrial {
@@ -57,7 +113,8 @@ func (t *directTrial) accept(inspect func() (hold bool, err error), deliver func
 	if t.failed != nil {
 		return
 	}
-	if len(t.held) >= 4096 {
+	t.overdue = t.overdue || t.lenient() && t.signedIn && len(t.held) >= heldEvents
+	if len(t.held) >= heldEvents && (!t.overdue || len(t.held) >= maxHeldEvents) {
 		t.failed = fmt.Errorf("%w: too much incoming traffic while waiting for the selected channels. Try fewer channels", ErrInvalid)
 	} else {
 		var hold bool
@@ -66,7 +123,7 @@ func (t *directTrial) accept(inspect func() (hold bool, err error), deliver func
 			t.held = append(t.held, deliver)
 		}
 	}
-	if t.failed != nil || t.ready.Phase == domain.PhaseReady && len(t.pending) == 0 {
+	if t.failed != nil || t.settledLocked() {
 		select {
 		case <-t.done:
 		default:
@@ -88,6 +145,14 @@ func (t *directTrial) Status(s ircconn.Status) {
 		t.reject(s.Untrusted, deliver)
 		return
 	}
+	if t.lenient() && s.LoginRefused != "" {
+		t.reject(refusedLoginError(s.LoginRefused), deliver)
+		return
+	}
+	if t.lenient() && s.Phase == domain.PhaseWaiting {
+		t.reject(lostTrialError(s.Detail), deliver)
+		return
+	}
 	if s.Phase == domain.PhaseWaiting || s.Phase == domain.PhaseStopped {
 		t.reject(fmt.Errorf("%w: could not stay connected to the direct IRC server. Check the server, TLS and login details", ErrInvalid), deliver)
 		return
@@ -95,10 +160,13 @@ func (t *directTrial) Status(s ircconn.Status) {
 	t.accept(func() (bool, error) {
 		if s.Phase == domain.PhaseJoining || s.Phase == domain.PhaseReady {
 			t.mapping, t.signedIn = s.Support, true
+			if t.lenient() && t.expiry == nil {
+				t.expiry = time.AfterFunc(t.wait, t.expire)
+			}
 		}
-		if s.Phase == domain.PhaseReady {
+		if s.Phase == domain.PhaseReady || t.lenient() && t.signedIn {
 			if s.Support.Fold(s.Nick) != s.Support.Fold(t.nick) {
-				return false, fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
+				return false, errNickHeld
 			}
 			t.ready = s
 		}
@@ -112,7 +180,8 @@ func (t *directTrial) Line(line ircconn.Line) {
 		return
 	}
 	deliver := func(live networkSink) { live.Line(line) }
-	if line.Left || line.Self && (line.Kind == domain.KindNick || line.Kind == domain.KindPart) {
+	left := line.Left || line.Self && line.Kind == domain.KindPart
+	if left && !t.lenient() || line.Self && line.Kind == domain.KindNick {
 		t.reject(fmt.Errorf("%w: the nick or channel membership changed during the switch", ErrInvalid), deliver)
 		return
 	}
@@ -120,6 +189,10 @@ func (t *directTrial) Line(line ircconn.Line) {
 		key := domain.Fold(line.Target)
 		name, ok := t.pending[key]
 		if !ok || t.mapping.Fold(name) != t.mapping.Fold(line.Target) {
+			return true, nil
+		}
+		if line.Kind == domain.KindError && t.lenient() {
+			t.refused[key] = refusedRoom(line)
 			return true, nil
 		}
 		if line.Kind == domain.KindError {
@@ -135,9 +208,23 @@ func (t *directTrial) Line(line ircconn.Line) {
 	}, deliver)
 }
 
+var errNickHeld = fmt.Errorf("%w: the nick is unavailable. Pause the upstream in soju or choose another nick", ErrInvalid)
+
+func refusedRoom(line ircconn.Line) domain.MoveRoom {
+	room := domain.MoveRoom{Reason: line.Text}
+	switch {
+	case line.InviteOnly:
+		room.Needs = domain.NeedsInvite
+	case line.BadKey:
+		room.Needs = domain.NeedsKey
+	}
+	return room
+}
+
 func (t *directTrial) expire() {
 	t.accept(func() (bool, error) {
-		if len(t.pending) == 0 {
+		if len(t.pending) == 0 || t.lenient() {
+			t.overdue = true
 			return false, nil
 		}
 		return false, t.missingLocked()

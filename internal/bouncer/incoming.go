@@ -90,6 +90,8 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
+			case op.line.Echoed && b.confirmSaved(incoming, draft):
+				running.live.prepare(op.line).finish(nil)
 			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
 				// IRC clients still need the line to keep up with the
 				// channel. The stored lines before it go out first.
@@ -136,6 +138,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 		return fmt.Errorf("could not finish saving incoming messages before shutdown: %w", context.DeadlineExceeded)
 	}
 	return nil
+}
+
+// confirmSaved takes a line of our own as the answer to a message that was
+// saved without one, such as before the connection dropped.
+func (b *Bouncer) confirmSaved(ctx context.Context, draft history.Draft) bool {
+	id, err := b.reader.Unconfirmed(ctx, draft)
+	if err == nil {
+		err = b.confirm(ctx, id, draft.Time, draft.MsgID)
+	}
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		b.log.Error().Err(err).Msg("could not match a line of our own with a saved message")
+	}
+	return err == nil
 }
 
 func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) {

@@ -39,10 +39,10 @@ func TestCaughtUpWaitsForAMessageOfYourOwnToBeSaved(t *testing.T) {
 	saving, saved := make(chan struct{}), make(chan struct{})
 	sent := make(chan error, 1)
 	go func() {
-		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) error {
+		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) (func(ircconn.Line), error) {
 			close(saving)
 			<-saved
-			return nil
+			return nil, nil
 		}})
 		select {
 		case sent <- err:

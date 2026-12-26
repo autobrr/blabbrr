@@ -76,13 +76,8 @@ func (s *Store) QueueSojuJob(ctx context.Context, network domain.NetworkID) (dom
 		return domain.SojuJob{}, fmt.Errorf("begin queueing a soju job: %w", err)
 	}
 	defer rollback(tx)
-	if _, err := backfillState(ctx, tx, network); err != nil {
+	if err := queueSojuJob(ctx, tx, network); err != nil {
 		return domain.SojuJob{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO soju_jobs(network_id,position,state) VALUES(?1,(SELECT coalesce(max(position),0)+1 FROM soju_jobs),?2)
- ON CONFLICT(network_id) DO UPDATE SET position=excluded.position,state=excluded.state,reason='' WHERE state IN (?3,?4)`,
-		network, domain.SojuWaiting, domain.SojuFailed, domain.SojuUnavailable); err != nil {
-		return domain.SojuJob{}, fmt.Errorf("queue the soju job of network %d: %w", network, err)
 	}
 	job, err := loadSojuJob(ctx, tx, network)
 	if err != nil {
@@ -92,6 +87,18 @@ func (s *Store) QueueSojuJob(ctx context.Context, network domain.NetworkID) (dom
 		return domain.SojuJob{}, fmt.Errorf("commit a soju job: %w", err)
 	}
 	return job, nil
+}
+
+func queueSojuJob(ctx context.Context, tx *sql.Tx, network domain.NetworkID) error {
+	if _, err := backfillState(ctx, tx, network); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO soju_jobs(network_id,position,state) VALUES(?1,(SELECT coalesce(max(position),0)+1 FROM soju_jobs),?2)
+ ON CONFLICT(network_id) DO UPDATE SET position=excluded.position,state=excluded.state,reason='' WHERE state IN (?3,?4)`,
+		network, domain.SojuWaiting, domain.SojuFailed, domain.SojuUnavailable); err != nil {
+		return fmt.Errorf("queue the soju job of network %d: %w", network, err)
+	}
+	return nil
 }
 
 func (s *Store) SetSojuJob(ctx context.Context, network domain.NetworkID, state domain.SojuState, reason string) (domain.SojuJob, error) {
@@ -142,19 +149,30 @@ func (s *Store) FetchSojuFrom(ctx context.Context, network domain.NetworkID, sou
 	if moved, err := changed.RowsAffected(); err != nil || moved == 0 {
 		return nil, err
 	}
+	empty, err := dropFetched(ctx, tx, network)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit the source of a soju job: %w", err)
+	}
+	return empty, nil
+}
+
+func dropFetched(ctx context.Context, tx *sql.Tx, network domain.NetworkID) ([]domain.BufferID, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.id FROM soju_job_chats c JOIN buffers b ON b.id=c.buffer_id
  WHERE c.network_id=? AND b.closed AND b.imported AND NOT b.deleting AND NOT EXISTS(SELECT 1 FROM message_log m WHERE m.buffer_id=b.id)
  AND NOT b.muted AND b.muted_until=0 AND NOT b.pinned AND b.previews='' AND b.channel_type='auto' AND b.retention IS NULL AND b.event_logging IS NULL
  AND NOT EXISTS(SELECT 1 FROM relays r WHERE r.buffer_id=b.id AND r.chosen)`, network)
 	if err != nil {
-		return nil, fmt.Errorf("find the empty chats of another soju network: %w", err)
+		return nil, fmt.Errorf("find the empty chats of a soju job: %w", err)
 	}
 	empty, err := collect(rows, func(row *sql.Rows) (domain.BufferID, error) {
 		var id domain.BufferID
 		return id, row.Scan(&id)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("find the empty chats of another soju network: %w", err)
+		return nil, fmt.Errorf("find the empty chats of a soju job: %w", err)
 	}
 	for _, forget := range []string{
 		`DELETE FROM soju_job_chats WHERE network_id=?`,
@@ -163,16 +181,13 @@ func (s *Store) FetchSojuFrom(ctx context.Context, network domain.NetworkID, sou
 		`UPDATE reserved_ids SET stage='',staged=0 WHERE network_id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, forget, network); err != nil {
-			return nil, fmt.Errorf("forget the messages of another soju network: %w", err)
+			return nil, fmt.Errorf("forget the messages of a soju job: %w", err)
 		}
 	}
 	for _, id := range empty {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM buffers WHERE id=?`, id); err != nil {
-			return nil, fmt.Errorf("forget an empty chat of another soju network: %w", err)
+			return nil, fmt.Errorf("forget an empty chat of a soju job: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit the source of a soju job: %w", err)
 	}
 	return empty, nil
 }

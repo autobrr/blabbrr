@@ -76,10 +76,14 @@ func (b *Bouncer) Raw(ctx context.Context, id domain.NetworkID, line string, rep
 		}
 		return answered, nil
 	}
-	session, err := b.sessionOf(id)
+	if err := b.awaitGate(ctx, id, gateWaitIRC); err != nil {
+		return RawResult{}, err
+	}
+	session, sent, err := b.speaker(id)
 	if err != nil {
 		return RawResult{}, err
 	}
+	defer sent()
 	done, err := session.Passthrough(ctx, line, reply)
 	switch {
 	case errors.Is(err, ircconn.ErrOperatorPrompt):

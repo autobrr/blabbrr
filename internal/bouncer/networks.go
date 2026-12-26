@@ -241,10 +241,15 @@ var errSendingOnce = fmt.Errorf("%w: one-time invites are being sent. Try again 
 
 func (b *Bouncer) editableNetwork(id domain.NetworkID) (*network, error) {
 	running, err := b.running(id)
-	if err == nil && running.sendingOnce {
+	switch {
+	case err != nil:
+		return nil, err
+	case running.sendingOnce:
 		return nil, errSendingOnce
+	case b.holds(running) && !running.returning:
+		return nil, errMovingChange
 	}
-	return running, err
+	return running, nil
 }
 
 func (b *Bouncer) EditNetwork(ctx context.Context, id domain.NetworkID, edit NetworkEdit) (domain.NetworkStatus, error) {
@@ -418,6 +423,9 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 		if err != nil {
 			return 0, err
 		}
+		if b.holds(running) {
+			return 0, ErrMoving
+		}
 		if confirmed != nil && (running.session != confirmed || confirmed.Generation() != generation) {
 			return 0, ErrOffline
 		}
@@ -480,6 +488,9 @@ func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, re
 
 func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, confirmed history.AutobrrRevision) error {
 	id := running.id
+	if b.holds(running) {
+		return ErrMoving
+	}
 	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
 		return err
 	}

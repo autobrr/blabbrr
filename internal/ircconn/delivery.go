@@ -80,6 +80,8 @@ type awaited struct {
 	hidden    bool
 	private   bool
 	result    chan receipt
+	late      *ircmsg.Message
+	confirm   func(ircmsg.Message)
 }
 
 func (s *Session) negotiated(name string) bool {
@@ -114,7 +116,15 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	s.mu.Lock()
 	waiting := entry.waiting
 	entry.waiting = false
+	confirm := entry.confirm
+	late := !waiting && entry.result != nil && got.echo != nil
+	if late {
+		entry.late, entry.confirm = got.echo, nil
+	}
 	s.mu.Unlock()
+	if late && confirm != nil {
+		confirm(*got.echo)
+	}
 	if !waiting || entry.result == nil {
 		return false
 	}
@@ -123,6 +133,19 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	default:
 	}
 	return true
+}
+
+// confirmLater passes on the echo that arrives after the send gave up on it.
+func (s *Session) confirmLater(entry *awaited, confirm func(ircmsg.Message)) {
+	s.mu.Lock()
+	late := entry.late
+	if late == nil {
+		entry.confirm = confirm
+	}
+	s.mu.Unlock()
+	if late != nil {
+		confirm(*late)
+	}
 }
 
 func (s *Session) claim(message ircmsg.Message) bool {
@@ -234,7 +257,7 @@ func (s *Session) dropAwaitedLocked() []*awaited {
 	return dropped
 }
 
-func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration) (receipt, error) {
+func (s *Session) transmit(ctx context.Context, command, target, payload, reply string, patience time.Duration) (receipt, *awaited, error) {
 	self := s.isSelf(target)
 	s.mu.Lock()
 	var tags map[string]string
@@ -245,7 +268,7 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 	labeled := s.caps[labelCap] && s.caps[batchCap]
 	if !echoed && !labeled {
 		s.mu.Unlock()
-		return receipt{}, s.conn.SendWithTags(tags, command, target, payload)
+		return receipt{}, &awaited{}, s.conn.SendWithTags(tags, command, target, payload)
 	}
 	entry := &awaited{command: command, target: target, payload: payload, result: make(chan receipt, 1)}
 	entry.selfCopy = echoed && self
@@ -262,24 +285,24 @@ func (s *Session) transmit(ctx context.Context, command, target, payload, reply 
 	}
 	if err != nil {
 		s.unexpect(entry)
-		return receipt{}, err
+		return receipt{}, nil, err
 	}
 	if patience > 0 {
 		timer := time.NewTimer(patience)
 		defer timer.Stop()
 		select {
 		case got := <-entry.result:
-			return got, nil
+			return got, entry, nil
 		case <-timer.C:
 			if s.answer(entry, receipt{}) && entry.unclaimed && s.config.OnMissedEcho != nil {
 				s.config.OnMissedEcho()
 			}
-			return <-entry.result, nil
+			return <-entry.result, entry, nil
 		case <-ctx.Done():
 		}
 	}
 	s.answer(entry, receipt{})
-	return <-entry.result, nil
+	return <-entry.result, entry, nil
 }
 
 func (s *Session) sendLabeled(entry *awaited, tags map[string]string, target string) error {
