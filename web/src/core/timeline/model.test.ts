@@ -463,3 +463,34 @@ it("keeps GIF presses on the loaded message and link until the message leaves hi
   expect(returned.gifPresses.size).toBe(0)
   expect(reduce(returned, { type: "gif", id: 5, link: "a", press: "play" })).toBe(returned)
 })
+
+describe("older messages that arrive below the oldest", () => {
+  const added = { type: "olderAdded" } as const
+
+  it("finds them again after the start was reached or an earlier page failed", () => {
+    const start = settle(createTimeline(null, null), history(3), 3)
+    expect(start.hasOlder).toBe(false)
+    const grown = reduce({ ...start, failed: { older: true, newer: false } }, added)
+    expect(grown).toMatchObject({ status: "ready", hasOlder: true, failed: { older: false } })
+    expect(messagesOf(grown)).toEqual(messagesOf(start))
+  })
+
+  it("ignores a page that was read before they arrived", () => {
+    const log = history(limits.page + 5)
+    const near = reduce(settle(createTimeline(null, null), log, log.length), { type: "near", edge: "older", near: true })
+    const [stale] = due(near)
+    const grown = run(near, { type: "requested", slot: "older" }, added, { type: "page", fetch: stale!, page: { messages: [], hasOlder: false, hasNewer: true, head: log.length } })
+    expect(grown.hasOlder).toBe(true)
+    expect(messagesOf(settle(grown, log, log.length))).toHaveLength(log.length)
+  })
+
+  it.each(["empty", "loading"])("loads a room again that is %s", (state) => {
+    const loading = createTimeline(7, null)
+    const [stale] = due(loading)
+    const asked = reduce(loading, { type: "requested", slot: "window" })
+    const nothing = { messages: [], hasOlder: false, hasNewer: false, head: 7 }
+    const before = state === "loading" ? asked : reduce(asked, { type: "page", fetch: stale!, page: nothing })
+    const grown = run(before, added, { type: "page", fetch: stale!, page: nothing }, { type: "live", message: message(9) })
+    expect(messagesOf(settle(grown, [message(2), message(3), message(9)], 9)).map((line) => line.id)).toEqual([2, 3, 9])
+  })
+})

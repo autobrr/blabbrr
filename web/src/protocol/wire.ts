@@ -75,6 +75,7 @@ export const buffer = z.object({
   readMentions: z.array(id).optional(),
   readVersion: id.optional(),
   historyVersion: id.optional(),
+  historyAdded: id.optional(),
   expiredThrough: id.optional(),
   pinned: z.boolean().optional(),
   mutedUntil: id.optional(),
@@ -169,7 +170,15 @@ export const deletionSize = z.object({ messages: id })
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
 
-export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
+export const sojuNetwork = z.object({
+  id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean(),
+  network: id.optional(), history: known(["available", "offline"], undefined).optional(),
+})
+export const sojuJob = z.object({
+  network: id, state: known(["waiting", "fetching", "adding", "done", "failed", "unavailable"], "unknown"),
+  reason: z.string().optional(), chats: z.number(), chatsFetched: z.number(),
+  fetched: z.number(), added: z.number(), present: z.number(), partial: z.boolean().optional(),
+})
 const sojuRoom = z.object({
   name: z.string(), state: known(["joined", "parted", "disconnected", "history", "unknown"], "unknown"),
   detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
@@ -252,6 +261,7 @@ export const uploadDestinations = destinationList.nullable().catch(null)
 export const snapshot = z.object({
   uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
+  sojuJobs: z.array(sojuJob).optional(),
   networks: z.array(networkStatus),
   buffers,
   head: id,
@@ -470,6 +480,7 @@ export type ConnectChange = {
 export type NetworkSettings = z.infer<typeof networkSettings>
 export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
+export type SojuJob = z.infer<typeof sojuJob>
 export type ReadState = z.infer<typeof readState>
 export type Snapshot = z.infer<typeof snapshot>
 export type Preferences = z.infer<typeof preferences>
@@ -504,6 +515,10 @@ export type SetupState = z.infer<typeof setupState>
 export type ServerVersion = z.infer<typeof serverVersion>
 export const quoteModes = ["auto", "always", "never"] as const
 export type QuoteMode = (typeof quoteModes)[number]
+
+export function sojuJobActive({ state }: SojuJob): boolean {
+  return state === "waiting" || state === "fetching" || state === "adding"
+}
 
 export function isConversational(kind: MessageKind): boolean {
   return kind === "message" || kind === "action" || kind === "notice"

@@ -2,10 +2,11 @@ import type { DestinationDraft, directMove, networkEditor, networkSetup } from "
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwork" | "moveSoju" | "search"> & {
+export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwork" | "moveSoju" | "importSoju" | "search"> & {
   saveDestination: (draft: DestinationDraft) => Promise<void>
   search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
+  importSoju: (login: SojuLogin, names: readonly string[], history: boolean) => Promise<void>
   openConversation: (room: number, command: string) => Promise<void>
   addNetwork: (draft: networkSetup.Draft) => Promise<void>
   editNetwork: (id: number, draft: networkEditor.Draft) => Promise<boolean>
@@ -59,6 +60,7 @@ export const calls = {
   sojuNetworks: ["Soju", "SojuLogin"],
   reviewSoju: ["ReviewSoju", "SojuLogin", "String", "String"],
   moveSoju: ["MoveSoju", "DirectDraft"],
-  importSoju: ["Import", "SojuLogin", "Vec<String>"],
+  importSoju: ["Import", "SojuLogin", "Vec<String>", "bool"],
+  bringOldMessages: ["OldMessages", "u64"],
   changePreferences: ["Preferences", "Value"],
 } satisfies { [K in Exclude<DialogMethod, PhoneMethod>]: [string, ...Args<Parameters<DialogApi[K]>>] }

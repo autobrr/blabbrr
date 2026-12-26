@@ -263,7 +263,7 @@ impl Window {
     }
 }
 
-fn explanation(value: &str, size: f32) -> El {
+pub(super) fn explanation(value: &str, size: f32) -> El {
     body_text(value, size, 400., dim())
         .font(TextStyle::new(size, 400.).lh(size * layout::LINEHEIGHT))
         .w_full()

@@ -13,6 +13,10 @@ func ArchiveLine(raw, nick string) (Line, bool) {
 	if err != nil {
 		return Line{}, false
 	}
+	return archivedLine(msg, nick)
+}
+
+func archivedLine(msg ircmsg.Message, nick string) (Line, bool) {
 	p := msg.Params
 	text := ""
 	var kind domain.MessageKind

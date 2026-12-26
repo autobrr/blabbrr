@@ -1753,7 +1753,18 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
             assert_eq!(i, items(&expected["fields"]).len());
             "discover"
         }
-        SojuBody::Picker { rows, list, .. } => {
+        SojuBody::Progress { .. } => panic!("the progress has its own comparison"),
+        SojuBody::Picker {
+            rows,
+            list,
+            history,
+            ..
+        } => {
+            let history = history.unwrap();
+            assert_eq!(json!([history.label, history.hint]), expected["history"]);
+            let choice = find("history");
+            assert_eq!(choice.role, "checkbox");
+            assert!(rt.state.form.on("history"));
             assert_eq!(find("soju-list").label.as_deref(), Some(list.as_str()));
             assert_eq!(rows.len(), items(&expected["rows"]).len());
             for (row, want) in rows.iter().zip(items(&expected["rows"])) {
@@ -4881,6 +4892,8 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
         assert_eq!(button.disabled, web[step]["disabled"]);
     }
     click(rt, "soju-Lantern");
+    click(rt, "history");
+    assert!(!rt.state.form.on("history"));
     click(rt, "import");
     settled(rt);
     assert_eq!(rt.state.screen, Screen::None);
@@ -4903,9 +4916,51 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
             .iter()
             .any(|e| e.label.as_deref() == Some("Import 1 network"))
     );
+    bring_old_messages(rt);
+    discover_soju(rt);
     click(rt, "another-login");
     assert!(rt.find("password").is_some());
     click(rt, "close");
+}
+
+fn bring_old_messages(rt: &mut Runtime<Window>) {
+    let lantern = |s: &Window| {
+        s.chat
+            .networks
+            .iter()
+            .find(|n| n.name == "Lantern")
+            .unwrap()
+            .id
+    };
+    let network = lantern(&rt.state);
+    let detail = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(&*format!("job-detail-{network}")))
+            .and_then(|e| e.text)
+    };
+    assert!(
+        !rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|b| b.network == network && b.name == "wren")
+    );
+    click(rt, &format!("old-messages-{network}"));
+    settled(rt);
+    assert!(detail(rt).is_some());
+    click(rt, "close-progress");
+    assert_eq!(rt.state.screen, Screen::None);
+    wait_for(rt, |s| {
+        s.chat
+            .channels
+            .iter()
+            .any(|b| b.network == network && b.name == "wren" && !b.closed && b.unread == 0)
+            && matches!(
+                s.chat.soju_progress().map(|panel| panel.body),
+                Some(blabbrr_core::SojuBody::Progress { starts: false, .. })
+            )
+    });
 }
 
 fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {

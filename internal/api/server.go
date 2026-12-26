@@ -211,6 +211,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Delete("/networks/{network}", server.scoped((*Server).removeNetwork))
 				bounded.Post("/soju/networks", server.scoped((*Server).sojuNetworks))
 				bounded.Post("/soju/imports", server.scoped((*Server).importSoju))
+				bounded.Post("/soju/history", server.scoped((*Server).bringOldMessages))
 				bounded.Get("/push", server.scoped((*Server).pushKey))
 				bounded.Put("/push/devices", server.scoped((*Server).pushRegister))
 				bounded.Delete("/push/devices", server.scoped((*Server).pushForget))
@@ -803,6 +804,21 @@ func (l sojuLogin) login() bouncer.SojuLogin {
 	return bouncer.SojuLogin{Address: l.Address, TLS: l.TLS, Username: l.Username, Password: l.Password}
 }
 
+func (s *Server) bringOldMessages(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Network domain.NetworkID `json:"network"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	job, err := s.chat.BringOldMessages(r.Context(), body.Network)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, job)
+}
+
 func (s *Server) sojuNetworks(w http.ResponseWriter, r *http.Request) {
 	var body sojuLogin
 	if !decode(w, r, &body) {
@@ -819,12 +835,13 @@ func (s *Server) sojuNetworks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) importSoju(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		sojuLogin
-		Names []string `json:"names"`
+		Names   []string `json:"names"`
+		History bool     `json:"history"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	imported, err := s.chat.ImportSoju(r.Context(), body.login(), body.Names)
+	imported, err := s.chat.ImportSoju(r.Context(), body.login(), body.Names, body.History)
 	if err != nil {
 		s.fail(w, err)
 		return

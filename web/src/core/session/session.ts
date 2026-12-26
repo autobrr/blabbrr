@@ -1,6 +1,7 @@
 import {
   defaultPreferences,
   isConversational,
+  sojuJobActive,
   operatorCommand,
   operatorHint,
   operatorName,
@@ -18,6 +19,7 @@ import {
   type PreferencesChange,
   type PreviewChoice,
   type ReadState,
+  type SojuJob,
   type Account,
   type SetupState,
   type Attachment,
@@ -110,6 +112,7 @@ export type SessionState = {
   readonly offline: boolean
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
+  readonly sojuJobs: ReadonlyMap<NetworkId, SojuJob>
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
@@ -164,6 +167,7 @@ export type SessionOptions = {
     | "removeNetwork"
     | "deleteConversation"
     | "importSoju"
+    | "bringOldMessages"
     | "moveSoju"
     | "confirmCleanup"
     | "saveLogging"
@@ -260,7 +264,8 @@ export type Session = {
   readonly removeNetwork: (network: NetworkId) => Promise<void>
   readonly deleteConversation: (buffer: BufferId) => Promise<void>
   readonly moveSoju: Api["moveSoju"]
-  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
+  readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<number>
+  readonly bringOldMessages: (network: NetworkId) => Promise<void>
   readonly confirmCleanup: Api["confirmCleanup"]
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
@@ -279,7 +284,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: {},
+  support: { "soju-history": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -291,6 +296,7 @@ const initial: SessionState = {
   offline: false,
   synced: false,
   networks: [],
+  sojuJobs: new Map(),
   buffers: [],
   active: null,
   timelines: new Map(),
@@ -1013,7 +1019,13 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const refreshHistory = (was: Buffer | undefined, next: Buffer, head: MessageId) => {
-    if (!was || (next.historyVersion ?? 0) <= (was.historyVersion ?? 0)) return
+    const before = was?.historyVersion ?? 0
+    const version = next.historyVersion ?? 0
+    if (!was || version <= before) return
+    if (version === before + 1 && next.historyAdded === version) {
+      dispatch(next.id, { type: "olderAdded" })
+      return
+    }
     const { notification } = state
     const mention = notification?.opening && notification.buffer === next.id ? notification.message : undefined
     dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head, mention })
@@ -1063,7 +1075,15 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const applySojuJob = (job: SojuJob) => {
+    const was = state.sojuJobs.get(job.network)
+    patch({ sojuJobs: new Map(state.sojuJobs).set(job.network, job) })
+    const network = state.networks.find((entry) => entry.id === job.network)
+    if (network && was && sojuJobActive(was) && job.state === "failed") patch({ notice: `Could not get all old messages from ${network.name}. Open Import from soju to try again.` })
+  }
+
   const forget = (network: NetworkId) => {
+    if (state.sojuJobs.has(network)) patch({ sojuJobs: new Map([...state.sojuJobs].filter(([id]) => id !== network)) })
     confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
     drop(gone, network, state.networks.filter((entry) => entry.id !== network))
@@ -1110,6 +1130,7 @@ export function createSession(options: SessionOptions): Session {
           roster: roster.clear(),
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
+          sojuJobs: new Map(event.snapshot.sojuJobs?.map((job) => [job.network, job])),
           buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
           preferences: shown(book),
           savedPreferences: book.saved,
@@ -1169,6 +1190,9 @@ export function createSession(options: SessionOptions): Session {
         return
       case "preferences":
         settle({ book: heard(book, event.preferences), send: null })
+        return
+      case "sojuJob":
+        applySojuJob(event.job)
         return
       case "networkRemoved":
         forget(event.network)
@@ -2027,11 +2051,22 @@ export function createSession(options: SessionOptions): Session {
       if (connection === stream) applyNetwork(direct)
       return direct
     },
-    async importSoju(login, names) {
+    async importSoju(login, names, history) {
       const connection = stream
-      const imported = await api.importSoju(login, names)
-      if (connection === stream) imported.forEach(applyNetwork)
+      const imported = await api.importSoju(login, names, history)
+      if (connection === stream) {
+        for (const network of imported) {
+          applyNetwork(network)
+          if (history && !state.sojuJobs.has(network.id)) applySojuJob({ network: network.id, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 })
+        }
+      }
       return imported.length
+    },
+    async bringOldMessages(network) {
+      const connection = stream
+      const was = state.sojuJobs.get(network)
+      const job = await api.bringOldMessages(network)
+      if (connection === stream && state.sojuJobs.get(network) === was) applySojuJob(job)
     },
     dismissNotice: () => patch({ notice: null }),
   }

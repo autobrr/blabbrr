@@ -387,6 +387,14 @@ func (s *Session) SetIgnored(masks []string) {
 	s.mu.Unlock()
 }
 
+func (s *Session) Ignores(line Line) bool {
+	source := line.Nick
+	if line.User != "" {
+		source += "!" + line.User
+	}
+	return !line.Self && s.ignores(source)
+}
+
 func (s *Session) ignores(source string) bool {
 	nick, rest, person := strings.Cut(source, "!")
 	if !person && strings.Contains(source, ".") {

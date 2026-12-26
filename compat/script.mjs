@@ -210,6 +210,24 @@ export async function play({ root, irc, version }) {
       throw error
     }
   }
+  const oldMessages = async () => {
+    const login = { address: irc, tls: false, ...account }
+    const ended = async (network) => {
+      await until(() => ["done", "failed", "unavailable"].includes(state().sojuJobs.get(network)?.state), "the end of the job for old messages")
+      const { state: end, added } = state().sojuJobs.get(network)
+      assert.equal(end, "done")
+      return added
+    }
+    assert.equal(await session.importSoju(login, ["Lantern"], true), 1)
+    const { id } = state().networks.find((entry) => entry.name === "Lantern")
+    assert(await ended(id) > 400, "The old messages did not arrive")
+    const workshop = await until(() => state().buffers.find((buffer) => buffer.network === id && buffer.name === "#workshop"), "the channel from soju")
+    assert.equal(workshop.unread, 0)
+    const [lantern] = await api.sojuNetworks(login)
+    assert.equal(lantern.history, "available")
+    await session.bringOldMessages(id)
+    assert(await ended(id) > 400, "Asking again changed the count")
+  }
   const members = () => until(() => state().roster.state === "ready", "the members of the channel")
   const delivered = (wanted, name) => until(() => {
     const sent = lines().find((message) => message.self && wanted(message))
@@ -304,6 +322,8 @@ export async function play({ root, irc, version }) {
     await live()
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
     assert.equal(state().savedPreferences.emoticons, !emoticons, "The reconnect lost the saved preference")
+
+    if (state().support["soju-history"]) await oldMessages()
 
     await chat("good night")
     assert.deepEqual(refused(), [], "The server turned a request down")

@@ -41,6 +41,8 @@ import {
   serverVersion,
   setupState,
   sojuImport,
+  sojuJob,
+  type SojuJob,
   sojuReview,
   sojuNetworks,
   uploaded,
@@ -237,7 +239,8 @@ export type Api = {
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
   readonly reviewSoju: (login: SojuLogin, id: string, name: string) => Promise<SojuReview>
   readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
-  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<NetworkStatus[]>
+  readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<NetworkStatus[]>
+  readonly bringOldMessages: (network: NetworkId) => Promise<SojuJob>
   readonly pushKey: () => Promise<PushKey>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
@@ -548,7 +551,8 @@ export function createApi(options: ApiOptions = {}): Api {
     sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
     reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
     moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),
-    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
+    importSoju: async (login, names, history) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names, history }, timeoutMs: 60_000 })).networks,
+    bringOldMessages: (network) => request("POST", "/api/soju/history", sojuJob, { body: { network } }),
     pushKey: () => request("GET", "/api/push", pushKey),
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),

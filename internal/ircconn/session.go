@@ -121,22 +121,23 @@ func (s Support) Fold(name string) string {
 }
 
 type Line struct {
-	Received   time.Time
-	LiveText   string
-	Joined     *Support
-	Left       bool
-	InviteOnly bool
-	Target     string
-	Kind       domain.MessageKind
-	Nick       string
-	Text       string
-	Style      []domain.Span
-	Role       domain.Role
-	Time       time.Time
-	Self       bool
-	Quiet      bool
-	MsgID      string
-	ReplyTo    string
+	Received    time.Time
+	LiveText    string
+	Joined      *Support
+	Left        bool
+	InviteOnly  bool
+	Target      string
+	Kind        domain.MessageKind
+	Nick        string
+	Text        string
+	Style       []domain.Span
+	Role        domain.Role
+	Time        time.Time
+	Self        bool
+	Unconfirmed bool
+	Quiet       bool
+	MsgID       string
+	ReplyTo     string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
@@ -206,6 +207,7 @@ type Session struct {
 	readers       []*reader
 	caps          map[string]bool
 	awaited       []*awaited
+	unsaved       unsaved
 	inquiries     []*inquiry
 	relays        []*relay
 	isupport      isupport
@@ -306,36 +308,45 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 		if err := s.limiter.Wait(ctx); err != nil {
 			return lines, fmt.Errorf("wait for send slot: %w", err)
 		}
-		payload := piece
-		if action {
-			payload = actionPrefix + piece + ctcpDelimiter
-		}
-		got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
+		line, answered, err := s.sayPiece(ctx, target, piece, kind, command, options, patience)
 		if err != nil {
-			return lines, fmt.Errorf("%w: %w", ErrOffline, err)
+			return lines, err
 		}
-		if got.refused {
-			return lines, RefusedError{Target: target, Reason: got.reason}
-		}
-		if !got.answered {
+		if !answered {
 			patience = 0
-		}
-		line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true}
-		line.Text, line.Style = Styled(piece)
-		if got.echo != nil {
-			if confirmed, readable := s.spoken(*got.echo); readable {
-				line = confirmed
-				line.Self, line.Kind = true, kind
-			}
-		}
-		if options.Sent != nil {
-			if err := options.Sent(line); err != nil {
-				return lines, err
-			}
 		}
 		lines = append(lines, line)
 	}
 	return lines, nil
+}
+
+func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domain.MessageKind, command string, options SayOptions, patience time.Duration) (Line, bool, error) {
+	defer s.sending()()
+	payload := piece
+	if options.Action {
+		payload = actionPrefix + piece + ctcpDelimiter
+	}
+	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
+	if err != nil {
+		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
+	}
+	if got.refused {
+		return Line{}, false, RefusedError{Target: target, Reason: got.reason}
+	}
+	line := Line{Target: target, Kind: kind, Nick: s.conn.CurrentNick(), Role: s.roster.Role(target, s.conn.CurrentNick()), Time: time.Now(), Self: true, Unconfirmed: true}
+	line.Text, line.Style = Styled(piece)
+	if got.echo != nil {
+		if confirmed, readable := s.spoken(*got.echo); readable {
+			line = confirmed
+			line.Self, line.Kind = true, kind
+		}
+	}
+	if options.Sent != nil {
+		if err := options.Sent(line); err != nil {
+			return Line{}, false, err
+		}
+	}
+	return line, got.answered, nil
 }
 
 func (s *Session) InlineNicks(channel string, messages []domain.Message) []string {

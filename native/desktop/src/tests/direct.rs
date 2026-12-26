@@ -9,6 +9,8 @@ fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
         let elements = rt.elements();
         let key = if layout["boxes"]["import"].is_array() {
             "import"
+        } else if layout["boxes"]["close-progress"].is_array() {
+            "close-progress"
         } else {
             "direct-next"
         };
@@ -30,6 +32,29 @@ fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
                 expected
             );
         }
+        if key == "close-progress" {
+            let part = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .and_then(|e| e.text.as_deref())
+            };
+            assert_eq!(part("soju-hint"), layout["hint"].as_str());
+            let blabbrr_core::SojuBody::Progress { rows, .. } = rt.state.soju_panel().unwrap().body
+            else {
+                panic!("the progress is not open")
+            };
+            let jobs: Vec<_> = rows
+                .iter()
+                .map(|job| {
+                    json!([
+                        job.name,
+                        part(&format!("job-detail-{}", job.network)).unwrap()
+                    ])
+                })
+                .collect();
+            assert_eq!(json!(jobs), layout["jobs"]);
+        }
         let button = named_control(&elements, key, "button", &layout["action"]);
         assert_eq!(button.disabled, layout["disabled"]);
         assert_eq!(
@@ -48,7 +73,7 @@ fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
                 let key = e.key.as_deref()?;
                 if key.starts_with("setup-label-direct-") {
                     e.text.as_deref()
-                } else if key.starts_with("direct-") && e.role == "checkbox" {
+                } else if (key.starts_with("direct-") || key == "history") && e.role == "checkbox" {
                     e.label.as_deref()
                 } else {
                     None
@@ -308,6 +333,21 @@ fn switch_from_soju() {
     assert!(rt.find("move-soju-2").is_none());
     click(rt, "import");
     settled(rt);
+    wait_for(rt, |s| {
+        s.chat
+            .soju_progress()
+            .is_some_and(|panel| match panel.body {
+                blabbrr_core::SojuBody::Progress { rows, .. } => {
+                    rows.iter().any(|job| job.detail.ends_with("added"))
+                }
+                _ => false,
+            })
+    });
+    stages(rt, &web["progress"]);
+    click(rt, "another-login");
+    assert!(rt.find("address").is_some());
+    assert!(!rt.state.form.on("tls"));
+    click(rt, "close");
     wait_for(rt, |s| {
         s.chat
             .networks

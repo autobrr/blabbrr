@@ -12,13 +12,15 @@ import (
 const (
 	aDay         = 24 * 60 * 60 * 1000
 	serverNotice = -1
+	mine         = 1000
 )
 
 type simLine struct {
-	nth   int
-	at    domain.UnixMilli
-	words int
-	msgid string
+	nth         int
+	at          domain.UnixMilli
+	words       int
+	msgid       string
+	unconfirmed bool
 }
 
 type shownLine struct {
@@ -32,7 +34,7 @@ type simEvent struct {
 }
 
 type simTrouble struct {
-	clockSteps, blocked, dropped, unstored, noBarrier bool
+	clockSteps, blocked, dropped, unstored, noBarrier, noEcho bool
 }
 
 func (s simTrouble) doubles() bool { return s != simTrouble{} && s != simTrouble{unstored: true} }
@@ -44,6 +46,8 @@ type simSoju struct {
 	tick             int
 	gap, vocabulary  int
 	now, clock       int
+	myClock          int
+	unanswered       []simLine
 	log              []simLine
 	said             int
 	live             map[int]bool
@@ -55,11 +59,15 @@ type simSoju struct {
 }
 
 func newSimSoju(random *rand.Rand, trouble simTrouble) *simSoju {
-	return &simSoju{
+	soju := &simSoju{
 		tick: []int{1, 250}[random.IntN(2)], random: random, trouble: trouble, textLogs: random.IntN(2) == 0, msgids: random.IntN(2) == 0,
 		gap: []int{5, 60, 400, 1500}[random.IntN(4)], vocabulary: 1 + random.IntN(4),
 		now: 20_000*aDay - random.IntN(8000), live: make(map[int]bool), missed: make(map[shownLine]bool),
 	}
+	if trouble.noEcho {
+		soju.myClock = random.IntN(6000) - 3000
+	}
+	return soju
 }
 
 func (s *simSoju) chance(oneIn int) bool { return s.random.IntN(oneIn) == 0 }
@@ -71,6 +79,9 @@ func (s *simSoju) time() domain.UnixMilli {
 
 func (s *simSoju) speak() {
 	s.now += 1 + s.random.IntN(s.gap)
+	if s.chance(2) {
+		s.giveUpOnEchoes()
+	}
 	if s.trouble.clockSteps && s.chance(12) {
 		s.clock += (1 + s.random.IntN(4000)) * []int{-1, 1}[s.random.IntN(2)]
 	}
@@ -90,10 +101,23 @@ func (s *simSoju) speak() {
 	if blocked {
 		line.words += 100
 	}
+	mySend := s.trouble.noEcho && !blocked && s.chance(4)
+	if mySend {
+		line.words += mine
+	}
 	if s.msgids && s.chance(2) {
 		line.msgid = strconv.Itoa(line.nth)
 	}
 	s.said++
+	if mySend && s.up && s.chance(2) {
+		sent := simLine{nth: line.nth, at: domain.UnixMilli(s.now + s.myClock + s.random.IntN(5000)), words: line.words, unconfirmed: true}
+		s.unanswered = append(s.unanswered, sent)
+		if !s.chance(3) {
+			s.log = append(s.log, s.stored(line))
+			s.delivered = len(s.log)
+		}
+		return
+	}
 	unstored := s.trouble.unstored && s.online && s.chance(8)
 	if unstored {
 		s.missed[shownLine{line.words, s.stored(line).at}] = true
@@ -107,6 +131,14 @@ func (s *simSoju) speak() {
 			s.delivered = len(s.log)
 		}
 	}
+}
+
+func (s *simSoju) giveUpOnEchoes() {
+	for _, line := range s.unanswered {
+		s.live[line.nth] = true
+		s.events = append(s.events, simEvent{saved: []simLine{line}})
+	}
+	s.unanswered = nil
 }
 
 func (s *simSoju) stored(line simLine) simLine {
@@ -196,6 +228,9 @@ func (s *simSoju) fetch() {
 				break
 			}
 		}
+		if !s.trouble.noBarrier {
+			s.giveUpOnEchoes()
+		}
 		answered := len(s.events)
 		chat(2)
 		if s.chance(6) {
@@ -231,6 +266,7 @@ func (s *simSoju) run() []simEvent {
 		s.up = true
 		s.sendAgain()
 	}
+	s.giveUpOnEchoes()
 	return s.events
 }
 
@@ -250,7 +286,7 @@ func leftOut(t *testing.T, events []simEvent) (fetched []simLine, dropped []bool
 	var newest domain.UnixMilli
 	for _, event := range events {
 		for _, line := range event.saved {
-			live = append(live, liveLine{sighting: line.sighting(), id: domain.MessageID(len(live) + 1)})
+			live = append(live, liveLine{sighting: line.sighting(), id: domain.MessageID(len(live) + 1), unconfirmed: line.unconfirmed})
 		}
 		for _, line := range event.page {
 			newest = max(newest, line.at)
@@ -287,7 +323,8 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 		"the connection drops":             {dropped: true},
 		"live lines are saved too late":    {noBarrier: true},
 		"soju fails to store some":         {unstored: true},
-		"all of it except unstored lines":  {clockSteps: true, blocked: true, dropped: true, noBarrier: true},
+		"my messages get no echo":          {noEcho: true},
+		"all of it except unstored lines":  {clockSteps: true, blocked: true, dropped: true, noBarrier: true, noEcho: true},
 		"steps while the connection drops": {clockSteps: true, dropped: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -309,9 +346,13 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 						shown[looks]++
 					}
 				}
+				unconfirmed := 0
 				for _, event := range events {
 					for _, line := range event.saved {
 						show(line, true)
+						if line.unconfirmed {
+							unconfirmed++
+						}
 					}
 				}
 				before := doubled
@@ -329,7 +370,9 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 						}
 					}
 				}
+				repeated := false
 				for looks, messages := range said {
+					repeated = repeated || looks.words >= mine && len(messages) > 1
 					if missing := len(messages) - shown[looks]; looks.words != serverNotice && missing > 0 {
 						lost += missing
 						if !trouble.unstored || !soju.missed[looks] {
@@ -341,6 +384,9 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 				requests = max(requests, soju.requests)
 				if doubled > before {
 					doubledChats++
+				}
+				if trouble == (simTrouble{noEcho: true}) && doubled-before > unconfirmed && !repeated {
+					t.Fatalf("chat %d doubled %d lines for %d without an echo\n%+v", chat, doubled-before, unconfirmed, events)
 				}
 				if doubled > before && !trouble.doubles() {
 					t.Fatalf("chat %d doubled a line of %+v\nleft out %v\n%+v", chat, fetched, dropped, events)

@@ -46,6 +46,10 @@ type BackfillPlace struct {
 	page     int64
 }
 
+func (p BackfillPage) Place() BackfillPlace {
+	return BackfillPlace{Through: p.Through, Complete: len(p.Lines) == 0 && p.Through == p.After.Through, page: p.After.page + 1}
+}
+
 type Backfill struct {
 	Stage                   BackfillStage
 	Staged, Placed, Skipped int64
@@ -183,9 +187,9 @@ func (s *Store) StageBackfill(ctx context.Context, network domain.NetworkID, pag
 			return fmt.Errorf("stage an old message: %w", err)
 		}
 	}
-	complete := len(page.Lines) == 0 && page.Through == place.Through
+	stored := page.Place()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_rooms(buffer_id,network_id,place,newest,pages,complete) VALUES(?,?,?,?,?,?)
- ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,pages=excluded.pages,complete=excluded.complete`, page.Buffer, network, page.Through, newest, place.page+1, complete); err != nil {
+ ON CONFLICT(buffer_id) DO UPDATE SET place=excluded.place,newest=excluded.newest,pages=excluded.pages,complete=excluded.complete`, page.Buffer, network, stored.Through, newest, stored.page, stored.Complete); err != nil {
 		return fmt.Errorf("record the fetched conversation: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE reserved_ids SET stage=?,staged=staged+? WHERE network_id=?`, BackfillFetching, len(page.Lines), network); err != nil {
@@ -436,7 +440,9 @@ func (p *backfillPlacer) finishRooms(ctx context.Context, lines []stagedLine) ([
 		if !complete {
 			continue
 		}
-		if _, err := p.tx.ExecContext(ctx, `UPDATE buffers SET history_version=history_version+1 WHERE id=?`, room); err != nil {
+		if _, err := p.tx.ExecContext(ctx, `UPDATE buffers SET history_version=history_version+1,added_version=history_version+1,
+ closed=closed AND NOT(imported AND EXISTS(SELECT 1 FROM soju_job_chats c WHERE c.buffer_id=buffers.id AND c.reveal)),
+ imported=imported AND NOT EXISTS(SELECT 1 FROM soju_job_chats c WHERE c.buffer_id=buffers.id AND c.reveal) WHERE id=?`, room); err != nil {
 			return nil, fmt.Errorf("advance history version: %w", err)
 		}
 		buffer, err := loadBuffer(ctx, p.tx, room)

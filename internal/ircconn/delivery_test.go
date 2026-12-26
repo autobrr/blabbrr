@@ -207,7 +207,7 @@ func TestALateEchoWithoutItsFormattingIsStillRecognised(t *testing.T) {
 	server, session, sink := chatting(t, echoOnly, simnet.Options{Rewrite: ircconn.Plain}, 30*time.Millisecond)
 	server.HoldAnswers()
 	sent, err := session.Say(t.Context(), "#chat", "quiet \x02words\x02", ircconn.SayOptions{})
-	if err != nil || len(sent) != 1 || sent[0].MsgID != "" || len(sent[0].Style) != 2 {
+	if err != nil || len(sent) != 1 || sent[0].MsgID != "" || !sent[0].Unconfirmed || len(sent[0].Style) != 2 {
 		t.Fatalf("sent = %+v (%v), want the line as typed", sent, err)
 	}
 	server.ReleaseAnswers()
@@ -252,7 +252,7 @@ func TestAnotherMessageOfYoursIsNotTakenForTheEcho(t *testing.T) {
 	sink.waitFor(t, "the line of the other client", hasLine(func(line ircconn.Line) bool { return line.Self && line.Text == "from the phone" }))
 	server.ReleaseAnswers()
 	flight.Wait()
-	if err != nil || len(sent) != 1 || sent[0].Text != "from here" || sent[0].MsgID == "" {
+	if err != nil || len(sent) != 1 || sent[0].Text != "from here" || sent[0].MsgID == "" || sent[0].Unconfirmed {
 		t.Fatalf("sent = %+v (%v), want the message with its own echo", sent, err)
 	}
 	if own := ownTalk(sink.settled(t, session)); len(own) != 1 || own[0].Text != "from the phone" {

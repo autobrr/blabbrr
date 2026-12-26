@@ -150,10 +150,15 @@ async function view(step) {
       const picker = read(".soju-list")
       const controls = picker
         ? [
-            ["soju-list", picker], ["another-login", read(".soju-list + button")],
-            ["move-soju-1", read('.soju-move[aria-label$="· Lantern"]')],
-            ["move-soju-2", read('.soju-move[aria-label$="· Harbor"]')],
-            ["soju-footer", read(".sheet-foot")], ["import", action],
+            ["soju-list", picker], ["another-login", read(".soju-list ~ button")],
+            ...read(".soju-progress")
+              ? [["close-progress", action]]
+              : [
+                  ["move-soju-1", read('.soju-links [aria-label^="Move"][aria-label$="· Lantern"]')],
+                  ["move-soju-2", read('.soju-links [aria-label^="Move"][aria-label$="· Harbor"]')],
+                  ["import", action],
+                ],
+            ["soju-footer", read(".sheet-foot")],
           ]
         : [["direct-footer", read(".sheet-foot")], ["direct-next", action]]
       for (const [key, el] of [["panel-frame", node], ["drawer", read(".sheet-body")], ...controls]) {
@@ -164,6 +169,8 @@ async function view(step) {
       return {
         certificate: read(".direct-hint:has(code)")?.innerText,
         title: read(".sheet-title").textContent, action: action.textContent, disabled: action.disabled, boxes, overflow,
+        jobs: Array.from(node.querySelectorAll(".soju-progress"), row => Array.from(row.children, el => el.textContent)),
+        hint: read(".soju-progress") ? read(".setup-hint").textContent : undefined,
         labels: Array.from(node.querySelectorAll(".form-field label, .form-check > span:last-child"), el => el.textContent)
       }
     })
@@ -278,6 +285,11 @@ try {
   await button("Import 1 network").click()
   const imported = (await (await response).json()).networks[0]
   assert.equal(imported.name, "Lantern")
+  await dialog.getByText("472 messages added").waitFor()
+  await view("progress")
+  await button("Import more networks").click()
+  await field("Server").waitFor()
+  await page.keyboard.press("Escape")
   await dialog.waitFor({ state: "detached" })
   await discover()
   await open("Lantern")
@@ -285,7 +297,7 @@ try {
   await field("IRC username").fill("silt-user")
   await button("Choose channels").click()
   assert(await check("#beacon").isChecked())
-  const detached = check("#berth · Parted · Detached")
+  const detached = check("#berth · Parted · Detached · Hidden")
   assert(!await detached.isChecked())
   await detached.click()
   await view("channels")

@@ -1,7 +1,7 @@
 # Import networks and history
 
 - [The Lounge](#move-from-the-lounge) can supply networks and history together or [just the history](#copy-just-the-history).
-- For soju, [connect your networks](irc.md) or [switch to direct IRC](irc.md#switch-from-soju-to-direct-irc). You can [copy saved history](#copy-saved-history-from-soju) separately.
+- For soju, [connect your networks](irc.md) or [switch to direct IRC](irc.md#switch-from-soju-to-direct-irc). **Import from soju** [brings old messages](irc.md#bring-your-old-messages-from-soju) while blabbrr runs; [copy saved history](#copy-saved-history-from-soju) offline for networks already on direct IRC, added before this feature or brought in offline.
 - For Quassel, [copy saved history](#copy-saved-history-from-quassel) from SQLite or PostgreSQL.
 
 If blabbrr has multiple users, pass `--into-user NAME` to choose the destination account. The `--user` option selects the user in the source.
@@ -50,7 +50,7 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 ## Copy saved history from soju
 
-The [direct IRC switch](irc.md#switch-from-soju-to-direct-irc) keeps history already in blabbrr. If older messages are still in soju’s SQLite message store, you can import them separately, one network at a time. The importer works offline. It reads a **standalone SQLite backup** and never sends messages to IRC or autobrr. It cannot read soju text logs or PostgreSQL.
+For networks that still connect through soju, **Import from soju** can [bring your old messages](irc.md#bring-your-old-messages-from-soju) while blabbrr runs; use the offline command below for networks already on direct IRC, added before blabbrr had that feature or brought in with an offline importer. The [direct IRC switch](irc.md#switch-from-soju-to-direct-irc) keeps history already in blabbrr. If older messages are still in soju’s SQLite message store, you can import them separately, one network at a time. The importer works offline. It reads a **standalone SQLite backup** and never sends messages to IRC or autobrr. It cannot read soju text logs or PostgreSQL.
 
 1. Make a private SQLite backup. Keep the original with its journal and WAL files. A copy of the main file alone can be missing recent messages.
 2. Stop blabbrr and back up its data directory. Keep it stopped through the import. While it’s stopped, it can miss IRC messages and announcements.

@@ -41,6 +41,7 @@ export function SetupDialog({ open, onClose, switching }: Props) {
 type BodyProps = { onDone: () => void; view: View; setView: Dispatch<SetStateAction<View>>; saving: boolean }
 
 function SetupBody({ onDone, view, setView, saving }: BodyProps) {
+  const session = useSession()
   const lookups = useLookups()
   const catalog = useQuery({ queryKey: ["presets"], queryFn: ({ signal }) => lookups.presets(signal), staleTime: Infinity, retry: false })
 
@@ -57,8 +58,8 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
       setView({ kind: "catalog" })
       return
     }
-    const { login, picker: { networks, skipped } } = view.state
-    const picker = heading.previous ? { networks, skipped, draft: directMove.step(move, heading.previous) } : { networks, skipped }
+    const { login, picker: { networks, skipped, history } } = view.state
+    const picker = heading.previous ? { networks, skipped, history, draft: directMove.step(move, heading.previous) } : { networks, skipped, history }
     setView({ ...view, state: { login, picker, work: { kind: "idle" } } })
   }
 
@@ -101,7 +102,7 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
               {catalog.data.custom.name}
               <span className="text-xs font-normal text-muted-foreground">{catalog.data.custom.network}</span>
             </Button>
-            <Button type="button" variant="ghost" className="w-full justify-between" onClick={() => setView({ kind: "soju", state: startSoju(), attempt: Symbol() })}>
+            <Button type="button" variant="ghost" className="w-full justify-between" onClick={() => setView({ kind: "soju", state: startSoju(session.getState().sojuJobs), attempt: Symbol() })}>
               {trackerPanel.soju}
               <span className="text-xs font-normal text-muted-foreground">{trackerPanel.detail}</span>
             </Button>

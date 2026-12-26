@@ -225,20 +225,21 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		reply.Lead += relayed.Cut
 	}
 	return history.Draft{
-		Buffer:    bufferID,
-		Time:      domain.UnixMilli(line.Time.UnixMilli()),
-		Kind:      line.Kind,
-		Nick:      line.Nick,
-		Text:      line.Text,
-		Style:     line.Style,
-		Role:      line.Role,
-		Self:      line.Self,
-		MsgID:     line.MsgID,
-		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
-		Reply:     reply,
-		Speaker:   relayed.Speaker,
-		Cut:       relayed.Cut,
-		Origin:    domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo, Aside: line.Aside, Realname: line.Realname},
+		Buffer:      bufferID,
+		Time:        domain.UnixMilli(line.Time.UnixMilli()),
+		Kind:        line.Kind,
+		Nick:        line.Nick,
+		Text:        line.Text,
+		Style:       line.Style,
+		Role:        line.Role,
+		Self:        line.Self,
+		Unconfirmed: line.Unconfirmed,
+		MsgID:       line.MsgID,
+		Highlight:   !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Reply:       reply,
+		Speaker:     relayed.Speaker,
+		Cut:         relayed.Cut,
+		Origin:      domain.Origin{User: line.User, Account: line.Account, Command: line.Command, ReplyTo: line.ReplyTo, Aside: line.Aside, Realname: line.Realname},
 	}, nil
 }
 

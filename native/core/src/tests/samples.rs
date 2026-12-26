@@ -75,6 +75,9 @@ fn rooms() -> Value {
             {"id":2,"name":"South","nick":"fox","phase":"waiting","muted":true,"revision":1,
              "untrusted":CERTIFICATE,"detail":format!("The TLS certificate is not trusted.\nSHA-256 fingerprint\n{CERTIFICATE}")},
             {"id":3,"name":"East","nick":"fox","phase":"ready","revision":1}],
+        "sojuJobs":[
+            {"network":1,"state":"done","chats":2,"chatsFetched":2,"fetched":40,"added":38,"present":2,"partial":true},
+            {"network":3,"state":"failed","reason":"The connection to soju was lost.","chats":4,"chatsFetched":1,"fetched":12,"added":0,"present":0}],
         "buffers":[
             {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":2,"network":1,"kind":"channel","name":"#lounge","readUpTo":14,"newest":20,"unread":3,"mentions":1,"historyVersion":1,"readVersion":1,
@@ -316,6 +319,7 @@ fn questions(session: &mut Session) {
             {"id":"a","name":"North","host":"irc.example.org","nick":"fox","state":"connected","added":false},
             {"id":"b","name":"South","host":"irc.south.example","nick":"fox","state":"connected","added":true},
             {"direct":true,"name":"Direct","host":"irc.direct.example","nick":"fox","state":"connected","added":false}]}),
+        json!({"kind":"sojuProgress"}),
         json!({"kind":"wheel","origin":"chat","dx":12.0,"at":0.0}),
         json!({"kind":"wheel","origin":"chat","dx":600.0,"at":5000.0}),
         json!({"kind":"quiet","room":null}),
