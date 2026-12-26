@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -460,6 +461,9 @@ func TestOpeningKeepsHistoryThatAnEarlierVersionImportedIntoTheRemovedNetworks(t
 		t.Fatal(err)
 	}
 	rename(store, []byte("Removed networks"))
+	if _, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "Removed networks 1", Address: "127.0.0.1:1", Nick: "reader"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +476,8 @@ func TestOpeningKeepsHistoryThatAnEarlierVersionImportedIntoTheRemovedNetworks(t
 	r = rooms{store: store, reader: store.Reader()}
 	r.deleteAll(t)
 	networks, err := store.Networks(ctx)
-	if err != nil || len(networks) != 1 || networks[0].ID != holder || !networks[0].Config.Disabled || networks[0].Config.Name != fmt.Sprintf("Removed networks %d", holder) {
+	if i := slices.IndexFunc(networks, func(n domain.Network) bool { return n.ID == holder }); err != nil || len(networks) != 2 || i < 0 ||
+		!networks[i].Config.Disabled || networks[i].Config.Name != "Removed networks 2" {
 		t.Fatalf("networks %+v (%v)", networks, err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM message_log`); n != 6 {

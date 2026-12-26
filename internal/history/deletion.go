@@ -53,13 +53,27 @@ func setAsideRooms(ctx context.Context, db executor, network domain.NetworkID) e
 // earlier version saved history in it that blabbrr did not write itself. Only an
 // import does that: the row is disconnected, and imported lines have no receipt
 // time.
-func keepUsedRemovedNetworks(ctx context.Context, db executor) error {
-	if _, err := db.ExecContext(ctx, `UPDATE networks SET name='Removed networks '||id, config=json_set(config, '$.config.name', 'Removed networks '||id)
- WHERE name=`+removedNetworks+` AND EXISTS (SELECT 1 FROM buffers b WHERE b.network_id=networks.id AND NOT b.deleting
-  AND (b.kind!='server' OR EXISTS (SELECT 1 FROM message_log m WHERE m.buffer_id=b.id AND m.received IS NULL)))`); err != nil {
-		return fmt.Errorf("keep history imported by an earlier version: %w", err)
+func keepUsedRemovedNetworks(ctx context.Context, db *sql.DB) error {
+	var id domain.NetworkID
+	err := db.QueryRowContext(ctx, `SELECT id FROM networks WHERE name=`+removedNetworks+` AND EXISTS (SELECT 1 FROM buffers b
+ WHERE b.network_id=networks.id AND NOT b.deleting
+  AND (b.kind!='server' OR EXISTS (SELECT 1 FROM message_log m WHERE m.buffer_id=b.id AND m.received IS NULL)))`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return fmt.Errorf("find history imported by an earlier version: %w", err)
+	}
+	for number := 1; ; number++ {
+		name := fmt.Sprintf("Removed networks %d", number)
+		result, err := db.ExecContext(ctx, `UPDATE OR IGNORE networks SET name=?1, config=json_set(config, '$.config.name', ?1) WHERE id=?2`, name, id)
+		if err != nil {
+			return fmt.Errorf("keep history imported by an earlier version: %w", err)
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed > 0 {
+			return err
+		}
+	}
 }
 
 // CheckpointBehind reports that the write-ahead log waits for a checkpoint,
