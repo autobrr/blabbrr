@@ -129,7 +129,7 @@ type Origin struct {
 	Lead string
 	// Aside is where a line went when it is kept somewhere else, as
 	// "nick: text" in the server buffer or "@#chan: text" in the channel.
-	// Only the live event has it.
+	// Only the live event and the channel history of IRC clients have it.
 	Aside string
 	// Realname is the real name an extended-join JOIN came with. Only the
 	// live event has it.

@@ -407,12 +407,16 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 	if err != nil {
 		return ReplyPlan{}, err
 	}
-	ranks := ""
-	if session, err := b.sessionOf(buffer.Network); err == nil {
-		ranks = session.Ranks()
-	}
-	said, _ := answered(message, buffer.Name, ranks)
+	said, _ := answered(message, buffer.Name, b.ranks(buffer.Network))
 	return b.planReply(ctx, message, said, mode)
+}
+
+func (b *Bouncer) ranks(network domain.NetworkID) string {
+	session, err := b.sessionOf(network)
+	if err != nil {
+		return ""
+	}
+	return session.Ranks()
 }
 
 func answered(message domain.Message, channel, ranks string) (said replies.Target, recipient string) {
