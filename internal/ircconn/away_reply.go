@@ -34,13 +34,13 @@ func (s *Session) writeTo(nick string) func() {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.correspondents, func(_ string, each *correspondent) bool {
+	maps.DeleteFunc(s.wroteTo, func(_ string, each *correspondent) bool {
 		return each.sending == 0 && now.Sub(each.wrote) > awayMemory
 	})
-	to := s.correspondents[domain.Fold(nick)]
+	to := s.wroteTo[domain.Fold(nick)]
 	if to == nil {
 		to = &correspondent{}
-		s.correspondents[domain.Fold(nick)] = to
+		s.wroteTo[domain.Fold(nick)] = to
 	}
 	to.sending++
 	to.wrote = now
@@ -76,7 +76,7 @@ func (s *Session) onAwayReply(message ircmsg.Message) {
 	line.Text, line.Style = Styled(text)
 	line.Text, line.Style = shortened(line.Text, line.Style, maxAwayReply)
 	s.mu.Lock()
-	to := s.correspondents[domain.Fold(nick)]
+	to := s.wroteTo[domain.Fold(nick)]
 	if to == nil || len(s.inquiries) > 0 || now.Sub(to.wrote) > awayReplyWait || to.away == line.Text && now.Sub(to.told) < awayMemory {
 		s.mu.Unlock()
 		return

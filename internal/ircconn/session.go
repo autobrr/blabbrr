@@ -204,19 +204,19 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
-	// correspondents holds the people written to lately, by folded nick.
-	correspondents map[string]*correspondent
-	caps           map[string]bool
-	awaited        []*awaited
-	inquiries      []*inquiry
-	relays         []*relay
-	isupport       isupport
-	modes          channelModes
-	ignored        []string
-	away           string
-	listed         time.Time
-	renaming       bool
-	awaying        bool
+	// wroteTo holds the people written to lately, by folded nick.
+	wroteTo   map[string]*correspondent
+	caps      map[string]bool
+	awaited   []*awaited
+	inquiries []*inquiry
+	relays    []*relay
+	isupport  isupport
+	modes     channelModes
+	ignored   []string
+	away      string
+	listed    time.Time
+	renaming  bool
+	awaying   bool
 }
 
 func Start(ctx context.Context, config Config, sink Sink) *Session {
@@ -233,9 +233,8 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		done:      make(chan struct{}),
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
-
-		correspondents: make(map[string]*correspondent),
-		away:           config.Away,
+		wroteTo:   make(map[string]*correspondent),
+		away:      config.Away,
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
