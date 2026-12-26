@@ -4643,6 +4643,22 @@ describe("mention choices", () => {
     expect(highlighted(built)).toEqual([])
   })
 
+  it.each([0, 3])("refreshes only the loaded history with %i messages in a private chat", async (count) => {
+    const messages = lines.slice(0, count)
+    const chat = buffer(1, { kind: "query", name: "zeph", newest: count })
+    const asked: PageCursor[] = []
+    const built = await started(messages, { buffers: [chat] }, {
+      page: (_room, cursor) => {
+        asked.push(cursor)
+        return Promise.resolve({ messages, head: count, hasOlder: false, hasNewer: false })
+      },
+    })
+    asked.length = 0
+    built.emit({ type: "buffer", buffer: { ...chat, historyVersion: 1, mentionsVersion: 1, mentionsExcluded: true } })
+    await built.flush()
+    expect(asked).toEqual(count ? [{ after: 0 }] : [])
+  })
+
   it("refreshes a page that was requested before the change", async () => {
     const first = Promise.withResolvers<Page>()
     let requests = 0

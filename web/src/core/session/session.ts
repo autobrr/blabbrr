@@ -1032,8 +1032,10 @@ export function createSession(options: SessionOptions): Session {
     const refused = requestFailure()
     try {
       for (const lines of [messagesOf(timeline), timeline.edge.kind === "detached" ? timeline.edge.tail : []]) {
-        const last = lines.at(-1)?.id ?? 0
-        let after = (lines[0]?.id ?? 0) - 1
+        const first = lines[0]?.id
+        const last = lines.at(-1)?.id
+        if (first === undefined || last === undefined) continue
+        let after = first - 1
         while (after < last) {
           const { messages, hasNewer } = await api.page(id, { after }, limits.longPage)
           if (stream !== connection || bufferOf(id)?.mentionsVersion !== choices) return
