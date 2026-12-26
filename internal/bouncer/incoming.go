@@ -27,6 +27,7 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
+	released   bool
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -63,6 +64,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 		pending = pending[:0]
 	}
 	receive := func(op operation) {
+		if b.holdsBack(op) {
+			return
+		}
 		if op.run != nil {
 			flush()
 			switch {
@@ -126,6 +130,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			due = timer.C
 		}
 	}
+	b.intake = intake{receive: receive, flush: flush}
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
@@ -145,6 +150,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			receive(op)
 		}
 	}
+	b.eachCatchUp((*catchUp).close)
 	close(b.draining)
 	b.submitting.Lock()
 	close(b.ops)
@@ -156,6 +162,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 		receive(op)
 	}
 	flush()
+	b.eachCatchUp((*catchUp).stop)
 	if incoming.Err() != nil {
 		return fmt.Errorf("could not finish saving incoming messages before shutdown: %w", context.DeadlineExceeded)
 	}

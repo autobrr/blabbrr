@@ -141,7 +141,8 @@ func (s *Session) chatOf(said utterance) string {
 }
 
 func (s *Session) told(message ircmsg.Message, line Line) {
-	if s.config.Receipts && !message.HasTag("batch") {
+	line.Repeated = s.config.Receipts && message.HasTag("batch")
+	if s.config.Receipts && !line.Repeated {
 		own := newSaving()
 		line.Settled = own.finish
 		s.mu.Lock()

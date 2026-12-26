@@ -37,6 +37,12 @@ const (
 	quietStretch      = 90 * 24 * time.Hour
 	probesAtOnce      = 32
 	settledAfter      = 2000
+	recentTail        = 100
+	fileDrift         = 60 * 60_000
+	futureAfter       = 10 * time.Minute
+	metadataCap       = "draft/metadata-2"
+	blockedKey        = "soju.im/blocked"
+	metadataEnd       = "770"
 )
 
 var (
@@ -66,8 +72,11 @@ type OldChats struct {
 	network  string
 	page     int
 	lost     chan struct{}
+	sending  guard.Mutex
 	asking   guard.Mutex
 	answers  []chan historyAnswer
+	blocked  map[string]bool
+	listed   chan struct{}
 	requests atomic.Int64
 }
 
@@ -86,6 +95,8 @@ type OldPage struct {
 	Lines   []Line
 	Through string
 	Skipped bool
+	// Last is set when soju had nothing after this page when it answered.
+	Last bool
 }
 
 type oldLine struct {
@@ -106,7 +117,7 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 		Nick:              cmp.Or(login.Nick, nickFrom(login.Account)),
 		User:              login.Account,
 		RealName:          "blabbrr",
-		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, "soju.im/no-implicit-names"},
+		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, metadataCap, "soju.im/no-implicit-names"},
 		UseSASL:           true,
 		SASLLogin:         login.Account,
 		SASLPassword:      login.Password,
@@ -121,7 +132,7 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 			return dial(ctx, listingWait, network, address, login.TLS, login.Pins)
 		},
 	}
-	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{})}
+	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{}), blocked: make(map[string]bool), listed: make(chan struct{}, 1)}
 	lost := sync.OnceFunc(func() { close(chats.lost) })
 	var refused atomic.Bool
 	conn.AddCallback(ircevent.ERR_SASLFAIL, func(ircmsg.Message) { refused.Store(true) })
@@ -143,6 +154,7 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 			chats.answer(historyAnswer{err: ErrNoHistory})
 		}
 	})
+	chats.learnBlocked()
 	connected := make(chan error, 1)
 	go func() {
 		err := conn.Connect()
@@ -192,17 +204,9 @@ func (o *OldChats) answer(got historyAnswer) {
 }
 
 func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.Batch, error) {
-	waiting := make([]chan historyAnswer, 0, len(requests))
-	for _, request := range requests {
-		answer := make(chan historyAnswer, 1)
-		o.asking.Lock()
-		o.answers = append(o.answers, answer)
-		o.asking.Unlock()
-		o.requests.Add(1)
-		if err := o.conn.Send("CHATHISTORY", request...); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrHistoryLost, err)
-		}
-		waiting = append(waiting, answer)
+	waiting, err := o.send(requests)
+	if err != nil {
+		return nil, err
 	}
 	timer := time.NewTimer(historyWait)
 	defer timer.Stop()
@@ -224,6 +228,24 @@ func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.B
 	return batches, failed
 }
 
+func (o *OldChats) send(requests [][]string) ([]chan historyAnswer, error) {
+	o.sending.Lock()
+	defer o.sending.Unlock()
+	waiting := make([]chan historyAnswer, 0, len(requests))
+	for _, request := range requests {
+		answer := make(chan historyAnswer, 1)
+		o.asking.Lock()
+		o.answers = append(o.answers, answer)
+		o.asking.Unlock()
+		o.requests.Add(1)
+		if err := o.conn.Send("CHATHISTORY", request...); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHistoryLost, err)
+		}
+		waiting = append(waiting, answer)
+	}
+	return waiting, nil
+}
+
 func stamped(at domain.UnixMilli) string {
 	return "timestamp=" + time.UnixMilli(int64(at)).UTC().Format(historyStamp)
 }
@@ -243,22 +265,13 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 	complete = rooms.Complete
 	seen := make(map[string]bool)
 	for since, stale := historyStart, 0; ; {
-		batches, err := o.ask(ctx, []string{"TARGETS", stamped(since - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+		listed, err := o.targets(ctx, since)
 		if err != nil {
 			return nil, false, err
 		}
-		newest, targets := since, 0
+		newest, targets := since, len(listed)
 		stale++
-		for _, item := range batches[0].Items {
-			if len(item.Params) < 3 {
-				continue
-			}
-			at, err := time.Parse(time.RFC3339Nano, item.Params[2])
-			if err != nil {
-				return nil, false, fmt.Errorf("%w: it lists a chat with the time %q", ErrHistoryFailed, item.Params[2])
-			}
-			chat := OldChat{Name: item.Params[1], Latest: domain.UnixMilli(at.UnixMilli())}
-			targets++
+		for _, chat := range listed {
 			newest = max(newest, chat.Latest)
 			if !seen[chat.Name] {
 				seen[chat.Name], stale = true, 0
@@ -280,6 +293,25 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 		since = newest
 	}
 	return append(chats, o.unnamed(rooms.Rooms, chats)...), complete, context.Cause(ctx)
+}
+
+func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {
+	batches, err := o.ask(ctx, []string{"TARGETS", stamped(max(since, historyStart) - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+	if err != nil {
+		return nil, err
+	}
+	chats := make([]OldChat, 0, len(batches[0].Items))
+	for _, item := range batches[0].Items {
+		if len(item.Params) < 3 {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, item.Params[2])
+		if err != nil {
+			return nil, fmt.Errorf("%w: it lists a chat with the time %q", ErrHistoryFailed, item.Params[2])
+		}
+		chats = append(chats, OldChat{Name: item.Params[1], Latest: domain.UnixMilli(at.UnixMilli())})
+	}
+	return chats, nil
 }
 
 var inFileName = strings.NewReplacer("/", "-", `\`, "-")
@@ -381,7 +413,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	if err != nil {
 		return OldPage{}, fmt.Errorf("record how far a chat was fetched: %w", err)
 	}
-	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0}
+	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, Last: !read.more && (read.exact || read.through > tomorrow())}
 	if len(fresh) == 0 && next.At == place.At {
 		page.Through = through
 	}

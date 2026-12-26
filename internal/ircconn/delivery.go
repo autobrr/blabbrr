@@ -116,6 +116,7 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	waiting := entry.waiting
 	entry.waiting = false
 	if s.config.Receipts && got.echo != nil && entry.own != nil {
+		entry.own.echoed = true
 		s.receipts.said = utteranceOf(*got.echo)
 		s.receipts.await(entry.own)
 	}
@@ -156,6 +157,7 @@ func (s *Session) claim(message ircmsg.Message) bool {
 	if entry.private && entry.payload != payload && Plain(entry.payload) != Plain(payload) {
 		entry.waiting = false
 		s.mu.Unlock()
+		s.hid(message)
 		return true
 	}
 	entry.echoID = id
@@ -167,8 +169,17 @@ func (s *Session) claim(message ircmsg.Message) bool {
 		s.awaited = slices.Delete(s.awaited, index, index+1)
 	}
 	s.mu.Unlock()
+	if entry.hidden {
+		s.hid(message)
+	}
 	s.answer(entry, receipt{echo: &message, answered: true})
 	return true
+}
+
+func (s *Session) hid(message ircmsg.Message) {
+	if s.config.OnHidden != nil {
+		s.config.OnHidden(message.Params[0], Plain(message.Params[len(message.Params)-1]), sentAt(message))
+	}
 }
 
 func (s *Session) claimedLocked(command, target, payload, id string) int {

@@ -1,0 +1,865 @@
+package bouncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/rs/zerolog"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
+)
+
+const (
+	catchUpSoon    = 500 * time.Millisecond
+	catchUpFirst   = 250 * time.Millisecond
+	catchUpLast    = 30 * time.Second
+	catchUpAtOnce  = 32
+	catchUpOverlap = domain.UnixMilli(60_000)
+	catchUpClocks  = domain.UnixMilli(60 * 60_000)
+	markEvery      = 5 * time.Second
+)
+
+var errUnsaved = errors.New("bouncer: a message could not be saved")
+
+// catchUp brings in what soju stored while blabbrr was away. Everything
+// except for the worker's own steps runs on the bouncer queue.
+type catchUp struct {
+	bouncer  *Bouncer
+	network  domain.NetworkID
+	log      zerolog.Logger
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wake     chan struct{}
+	earliest atomic.Int64
+
+	mark    history.SojuMark
+	marked  bool
+	written time.Time
+	// newest is the time of the newest message that is saved.
+	newest domain.UnixMilli
+	// unbased is the sign-in whose first live message made the mark, before
+	// blabbrr had looked where the older messages end.
+	unbased      uint64
+	registration uint64
+	// head is the newest message from before the live ones of this sign-in.
+	// While mixed is set, others can have come after it.
+	head    domain.MessageID
+	mixed   bool
+	history bool
+	// current is set while everything that soju stored is saved or on its way.
+	current bool
+	broken  bool
+	closed  bool
+	done    chan struct{}
+	hold    *hold
+	// repeats came from soju without a hold and still have to be compared.
+	repeats []heldEntry
+	sifting *time.Timer
+	abandon context.CancelFunc
+}
+
+type catchUpPlan struct {
+	registration uint64
+	session      *ircconn.Session
+	login        ircconn.HistoryLogin
+	marked       bool
+	since        domain.UnixMilli
+	start        string
+	listed       domain.UnixMilli
+	seen         map[string]int
+}
+
+type missedChat struct {
+	name    string
+	through string
+	last    []ircconn.Line
+	// seen counts the next messages that soju already had when blabbrr first
+	// looked.
+	seen    int
+	skipped bool
+}
+
+type missedPage struct {
+	ircconn.OldPage
+	whole   bool
+	head    domain.MessageID
+	number  int
+	blocked map[string]bool
+}
+
+func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
+	running.catchUp.stop()
+	running.catchUp = nil
+	username, name, soju := sojuBinding(config)
+	if !soju {
+		b.leaveSoju(ctx, running.id)
+		return nil
+	}
+	c := &catchUp{bouncer: b, network: running.id, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
+	source := sojuAccount(username, name)
+	mark, err := b.reader.SojuMark(ctx, running.id)
+	switch {
+	case errors.Is(err, history.ErrNotFound), err == nil && mark.Source != "" && mark.Source != source:
+		c.mark.Source = source
+	case err != nil:
+		c.log.Error().Err(err).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
+		return nil
+	default:
+		c.mark, c.marked, c.newest = mark, true, mark.At
+		c.mark.Source = source
+	}
+	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	running.catchUp = c
+	b.catchUps.Go(c.run)
+	return c
+}
+
+func (b *Bouncer) leaveSoju(ctx context.Context, network domain.NetworkID) {
+	if err := b.store.ForgetSojuMark(ctx, network); err != nil {
+		b.log.Error().Err(err).Int64("network", int64(network)).Msg("could not forget how far the network was caught up with soju")
+	}
+}
+
+func (b *Bouncer) eachCatchUp(do func(*catchUp)) {
+	b.mu.RLock()
+	running := slices.Collect(maps.Values(b.networks))
+	b.mu.RUnlock()
+	for _, network := range running {
+		do(network.catchUp)
+	}
+}
+
+// awaitCatchUp waits until what was missed before a sign-in is saved, so old
+// messages are compared with all of it.
+func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, registration uint64) error {
+	done, err := perform(ctx, b, func(context.Context) (<-chan struct{}, error) {
+		running, err := b.running(network)
+		if err != nil {
+			return nil, err
+		}
+		c := running.catchUp
+		if c == nil || c.registration == registration && !c.history {
+			return nil, nil
+		}
+		if c.registration != registration {
+			return nil, ircconn.ErrOffline
+		}
+		return c.done, nil
+	})
+	if err != nil || done == nil {
+		return err
+	}
+	timer := time.NewTimer(b.sojuPatience())
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+		return ircconn.ErrOffline
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// sent tells the catch-up about a message of your own. It can be from before
+// the sign-in, so it proves nothing about what came after it.
+func (b *Bouncer) sent(network domain.NetworkID, line *ircconn.Line, kept bool) {
+	if running, err := b.running(network); err == nil && running.catchUp != nil {
+		running.catchUp.mixed = true
+		running.catchUp.saved(line, kept)
+	}
+}
+
+func (b *Bouncer) pruned(ctx context.Context, room domain.Buffer) {
+	running, err := b.running(room.Network)
+	if err != nil || running.catchUp == nil {
+		return
+	}
+	oldest, err := b.reader.OldestSaid(ctx, room.ID)
+	if err != nil {
+		b.log.Error().Err(err).Str("chat", room.Name).Msg("could not see how much history is left")
+		return
+	}
+	until := running.catchUp.mark.At
+	if oldest != 0 {
+		until = min(until, oldest)
+	}
+	running.catchUp.gone(room.Name, until)
+}
+
+func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistory bool) {
+	if c.abandon != nil {
+		c.abandon()
+	}
+	c.behind()
+	c.sift()
+	c.registration, c.history = registration, hasHistory
+	head, err := c.bouncer.reader.Head(ctx)
+	if err != nil {
+		c.log.Error().Err(err).Msg("could not read the newest message")
+	}
+	c.head, c.mixed = head, false
+	if !hasHistory || !c.marked || c.closed || c.hold == nil && time.UnixMilli(c.earliest.Load()).After(time.Now().Add(catchUpSoon)) {
+		c.giveUp()
+	} else {
+		c.startHold()
+	}
+	if hasHistory {
+		c.start()
+	}
+}
+
+// compares reports whether this sign-in fetches everything since the mark.
+func (c *catchUp) compares() bool {
+	return c.history && c.marked && c.unbased != c.registration
+}
+
+func (c *catchUp) start() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *catchUp) behind() {
+	if c.current {
+		c.current, c.done = false, make(chan struct{})
+	}
+}
+
+// follow reports whether a line was saved, next to whoever else asks.
+func (c *catchUp) follow(line *ircconn.Line) {
+	if c == nil {
+		return
+	}
+	settled, followed := line.Settled, *line
+	line.Settled = func(kept bool) {
+		if settled != nil {
+			settled(kept)
+		}
+		c.saved(&followed, kept)
+	}
+}
+
+func (c *catchUp) saved(line *ircconn.Line, kept bool) {
+	switch {
+	case !c.history:
+		return
+	case !kept:
+		c.broken, c.mixed = true, true
+		c.lost(line)
+		c.behind()
+		c.start()
+		return
+	case !line.Kind.Conversational() || line.Unconfirmed:
+		return
+	}
+	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
+	c.newest = max(c.newest, at)
+	switch {
+	case !c.marked:
+		c.mark.At, c.mark.Floor, c.marked, c.unbased = at, at, true, c.registration
+		c.first(line)
+	case c.unbased == c.registration:
+		c.first(line)
+	case c.current:
+		c.mark.At = c.newest
+		if time.Since(c.written) >= markEvery {
+			c.write()
+		}
+	}
+}
+
+// lost makes sure that a message is fetched which could not be saved while
+// blabbrr did not know yet where the older ones end.
+func (c *catchUp) lost(line *ircconn.Line) {
+	if c.marked && c.unbased != c.registration || !line.Kind.Conversational() || line.Unconfirmed {
+		return
+	}
+	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
+	if !c.marked {
+		c.mark.At, c.mark.Floor, c.marked = at, at, true
+	}
+	if at <= c.mark.Floor {
+		c.mark.Floor, c.mark.Chats.First = at, nil
+	}
+	c.mark.At, c.unbased = min(c.mark.At, at), 0
+	c.write()
+}
+
+func (c *catchUp) first(line *ircconn.Line) {
+	if chat := chatOf(line); !slices.ContainsFunc(c.mark.Chats.First, isChat(chat)) {
+		c.mark.Chats.First = append(c.mark.Chats.First, domain.Fold(chat))
+		c.write()
+	}
+}
+
+func (c *catchUp) write() {
+	if !c.marked {
+		return
+	}
+	now := time.Now()
+	c.mark.Saved = domain.UnixMilli(now.UnixMilli())
+	old := c.outdated()
+	if c.mark.Floor < old {
+		c.mark.Chats.Seen, c.mark.Chats.First = nil, nil
+	}
+	maps.DeleteFunc(c.mark.Chats.Gone, func(_ string, until domain.UnixMilli) bool { return until < old })
+	maps.DeleteFunc(c.mark.Chats.Hidden, func(chat string, all []history.HiddenMessage) bool {
+		c.mark.Chats.Hidden[chat] = slices.DeleteFunc(all, func(each history.HiddenMessage) bool { return each.At < old })
+		return len(c.mark.Chats.Hidden[chat]) == 0
+	})
+	if err := c.bouncer.store.SaveSojuMark(c.ctx, c.network, c.mark); err != nil {
+		c.log.Error().Err(err).Msg("could not save how far the network is caught up with soju")
+		return
+	}
+	c.written = now
+}
+
+// outdated is the time before which nothing is fetched again.
+func (c *catchUp) outdated() domain.UnixMilli { return c.mark.At - 2*catchUpOverlap }
+
+// hides remembers when soju got something from blabbrr that live chat never
+// shows, such as an invite command with its key.
+func (c *catchUp) hides(target string, hidden history.HiddenMessage) {
+	if c.mark.Chats.Hidden == nil {
+		c.mark.Chats.Hidden = make(map[string][]history.HiddenMessage)
+	}
+	chat := domain.Fold(target)
+	c.mark.Chats.Hidden[chat] = append(c.mark.Chats.Hidden[chat], hidden)
+	c.write()
+}
+
+// forget keeps what was deleted here from coming back out of soju.
+func (c *catchUp) forget(chat string) {
+	if c == nil {
+		return
+	}
+	until := max(c.newest, c.mark.At)
+	belongs := func(each heldEntry) bool {
+		if each.run != nil || !ircconn.SameChat(each.chat, chat) {
+			return false
+		}
+		until = max(until, domain.UnixMilli(each.line.Time.UnixMilli()))
+		each.line.Settle(true)
+		return true
+	}
+	c.repeats = slices.DeleteFunc(c.repeats, belongs)
+	if c.hold != nil {
+		c.hold.entries = slices.DeleteFunc(c.hold.entries, belongs)
+	}
+	c.gone(chat, until)
+	c.sift()
+}
+
+func (c *catchUp) gone(chat string, until domain.UnixMilli) {
+	if c.mark.Chats.Gone == nil {
+		c.mark.Chats.Gone = make(map[string]domain.UnixMilli)
+	}
+	if chat = domain.Fold(chat); until >= max(c.outdated(), c.mark.Chats.Gone[chat]+1) {
+		c.mark.Chats.Gone[chat] = until
+		c.write()
+	}
+}
+
+// leavesOut reports whether a message from soju stays there, because it was
+// removed here or live chat hid it.
+func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool) bool {
+	at := domain.UnixMilli(line.Time.UnixMilli())
+	for gone, until := range c.mark.Chats.Gone {
+		if at <= until && ircconn.SameChat(gone, chat) {
+			return true
+		}
+	}
+	if !line.Self {
+		return blocked[domain.Fold(line.Nick)]
+	}
+	return slices.Contains(c.mark.Chats.Hidden[domain.Fold(chat)], history.HiddenMessage{At: at, Length: len(line.Text)})
+}
+
+// hidesRepeat reports whether something that soju sent again stays out. It can
+// lack what live chat needs to tell, such as the host of an ignored person.
+func (c *catchUp) hidesRepeat(chat string, line ircconn.Line, blocked map[string]bool) bool {
+	if c.leavesOut(chat, line, blocked) {
+		return true
+	}
+	running, err := c.bouncer.running(c.network)
+	if err != nil || running.session == nil {
+		return false
+	}
+	_, shown := running.session.Missed(line)
+	return !shown
+}
+
+func (c *catchUp) close() {
+	if c != nil {
+		c.closed = true
+		c.giveUp()
+	}
+}
+
+func (c *catchUp) stop() {
+	if c == nil || c.ctx.Err() != nil {
+		return
+	}
+	c.close()
+	if c.current && !c.broken {
+		c.write()
+	}
+	c.behind()
+	close(c.done)
+	c.cancel()
+}
+
+func (c *catchUp) run() {
+	var ended time.Time
+	var wait time.Duration
+	for {
+		select {
+		case <-c.wake:
+		case <-c.ctx.Done():
+			return
+		}
+		for {
+			if time.Since(ended) > catchUpLast {
+				wait = 0
+			}
+			if !rest(c.ctx, time.Until(ended.Add(wait))) {
+				return
+			}
+			ctx, cancel := context.WithCancel(c.ctx)
+			plan, needed, err := c.begin(ctx, cancel)
+			if err == nil && needed {
+				err = c.attempt(ctx, plan)
+			}
+			cancel()
+			if c.ctx.Err() != nil {
+				return
+			}
+			if !needed && err == nil {
+				break
+			}
+			ended, wait = time.Now(), min(max(2*wait, catchUpFirst), catchUpLast)
+			c.earliest.Store(ended.Add(wait).UnixMilli())
+			if err == nil {
+				break
+			}
+			c.log.Debug().Err(err).Msg("could not ask soju for missed messages yet")
+		}
+	}
+}
+
+func (c *catchUp) begin(ctx context.Context, cancel context.CancelFunc) (plan catchUpPlan, needed bool, err error) {
+	plan, err = finish(ctx, c.bouncer, func(context.Context) (catchUpPlan, error) {
+		running, err := c.bouncer.running(c.network)
+		if err != nil {
+			return catchUpPlan{}, err
+		}
+		if !c.history || c.current || running.session == nil || running.session.Generation() != c.registration {
+			return catchUpPlan{}, nil
+		}
+		c.broken, c.abandon = false, cancel
+		plan := catchUpPlan{registration: c.registration, session: running.session, marked: c.compares()}
+		plan.login = historyLogin(c.bouncer.configOf(running), c.bouncer.statusOf(running).Nick)
+		plan.since = c.mark.At - catchUpOverlap
+		plan.since = max(plan.since-plan.since%1000, c.mark.Floor)
+		if plan.since == c.mark.Floor {
+			plan.seen = maps.Clone(c.mark.Chats.Seen)
+		}
+		plan.listed = min(plan.since, c.mark.Saved) - catchUpClocks
+		if plan.since > 0 {
+			plan.start, err = ircconn.Since(plan.since)
+		}
+		return plan, err
+	})
+	return plan, plan.session != nil, err
+}
+
+// step runs work on the bouncer queue for as long as the sign-in lasts.
+func step[T any](ctx context.Context, c *catchUp, plan catchUpPlan, work func(context.Context) (T, error)) (T, error) {
+	return finish(ctx, c.bouncer, func(ctx context.Context) (T, error) {
+		var zero T
+		if c.registration != plan.registration || c.ctx.Err() != nil {
+			return zero, ircconn.ErrOffline
+		}
+		value, err := work(ctx)
+		if err != nil {
+			return zero, err
+		}
+		c.bouncer.intake.flush()
+		if c.broken {
+			return zero, errUnsaved
+		}
+		return value, nil
+	})
+}
+
+func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
+	old, err := ircconn.OpenOldChats(ctx, plan.login)
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	if !plan.marked {
+		return c.baseline(ctx, old, plan)
+	}
+	if err := c.fetch(ctx, old, plan); err != nil {
+		return err
+	}
+	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
+		c.giveUp()
+		if c.bouncer.intake.flush(); !c.broken {
+			c.caughtUp()
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (c *catchUp) caughtUp() {
+	c.mark.At = max(c.mark.At, c.newest)
+	c.current = true
+	c.write()
+	close(c.done)
+}
+
+// baseline finds where the messages end that soju had before blabbrr came.
+func (c *catchUp) baseline(ctx context.Context, old *ircconn.OldChats, plan catchUpPlan) error {
+	edge, err := old.Edge(ctx)
+	if err != nil {
+		return err
+	}
+	if err := plan.session.Heard(ctx, plan.registration); err != nil {
+		return err
+	}
+	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
+		if c.bouncer.intake.flush(); c.broken {
+			return struct{}{}, errUnsaved
+		}
+		c.marked, c.unbased = true, 0
+		c.mark.Floor, c.mark.Chats.Seen, c.mark.Chats.First = edge.At, edge.Seen, nil
+		c.mark.At, c.newest = max(edge.At, c.newest), max(edge.At, c.newest)
+		c.caughtUp()
+		return struct{}{}, nil
+	})
+	return err
+}
+
+type cut struct {
+	head   domain.MessageID
+	number int
+}
+
+// fetch asks for the chats with news in rounds. After each round, everything
+// that soju sent live before its answers is in the queue or saved.
+func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUpPlan) error {
+	var blocked map[string]bool
+	var waiting []*missedChat
+	named := make(map[string]bool)
+	listed, whole := false, true
+	for since := plan.listed; !listed || len(waiting) > 0; {
+		cut, err := step(ctx, c, plan, func(ctx context.Context) (cut, error) { return c.cut(ctx) })
+		if err != nil {
+			return err
+		}
+		round := slices.Clone(waiting[:min(len(waiting), catchUpAtOnce)])
+		pages := make([]ircconn.OldPage, len(round))
+		asking, asked := errgroup.WithContext(ctx)
+		for i, chat := range round {
+			asking.Go(func() (err error) {
+				pages[i], err = old.Page(asked, chat.name, chat.through)
+				if err != nil {
+					err = fmt.Errorf("%s: %w", chat.name, err)
+				}
+				return err
+			})
+		}
+		var more ircconn.RecentPage
+		if !listed {
+			if since == plan.listed {
+				asking.Go(func() (err error) {
+					blocked, err = old.Blocked(asked)
+					return err
+				})
+			}
+			asking.Go(func() (err error) {
+				more, err = old.Recent(asked, since)
+				return err
+			})
+		}
+		if err := asking.Wait(); err != nil {
+			return err
+		}
+		if len(round) > 0 {
+			if err := plan.session.Heard(ctx, plan.registration); err != nil {
+				return err
+			}
+		}
+		for i, chat := range round {
+			page := missedPage{OldPage: pages[i], whole: whole, head: cut.head, number: cut.number, blocked: blocked}
+			finished, err := step(ctx, c, plan, func(context.Context) (bool, error) { return c.deliver(chat, page) })
+			if err != nil {
+				return fmt.Errorf("%s: %w", chat.name, err)
+			}
+			if finished {
+				waiting = slices.DeleteFunc(waiting, func(each *missedChat) bool { return each == chat })
+			}
+		}
+		if !listed {
+			whole = whole && !slices.ContainsFunc(more.Chats, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
+			since, listed = more.Next, more.Last
+			for _, chat := range more.Chats {
+				if named[chat.Name] {
+					continue
+				}
+				named[chat.Name] = true
+				if !whole && chat.Latest < plan.since {
+					continue
+				}
+				waiting = append(waiting, &missedChat{name: chat.Name, through: plan.start, seen: plan.seen[chat.Name]})
+			}
+		}
+		if _, err := step(ctx, c, plan, func(context.Context) (struct{}, error) {
+			c.narrow(waiting, listed)
+			return struct{}{}, nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *catchUp) cut(ctx context.Context) (cut, error) {
+	if c.mixed {
+		c.bouncer.intake.flush()
+	}
+	head, err := c.bouncer.reader.Head(ctx)
+	if err != nil {
+		return cut{}, err
+	}
+	if c.mixed {
+		c.head, c.mixed = head, false
+	}
+	if c.hold == nil {
+		return cut{head: head}, nil
+	}
+	return cut{head: head, number: c.hold.next}, nil
+}
+
+// narrow lets go of the chats that soju has no news from.
+func (c *catchUp) narrow(waiting []*missedChat, listed bool) {
+	if c.hold == nil || !listed {
+		return
+	}
+	c.hold.listed, c.hold.waiting = true, nil
+	for _, chat := range waiting {
+		c.hold.waiting = append(c.hold.waiting, chat.name)
+	}
+	c.finishChats(func(chat string) bool { return !c.hold.covers(chat) })
+}
+
+func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*history.Copies, error) {
+	b := c.bouncer
+	running, err := b.running(c.network)
+	if err != nil {
+		return nil, err
+	}
+	search := history.CopySearch{Server: running.buffers[domain.Fold(domain.ServerBufferName)], Whole: whole}
+	if !domain.IsChannelName(chat) {
+		search.Person = chat
+	}
+	room, err := b.reader.BufferNamed(c.ctx, c.network, chat)
+	switch {
+	case err == nil:
+		search.Rooms = append(search.Rooms, room.ID)
+	case !errors.Is(err, history.ErrNotFound):
+		return nil, err
+	}
+	for name, id := range running.buffers {
+		if ircconn.SameChat(name, chat) && !slices.Contains(search.Rooms, id) {
+			search.Rooms = append(search.Rooms, id)
+		}
+	}
+	for i, line := range lines {
+		at := domain.UnixMilli(line.Time.UnixMilli())
+		if i == 0 || at < search.From {
+			search.From = at
+		}
+		search.To = max(search.To, at)
+	}
+	return b.reader.SojuCopies(c.ctx, search)
+}
+
+// deliver puts the messages of a page in place that are not here yet, in the
+// order of soju, and lets go of the held ones it contains. It reports false
+// when the chat needs another page, or the same one again.
+func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err error) {
+	b := c.bouncer
+	running, err := b.running(c.network)
+	if err != nil {
+		return false, err
+	}
+	name := running.nameOf(page.OldPage)
+	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
+	var held []heldEntry
+	if len(lines) > 0 {
+		page.whole = page.whole && allWhole(lines)
+		copies, err := c.copies(name, lines, page.whole)
+		if err != nil {
+			return false, err
+		}
+		if c.hold != nil {
+			for _, entry := range c.hold.entries {
+				if entry.line.Kind.Conversational() && (ircconn.SameChat(entry.chat, name) || ircconn.SameChat(entry.chat, chat.name)) {
+					copies.Hold(said(*entry.line))
+					held = append(held, entry)
+				}
+			}
+		}
+		seen = min(chat.seen, sentAt(page.Lines, c.mark.Floor))
+		switch first := slices.ContainsFunc(c.mark.Chats.First, func(each string) bool { return ircconn.SameChat(each, name) }); {
+		case before > 0:
+			before += seen
+		case first || seen > 0:
+			drafts := make([]history.Draft, 0, len(lines))
+			for _, line := range lines {
+				drafts = append(drafts, said(line))
+			}
+			older := copies.Older(drafts, c.mark.Floor, seen)
+			lines, before = lines[older:], max(0, seen-older)
+		}
+		steps, sure := c.compare(copies, lines, before, held, page)
+		if !sure {
+			return false, nil
+		}
+		c.place(running, name, steps, page.blocked)
+	}
+	last := page.Last || page.Through == chat.through
+	chat.through, chat.skipped = page.Through, chat.skipped || page.Skipped
+	chat.last, chat.seen = sameTimeAsLast(lines), chat.seen-seen
+	if page.Skipped {
+		c.log.Warn().Str("chat", name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+	}
+	if !last {
+		return false, nil
+	}
+	if c.hold != nil {
+		c.hold.done = append(c.hold.done, chat.name, name)
+		c.finishChats(func(each string) bool { return ircconn.SameChat(each, name) || ircconn.SameChat(each, chat.name) })
+	}
+	return true, nil
+}
+
+type placing struct {
+	line ircconn.Line
+	held *heldEntry
+}
+
+type wording struct {
+	at                domain.UnixMilli
+	nick, text, msgid string
+}
+
+// compare finds what is missing. A line that soju sent live since the sign-in
+// can have an equal one before it that was missed. When it arrived after the
+// page was asked for, only another look at the page can tell.
+func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before int, held []heldEntry, page missedPage) (steps []placing, sure bool) {
+	live := false
+	equals := make(map[wording]int)
+	for i, line := range lines {
+		draft := said(line)
+		twin := wording{at: draft.Time, nick: domain.Fold(draft.Nick), text: draft.Text, msgid: draft.MsgID}
+		equals[twin]++
+		known, found := take(copies, line)
+		if i < before {
+			continue
+		}
+		if !found {
+			steps = append(steps, placing{line: line})
+			continue
+		}
+		entry, since := (*heldEntry)(nil), known.ID > c.head && !c.mixed
+		fresh := known.ID > page.head
+		if known.Held >= 0 {
+			entry = &held[known.Held]
+			fresh = entry.live(c.registration) && entry.number >= page.number
+			since = entry.live(c.registration) && entry.run == nil
+			steps = append(steps, placing{line: line, held: entry})
+		}
+		if fresh && (!live || equals[twin] > 1) {
+			return nil, false
+		}
+		live = live || since
+	}
+	return steps, true
+}
+
+// take finds the copy of a line, which history keeps without its secrets.
+func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
+	draft := said(line)
+	known, found := copies.Take(draft)
+	if masked := withoutSecrets(line.Text); !found && line.Self && masked != line.Text {
+		draft.Text = masked
+		return copies.Take(draft)
+	}
+	return known, found
+}
+
+func (c *catchUp) place(running *network, name string, steps []placing, blocked map[string]bool) {
+	b, added := c.bouncer, 0
+	for _, next := range steps {
+		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
+		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
+		if next.held != nil {
+			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, blocked) {
+				c.drop(*next.held)
+			} else {
+				c.release(*next.held, name)
+			}
+			continue
+		}
+		if c.leavesOut(name, line, blocked) {
+			continue
+		}
+		line.Target = name
+		line, shown := running.session.Missed(line)
+		if !shown {
+			continue
+		}
+		if line.Self && line.Kind == domain.KindNotice && !domain.IsChannelName(name) {
+			line = aside(line)
+		}
+		line.Settled, c.mixed = nil, true
+		c.follow(&line)
+		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
+		added++
+	}
+	if added > 0 {
+		c.log.Info().Str("chat", name).Int("messages", added).Msg("added messages that were missed")
+	}
+}
+
+func sentAt(lines []ircconn.Line, at domain.UnixMilli) int {
+	for i, line := range lines {
+		if domain.UnixMilli(line.Time.UnixMilli()) != at {
+			return i
+		}
+	}
+	return len(lines)
+}
+
+func sameTimeAsLast(lines []ircconn.Line) []ircconn.Line {
+	if len(lines) == 0 {
+		return nil
+	}
+	newest := slices.MaxFunc(lines, func(a, b ircconn.Line) int { return a.Time.Compare(b.Time) }).Time
+	return slices.DeleteFunc(slices.Clone(lines), func(line ircconn.Line) bool { return !line.Time.Equal(newest) })
+}

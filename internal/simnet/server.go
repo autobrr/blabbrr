@@ -120,7 +120,10 @@ type Server struct {
 	// holdingParts keeps the answers to PART in heldParts until ReleaseParts.
 	holdingParts bool
 	heldParts    []func()
-	receipts     receipts
+	// holdingArchive keeps the answers to CHATHISTORY in heldArchive until ReleaseArchive.
+	holdingArchive bool
+	heldArchive    []func()
+	receipts       receipts
 }
 
 type channel struct {
@@ -146,6 +149,7 @@ type client struct {
 	nick       string
 	user       bool
 	registered bool
+	shadow     bool
 	operator   bool
 	negotiate  bool
 	caps       map[string]bool
@@ -444,6 +448,9 @@ func (s *Server) deliver(nick, command, target, text string, tags map[string]str
 	defer s.mu.Unlock()
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
+	if s.archiveLocked(stamp, nick, command, target, text) {
+		return
+	}
 	if domain.IsChannelName(target) {
 		if ch := s.channelLocked(target); !ch.silenced(nick, s.accountOfLocked(nick)) {
 			s.relayLocked(ch, nil, stamp, nick, command, target, text)
@@ -526,7 +533,7 @@ func (s *Server) disconnectLocked(c *client) {
 		return
 	}
 	delete(s.clients, c)
-	if c.registered {
+	if c.registered && !c.shadow {
 		delete(s.away, domain.Fold(c.nick))
 		s.quitLocked(c.nick, "Connection closed")
 		// The next connection to take the nick starts with its own host.
@@ -572,6 +579,8 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			c.realname = params[3]
 		}
 		s.registerLocked(c)
+	case "METADATA":
+		s.metadataLocked(c)
 	case "PING":
 		s.sendLocked(c, "", "PONG", serverName, lastParam(params))
 	case "JOIN":
@@ -767,6 +776,9 @@ func (s *Server) offeredLocked() []string {
 	if slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive != nil }) {
 		offered = append(offered, historyCap)
 	}
+	if live := s.liveArchiveLocked(); live != nil && len(live.Blocked) > 0 {
+		offered = append(offered, metadataCap)
+	}
 	return slices.DeleteFunc(offered, func(name string) bool { return slices.Contains(s.options.Lacks, name) })
 }
 
@@ -789,6 +801,7 @@ func (s *Server) authenticateLocked(c *client, params []string) {
 		return
 	}
 	c.account = fields[1]
+	c.shadow = s.liveArchiveLocked() != nil && strings.HasSuffix(c.account, historyClient)
 	s.numericLocked(c, "900", cmpNick(c.nick)+"!sim@sim", c.account, "You are now logged in as "+c.account)
 	s.numericLocked(c, "903", "SASL authentication successful")
 }
@@ -858,7 +871,7 @@ func (s *Server) nickTakenLocked(nick string, asking *client) bool {
 		return true
 	}
 	other := s.clientLocked(nick)
-	return other != nil && other != asking
+	return other != nil && other != asking && s.liveArchiveLocked() == nil
 }
 
 func (s *Server) bouncerLocked(c *client, params []string) {
@@ -916,6 +929,9 @@ func (s *Server) registerLocked(c *client) {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "WHOX", "are supported by this server")
+	if s.liveArchiveLocked() != nil {
+		s.sendLocked(c, "", "005", c.nick, "CHATHISTORY="+strconv.Itoa(archivePage), "are supported by this server")
+	}
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")
 		return
@@ -1090,6 +1106,7 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 	refusal := func(code, reason string) ([]ircmsg.Message, func(), bool) {
 		return []ircmsg.Message{ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason)}, nil, false
 	}
+	s.archiveLocked(stamp, c.nick, command, target, text)
 	var answers []ircmsg.Message
 	if c.caps["echo-message"] {
 		answers = append(answers, stamp.message(c, c.nick, command, target, text))
@@ -1168,9 +1185,13 @@ type stamp struct {
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
+	now := time.Now()
+	if live := s.liveArchiveLocked(); live != nil {
+		now = live.kept(now)
+	}
 	return stamp{
 		msgid:  "sim" + strconv.FormatUint(s.msgids.Add(1), 36),
-		at:     time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		at:     now.UTC().Format("2006-01-02T15:04:05.000Z"),
 		client: client,
 		hosts:  s.hosts,
 	}
@@ -1205,7 +1226,7 @@ func (m stamp) line(c *client, source, command string, params ...string) string 
 
 func (s *Server) relayLocked(ch *channel, except *client, stamp stamp, source, command string, params ...string) {
 	for c := range s.clients {
-		if c == except || !c.registered {
+		if c == except || !c.registered || c.shadow {
 			continue
 		}
 		if _, member := ch.members[domain.Fold(c.nick)]; member {
@@ -1295,7 +1316,7 @@ func (s *Server) nickOf(c *client) (nick string, connected bool) {
 
 func (s *Server) clientLocked(nick string) *client {
 	for c := range s.clients {
-		if c.registered && domain.Fold(c.nick) == domain.Fold(nick) {
+		if c.registered && !c.shadow && domain.Fold(c.nick) == domain.Fold(nick) {
 			return c
 		}
 	}
@@ -1304,7 +1325,7 @@ func (s *Server) clientLocked(nick string) *client {
 
 func (s *Server) broadcastLocked(ch *channel, except *client, source, command string, params ...string) {
 	for c := range s.clients {
-		if c == except || !c.registered {
+		if c == except || !c.registered || c.shadow {
 			continue
 		}
 		if _, member := ch.members[domain.Fold(c.nick)]; member {
