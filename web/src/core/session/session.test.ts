@@ -652,16 +652,16 @@ describe("channel members", () => {
   })
 
   it("keeps names with recently opened messages when an older channel is busy", async () => {
-    const buffers = Array.from({ length: 7 }, (_, i) => buffer(i + 1))
+    const buffers = Array.from({ length: 21 }, (_, i) => buffer(i + 1))
     const { session, emit, flush } = await started([], { buffers }, {
       members: id => Promise.resolve(roster(`Maple${id}`)),
     })
-    for (const id of [2, 3, 4, 5, 6, 1, 2]) {
+    for (const id of [...buffers.slice(1, 20).map(room => room.id), 1, 2]) {
       session.open(id)
       await flush()
     }
     emit({ type: "members", buffer: 3, added: "Cedar" })
-    session.open(7)
+    session.open(21)
     await flush()
     expect(session.getState().timelines.has(3)).toBe(false)
     session.open(1)
@@ -1533,7 +1533,7 @@ describe("session", () => {
         ? new Promise<Page>((resolve, reject) => requests.push({ resolve, reject }))
         : Promise.resolve({ ...page(2), messages: [] }),
     })
-    const buffers = Array.from({ length: 7 }, (_, index) => buffer(index + 1))
+    const buffers = Array.from({ length: 21 }, (_, index) => buffer(index + 1))
     built.session.start()
     await built.flush()
     built.link("live")
@@ -1601,17 +1601,41 @@ describe("session", () => {
     }
   })
 
-  it("keeps at most six rooms loaded and never drops the open one", async () => {
-    const rooms = Array.from({ length: 9 }, (_, index) => buffer(index + 1))
+  it("keeps at most twenty rooms loaded and never drops the open one", async () => {
+    const rooms = Array.from({ length: 23 }, (_, index) => buffer(index + 1))
     const built = await started([], { buffers: rooms })
     for (const room of rooms) {
       built.session.warm(room.id)
       await built.flush()
     }
     const loaded = [...built.session.getState().timelines.keys()]
-    expect(loaded).toHaveLength(6)
+    expect(loaded).toHaveLength(20)
     expect(loaded).toContain(1)
-    expect(loaded).toContain(9)
+    expect(loaded).toContain(23)
+  })
+
+  it("shows a room again at once, with the lines that arrived while you were elsewhere", async () => {
+    const rooms = Array.from({ length: 12 }, (_, index) => buffer(index + 1))
+    const built = await started([message(1, { buffer: 2 })], { buffers: rooms })
+    for (const room of [...rooms.slice(1), rooms[0]!]) {
+      built.session.open(room.id)
+      await built.flush()
+    }
+    built.emit({ type: "message", message: message(2, { buffer: 2 }) })
+    built.session.open(2)
+    expect(shown(built, 2)).toEqual([1, 2])
+  })
+
+  it("refreshes only the latest rooms after the stream lost its place", async () => {
+    const rooms = Array.from({ length: 12 }, (_, index) => buffer(index + 1))
+    const built = await started([message(1)], { buffers: rooms })
+    for (const room of rooms) {
+      built.session.open(room.id)
+      await built.flush()
+    }
+    built.emit({ type: "reset", head: 1 })
+    await built.flush()
+    expect([...built.session.getState().timelines.keys()].sort((a, b) => a - b)).toEqual([7, 8, 9, 10, 11, 12])
   })
 
   it("asks the message network to resolve even an open channel and waits for confirmation", async () => {

@@ -212,11 +212,15 @@ func (b *Bouncer) away(ctx context.Context, id domain.NetworkID, message string)
 	if err != nil {
 		return "", err
 	}
+	waiting, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
 	select {
 	case running.awaySlot <- struct{}{}:
 		defer func() { <-running.awaySlot }()
-	default:
+	case <-waiting.Done():
 		return "", fmt.Errorf("%w: Another away change is still under way", ErrRefused)
+	case <-b.draining:
+		return "", ErrStopped
 	}
 	session, err := b.sessionOf(id)
 	if err != nil {
