@@ -25,7 +25,7 @@ const messageSelect = `SELECT m.id, m.buffer_id, m.ts, ` + messageKind + `, ` + 
 	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0),
 	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, '')`
 
-const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to`
+const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to AND r.buffer_id = m.buffer_id`
 const messageFrom = ` FROM message_log m` + replyJoin
 
 type queryer interface {
@@ -203,6 +203,15 @@ func (r *Reader) ByClientTag(ctx context.Context, tag string) ([]domain.Message,
 		return nil, nil
 	}
 	return queryMessages(ctx, r.db, byClientTag, tag, tag+"#[0-9]*")
+}
+
+func (r *Reader) DeletedClientTag(ctx context.Context, tag string) (bool, error) {
+	var deleted bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM message_log m JOIN buffers b ON b.id = m.buffer_id WHERE m.client_tag = ? AND b.deleting)`, tag).Scan(&deleted)
+	if err != nil {
+		return false, fmt.Errorf("look up a client tag among deleted messages: %w", err)
+	}
+	return deleted, nil
 }
 
 func (r *Reader) Distance(ctx context.Context, target domain.Message, limit int) (int, error) {
@@ -513,7 +522,7 @@ func (r *Reader) Range(ctx context.Context, buffer domain.BufferID, span Span, l
 	if span.After > 0 || span.Before > 0 {
 		from = messageFrom
 	}
-	where := ` WHERE m.buffer_id = ?`
+	where := ` WHERE m.buffer_id = ? AND ` + liveRooms
 	args := []any{buffer}
 	if span.After > 0 {
 		where += ` AND m.id > ?`
@@ -573,7 +582,7 @@ func (r *Reader) ReadThrough(ctx context.Context, buffer domain.BufferID, after 
 // ByMsgID returns the ID of the message of a buffer that has an IRC msgid.
 func (r *Reader) ByMsgID(ctx context.Context, buffer domain.BufferID, msgid string) (domain.MessageID, error) {
 	var id domain.MessageID
-	err := r.db.QueryRowContext(ctx, `SELECT id FROM message_log WHERE buffer_id = ? AND msgid = ? ORDER BY id DESC LIMIT 1`, buffer, msgid).Scan(&id)
+	err := r.db.QueryRowContext(ctx, `SELECT m.id FROM message_log m WHERE m.buffer_id = ? AND m.msgid = ? AND `+liveRooms+` ORDER BY m.id DESC LIMIT 1`, buffer, msgid).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
