@@ -105,7 +105,7 @@ func TestARefusalKeepsItsLookAndHasALimit(t *testing.T) {
 	}
 }
 
-func TestTheAnswerToARawCommandShows(t *testing.T) {
+func TestRawCommandsShowTheirRepliesAndOmitNamesOnRejoin(t *testing.T) {
 	script := func(replies ...string) []string {
 		for index, reply := range replies {
 			replies[index] = ":sim.blabbrr.test " + reply
@@ -114,7 +114,7 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 	}
 	server := startNetwork(t, simnet.Options{
 		Channels: []simnet.ChannelOptions{{Name: "#lounge"}},
-		Answers: map[string][]string{
+		FallbackReplies: map[string][]string{
 			"NAMES":  script("353 silt = #lounge :@mira silt", "366 silt #lounge :End of /NAMES list."),
 			"LUSERS": script("251 silt :There are 12 users", "265 silt 12 40 :Current local users 12, max 40"),
 			"HELP":   script("704 silt index :Commands", "396 silt new.host :is now your displayed host", "705 silt index :JOIN PART", "706 silt index :End of /HELP."),
@@ -131,7 +131,6 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 		}
 	}
 	settleWithNickServ(t, session, sink, 1)
-	// A later join sends names of its own.
 	if err := session.Quote(t.Context(), "PART #lounge"); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +190,7 @@ func TestARefusedRawCommandShowsOnce(t *testing.T) {
 	} {
 		t.Run(each.line+" "+each.code, func(t *testing.T) {
 			command, _, _ := strings.Cut(each.line, " ")
-			server := startNetwork(t, simnet.Options{Answers: map[string][]string{
+			server := startNetwork(t, simnet.Options{FallbackReplies: map[string][]string{
 				command: {":sim.blabbrr.test " + each.code + " silt " + each.name + " :" + each.reason},
 			}})
 			session, sink := startSession(t, server, ircconn.Config{Nick: "silt"})
@@ -389,9 +388,9 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"a knock too soon", []string{"KNOCK #attic"}, []string{"712 tester #attic :Too many KNOCKs (user).", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Too many KNOCKs (user)."}},
 		{"a knock on an open channel", []string{"KNOCK #attic"}, []string{"713 tester #attic :Channel is open.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Channel is open."}},
 		{"a knock where knocks are off", []string{"KNOCK #attic"}, []string{"715 tester :KNOCKs are disabled.", "711 tester #attic :Your KNOCK has been delivered."}, []string{"KNOCKs are disabled."}},
-		{"a refused knock", []string{"KNOCK #attic"}, []string{"480 tester #attic :Cannot knock on channel", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic Cannot knock on channel"}},
+		{"a refused knock", []string{"KNOCK #attic"}, []string{"480 tester #attic :Cannot knock on channel", "711 tester #attic :Your KNOCK has been delivered."}, []string{"#attic: Cannot knock on channel"}},
 		{"no such help", []string{"HELP attic"}, []string{"524 tester attic :Help not found", "705 tester attic :Stray"}, []string{"attic Help not found"}},
-		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, nil},
+		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, []string{"#other: No such channel"}},
 	} {
 		t.Run(each.name, func(t *testing.T) {
 			fences, accounts, asked := 0, false, false
@@ -436,8 +435,14 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 			}
 			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
 			var got []string
-			for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "server" }) {
-				got = append(got, line.Text)
+			for _, line := range chatLines(sink, func(line ircconn.Line) bool {
+				return line.Nick == "server" || line.Kind == domain.KindError
+			}) {
+				if line.Target != "" {
+					got = append(got, line.Target+": "+line.Text)
+				} else {
+					got = append(got, line.Text)
+				}
 			}
 			if !slices.Equal(got, each.want) {
 				t.Errorf("the chat shows\n%q\nwant\n%q", got, each.want)

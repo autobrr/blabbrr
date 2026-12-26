@@ -47,7 +47,7 @@ func TestSayThroughSojuWithoutUpstreamLabels(t *testing.T) {
 }
 
 func TestARawCommandShowsItsAnswerThroughSoju(t *testing.T) {
-	server := startNetwork(t, simnet.Options{Answers: map[string][]string{
+	server := startNetwork(t, simnet.Options{FallbackReplies: map[string][]string{
 		"HELP":     {":sim.blabbrr.test 704 silt start :Help System", ":sim.blabbrr.test 705 silt start :JOIN PART", ":sim.blabbrr.test 706 silt start :End of /HELP."},
 		"KNOCK":    {":sim.blabbrr.test 711 silt #attic :Your KNOCK has been delivered."},
 		"NAMES":    {":sim.blabbrr.test 353 silt = #other :mira", ":sim.blabbrr.test 366 silt #other :End of /NAMES list."},

@@ -85,6 +85,11 @@ func startWorld(t *testing.T, limits limits) *world {
 
 func startWorldOn(t *testing.T, limits limits, options simnet.Options) *world {
 	t.Helper()
+	return startWorldTimed(t, limits, options, fastTiming)
+}
+
+func startWorldTimed(t *testing.T, limits limits, options simnet.Options, timing ircconn.Timing) *world {
+	t.Helper()
 	ctx := t.Context()
 	options.Channels = []simnet.ChannelOptions{{Name: "#lounge", Topic: "keep it \x02friendly\x02", TopicBy: "zeph"}}
 	network, err := simnet.Listen(ctx, "127.0.0.1:0", options)
@@ -102,7 +107,7 @@ func startWorldOn(t *testing.T, limits limits, options simnet.Options) *world {
 		}
 	})
 	events := hub.New()
-	w := &world{network: network, chat: bouncer.New(store, events, zerolog.Nop(), bouncer.Options{Timing: fastTiming}), events: events.Subscribe(4096), store: store, hub: events}
+	w := &world{network: network, chat: bouncer.New(store, events, zerolog.Nop(), bouncer.Options{Timing: timing}), events: events.Subscribe(4096), store: store, hub: events}
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {

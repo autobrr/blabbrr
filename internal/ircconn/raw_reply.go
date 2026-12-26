@@ -14,8 +14,6 @@ import (
 
 const rawReplyWait = 2 * time.Minute
 
-// Joining sends a topic and names that blabbrr shows elsewhere. A message of
-// the day and a channel list have a place of their own.
 var answeredElsewhere = map[string]bool{
 	"JOIN": true, "PART": true, "QUIT": true, "PRIVMSG": true, "NOTICE": true, "MOTD": true, "LIST": true,
 }
@@ -108,8 +106,6 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait), last: lastReply(message)})
 }
 
-// askedFor reports whether a numeric answers a raw line the person sent a
-// moment ago, and drops the request once its answer is complete.
 func (s *Session) askedFor(message ircmsg.Message) bool {
 	elsewhere := slices.Contains(replyShapes["MOTD"].codes, message.Command) || slices.Contains(replyShapes["LIST"].codes, message.Command)
 	if message.Command != "PONG" && (!numeric(message) || message.Command < "200" || elsewhere) {

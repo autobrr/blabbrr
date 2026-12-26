@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -114,7 +115,12 @@ func (b *Bouncer) process(ctx context.Context) error {
 			forgotten := running.forgets(op.line)
 			var draft history.Draft
 			var err error
-			if !forgotten {
+			if !forgotten && op.line.OpenOnly {
+				var open bool
+				open, err = b.queryOpen(incoming, running, op.line.Target)
+				forgotten = err == nil && !open
+			}
+			if !forgotten && err == nil {
 				draft, err = b.draft(incoming, running, *op.line, 0, flush)
 			}
 			switch {
@@ -272,8 +278,14 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 	relayed := b.relayed(ctx, bufferID, name, line, flush)
 	said := line
 	said.Text = line.Text[relayed.Cut:]
+	if line.Aside != "" {
+		said.Text = strings.TrimPrefix(said.Text, line.Aside+": ")
+	}
 	reply := replyTarget(said, kind, replyTo)
-	if reply.Lead > 0 {
+	switch {
+	case line.Aside != "":
+		reply.Lead = 0
+	case reply.Lead > 0:
 		reply.Lead += relayed.Cut
 	}
 	return history.Draft{
@@ -286,7 +298,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Role:      line.Role,
 		Self:      line.Self,
 		MsgID:     line.MsgID,
-		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
+		Highlight: !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || line.Command == "INVITE" || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:     reply,
 		Speaker:   relayed.Speaker,
 		Cut:       relayed.Cut,

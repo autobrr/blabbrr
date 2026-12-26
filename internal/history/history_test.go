@@ -1153,3 +1153,70 @@ func TestBufferMetaTracksTheRoomAndEffectiveMute(t *testing.T) {
 	}
 	check(true)
 }
+
+func TestUnreadCountsMatchTheLinesThemselves(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	random := rand.New(rand.NewPCG(5, 8))
+	apart := 0
+	for round := range 60 {
+		var drafts []Draft
+		for range 1 + random.IntN(12) {
+			draft := line([]domain.BufferID{r.lounge, r.help}[random.IntN(2)], round, "ivy", "hello")
+			switch random.IntN(6) {
+			case 0:
+				draft.Kind, draft.Text = domain.KindJoin, ""
+			case 1:
+				draft.Self = true
+			case 2, 3:
+				draft.Highlight = true
+			}
+			drafts = append(drafts, draft)
+		}
+		stored := r.say(t, drafts...)
+		picked := stored[random.IntN(len(stored))]
+		change := domain.ReadChange{UpTo: 1}
+		switch random.IntN(6) {
+		case 0:
+			change = domain.ReadChange{UpTo: picked.ID}
+		case 1:
+			change = domain.ReadChange{MentionsUpTo: picked.ID}
+		case 2, 3:
+			change = domain.ReadChange{Mentions: []domain.MessageID{picked.ID}, UpTo: 1}
+		}
+		if _, err := r.store.SetRead(ctx, picked.Buffer, change); err != nil {
+			t.Fatal(err)
+		}
+		rooms, err := r.reader.Buffers(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, room := range rooms {
+			messages, _, err := r.reader.Since(ctx, room.ReadUpTo, 2000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			for _, message := range messages {
+				if message.Buffer != room.ID || message.Self || !message.Kind.Conversational() {
+					continue
+				}
+				read, err := r.reader.MentionRead(ctx, message.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if read || (message.Highlight && message.ID <= room.MentionsUpTo) {
+					apart++
+					continue
+				}
+				want++
+			}
+			if room.Unread != want {
+				t.Fatalf("round %d: %s has %d unread, want %d", round, room.Name, room.Unread, want)
+			}
+		}
+	}
+	if apart == 0 {
+		t.Fatal("no mention was read apart from its room")
+	}
+}

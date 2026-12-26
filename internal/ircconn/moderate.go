@@ -153,6 +153,11 @@ func (s *Session) onAnswer(_ string, message ircmsg.Message, err error) {
 	if !s.operatorReply(message) && !s.settlePending(message) && !relayed && !hidden {
 		s.serverReply(message)
 	}
+	if channel, refused := refusedJoin(message); refused {
+		if _, saved := s.configured(channel); saved {
+			s.finishJoining()
+		}
+	}
 }
 
 func (s *Session) settlePending(message ircmsg.Message) bool {
