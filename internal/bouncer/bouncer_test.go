@@ -45,6 +45,7 @@ type chat struct {
 	reader  *history.Reader
 	events  *hub.Subscription
 	unwatch context.CancelFunc
+	stop    func()
 	lounge  domain.BufferID
 	status  domain.BufferID
 }
@@ -88,10 +89,16 @@ func startChatWith(t *testing.T, network simnet.Options, options Options) chat {
 			t.Error(err)
 		}
 	}()
-	t.Cleanup(func() {
+	started.stop = func() {
+		t.Helper()
 		stop()
-		<-stopped
-	})
+		select {
+		case <-stopped:
+		case <-time.After(waitLimit):
+			t.Fatal("blabbrr did not stop")
+		}
+	}
+	t.Cleanup(started.stop)
 
 	watching, unwatch := context.WithCancel(ctx)
 	started.unwatch = unwatch

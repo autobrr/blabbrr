@@ -247,6 +247,19 @@ func TestAMoveThatSojuRefusesLeavesTheNetworkThere(t *testing.T) {
 	}
 }
 
+func TestBlabbrrStopsWhileANetworkCannotGoBackToSojuYet(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	l.reaches(t, domain.MoveConnecting)
+	l.soju.Close()
+	l.waitFor(t, "blabbrr to keep trying", func(event domain.Event) bool {
+		changed, ok := event.(domain.SojuMoveChanged)
+		return ok && changed.Move.State == domain.MoveReturning && strings.Contains(changed.Move.Reason, notBackYet)
+	})
+	l.stop()
+}
+
 func TestAMoveStopsBeforeThePauseForAChannelThatWouldKeepYouOut(t *testing.T) {
 	l := startLeaving(t, simnet.Upstream{
 		Channels: []string{"#lounge [joined]", "#secret [joined]", "#hidden [joined]", "#locked [joined]"},

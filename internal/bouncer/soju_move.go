@@ -10,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -199,11 +200,8 @@ func (b *Bouncer) newSojuMove(move history.MoveRecord) *sojuMove {
 func (b *Bouncer) runSoju(ctx context.Context) {
 	returning := make(map[domain.NetworkID]bool)
 	returned := make(chan domain.NetworkID)
-	defer func() {
-		for range returning {
-			<-returned
-		}
-	}()
+	var coming sync.WaitGroup
+	defer coming.Wait()
 	for ctx.Err() == nil {
 		moves, err := b.reader.SojuMoves(ctx)
 		if err != nil {
@@ -216,13 +214,13 @@ func (b *Bouncer) runSoju(ctx context.Context) {
 		for _, move := range moves {
 			if move.State == domain.MoveReturning && !returning[move.Network] {
 				returning[move.Network] = true
-				go func() {
+				coming.Go(func() {
 					b.newSojuMove(move).comeBack(ctx)
 					select {
 					case returned <- move.Network:
 					case <-ctx.Done():
 					}
-				}()
+				})
 			}
 		}
 		if b.workOnSoju(ctx, moves) {

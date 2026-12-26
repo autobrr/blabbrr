@@ -189,12 +189,12 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		t.Fatal(err)
 	}
 	_ = asked.Close()
-	expired := time.AfterFunc(2*movePatience+2*sojuWaits, func() { _ = child.Process.Kill() })
+	expired := time.AfterFunc(2*movePatience+2*sojuWaits, func() { _ = child.Process.Signal(syscall.SIGQUIT) })
 	<-reading
 	_ = child.Wait()
 	close(ended)
 	if !expired.Stop() {
-		t.Fatalf("the move never came to %q: %q", point.name, states)
+		t.Fatalf("the move never came to %q or blabbrr did not stop there: %q", point.name, states)
 	}
 	rig.wire.watch(nil)
 	if !point.fails {
