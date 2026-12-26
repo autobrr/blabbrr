@@ -124,6 +124,12 @@ describe("buildRows", () => {
     ])
   })
 
+  it("sets the reason of a kick apart from the nick", () => {
+    const told = (text: string) => buildRows([line(1, { kind: "kick", text })], null, null, "grouped")
+    expect(told("bob please keep it civil")).toMatchObject([{ activity: { text: "zeph kicked bob (please keep it civil)" } }])
+    expect(told("bob")).toMatchObject([{ activity: { text: "zeph kicked bob" } }])
+  })
+
   it("preserves Quassel topic announcements and formats changes with a sender", () => {
     const announcement = 'alpha has changed topic for #room to: "topic"'
     const translated = "Kein Thema für #room gesetzt."
