@@ -401,7 +401,6 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			s.replaceTakenNicks()
 			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
 			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
@@ -417,6 +416,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 			}
 			s.caps = make(map[string]bool)
 			s.transport = transport
+			s.replaceTakenNicks()
 			return gateCapabilities(transport, s.conn.RequestCaps), nil
 		},
 	}
