@@ -27,12 +27,6 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
-	saved      func(bool)
-}
-
-type confirmation struct {
-	network domain.NetworkID
-	saved   func(bool)
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -50,9 +44,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 	defer stop()
 	var pending []history.Draft
 	var outbound []delivery
-	var origins []domain.NetworkID
-	var confirmations []confirmation
-	unsaved := make(map[domain.NetworkID]struct{})
+	var lines []*ircconn.Line
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
@@ -61,22 +53,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 	flush := func() {
 		if len(pending) > 0 {
 			due = nil
-			if err := b.storeIncoming(incoming, pending, outbound); err != nil {
-				for _, id := range origins {
-					unsaved[id] = struct{}{}
-				}
-			}
+			b.storeIncoming(incoming, pending, lines, outbound)
 		}
-		for _, receipt := range confirmations {
-			_, failed := unsaved[receipt.network]
-			receipt.saved(!failed)
-		}
-		for _, receipt := range confirmations {
-			delete(unsaved, receipt.network)
-		}
-		origins = origins[:0]
-		clear(confirmations)
-		confirmations = confirmations[:0]
+		clear(lines)
+		lines = lines[:0]
 		clear(outbound)
 		outbound = outbound[:0]
 		clear(pending)
@@ -101,13 +81,6 @@ func (b *Bouncer) process(ctx context.Context) error {
 				op.update(incoming, running)
 				return
 			}
-			if op.saved != nil {
-				confirmations = append(confirmations, confirmation{network: op.network, saved: op.saved})
-				if len(pending) == 0 {
-					flush()
-				}
-				return
-			}
 			if !op.line.Received.IsZero() {
 				longest(time.Since(op.line.Received), &b.ingestStats.longestWait)
 			}
@@ -123,8 +96,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 			}
 			switch {
 			case forgotten:
+				op.line.Settle(true)
 			case err != nil:
-				unsaved[op.network] = struct{}{}
+				op.line.Settle(false)
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
@@ -133,9 +107,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 				// channel. The stored lines before it go out first.
 				flush()
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
+				op.line.Settle(true)
 			default:
 				pending = append(pending, draft)
-				origins = append(origins, op.network)
+				lines = append(lines, op.line)
 				if b.options.Autobrr {
 					outbound = append(outbound, running.live.prepare(op.line))
 				}
@@ -187,30 +162,31 @@ func (b *Bouncer) process(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, outbound []delivery) error {
+func (b *Bouncer) storeIncoming(ctx context.Context, drafts []history.Draft, lines []*ircconn.Line, outbound []delivery) {
 	started := time.Now()
 	_, err := b.appendLines(ctx, drafts)
 	longest(time.Since(started), &b.ingestStats.longestWrite)
 	if len(drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
-		var failed error
 		for i := range drafts {
-			var line []delivery
+			var event []delivery
 			if len(outbound) > 0 {
-				line = outbound[i : i+1]
+				event = outbound[i : i+1]
 			}
-			failed = errors.Join(failed, b.storeIncoming(ctx, drafts[i:i+1], line))
+			b.storeIncoming(ctx, drafts[i:i+1], lines[i:i+1], event)
 		}
-		return failed
+		return
+	}
+	for _, line := range lines {
+		line.Settle(err == nil)
 	}
 	for _, event := range outbound {
 		event.finish(err)
 	}
 	if err == nil {
-		return nil
+		return
 	}
 	b.ingestStats.failures.Add(int64(len(drafts)))
 	b.log.Error().Err(err).Int("lines", len(drafts)).Msg("could not store incoming lines")
-	return err
 }
 
 // unlogged is the message a draft would have become, for an activity line

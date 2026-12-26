@@ -154,17 +154,19 @@ func TestSojuGetsNoReceiptForAMessageTheDatabaseRefused(t *testing.T) {
 	b.mu.RLock()
 	sink := networkSink{bouncer: b, ctx: t.Context(), id: network, generation: b.networks[network].generation}
 	b.mu.RUnlock()
-	sink.Line(ircconn.Line{Target: "zeph", Kind: domain.KindMessage, Nick: "zeph", Text: "alone", Time: time.Now()})
-	holds(t, "the first failure", func() bool { return b.ingestStats.failures.Load() > 0 })
-	outcome := make(chan bool, 1)
-	sink.AfterSaved(func(saved bool) {
-		select {
-		case outcome <- saved:
-		default:
+	saved := make(chan bool, 2)
+	for _, text := range []string{"one", "two"} {
+		sink.Line(ircconn.Line{Target: "zeph", Kind: domain.KindMessage, Nick: "zeph", Text: text, Time: time.Now(), Settled: func(ok bool) {
+			select {
+			case saved <- ok:
+			default:
+			}
+		}})
+	}
+	for range 2 {
+		if <-saved {
+			t.Fatal("a failed write counted a message as saved")
 		}
-	})
-	if <-outcome {
-		t.Fatal("a receipt after the failed write counted the message as saved")
 	}
 	failed := b.ingestStats.failures.Load()
 	server.Say("zeph", "silt", "refused")

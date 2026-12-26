@@ -15,10 +15,26 @@ type saving struct {
 	kept     bool
 }
 
+func newSaving() *saving { return &saving{finished: make(chan struct{})} }
+
+func (l *saving) finish(kept bool) {
+	l.kept = kept
+	close(l.finished)
+}
+
+func (l *saving) stored() bool {
+	select {
+	case <-l.finished:
+		return l.kept
+	default:
+		return false
+	}
+}
+
 type unsaved map[*saving]struct{}
 
 func (s *Session) sending() (own *saving, sent func(kept bool)) {
-	own = &saving{finished: make(chan struct{})}
+	own = newSaving()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.unsaved == nil {
@@ -29,8 +45,7 @@ func (s *Session) sending() (own *saving, sent func(kept bool)) {
 		s.mu.Lock()
 		delete(s.unsaved, own)
 		s.mu.Unlock()
-		own.kept = kept
-		close(own.finished)
+		own.finish(kept)
 	}
 }
 

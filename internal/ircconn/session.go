@@ -101,7 +101,7 @@ type Config struct {
 	Live            bool
 	OnSupport       func(Support)
 	OnMissedEcho    func()
-	AfterSaved      func(func(saved bool))
+	Receipts        bool
 }
 
 type Support struct {
@@ -149,9 +149,16 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
+	Settled func(saved bool)
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer instead, as "nick: text".
 	Aside string
+}
+
+func (line Line) Settle(saved bool) {
+	if line.Settled != nil {
+		line.Settled(saved)
+	}
 }
 
 type Status struct {
@@ -242,7 +249,7 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
 	go session.run(ctx)
-	if config.AfterSaved != nil {
+	if config.Receipts {
 		go session.confirmSaved()
 	}
 	return session
@@ -525,7 +532,6 @@ func (s *Session) run(ctx context.Context) {
 		backoff = min(backoff*2, s.timing.MaxBackoff)
 	}
 	<-ctx.Done()
-	s.lastReceipts()
 	s.conn.Quit()
 	s.conn.Wait()
 	s.report(domain.PhaseStopped, "")
@@ -886,7 +892,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
-		s.sink.Line(line)
+		s.told(message, line)
 	}
 }
 
@@ -919,7 +925,7 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}
-	s.sink.Line(line)
+	s.told(message, line)
 }
 
 func identifiedNotice(text string) bool {

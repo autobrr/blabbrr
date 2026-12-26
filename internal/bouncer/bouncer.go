@@ -503,9 +503,7 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
-	if soju {
-		connection.AfterSaved = sink.AfterSaved
-	}
+	connection.Receipts = soju
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
 	session := ircconn.Start(ctx, connection, sink)
 	b.mu.Lock()
@@ -768,12 +766,6 @@ func (s networkSink) Line(line ircconn.Line) {
 	err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, line: &line})
 	if err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("dropped an incoming line after shutdown")
-	}
-}
-
-func (s networkSink) AfterSaved(call func(bool)) {
-	if err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, saved: call}); err != nil {
-		s.bouncer.log.Debug().Err(err).Msg("left a message unconfirmed after shutdown")
 	}
 }
 

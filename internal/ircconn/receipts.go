@@ -3,7 +3,6 @@ package ircconn
 import (
 	"context"
 	"crypto/rand"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,34 +28,82 @@ func utteranceOf(message ircmsg.Message) utterance {
 
 type delivered struct {
 	said       utterance
+	chat       string
 	token      string
 	generation uint64
-	echoes     []*saving
+	lines      []*saving
 	heard      chan struct{}
 }
 
+type heldBack struct {
+	receipts []delivered
+	since    int
+}
+
 type receipts struct {
-	arrived chan delivered
-	due     chan struct{}
-	sending chan struct{}
-	saved   []delivered
-	held    bool
+	arrived []delivered
+	woken   chan struct{}
+	lines   []*saving
 	said    utterance
+	held    map[string]*heldBack
 	repeats []utterance
-	echoes  []*saving
 	last    string
 	heard   chan struct{}
 }
 
 func newReceipts() receipts {
-	return receipts{arrived: make(chan delivered, 64), due: make(chan struct{}, 1), sending: make(chan struct{}, 1)}
+	return receipts{woken: make(chan struct{}, 1), held: make(map[string]*heldBack)}
 }
 
-func (r *receipts) echoed(message ircmsg.Message, own *saving) {
-	if len(message.Params) > 1 {
-		r.said = utteranceOf(message)
+func (r *receipts) await(line *saving) {
+	r.lines = append(slices.DeleteFunc(r.lines, (*saving).stored), line)
+}
+
+func (r *receipts) arrive(receipt delivered) {
+	receipt.lines, r.lines, r.said = r.lines, nil, utterance{}
+	r.arrived = append(r.arrived, receipt)
+	select {
+	case r.woken <- struct{}{}:
+	default:
 	}
-	r.echoes = append(r.echoes, own)
+}
+
+func (r *receipts) expect(said utterance) {
+	if said != (utterance{}) {
+		r.repeats = append(r.repeats, said)
+	}
+}
+
+func (r *receipts) lost() {
+	for _, held := range r.held {
+		for _, receipt := range held.receipts {
+			r.expect(receipt.said)
+		}
+	}
+	clear(r.held)
+	r.lines, r.said = nil, utterance{}
+}
+
+func (r *receipts) settle(receipt delivered, saved bool) []delivered {
+	held := r.held[receipt.chat]
+	switch {
+	case receipt.said == utterance{} && len(r.held) > 0:
+		return nil
+	case !saved && held == nil:
+		r.held[receipt.chat] = &heldBack{}
+		return nil
+	case !saved:
+		held.since = 0
+		return nil
+	case held == nil:
+		return []delivered{receipt}
+	}
+	held.receipts = append(held.receipts, receipt)
+	if held.since++; held.since < sojuRepeats {
+		return nil
+	}
+	delete(r.held, receipt.chat)
+	return held.receipts
 }
 
 func (s *Session) answerPings() {
@@ -70,123 +117,100 @@ func (s *Session) onPing(message ircmsg.Message) {
 	if len(message.Params) > 0 {
 		token = message.Params[len(message.Params)-1]
 	}
-	if s.config.AfterSaved == nil || !strings.HasPrefix(token, sojuReceipt) {
+	if !s.config.Receipts || !strings.HasPrefix(token, sojuReceipt) {
 		_ = s.conn.Send("PONG", token)
 		return
 	}
 	s.mu.Lock()
-	receipt := delivered{said: s.receipts.said, token: token, generation: s.generation, echoes: s.receipts.echoes}
-	s.receipts.said, s.receipts.echoes, s.receipts.repeats = utterance{}, nil, nil
+	said := s.receipts.said
 	s.mu.Unlock()
-	select {
-	case s.receipts.arrived <- receipt:
-	case <-s.ctx.Done():
+	chat := s.chatOf(said)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.receipts.repeats = nil
+	s.receipts.arrive(delivered{said: said, chat: chat, token: token, generation: s.generation})
+}
+
+func (s *Session) chatOf(said utterance) string {
+	name := strings.TrimLeft(said.target, "~&@%+")
+	if domain.IsChannelName(name) || s.isSelf(said.nick) {
+		return name
 	}
+	return domain.Fold(said.nick)
+}
+
+func (s *Session) told(message ircmsg.Message, line Line) {
+	if s.config.Receipts && !message.HasTag("batch") {
+		own := newSaving()
+		line.Settled = own.finish
+		s.mu.Lock()
+		s.receipts.await(own)
+		s.mu.Unlock()
+	}
+	s.sink.Line(line)
 }
 
 func (s *Session) confirmSaved() {
 	for {
-		select {
-		case receipt := <-s.receipts.arrived:
-			kept := true
-			for _, own := range receipt.echoes {
+		s.mu.Lock()
+		arrived := s.receipts.arrived
+		s.receipts.arrived = nil
+		s.mu.Unlock()
+		for _, receipt := range arrived {
+			saved := true
+			for _, line := range receipt.lines {
 				select {
-				case <-own.finished:
-					kept = kept && own.kept
+				case <-line.finished:
+					saved = saved && line.kept
 				case <-s.ctx.Done():
 					return
 				}
 			}
-			s.config.AfterSaved(func(saved bool) { s.settle(receipt, saved && kept) })
-		case <-s.receipts.due:
-			s.sendReceipts()
+			s.confirm(receipt, saved)
+		}
+		if len(arrived) > 0 {
+			continue
+		}
+		select {
+		case <-s.receipts.woken:
 		case <-s.ctx.Done():
 			return
 		}
 	}
 }
 
-func (s *Session) settle(receipt delivered, saved bool) {
+func (s *Session) confirm(receipt delivered, saved bool) {
 	if receipt.heard != nil {
 		close(receipt.heard)
 		return
 	}
+	ready := []delivered{receipt}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch current := receipt.generation == s.generation; {
-	case !saved && current:
-		s.receipts.held = true
-	case !saved:
-	case !current:
-		s.receipts.expect(receipt.said)
-	default:
-		s.receipts.saved = append(s.receipts.saved, receipt)
-		select {
-		case s.receipts.due <- struct{}{}:
-		default:
-		}
+	if s.currentLocked(receipt) {
+		ready = s.receipts.settle(receipt, saved)
+	} else if !saved {
+		ready = nil
 	}
-}
-
-func (s *Session) sendReceipts() {
-	select {
-	case s.receipts.sending <- struct{}{}:
-	case <-s.done:
-		return
-	}
-	defer func() { <-s.receipts.sending }()
-	s.mu.Lock()
-	if s.receipts.held && len(s.receipts.saved) < sojuRepeats {
-		s.mu.Unlock()
-		return
-	}
-	saved := s.receipts.saved
-	s.receipts.saved, s.receipts.held = nil, false
 	s.mu.Unlock()
-	for _, receipt := range saved {
-		if s.confirmable(receipt) {
+	for _, receipt := range ready {
+		s.mu.Lock()
+		current := s.currentLocked(receipt)
+		if !current {
+			s.receipts.expect(receipt.said)
+		}
+		s.mu.Unlock()
+		if current {
 			_ = s.conn.Send("PONG", receipt.token)
 		}
 	}
 }
 
-func (s *Session) confirmable(receipt delivered) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.registered && receipt.generation == s.generation {
-		return true
-	}
-	s.receipts.expect(receipt.said)
-	return false
-}
-
-func (s *Session) lastReceipts() {
-	sent := make(chan struct{})
-	go func() {
-		defer close(sent)
-		s.sendReceipts()
-	}()
-	select {
-	case <-sent:
-	case <-time.After(s.timing.StopWait / 3):
-	}
-}
-
-func (r *receipts) expect(said utterance) {
-	if said != (utterance{}) {
-		r.repeats = append(r.repeats, said)
-	}
-}
-
-func (r *receipts) lost() {
-	for _, receipt := range r.saved {
-		r.expect(receipt.said)
-	}
-	r.saved, r.held, r.said, r.echoes = nil, false, utterance{}, nil
+func (s *Session) currentLocked(receipt delivered) bool {
+	return s.registered && receipt.generation == s.generation
 }
 
 func (s *Session) alreadyHeard(message ircmsg.Message) bool {
-	if s.config.AfterSaved == nil || len(message.Params) < 2 {
+	if !s.config.Receipts || len(message.Params) < 2 {
 		return false
 	}
 	said := utteranceOf(message)
@@ -214,9 +238,7 @@ func (s *Session) HearOut(ctx context.Context) error {
 		switch {
 		case asked == 0 && registered:
 			asked = generation
-			if err := s.askLast(heard); err != nil {
-				return err
-			}
+			go s.askLast(heard)
 		case asked != 0 && asked != generation, !registered && !connecting:
 			return ErrOffline
 		}
@@ -232,28 +254,22 @@ func (s *Session) HearOut(ctx context.Context) error {
 	}
 }
 
-func (s *Session) askLast(heard chan struct{}) error {
+func (s *Session) askLast(heard chan struct{}) {
 	token := rand.Text()
 	s.mu.Lock()
 	s.receipts.last, s.receipts.heard = token, heard
 	s.mu.Unlock()
-	if err := s.conn.Send("PING", token); err != nil {
-		return fmt.Errorf("%w: %w", ErrOffline, err)
-	}
-	return nil
+	_ = s.conn.Send("PING", token)
 }
 
 func (s *Session) onPong(message ircmsg.Message) {
 	s.mu.Lock()
 	last := s.receipts.last != "" && len(message.Params) > 0 && message.Params[len(message.Params)-1] == s.receipts.last
-	receipt := delivered{heard: s.receipts.heard, echoes: s.receipts.echoes}
+	if last {
+		s.receipts.arrive(delivered{heard: s.receipts.heard})
+	}
 	s.mu.Unlock()
-	if !last {
-		return
+	if last {
+		<-s.ctx.Done()
 	}
-	select {
-	case s.receipts.arrived <- receipt:
-	case <-s.ctx.Done():
-	}
-	<-s.ctx.Done()
 }

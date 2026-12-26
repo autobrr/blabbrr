@@ -115,8 +115,9 @@ func (s *Session) answer(entry *awaited, got receipt) bool {
 	s.mu.Lock()
 	waiting := entry.waiting
 	entry.waiting = false
-	if got.echo != nil && entry.own != nil {
-		s.receipts.echoed(*got.echo, entry.own)
+	if s.config.Receipts && got.echo != nil && entry.own != nil {
+		s.receipts.said = utteranceOf(*got.echo)
+		s.receipts.await(entry.own)
 	}
 	s.mu.Unlock()
 	if !waiting || entry.result == nil {
