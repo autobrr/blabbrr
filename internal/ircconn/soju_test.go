@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,37 @@ func TestSayThroughSojuWithoutUpstreamLabels(t *testing.T) {
 	sink.mu.Unlock()
 	if err != nil || len(sent) != 1 || sent[0].Text != "hello" || took > 2*time.Second || len(extra) != 0 {
 		t.Fatalf("send returned %+v (%v) after %v, extra copies: %+v", sent, err, took, extra)
+	}
+}
+
+func TestARawCommandShowsItsAnswerThroughSoju(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Answers: map[string][]string{
+		"NAMES": {":sim.blabbrr.test 353 silt = #other :mira", ":sim.blabbrr.test 366 silt #other :End of /NAMES list."},
+	}})
+	server.Join("zeph", "#chat")
+	server.Join("mira", "#other")
+	sink := newRecorder()
+	session := ircconn.Start(t.Context(), ircconn.Config{
+		Address: startSoju(t, server.Addr()), Nick: "silt", Account: "silt/sim", AccountPassword: "disposable", RequireSASL: true,
+		Channels: []ircconn.Channel{{Name: "#chat"}},
+	}, sink)
+	t.Cleanup(session.Stop)
+	sink.waitFor(t, "join through soju", hasLine(func(line ircconn.Line) bool {
+		return line.Kind == domain.KindJoin && line.Self && line.Target == "#chat"
+	}))
+	want := []string{"mira 0", "#other End of WHO list", "= #other mira", "#other End of /NAMES list."}
+	for index, line := range []string{"WHO #other %na", "NAMES #other"} {
+		if err := session.Quote(t.Context(), line); err != nil {
+			t.Fatal(err)
+		}
+		sink.waitFor(t, "the whole answer to "+line, hasLine(func(line ircconn.Line) bool { return line.Text == want[2*index+1] }))
+	}
+	var got []string
+	for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Quiet && line.Target == "" && line.Kind == domain.KindNotice }) {
+		got = append(got, line.Text)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the chat shows\n%q\nwant\n%q", got, want)
 	}
 }
 

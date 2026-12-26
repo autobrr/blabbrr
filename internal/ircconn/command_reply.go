@@ -63,6 +63,7 @@ func (s *Session) serverReply(m ircmsg.Message) {
 	if (known || m.Command == "FAIL") && s.connectAnswer(m) {
 		return
 	}
+	asked := s.askedFor(m)
 	line := Line{Time: time.Now(), Nick: m.Source, Kind: domain.KindNotice, Quiet: true}
 	switch m.Command {
 	case "FAIL", "WARN", "NOTE":
@@ -97,7 +98,7 @@ func (s *Session) serverReply(m ircmsg.Message) {
 		case m.Command >= "200" && m.Command < "250" && numeric(m):
 			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))
 		default:
-			if shownAsTargetError(m) || mayRevealChannelKey(m) || !s.askedFor(m) {
+			if shownAsTargetError(m) || mayRevealChannelKey(m) || !asked {
 				return
 			}
 			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))

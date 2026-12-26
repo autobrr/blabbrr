@@ -362,3 +362,75 @@ func TestARawWhoLeavesOutTheAnswerToAnAttachedClient(t *testing.T) {
 		t.Errorf("the attached client got %v, want the end of its list as before", commands)
 	}
 }
+
+func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) {
+	const people, listed = "#other m host server mira H 0 m", "#other End of /WHO list."
+	for _, each := range []struct {
+		name    string
+		typed   []string
+		replies []string
+		want    []string
+	}{
+		{"names", []string{"NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list."}, []string{"= #other tester mira", "#other End of /NAMES list."}},
+		{"who", []string{"WHO #other"}, []string{"352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{people, listed}},
+		{"nicks and accounts", []string{"WHO #other %na"}, []string{"354 tester mira :0", "315 tester #other :End of /WHO list."}, []string{"mira 0", listed}},
+		{"who with a mask", []string{"WHO mira*"}, []string{"352 tester #other m host server mira H :0 m", "315 tester mira* :End of /WHO list."}, []string{people, "mira* End of /WHO list."}},
+		{"nicks and accounts with a mask", []string{"WHO mira* %na"}, []string{"354 tester mira :0", "315 tester mira* :End of /WHO list."}, []string{"mira 0", "mira* End of /WHO list."}},
+		{"two commands answered in the other order", []string{"WHO #other", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "352 tester #other m host server mira H :0 m", "315 tester #other :End of /WHO list."}, []string{"= #other tester mira", "#other End of /NAMES list.", people, listed}},
+		{"whowas", []string{"WHOWAS mira"}, []string{"314 tester mira m host * :Mira", "312 tester mira server :yesterday", "369 tester mira :End of WHOWAS"}, []string{"mira m host * Mira", "mira server yesterday", "mira End of WHOWAS"}},
+		{"a ban list", []string{"MODE #other +b"}, []string{"367 tester #other bad!*@* mira 1700000000", "368 tester #other :End of channel ban list"}, []string{"#other bad!*@* mira 1700000000", "#other End of channel ban list"}},
+		{"counts", []string{"LUSERS"}, []string{"251 tester :There are 12 users", "266 tester 12 40 :Current global users 12, max 40"}, []string{"There are 12 users", "12 40 Current global users 12, max 40"}},
+		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, nil},
+	} {
+		t.Run(each.name, func(t *testing.T) {
+			fences, accounts, asked := 0, false, false
+			reached := make(chan struct{})
+			session, sink := refusingSession(t, func(line string, _ int) string {
+				var reply strings.Builder
+				switch {
+				case strings.HasPrefix(line, "JOIN"):
+					close(reached)
+				case strings.Contains(line, "blabbrr-"):
+					fences++
+					reply.WriteString(pong(line))
+					if fences == len(each.typed) {
+						reply.WriteString(":tester!t@host JOIN #announce\r\n:server 353 tester = #announce :tester mira\r\n:server 366 tester #announce :End of /NAMES list.\r\n")
+					}
+				case strings.HasSuffix(line, ",152"):
+					accounts = true
+					reply.WriteString(":server 354 tester 152 #announce mira :0\r\n:server 315 tester #announce :End of /WHO list.\r\n")
+				case strings.HasPrefix(line, "PRIVMSG"):
+					asked = true
+				default:
+					reply.WriteString(pong(line))
+				}
+				if asked && accounts {
+					asked = false
+					for _, answer := range each.replies {
+						reply.WriteString(":server " + answer + "\r\n")
+					}
+					reply.WriteString(":server 353 tester = #other :tester mira\r\n:server 366 tester #other :End of /NAMES list.\r\n:server 315 tester #other :End of /WHO list.\r\n" + marker("answered"))
+				}
+				return reply.String()
+			})
+			select {
+			case <-reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the session never joined")
+			}
+			for _, line := range append(slices.Clone(each.typed), "PRIVMSG Peer :done") {
+				if err := session.Quote(t.Context(), line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
+			var got []string
+			for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "server" }) {
+				got = append(got, line.Text)
+			}
+			if !slices.Equal(got, each.want) {
+				t.Errorf("the chat shows\n%q\nwant\n%q", got, each.want)
+			}
+		})
+	}
+}

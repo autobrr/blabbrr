@@ -24,6 +24,28 @@ type rawRequest struct {
 	replies     *relay
 	until       time.Time
 	hiddenUntil string
+	last        string
+	complete    bool
+	fenced      bool
+}
+
+var lastReplies = map[string]string{
+	"WHO": ircevent.RPL_ENDOFWHO, "NAMES": ircevent.RPL_ENDOFNAMES, "WHOIS": ircevent.RPL_ENDOFWHOIS,
+	"WHOWAS": ircevent.RPL_ENDOFWHOWAS, "LUSERS": "266",
+}
+
+var lastListReplies = map[string]string{
+	"b": ircevent.RPL_ENDOFBANLIST, "e": ircevent.RPL_ENDOFEXCEPTLIST, "I": ircevent.RPL_ENDOFINVITELIST, "q": "729",
+}
+
+func lastReply(message ircmsg.Message) string {
+	switch {
+	case message.Command == "MODE" && len(message.Params) == 2:
+		return lastListReplies[strings.TrimLeft(message.Params[1], "+-")]
+	case len(message.Params) > 0 && strings.Contains(message.Params[0], ","):
+		return ""
+	}
+	return lastReplies[message.Command]
 }
 
 func hiddenRequest(lastNumeric, command string, params ...string) rawRequest {
@@ -48,13 +70,9 @@ func (s *Session) answersHiddenRequest(message ircmsg.Message) bool {
 	default:
 		return false
 	}
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	index := slices.IndexFunc(s.asked, func(each rawRequest) bool {
-		mine, _ := each.replies.takes(message)
-		return mine && !now.After(each.until)
-	})
+	index := s.ownerLocked(message, true)
 	if index < 0 || s.asked[index].hiddenUntil == "" {
 		return false
 	}
@@ -76,7 +94,7 @@ func (s *Session) askedRawLocked(message ircmsg.Message) {
 	if s.conn.Send("PING", replies.fence) != nil {
 		return
 	}
-	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait)})
+	s.asked = append(s.asked, rawRequest{replies: replies, until: now.Add(rawReplyWait), last: lastReply(message)})
 }
 
 // askedFor reports whether a numeric answers a raw line the person sent a
@@ -86,28 +104,49 @@ func (s *Session) askedFor(message ircmsg.Message) bool {
 	if message.Command != "PONG" && (!numeric(message) || message.Command < "200" || elsewhere) {
 		return false
 	}
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	index := s.ownerLocked(message, false)
+	mine := index >= 0
+	if message.Command == "PONG" {
+		index = slices.IndexFunc(s.asked, func(each rawRequest) bool {
+			_, last := each.replies.takes(message)
+			return last
+		})
+	}
+	if index < 0 {
+		return false
+	}
+	owner := &s.asked[index]
+	owner.fenced = owner.fenced || message.Command == "PONG"
+	owner.complete = owner.complete || message.Command == owner.last || message.Command == "263" || refuses(message)
+	if owner.fenced && (owner.complete || owner.last == "") {
+		s.asked = slices.Delete(s.asked, index, index+1)
+	}
+	return mine
+}
+
+func (s *Session) ownerLocked(message ircmsg.Message, hidden bool) int {
+	now, unnamed := time.Now(), -1
 	relayed := slices.ContainsFunc(s.relays, func(each *relay) bool { return each.mayOwnUnnamed(message) })
 	for index, each := range s.asked {
-		if each.hiddenUntil != "" || now.After(each.until) || !each.replies.known && stateNumerics[message.Command] {
+		if now.After(each.until) || each.hiddenUntil != "" && !hidden || !each.replies.known && stateNumerics[message.Command] {
 			continue
 		}
-		mine, last := each.replies.takes(message)
-		mine = mine || !relayed && each.replies.mayOwnUnnamed(message)
-		if last {
-			s.asked = slices.Delete(s.asked, index, index+1)
+		mine, _ := each.replies.takes(message)
+		if mine && each.replies.refers(message, true) {
+			return index
 		}
-		if mine || last {
-			return mine
+		if unnamed < 0 && (mine || !relayed && each.replies.mayOwnUnnamed(message)) {
+			unnamed = index
 		}
 	}
-	return false
+	return unnamed
 }
 
 func (r *relay) mayOwnUnnamed(message ircmsg.Message) bool {
-	return r.unnamed && !r.labeled && message.Command == ircevent.RPL_WHOSPCRPL && !message.HasTag("label") && !message.HasTag("batch")
+	ofWho := message.Command == ircevent.RPL_WHOSPCRPL || message.Command == ircevent.RPL_ENDOFWHO
+	return r.unnamed && !r.labeled && ofWho && !message.HasTag("label") && !message.HasTag("batch")
 }
 
 func shownAsTargetError(message ircmsg.Message) bool {
