@@ -204,12 +204,20 @@ func TestARefusedChannelStillLeavesTheNetworkReady(t *testing.T) {
 }
 
 func TestEveryRefusedJoinFinishesJoining(t *testing.T) {
+	answers := map[string]string{
+		"another case":     "403 tester #ANNOUNCE :No such channel",
+		"several channels": "407 tester #lounge,#announce :Too many targets",
+		"a standard reply": "FAIL JOIN ACCOUNT_REQUIRED #announce :Sign in to join",
+	}
 	for _, code := range []string{"403", "405", "407", "437", "470", "471", "473", "474", "475", "476", "477", "479", "480", "485", "489", "520"} {
-		t.Run(code, func(t *testing.T) {
+		answers[code] = code + " tester #announce :Cannot join channel"
+	}
+	for name, answer := range answers {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, sink := refusingSession(t, func(line string, _ int) string {
 				if strings.HasPrefix(line, "JOIN #announce") {
-					return ":server " + code + " tester #announce :Cannot join channel\r\n"
+					return ":server " + answer + "\r\n"
 				}
 				return pong(line)
 			})
@@ -218,26 +226,36 @@ func TestEveryRefusedJoinFinishesJoining(t *testing.T) {
 	}
 }
 
-func TestARefusalThatNamesNoChannelLeavesTheNetworkJoining(t *testing.T) {
-	for _, answer := range []string{
-		"437 tester wanted :Nick/channel is temporarily unavailable",
-		"480 tester :Cannot knock on #announce",
-		"485 tester Oper :Cannot kick a network service",
-		"520 tester Oper :Permission denied",
+func TestAnAnswerToAnotherCommandLeavesTheNetworkJoining(t *testing.T) {
+	for _, test := range []struct{ name, answer string }{
+		{"a nick", ":server 437 tester wanted :Nick/channel is temporarily unavailable"},
+		{"a knock", ":server 480 tester :Cannot knock on #announce"},
+		{"a kick", ":server 485 tester Oper :Cannot kick a network service"},
+		{"a person", ":server 520 tester Oper :Permission denied"},
+		{"another channel", ":server 403 tester #other :No such channel"},
+		{"another channel in a standard reply", ":server FAIL JOIN ACCOUNT_REQUIRED #other :Sign in to join"},
+		{"a longer channel name", ":server 403 tester #announce2 :No such channel"},
+		{"a labeled command", "@label=asked :server 403 tester #announce :No such channel"},
+		{"a labeled command with several answers", "@batch=asked :server 403 tester #announce :No such channel"},
 	} {
-		code, _, _ := strings.Cut(answer, " ")
-		t.Run(code, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			session, sink := refusingSession(t, func(line string, joins int) string {
 				switch {
+				case strings.HasPrefix(line, "TOPIC #other"):
+					return test.answer + "\r\n" + marker("answered")
 				case !strings.HasPrefix(line, "JOIN #announce"):
 					return pong(line)
 				case joins == 1:
-					return ":server " + answer + "\r\n" + marker("answered")
+					return marker("join waits")
 				default:
 					return joinRefusal
 				}
 			})
+			sink.waitFor(t, "the join", hasLine(func(line ircconn.Line) bool { return line.Text == "join waits" }))
+			if err := session.Quote(t.Context(), "TOPIC #other"); err != nil {
+				t.Fatal(err)
+			}
 			sink.waitFor(t, "the answer", hasLine(func(line ircconn.Line) bool { return line.Text == "answered" }))
 			sink.mu.Lock()
 			phase := sink.statuses[len(sink.statuses)-1].Phase

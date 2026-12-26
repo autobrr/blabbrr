@@ -192,7 +192,7 @@ type Session struct {
 	refused       []string
 	retrying      []string
 	registered    bool
-	joining       bool
+	joining       []Channel
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
@@ -516,7 +516,7 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 			s.mu.Unlock()
 			return
 		}
-		s.joining = false
+		s.joining = nil
 		status.Connection, status.Operator = s.connection, s.operator
 		s.mu.Unlock()
 	}
@@ -597,7 +597,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 
 func (s *Session) onDisconnected() {
 	s.mu.Lock()
-	s.registered, s.joining = false, false
+	s.registered, s.joining = false, nil
 	if s.stopConnect != nil {
 		s.stopConnect()
 		s.stopConnect = nil
@@ -666,19 +666,22 @@ func (s *Session) finishAuthentication(generation uint64) {
 	}
 }
 
-func (s *Session) finishJoining() {
+func (s *Session) finishRefusedJoin(message ircmsg.Message) {
+	refused, ok := refusedJoin(message)
+	if !ok || message.HasTag("label") || message.HasTag("batch") {
+		return
+	}
+	mapping := s.support()
+	names := strings.Split(mapping.Fold(refused), ",")
 	s.mu.Lock()
-	joining := s.joining
+	awaited := slices.ContainsFunc(s.joining, func(channel Channel) bool { return slices.Contains(names, mapping.Fold(channel.Name)) })
 	s.mu.Unlock()
-	if joining {
+	if awaited {
 		s.report(domain.PhaseReady, "")
 	}
 }
 
 func (s *Session) joinChannels(confirmed bool) {
-	s.mu.Lock()
-	s.joining = true
-	s.mu.Unlock()
 	s.report(domain.PhaseJoining, "")
 	for _, problem := range s.config.Problems {
 		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
@@ -693,6 +696,7 @@ func (s *Session) joinChannels(confirmed bool) {
 	once := s.authenticated && !s.onceSent && len(s.config.OnceCommands) > 0
 	s.onceSent = s.onceSent || once
 	channels := slices.Clone(s.channels)
+	s.joining = channels
 	s.mu.Unlock()
 	if once {
 		s.sendOnce(s.whisper)
