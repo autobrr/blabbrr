@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -187,7 +188,16 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	if point.fails {
 		passing = refuse
 	}
-	direct.watch(passing)
+	var joined atomic.Int64
+	direct.watch(func(out bool, text string) bool {
+		if !passing(out, text) {
+			return false
+		}
+		if carries(false, " 366 ")(out, text) {
+			joined.CompareAndSwap(0, int64(rig.talk.length()))
+		}
+		return true
+	})
 	var states []string
 	reading := make(chan struct{})
 	go func() {
@@ -212,6 +222,9 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	close(ended)
 	if !expired.Stop() {
 		t.Fatalf("the move never came to %q or blabbrr did not stop there: %q", point.name, states)
+	}
+	if joined := int(joined.Load()); joined > 0 {
+		rig.between = rig.heardSince(joined)
 	}
 	rig.wire.watch(nil)
 	if !point.fails {

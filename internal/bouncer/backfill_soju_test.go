@@ -565,6 +565,12 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	return stop
 }
 
+func (l *liveTalk) length() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.said)
+}
+
 func (l *liveTalk) sayEverywhere(text string) {
 	l.say("zeph", "#lounge", text)
 	l.say("zephyr", "silt", text)
