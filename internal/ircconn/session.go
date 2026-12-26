@@ -218,6 +218,7 @@ type Session struct {
 	topics        topics
 	waiters       []*waiter
 	readers       []*reader
+	wroteTo       map[string]*correspondent
 	caps          map[string]bool
 	awaited       []*awaited
 	inquiries     []*inquiry
@@ -247,6 +248,7 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		done:      make(chan struct{}),
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
+		wroteTo:   make(map[string]*correspondent),
 		away:      config.Away,
 	}
 	session.SetIgnored(config.Ignored)
@@ -301,6 +303,7 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 	if options.Ranked && !s.ranked(target) {
 		return nil, ErrRank
 	}
+	defer s.writeTo(target)()
 	action := options.Action
 	limit := s.conn.MaxMessageLength(target)
 	if action {
@@ -484,6 +487,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("396", s.onHostChanged)
 	conn.AddCallback("ACCOUNT", s.onPerson)
 	conn.AddCallback("AWAY", s.onPerson)
+	conn.AddCallback(ircevent.RPL_AWAY, s.onAwayReply)
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onEndOfWho)
