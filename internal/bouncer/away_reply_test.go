@@ -40,7 +40,10 @@ func TestAnAwayReplyFollowsTheFirstMessageOnly(t *testing.T) {
 			heard := make(chan struct{}, 1)
 			c.server.OnHeard(func(line simnet.Heard) {
 				if line.Target == "mira" && line.Text == "anyone" {
-					heard <- struct{}{}
+					select {
+					case heard <- struct{}{}:
+					default:
+					}
 				}
 			})
 			say("anyone")
