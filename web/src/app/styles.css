@@ -2782,9 +2782,11 @@
     display: grid;
   }
 
-  .soju-choice .soju-move {
-    justify-self: start;
-    margin: 0 0 0.7rem 2.55rem;
+  .soju-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    margin: 0 0.8rem 0.7rem 2.55rem;
   }
 
   .direct-hint {
@@ -2812,6 +2814,24 @@
     grid-column: 2;
   }
 
+  .soju-history {
+    font-size: 0.875rem;
+    display: grid;
+    row-gap: 0.4rem;
+  }
+
+  .soju-progress {
+    min-width: 0;
+    display: grid;
+    row-gap: 0.1rem;
+    padding: 0.7rem 0.8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .soju-progress + .soju-links {
+    margin-inline-start: 0.8rem;
+  }
+
   .soju-name {
     font-size: 0.9375rem;
     font-weight: 650;
@@ -2822,6 +2842,10 @@
     font-weight: 400;
     color: var(--quiet-ink);
     overflow-wrap: anywhere;
+  }
+
+  .soju-detail[data-failed] {
+    color: var(--danger-ink);
   }
 
   @media (width < 40rem) {
@@ -2842,7 +2866,8 @@
     font-weight: 650;
   }
 
-  .form-field small {
+  .form-field small,
+  .soju-history small {
     font-weight: 400;
     color: var(--quiet-ink);
   }

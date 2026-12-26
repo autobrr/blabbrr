@@ -63,6 +63,7 @@ export type TimelineEvent =
   | { type: "live"; message: Message }
   | { type: "gap"; head: MessageId }
   | { type: "expired"; head: MessageId; through: MessageId; mention?: MessageId }
+  | { type: "olderAdded" }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
   | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
@@ -198,6 +199,11 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       const anchor = loaded.find(retained)?.id
       return anchor === undefined ? kept : { ...kept, load: { kind: "around", id: anchor }, following: false }
     }
+    case "olderAdded":
+      if (timeline.status !== "ready" || oldestId(timeline) === null) {
+        return replaceWindow(timeline, { ...timeline.load })
+      }
+      return { ...timeline, load: { ...timeline.load }, hasOlder: true, inflight: idle, failed: { ...timeline.failed, older: false } }
     case "gap":
       return {
         ...timeline,

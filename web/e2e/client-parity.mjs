@@ -373,7 +373,9 @@ async function measureSoju(panel) {
       box("tls", read(".form-check"))
     } else {
       box("soju-list", read(".soju-list"))
-      box("another-login", read(".soju-list + button"))
+      box("another-login", read(".soju-list ~ button"))
+      box("history", read(".soju-history .form-check"))
+      box("history-hint", read(".soju-history small"))
     }
     const rows = Array.from(node.querySelectorAll(".soju-network"), (row) => {
       const name = row.querySelector(".soju-name").textContent
@@ -381,7 +383,8 @@ async function measureSoju(panel) {
       box("check-" + name, row.querySelector("button"))
       return { name, checked: row.querySelector("button").getAttribute("aria-checked") === "true", detail: Array.from(row.querySelectorAll(".soju-detail"), (el) => el.textContent) }
     })
-    return { boxes, title, hint, fields, rows, action, disabled: submit.disabled }
+    const history = Array.from(node.querySelectorAll(".soju-history span:not([class]), .soju-history small"), (el) => el.textContent)
+    return { boxes, title, hint, fields, rows, history, action, disabled: submit.disabled }
   })
   const server = panel.getByLabel("Server", { exact: true })
   await server.waitFor()
@@ -409,6 +412,7 @@ async function measureSoju(panel) {
   await discover.click()
   await panel.getByRole("list", { name: "Networks in soju" }).waitFor({ timeout: 4000 })
   const picker = await capture()
+  assert(await panel.getByRole("checkbox", { name: "Bring old messages" }).isChecked())
   await panel.getByRole("button", { name: "Use another soju login" }).click()
   assert.equal(await server.inputValue(), "127.0.0.1:" + port)
   assert.equal(await password.getAttribute("data-masked"), "")

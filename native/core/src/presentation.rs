@@ -488,7 +488,29 @@ pub enum SojuBody {
         rows: Vec<SojuRow>,
         names: Vec<String>,
         another: String,
+        history: Option<SojuHistory>,
     },
+    Progress {
+        list: String,
+        rows: Vec<SojuProgress>,
+        another: String,
+        starts: bool,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct SojuHistory {
+    pub label: String,
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+pub struct SojuProgress {
+    pub network: u64,
+    pub name: String,
+    pub detail: String,
+    pub note: String,
+    pub retry: String,
 }
 
 #[derive(Deserialize)]
@@ -503,6 +525,8 @@ pub struct SojuRow {
     pub id: Option<String>,
     #[serde(rename = "move")]
     pub move_label: String,
+    pub network: Option<u64>,
+    pub get: String,
     pub name: String,
     pub host: String,
     pub checked: bool,
@@ -572,6 +596,10 @@ impl Chat {
 
     pub fn direct_panel(&self, draft: &DirectDraft, working: bool) -> Option<DirectPanel> {
         self.query(json!({"kind":"directMove","draft":draft,"working":working}))
+    }
+
+    pub fn soju_progress(&self) -> Option<SojuPanel> {
+        self.query(json!({"kind":"sojuProgress"}))
     }
 
     pub fn soju_panel(

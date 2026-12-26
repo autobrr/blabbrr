@@ -38,7 +38,7 @@ export { copyTranscript, createCopyFeedback, type TranscriptLine } from "./trans
 export { mentionCount, appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, searchTips, searchKeys, searchPanel, searchPlan, type SearchScope, type SearchStatus } from "./search"
 export { highlight } from "./highlight"
 export { scheduleFlashEnd, targetMemory } from "./target"
-export { initialSojuLogin, sojuLogin, sojuPicker, importedNetworks } from "./soju"
+export { initialSojuLogin, sojuLogin, sojuPicker, sojuProgress, startsWithProgress, importedNetworks } from "./soju"
 export { settingsPanel, settingsSummaries, statusExample, textSetting, type SettingsSection } from "./settings"
 export { accountPanel, checkPassword, gatePanel, gateProblem, minPasswordLength, unavailable, type GateMode } from "./account"
 export { outdatedPanel } from "./outdated"
