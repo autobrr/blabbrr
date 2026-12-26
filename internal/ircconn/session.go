@@ -821,6 +821,11 @@ func (s *Session) Quote(ctx context.Context, line string) error {
 			s.stopRetrying(channel)
 		}
 	}
+	if message.Command == "PART" && len(message.Params) > 0 {
+		for channel := range strings.SplitSeq(message.Params[0], ",") {
+			s.setLeaving(channel, true)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.registered || generation != s.generation {

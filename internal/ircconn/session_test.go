@@ -376,8 +376,15 @@ func TestAChannelAlreadyJoinedIsNotJoinedAgain(t *testing.T) {
 	sink.waitFor(t, "leaving and joining again", func(lines []ircconn.Line, _ []ircconn.Status) bool {
 		return count(lines, domain.KindPart) == 1 && count(lines, domain.KindJoin) == 2
 	})
-	if got := asked.Load(); got != 2 {
-		t.Fatalf("sent JOIN #chat %d times, want once on connect and once after leaving", got)
+	if err := session.Quote(t.Context(), "part #chat"); err != nil {
+		t.Fatal(err)
+	}
+	session.Join(ircconn.Channel{Name: "#chat"})
+	sink.waitFor(t, "leaving with a raw line and joining again", func(lines []ircconn.Line, _ []ircconn.Status) bool {
+		return count(lines, domain.KindPart) == 2 && count(lines, domain.KindJoin) == 3
+	})
+	if got := asked.Load(); got != 3 {
+		t.Fatalf("sent JOIN #chat %d times, want once on connect and once after each time it left", got)
 	}
 }
 
