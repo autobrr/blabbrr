@@ -125,7 +125,7 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#lounge"}}})
 	sink.waitFor(t, "ready", lastNick("silt"))
 	settleWithNickServ(t, session, sink, 0)
-	for _, line := range []string{"names #lounge", "LUSERS", "HELP", "KNOCK #attic", "WHOWAS mira", "JOIN #garden"} {
+	for _, line := range []string{"names #lounge", "LUSERS", "KNOCK #attic", "HELP", "WHOWAS mira", "JOIN #garden"} {
 		if err := session.Quote(t.Context(), line); err != nil {
 			t.Fatal(err)
 		}
@@ -149,8 +149,8 @@ func TestTheAnswerToARawCommandShows(t *testing.T) {
 	want := []string{
 		"= #lounge @mira silt", "#lounge End of /NAMES list.",
 		"There are 12 users", "12 40 Current local users 12, max 40",
-		"index Commands", "index JOIN PART", "index End of /HELP.",
 		"#attic Your KNOCK has been delivered.",
+		"index Commands", "index JOIN PART", "index End of /HELP.",
 		"mira mira host.example * Mira", "mira sim.blabbrr.test yesterday", "mira End of WHOWAS",
 	}
 	if !slices.Equal(got, want) {
@@ -382,6 +382,9 @@ func TestARawCommandShowsItsAnswerWhenABouncerAnswersThePingFirst(t *testing.T) 
 		{"counts", []string{"LUSERS"}, []string{"251 tester :There are 12 users", "266 tester 12 40 :Current global users 12, max 40"}, []string{"There are 12 users", "12 40 Current global users 12, max 40"}},
 		{"help among replies to nothing typed", []string{"HELP"}, []string{"305 tester :You are no longer marked as away", "704 tester start :Help System", "396 tester new.host :is now your displayed host", "705 tester start :JOIN PART", "324 tester #other +k dummy-channel-key", "706 tester start :End of /HELP.", "705 tester start :Stray", "305 tester :You are no longer marked as away"}, []string{"start Help System", "start JOIN PART", "start End of /HELP."}},
 		{"help and names", []string{"HELP join", "NAMES #other"}, []string{"353 tester = #other :tester mira", "366 tester #other :End of /NAMES list.", "704 tester join :JOIN <channel>", "706 tester join :End of /HELP."}, []string{"= #other tester mira", "#other End of /NAMES list.", "join JOIN <channel>", "join End of /HELP."}},
+		{"an invitation, then one nobody typed", []string{"INVITE mira #other"}, []string{"341 tester mira #other", "341 tester mira #other"}, []string{"mira #other"}},
+		{"invitations waiting for you", []string{"INVITE"}, []string{"336 tester #vault", "337 tester :End of INVITE list", "336 tester #vault", "341 tester mira #other"}, []string{"#vault", "End of INVITE list"}},
+		{"an address, then one nobody asked for", []string{"USERHOST mira"}, []string{"302 tester :mira=+m@host", "302 tester :mira=+m@host"}, []string{"mira=+m@host"}},
 		{"no such help", []string{"HELP attic"}, []string{"524 tester attic :Help not found", "705 tester attic :Stray"}, []string{"attic Help not found"}},
 		{"a refusal, then names nobody asked for", []string{"NAMES #other"}, []string{"403 tester #other :No such channel"}, nil},
 	} {

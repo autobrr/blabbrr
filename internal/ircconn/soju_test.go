@@ -48,8 +48,9 @@ func TestSayThroughSojuWithoutUpstreamLabels(t *testing.T) {
 
 func TestARawCommandShowsItsAnswerThroughSoju(t *testing.T) {
 	server := startNetwork(t, simnet.Options{Answers: map[string][]string{
-		"HELP":  {":sim.blabbrr.test 704 silt start :Help System", ":sim.blabbrr.test 705 silt start :JOIN PART", ":sim.blabbrr.test 706 silt start :End of /HELP."},
-		"NAMES": {":sim.blabbrr.test 353 silt = #other :mira", ":sim.blabbrr.test 366 silt #other :End of /NAMES list."},
+		"HELP":     {":sim.blabbrr.test 704 silt start :Help System", ":sim.blabbrr.test 705 silt start :JOIN PART", ":sim.blabbrr.test 706 silt start :End of /HELP."},
+		"NAMES":    {":sim.blabbrr.test 353 silt = #other :mira", ":sim.blabbrr.test 366 silt #other :End of /NAMES list."},
+		"USERHOST": {":sim.blabbrr.test 302 silt :mira=+mira@host.example"},
 	}})
 	server.Join("zeph", "#chat")
 	server.Join("mira", "#other")
@@ -62,8 +63,8 @@ func TestARawCommandShowsItsAnswerThroughSoju(t *testing.T) {
 	sink.waitFor(t, "join through soju", hasLine(func(line ircconn.Line) bool {
 		return line.Kind == domain.KindJoin && line.Self && line.Target == "#chat"
 	}))
-	want := []string{"mira 0", "#other End of WHO list", "= #other mira", "#other End of /NAMES list.", "start Help System", "start JOIN PART", "start End of /HELP."}
-	for _, each := range []struct{ line, last string }{{"WHO #other %na", want[1]}, {"NAMES #other", want[3]}, {"HELP", want[6]}} {
+	want := []string{"mira 0", "#other End of WHO list", "= #other mira", "#other End of /NAMES list.", "start Help System", "start JOIN PART", "start End of /HELP.", "mira #chat", "mira=+mira@host.example"}
+	for _, each := range []struct{ line, last string }{{"WHO #other %na", want[1]}, {"NAMES #other", want[3]}, {"HELP", want[6]}, {"INVITE mira #chat", want[7]}, {"USERHOST mira", want[8]}} {
 		if err := session.Quote(t.Context(), each.line); err != nil {
 			t.Fatal(err)
 		}

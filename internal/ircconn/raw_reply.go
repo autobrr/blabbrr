@@ -32,6 +32,7 @@ type rawRequest struct {
 var lastReplies = map[string]string{
 	"WHO": ircevent.RPL_ENDOFWHO, "NAMES": ircevent.RPL_ENDOFNAMES, "WHOIS": ircevent.RPL_ENDOFWHOIS,
 	"WHOWAS": ircevent.RPL_ENDOFWHOWAS, "LUSERS": "266", "HELP": "706",
+	"INVITE": ircevent.RPL_INVITING, "USERHOST": ircevent.RPL_USERHOST,
 }
 
 var lastListReplies = map[string]string{
@@ -42,6 +43,8 @@ func lastReply(message ircmsg.Message) string {
 	switch {
 	case message.Command == "MODE" && len(message.Params) == 2:
 		return lastListReplies[strings.TrimLeft(message.Params[1], "+-")]
+	case message.Command == "INVITE" && len(message.Params) == 0:
+		return "337"
 	case len(message.Params) > 0 && strings.Contains(message.Params[0], ","):
 		return ""
 	}
