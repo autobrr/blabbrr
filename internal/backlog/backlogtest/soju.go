@@ -20,6 +20,7 @@ import (
 const (
 	sojuTime     = "2006-01-02T15:04:05.000Z"
 	sojuPatience = 30 * time.Second
+	sojuStops    = 5 * time.Second
 	disposable   = "$2a$04$BVnU3rEbFMrxkxWNJB4Y4uDoETDxuWxZsADChNlHXkEhIA9nga6ca"
 )
 
@@ -85,7 +86,13 @@ func StartSoju(t *testing.T, version, store, upstream string, talk SojuTalk) *So
 		}()
 		stop = sync.OnceFunc(func() {
 			_ = running.Process.Signal(syscall.SIGTERM)
-			<-ended
+			// soju can hang when it has to stop while it still starts.
+			select {
+			case <-ended:
+			case <-time.After(sojuStops):
+				_ = running.Process.Kill()
+				<-ended
+			}
 			if t.Failed() {
 				t.Log(log.text.String())
 			}

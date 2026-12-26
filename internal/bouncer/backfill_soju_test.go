@@ -618,7 +618,7 @@ func follow(t *testing.T, address string) *sojuFollower {
 			switch {
 			case source == "PING":
 				follower.send("PONG " + sentence)
-			case command == "JOIN" && strings.TrimPrefix(target, ":") == "#lounge":
+			case command == "JOIN" && strings.TrimPrefix(target, ":") == "#lounge", command == "353" && strings.Contains(text, "#lounge"):
 				seen()
 			case command == "PRIVMSG":
 				nick, _, _ := strings.Cut(strings.TrimPrefix(source, ":"), "!")
@@ -628,12 +628,17 @@ func follow(t *testing.T, address string) *sojuFollower {
 			}
 		}
 	}()
-	select {
-	case <-joined:
-	case <-time.After(sojuWaits):
-		t.Fatal("the other client never joined")
+	// soju tells a client nothing about a channel that it joins at the same moment.
+	for expired, tick := time.After(sojuWaits), time.Tick(time.Second); ; {
+		select {
+		case <-joined:
+			return follower
+		case <-tick:
+			follower.send("NAMES #lounge")
+		case <-expired:
+			t.Fatal("the other client never joined")
+		}
 	}
-	return follower
 }
 
 func (f *sojuFollower) send(line string) { _, _ = f.conn.Write([]byte(line + "\r\n")) }
