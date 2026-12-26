@@ -495,6 +495,32 @@ func TestLinesOnlyTheServerSentDoNotHideTheOverlap(t *testing.T) {
 	}
 }
 
+func TestPrivateNoticesThatLiveChatKeptInTheServerBufferAreLeftOut(t *testing.T) {
+	b := openReserved(t)
+	server, _, err := b.store.EnsureBuffer(t.Context(), b.network, domain.ServerBufferName, domain.BufferServer, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := b.store.EnsureBuffer(t.Context(), b.network, "ChanServ", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := func(buffer domain.BufferID, ms int, nick, text string) Draft {
+		draft := said(buffer, ms, nick, text)
+		draft.Kind = domain.KindNotice
+		return draft
+	}
+	sent := notice(server.ID, 7000, "silt", "chanserv: again")
+	sent.Self = true
+	b.say(t, said(chat.ID, 5000, "silt", "op me"), notice(server.ID, 6000, "ChanServ", "done"), notice(server.ID, 6500, "zeph", "hello"), sent, said(chat.ID, 8000, "silt", "thanks"))
+	b.stage(t, chat.ID, "", "end", notice(0, 1000, "ChanServ", "welcome"), said(0, 5000, "silt", "op me"), notice(0, 6000, "ChanServ", "done"), notice(0, 7000, "silt", "again"), said(0, 8000, "silt", "thanks"))
+	b.settle(t)
+	b.place(t)
+	if got, want := b.texts(t, chat.ID), []string{"welcome", "op me", "thanks"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
+	}
+}
+
 func TestOldMessagesMatchSpeechThatARelayPassedOn(t *testing.T) {
 	b := openReserved(t)
 	room := b.open(t, b.network, "#room")

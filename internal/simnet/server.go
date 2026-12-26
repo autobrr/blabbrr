@@ -80,6 +80,7 @@ type Upstream struct {
 	TLS      bool
 	Nick     string
 	State    string
+	Archive  *Archive
 }
 
 type Heard struct {
@@ -687,6 +688,8 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "BOUNCER":
 		s.bouncerLocked(c, params)
+	case "CHATHISTORY":
+		s.chatHistoryLocked(c, params)
 	case "QUIT", "PONG", "BATCH", "TAGMSG":
 	default:
 		if c.registered {
@@ -748,6 +751,9 @@ func (s *Server) offeredLocked() []string {
 	}
 	if len(s.options.Upstreams) > 0 {
 		offered = append(offered, upstreamsCap)
+	}
+	if slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive != nil }) {
+		offered = append(offered, historyCap)
 	}
 	return slices.DeleteFunc(offered, func(name string) bool { return slices.Contains(s.options.Lacks, name) })
 }

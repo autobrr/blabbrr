@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -1299,6 +1300,25 @@ func TestSojuNetworksAreListedAndImportedWithoutTheirPasswordComingBack(t *testi
 	code, body = post("/api/soju/imports", imported)
 	if code != http.StatusCreated || !strings.Contains(body, `"name":"Libera"`) || strings.Contains(body, "hunter2") {
 		t.Fatalf("importing answered %d %s, want Libera added and no password", code, body)
+	}
+	var added struct {
+		Networks []struct {
+			ID int64 `json:"id"`
+		} `json:"networks"`
+	}
+	if err := json.Unmarshal([]byte(body), &added); err != nil || len(added.Networks) != 1 {
+		t.Fatalf("importing answered %s: %v", body, err)
+	}
+	code, body = post("/api/soju/networks", login)
+	if want := fmt.Sprintf(`"network":%d,"history":"available"`, added.Networks[0].ID); code != http.StatusOK || !strings.Contains(body, want) {
+		t.Fatalf("listing an added network answered %d %s, want %s", code, body, want)
+	}
+	code, body = post("/api/soju/history", map[string]any{"network": added.Networks[0].ID})
+	if code != http.StatusAccepted || !strings.Contains(body, `"state":"waiting"`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("asking for old messages answered %d %s", code, body)
+	}
+	if code, body = post("/api/soju/history", map[string]any{"network": 99}); code != http.StatusBadRequest {
+		t.Fatalf("asking a network that is not there answered %d %s", code, body)
 	}
 }
 

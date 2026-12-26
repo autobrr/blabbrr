@@ -142,7 +142,7 @@ func prepareDemo(ctx context.Context, store *history.Store, log zerolog.Logger, 
 		},
 		MotdOnAsk: true,
 		Upstreams: []simnet.Upstream{
-			{Name: "Lantern", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick, State: "connected", Channels: []string{"#beacon [joined]", "#berth [parted, detached]"}},
+			{Name: "Lantern", Host: endpoint.Addr().String(), Port: int(endpoint.Port()), Nick: nick, State: "connected", Channels: []string{"#beacon [joined]", "#berth [parted, detached]"}, Archive: simnet.OldChats(nick)},
 			{Name: "Harbor", TLS: true, Host: secure.Addr().String(), Port: int(secure.Port()), Nick: nick + "H", State: "disconnected", Channels: []string{"#dock [disconnected]"}},
 		},
 	})

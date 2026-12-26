@@ -514,7 +514,8 @@ func TestExistingHistoryIsNotRewrittenOnUpgrade(t *testing.T) {
 	r.say(t, line(r.lounge, 1, "ivy", "one"), line(r.help, 2, "oak", "two"))
 	path := filepath.Join(t.TempDir(), "existing.db")
 	if _, err := r.store.writer.ExecContext(ctx, `DROP TABLE backfill_replies; DROP TABLE backfill_lines; DROP TABLE backfill_rooms; DROP TABLE reserved_ids;
- DELETE FROM migrations WHERE script='041_backfill.sql'`); err != nil {
+ DROP TABLE soju_job_chats; DROP TABLE soju_jobs; ALTER TABLE buffers DROP COLUMN added_version; ALTER TABLE buffers DROP COLUMN imported;
+ DELETE FROM migrations WHERE script IN ('041_backfill.sql','042_soju_jobs.sql')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.store.writer.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {

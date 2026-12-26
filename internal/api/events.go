@@ -213,6 +213,8 @@ func (w *eventWriter) event(event domain.Event) error {
 		return w.write("networks-ordered", "", struct {
 			Networks []domain.NetworkID `json:"networks"`
 		}{event.Networks})
+	case domain.SojuJobChanged:
+		return w.write("soju-job", "", event.Job)
 	case domain.NetworkRemoved:
 		return w.write("network-removed", "", struct {
 			ID domain.NetworkID `json:"id"`

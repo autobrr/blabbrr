@@ -251,6 +251,7 @@ type Span struct {
 type Buffer struct {
 	ExpiredThrough MessageID     `json:"expiredThrough,omitzero"`
 	HistoryVersion int64         `json:"historyVersion,omitzero"`
+	HistoryAdded   int64         `json:"historyAdded,omitzero"`
 	ID             BufferID      `json:"id"`
 	Network        NetworkID     `json:"network"`
 	Name           string        `json:"name"`
@@ -361,6 +362,36 @@ type BuffersOrdered struct {
 }
 
 type NetworksOrdered struct{ Networks []NetworkID }
+
+type SojuState string
+
+const (
+	SojuWaiting     SojuState = "waiting"
+	SojuFetching    SojuState = "fetching"
+	SojuAdding      SojuState = "adding"
+	SojuDone        SojuState = "done"
+	SojuFailed      SojuState = "failed"
+	SojuUnavailable SojuState = "unavailable"
+)
+
+type SojuJob struct {
+	Network      NetworkID `json:"network"`
+	State        SojuState `json:"state"`
+	Reason       string    `json:"reason,omitzero"`
+	Chats        int       `json:"chats"`
+	ChatsFetched int       `json:"chatsFetched"`
+	Fetched      int64     `json:"fetched"`
+	Added        int64     `json:"added"`
+	Present      int64     `json:"present"`
+	Partial      bool      `json:"partial,omitzero"`
+	Listed       bool      `json:"-"`
+}
+
+func (j SojuJob) Active() bool {
+	return j.State == SojuWaiting || j.State == SojuFetching || j.State == SojuAdding
+}
+
+type SojuJobChanged struct{ Job SojuJob }
 
 type NickChange struct {
 	Added   string `json:"added,omitempty"`
@@ -508,6 +539,7 @@ func (NetworkChanged) event()            {}
 func (NetworkRemoved) event()            {}
 func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
+func (SojuJobChanged) event()            {}
 func (NetworksOrdered) event()           {}
 func (MembersChanged) event()            {}
 func (PersonChanged) event()             {}

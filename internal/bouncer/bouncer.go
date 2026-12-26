@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -69,12 +70,14 @@ type Snapshot struct {
 	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
+	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
 }
 
 type Options struct {
 	Autobrr         bool
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
+	SojuPatience    time.Duration
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
@@ -105,6 +108,7 @@ type Bouncer struct {
 	rule            atomic.Pointer[mentions.Rule]
 	prefs           atomic.Pointer[domain.Preferences]
 	iconWake        chan struct{}
+	sojuWake        chan struct{}
 
 	mu         guard.RWMutex
 	networks   map[domain.NetworkID]*network
@@ -153,6 +157,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 		stopped:         make(chan struct{}),
 		ready:           make(chan struct{}),
 		iconWake:        make(chan struct{}, 1),
+		sojuWake:        make(chan struct{}, 1),
 		networks:        make(map[domain.NetworkID]*network),
 		sites:           make(map[string]domain.SiteIcon),
 		relays:          make(map[relayKey]relayVerdict),
@@ -194,6 +199,9 @@ func (b *Bouncer) Run(ctx context.Context) error {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
 	}
+	var importing sync.WaitGroup
+	defer importing.Wait()
+	importing.Go(func() { b.runSojuJobs(ctx) })
 	return b.process(ctx)
 }
 
@@ -276,7 +284,11 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
+	jobs, err := b.reader.SojuJobs(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -785,6 +797,13 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	buffer, changed, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
 	if err != nil {
 		return 0, "", "", err
+	}
+	if kind == domain.BufferChannel && buffer.Closed {
+		shown, err := b.store.ShowImported(ctx, buffer.ID)
+		if err != nil {
+			return 0, "", "", err
+		}
+		buffer.Closed, changed = !shown, changed || shown
 	}
 	if kind == domain.BufferQuery && buffer.Closed {
 		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)

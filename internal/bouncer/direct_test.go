@@ -210,7 +210,7 @@ func TestDirectMoveKeepsHistoryAcrossFailedAttemptsAndReconnect(t *testing.T) {
 	if _, err := s.bouncer.MoveSoju(ctx, request); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("replayed move: %v", err)
 	}
-	if again, err := s.bouncer.ImportSoju(ctx, login, []string{"Example"}); err != nil || len(again) > 0 {
+	if again, err := s.bouncer.ImportSoju(ctx, login, []string{"Example"}, false); err != nil || len(again) > 0 {
 		t.Fatal("offered to re-import a moved network")
 	}
 	server.Join("peer", "#open")
@@ -411,7 +411,7 @@ func TestDirectMoveNeverForwardsTheSojuLoginAndSurvivesAColdStart(t *testing.T) 
 			defer events.Close()
 			s := chat{bouncer: b, reader: store.Reader(), events: events}
 			if stage == "through soju" {
-				statuses, err := b.ImportSoju(ctx, login, []string{"Example"})
+				statuses, err := b.ImportSoju(ctx, login, []string{"Example"}, false)
 				if err != nil || len(statuses) != 1 {
 					t.Fatalf("could not import %v", err)
 				}

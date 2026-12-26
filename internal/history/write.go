@@ -222,7 +222,7 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 }
 
 func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
-	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1,
+	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1, imported = 0,
 		read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
 		WHERE id = ? AND kind = 'query'`, id)
 	if err != nil {
@@ -248,7 +248,7 @@ func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name s
 	}
 	var id domain.BufferID
 	var buffer domain.Buffer
-	err = tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
+	err = tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1, imported = 0
 		WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
 	if err == nil {
 		buffer, err = loadBuffer(ctx, tx, id)
@@ -265,7 +265,7 @@ func (s *Store) LeaveChannel(ctx context.Context, network domain.Network, name s
 }
 
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
-	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ? WHERE id = ?`, closed, id); err != nil {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ?, imported = 0 WHERE id = ?`, closed, id); err != nil {
 		return domain.Buffer{}, fmt.Errorf("mark buffer %d closed=%v: %w", id, closed, err)
 	}
 	return loadBuffer(ctx, s.writer, id)
