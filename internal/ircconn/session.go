@@ -187,6 +187,7 @@ type Session struct {
 	unlabeled chan struct{}
 
 	mu            guard.Mutex
+	nickProblem   error
 	transport     net.Conn
 	channels      []Channel
 	refused       []string
@@ -449,6 +450,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("CHGHOST", s.onPerson)
 	conn.AddCallback("CHGHOST", s.onHostChanged)
 	conn.AddCallback("396", s.onHostChanged)
+	conn.AddCallback(ircevent.ERR_ERRONEUSNICKNAME, s.onNickRefused)
 	conn.AddCallback("ACCOUNT", s.onPerson)
 	conn.AddCallback("AWAY", s.onPerson)
 	conn.AddCallback("SETNAME", s.onRoster)
@@ -483,7 +485,7 @@ func (s *Session) run(ctx context.Context) {
 			s.report(domain.PhaseConnecting, "")
 		}
 		stop := context.AfterFunc(ctx, s.conn.Quit)
-		err := s.conn.Connect()
+		err := s.connect()
 		stop()
 		if err == nil {
 			break
