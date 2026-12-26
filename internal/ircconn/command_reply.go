@@ -91,7 +91,7 @@ func (s *Session) serverReply(m ircmsg.Message) {
 		case known:
 			line.Kind = domain.KindError
 			line.Text, line.Style = refusal(refused.read(m.Params[1:]))
-		case m.Command >= "200" && m.Command < "250" && numeric(m):
+		case m.Command >= "200" && m.Command < "250" && numeric(m), s.askedFor(m):
 			line.Text, line.Style = Styled(strings.Join(m.Params[1:], " "))
 		default:
 			return

@@ -103,3 +103,48 @@ func TestARefusalKeepsItsLookAndHasALimit(t *testing.T) {
 		t.Errorf("a description that ends in bold gave %+v, want %+v", lines[3].Style, want)
 	}
 }
+
+func TestTheAnswerToARawCommandShows(t *testing.T) {
+	script := func(replies ...string) []string {
+		for index, reply := range replies {
+			replies[index] = ":sim.blabbrr.test " + reply
+		}
+		return replies
+	}
+	server := startNetwork(t, simnet.Options{
+		Channels: []simnet.ChannelOptions{{Name: "#lounge"}},
+		Answers: map[string][]string{
+			"NAMES":  script("353 silt = #lounge :@mira silt", "366 silt #lounge :End of /NAMES list."),
+			"LUSERS": script("251 silt :There are 12 users", "265 silt 12 40 :Current local users 12, max 40"),
+			"HELP":   script("704 silt index :Commands", "705 silt index :JOIN PART", "706 silt index :End of /HELP."),
+			"KNOCK":  script("711 silt #attic :Your KNOCK has been delivered."),
+			"WHOWAS": script("314 silt mira mira host.example * :Mira", "312 silt mira sim.blabbrr.test :yesterday", "369 silt mira :End of WHOWAS"),
+		},
+	})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#lounge"}}})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	settleWithNickServ(t, session, sink, 0)
+	for _, line := range []string{"names #lounge", "LUSERS", "HELP", "KNOCK #attic", "WHOWAS mira", "JOIN #garden"} {
+		if err := session.Quote(t.Context(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settleWithNickServ(t, session, sink, 1)
+	var got []string
+	for _, line := range chatLines(sink, func(line ircconn.Line) bool { return line.Nick == "sim.blabbrr.test" }) {
+		if line.Kind != domain.KindNotice || !line.Quiet || line.Target != "" {
+			t.Errorf("a reply became %+v, want a quiet notice in the server buffer", line)
+		}
+		got = append(got, line.Text)
+	}
+	want := []string{
+		"= #lounge @mira silt", "#lounge End of /NAMES list.",
+		"There are 12 users", "12 40 Current local users 12, max 40",
+		"index Commands", "index JOIN PART", "index End of /HELP.",
+		"#attic Your KNOCK has been delivered.",
+		"mira mira host.example * Mira", "mira sim.blabbrr.test yesterday", "mira End of WHOWAS",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the replies show as\n%q\nwant\n%q", got, want)
+	}
+}

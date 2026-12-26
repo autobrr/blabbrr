@@ -454,6 +454,7 @@ func (s *Session) whisper(target, text string) error {
 }
 
 func (s *Session) expectRawLocked(message ircmsg.Message) {
+	s.askedRawLocked(message)
 	if message.Command == "MOTD" {
 		target := s.topics.server
 		if len(message.Params) > 0 {
