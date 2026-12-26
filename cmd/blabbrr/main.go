@@ -160,7 +160,7 @@ func rootCommand() *cobra.Command {
 	serve.Flags().String("irc-key", "", "PEM private key for the IRC listener")
 	bind(serve.Flags())
 	userLoad, forUser := scoped(load)
-	perUser := []*cobra.Command{autobrrCommand(userLoad), storageCommand(userLoad), importLoungeCommand(userLoad), archiveCommand(userLoad, "soju", backlog.OpenSoju), quasselCommand(userLoad)}
+	perUser := []*cobra.Command{autobrrCommand(userLoad), storageCommand(userLoad), importLoungeCommand(userLoad), archiveCommand(userLoad, "import-soju", "soju", backlog.OpenSoju), importQuasselCommand(userLoad)}
 	for _, command := range perUser {
 		command.PersistentPreRunE = forUser
 		if command.Flags().Lookup("user") != nil {

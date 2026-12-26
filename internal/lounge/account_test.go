@@ -17,40 +17,6 @@ func TestImportedCommandsAreOpaqueEvenWhenTheyContainReferenceSyntax(t *testing.
 	}
 }
 
-func TestOnConnectCommandsBecomeSignInAndInvites(t *testing.T) {
-	checks := []struct {
-		name     string
-		commands []string
-		want     connectCommands
-	}{
-		{name: "nothing", commands: nil},
-		{name: "invite bot", commands: []string{"/msg Gatekeeper !invite soup key"}, want: connectCommands{invites: []string{"Gatekeeper !invite soup key"}}},
-		{name: "query with words", commands: []string{"/query Gatekeeper enter"}, want: connectCommands{invites: []string{"Gatekeeper enter"}}},
-		{name: "identify with a password", commands: []string{"/msg NickServ IDENTIFY hunter2"}, want: connectCommands{password: "hunter2"}},
-		{name: "identify with an account", commands: []string{"/ns identify soupy hunter2"}, want: connectCommands{account: "soupy", password: "hunter2"}},
-		{name: "identify through a raw line", commands: []string{"/quote NICKSERV identify hunter2"}, want: connectCommands{password: "hunter2"}},
-		{name: "raw private message", commands: []string{"/raw PRIVMSG Gatekeeper :let me in"}, want: connectCommands{invites: []string{"Gatekeeper let me in"}}},
-		{name: "first identify wins", commands: []string{"/ns identify one", "/ns identify two"}, want: connectCommands{password: "one"}},
-		{name: "other NickServ words stay messages", commands: []string{"/ns regain soup hunter2"}, want: connectCommands{invites: []string{"NickServ regain soup hunter2"}}},
-		{name: "chanserv", commands: []string{"/cs op #lounge"}, want: connectCommands{invites: []string{"ChanServ op #lounge"}}},
-		{
-			name:     "what blabbrr cannot repeat",
-			commands: []string{"/mode soup +x", "/oper soup secret", "/mode soup +i", "just words", "/msg", "/msg OnlyTarget", " "},
-			want:     connectCommands{left: []string{"/mode", "/oper", "a line without a command", "/msg"}},
-		},
-		{name: "a command that spans lines", commands: []string{"/msg Gatekeeper a\nQUIT"}, want: connectCommands{left: []string{"/msg"}}},
-	}
-	for _, check := range checks {
-		t.Run(check.name, func(t *testing.T) {
-			got := onConnect(check.commands)
-			if got.account != check.want.account || got.password != check.want.password ||
-				!slices.Equal(got.invites, check.want.invites) || !slices.Equal(got.left, check.want.left) {
-				t.Fatalf("onConnect(%q) = %+v, want %+v", check.commands, got, check.want)
-			}
-		})
-	}
-}
-
 func TestConvertSaysWhatDoesNotCarryOver(t *testing.T) {
 	lenient := false
 	converted := convert(savedNetwork{

@@ -215,7 +215,7 @@ test("history and autobrr setup links fit beside the other features", async (t) 
   for (const target of [
     "migration.md#move-from-the-lounge",
     "migration.md#copy-saved-history-from-soju",
-    "migration.md#copy-saved-history-from-quassel",
+    "migration.md#move-from-quassel",
     "autobrr.md#send-live-announcements-to-autobrr",
     "storage.md#manage-message-history",
     "storage.md#compress-older-messages-in-the-background",

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Move from Quassel in one step
+
+`blabbrr import-quassel` now brings your networks, logins and channels along with the messages. It copies large histories in parallel. See [Move from Quassel](migration.md#move-from-quassel).
+
+**The command that copies only history is now `blabbrr import-quassel history`.** Its options are the same. Without `history`, the command writes to your data folder right away and has no preview.
+
 ### Stay signed in on Rune and the phone clients
 
 Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.

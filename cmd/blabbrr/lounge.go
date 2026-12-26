@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/s0up4200/blabbrr/internal/backlog"
-	"github.com/s0up4200/blabbrr/internal/capacity"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/lounge"
 )
@@ -94,40 +93,17 @@ func loungeHome(given string) (string, error) {
 	return filepath.Join(home, ".thelounge"), nil
 }
 
-func importLounge(ctx context.Context, config settings, request lounge.Request) (lounge.Report, error) {
-	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
-		return lounge.Report{}, fmt.Errorf("create data folder: %w", err)
-	}
-	limits, err := config.spaceLimits()
+func importLounge(ctx context.Context, config settings, request lounge.Request) (_ lounge.Report, err error) {
+	target, err := prepareMigration(ctx, config)
 	if err != nil {
 		return lounge.Report{}, err
 	}
-	db, err := findDatabase(config.DataDir)
-	if err != nil {
-		return lounge.Report{}, err
-	}
-	defer db.close()
-	request.Database = db.path
-	disk, err := capacity.ForDatabase(ctx, db.path, limits)
-	if err != nil {
-		return lounge.Report{}, err
-	}
-	request.CheckSpace = func(space history.ImportSpace) error {
-		report, err := disk.Report()
-		if err != nil {
-			return err
-		}
-		database := cmp.Or(space.Database, report.Database+space.Additional)
-		if limits.Storage > 0 && database > limits.Storage-report.Files {
-			return fmt.Errorf("import exceeds --storage-budget: %w", capacity.ErrSpace)
-		}
-		return capacity.Require(config.DataDir, limits.Reserve+space.Additional)
-	}
-	request.KeyFile = config.KeyFile
+	defer func() { err = errors.Join(err, target.close()) }()
+	request.Database, request.KeyFile, request.CheckSpace = target.database, config.KeyFile, target.checkSpace
 	report, err := lounge.Import(ctx, request)
 	switch {
 	case errors.Is(err, history.ErrInUse):
-		return lounge.Report{}, errors.New("blabbrr is running on this data folder; stop it, run the import again, then start it")
+		return lounge.Report{}, errServerRunning
 	case errors.Is(err, lounge.ErrNoHome):
 		return lounge.Report{}, fmt.Errorf("%s has no The Lounge users; pass its folder with --from", request.Home)
 	case errors.Is(err, lounge.ErrAskUser), errors.Is(err, lounge.ErrNoUser):
@@ -169,11 +145,4 @@ func printLoungeReport(out io.Writer, report lounge.Report) {
 	if report.Imported() > 0 {
 		fmt.Fprintln(out, "\nStop The Lounge before you start blabbrr, so the two do not sign in with the same nick.")
 	}
-}
-
-func counted(count int, noun string) string {
-	if count == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", count, noun)
 }

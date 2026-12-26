@@ -32,6 +32,12 @@ const trackNames = `
  END;
 `
 
+const useSharedNames = `UPDATE message_log SET
+  nick=CASE WHEN block_id IS NOT NULL THEN coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=nick),nick) ELSE nick END,
+  nick_folded=coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=nick_folded),nick_folded),
+  kind=CASE WHEN block_id IS NOT NULL THEN coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=kind),kind) ELSE kind END;
+`
+
 func shareLabels(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
  DROP TRIGGER IF EXISTS count_known_sender;
@@ -47,11 +53,7 @@ func shareLabels(ctx context.Context, db *sql.DB) error {
  SELECT nick_folded FROM sample WHERE typeof(nick_folded)='text' UNION ALL
  SELECT kind FROM sample WHERE typeof(kind)='text')
  GROUP BY val HAVING count(*)>=16 ORDER BY count(*) DESC,val LIMIT (SELECT max(0,8192-count(*)) FROM history_names);
- UPDATE message_log SET
-  nick=CASE WHEN block_id IS NOT NULL THEN coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=nick),nick) ELSE nick END,
-  nick_folded=coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=nick_folded),nick_folded),
-  kind=CASE WHEN block_id IS NOT NULL THEN coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=kind),kind) ELSE kind END;
- CREATE INDEX messages_buffer ON message_log(buffer_id);
+`+useSharedNames+` CREATE INDEX messages_buffer ON message_log(buffer_id);
  CREATE INDEX messages_buffer_nick ON message_log(buffer_id,nick_folded);
  CREATE INDEX messages_nick ON message_log(nick_folded);
 `+trackNames)

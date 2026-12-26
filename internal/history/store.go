@@ -204,6 +204,16 @@ func openLocked(path string, enableWAL bool) (*sql.DB, error) {
 	return db, nil
 }
 
+func openShard(path string) (*sql.DB, error) {
+	query := url.Values{"_pragma": {"foreign_keys(OFF)", "journal_mode(OFF)", "synchronous(OFF)", "locking_mode(EXCLUSIVE)", "cache_size(-16000)"}}
+	db, err := sql.Open("sqlite", sqlitefile.URL(path, query.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("open imported messages: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
 func prepareWriter(ctx context.Context, path string, writer *sql.DB, keyFile string) (_ keySetup, err error) {
 	var version int
 	if err := writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

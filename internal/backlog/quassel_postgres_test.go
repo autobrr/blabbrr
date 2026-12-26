@@ -4,14 +4,17 @@ package backlog_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/backlog"
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
@@ -65,6 +68,7 @@ func TestQuasselPostgres(t *testing.T) {
  DROP INDEX backlog_buffer_time_idx;
  CREATE INDEX backlog_bufferid_idx ON backlog(bufferid,messageid DESC);
  `)
+	checkQuasselPostgresAccount(t, dir, sql)
 	pg := backlog.Postgres{Socket: dir, Port: 18794, Database: "postgres"}
 	open := func(ctx context.Context, s backlog.Selection) (*backlog.Snapshot, error) {
 		return backlog.OpenQuasselPostgres(ctx, pg, s)
@@ -105,4 +109,37 @@ func TestQuasselPostgres(t *testing.T) {
 	}
 	defer large.Close()
 	checkQuasselKeyset(t, large)
+}
+
+func checkQuasselPostgresAccount(t *testing.T, dir string, sql func(string) string) {
+	t.Helper()
+	sql("CREATE DATABASE account;")
+	const late = "INSERT INTO backlog VALUES(13,1711850001500,2,1,0,1,'','late');"
+	for _, extra := range []string{"", late} {
+		sql("\\connect account\nDROP SCHEMA public CASCADE; CREATE SCHEMA public;\n" + backlogtest.QuasselAccount(true) + extra + `
+ ALTER TABLE backlog ALTER COLUMN time TYPE timestamp without time zone USING TIMESTAMP 'epoch' + time*interval '1 millisecond';`)
+		restored, err := backlog.OpenQuasselPostgresAccount(t.Context(), backlog.Postgres{Socket: dir, Port: 18794, Database: "account"}, "soup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		local, err := backlog.OpenQuasselAccount(t.Context(), backlogtest.SQLite(t, backlogtest.QuasselAccount(false)+extra), "soup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restored.User != local.User || !reflect.DeepEqual(restored.Networks, local.Networks) {
+			t.Fatalf("PostgreSQL account = %+v, want %+v", restored, local)
+		}
+		sql("\\connect account\nDELETE FROM backlog WHERE messageid=3;")
+		restoredHistory, got := accountHistory(t, restored)
+		localHistory, want := accountHistory(t, local)
+		if restoredHistory.Rows != localHistory.Rows || restoredHistory.Bytes != localHistory.Bytes || !reflect.DeepEqual(restoredHistory.Rooms, localHistory.Rooms) || !reflect.DeepEqual(restoredHistory.Nicks, localHistory.Nicks) {
+			t.Fatalf("PostgreSQL history = %+v, want %+v", restoredHistory, localHistory)
+		}
+		if len(got) == 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("PostgreSQL lines = %+v, want %+v", got, want)
+		}
+		if err := errors.Join(restored.Close(), local.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
