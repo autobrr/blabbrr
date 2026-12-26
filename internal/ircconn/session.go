@@ -126,24 +126,24 @@ type Line struct {
 	Joined     *Support
 	Left       bool
 	InviteOnly bool
-	// OpenOnly drops the line unless its private chat is in use.
-	OpenOnly bool
-	Target   string
-	Kind     domain.MessageKind
-	Nick     string
-	Text     string
-	Style    []domain.Span
-	Role     domain.Role
-	Time     time.Time
-	Self     bool
-	Quiet    bool
-	MsgID    string
-	ReplyTo  string
+	Target     string
+	Kind       domain.MessageKind
+	Nick       string
+	Text       string
+	Style      []domain.Span
+	Role       domain.Role
+	Time       time.Time
+	Self       bool
+	Quiet      bool
+	MsgID      string
+	ReplyTo    string
 	// User is the user@host part of the sender's prefix.
 	User string
 	// Account is the sender's services account from the account tag, or
 	// from an extended-join JOIN.
 	Account string
+	// OpenOnly drops the line unless its private chat is in use.
+	OpenOnly bool
 	// Realname is the real name an extended-join JOIN came with.
 	Realname string
 	// Command is the IRC command the line arrived as.
