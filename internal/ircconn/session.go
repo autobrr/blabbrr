@@ -200,6 +200,7 @@ type Session struct {
 	lostNick      lostNick
 	retrying      []string
 	registered    bool
+	joining       bool
 	roster        *roster.Roster
 	authenticated bool
 	onceSent      bool
@@ -523,6 +524,7 @@ func (s *Session) report(phase domain.NetworkPhase, detail string) {
 			s.mu.Unlock()
 			return
 		}
+		s.joining = false
 		status.Connection, status.Operator = s.connection, s.operator
 		s.mu.Unlock()
 	}
@@ -604,7 +606,7 @@ func (s *Session) onRegistered(message ircmsg.Message) {
 func (s *Session) onDisconnected() {
 	s.wantNickAgain()
 	s.mu.Lock()
-	s.registered = false
+	s.registered, s.joining = false, false
 	if s.stopConnect != nil {
 		s.stopConnect()
 		s.stopConnect = nil
@@ -677,7 +679,19 @@ func (s *Session) finishAuthentication(generation uint64) {
 	}
 }
 
+func (s *Session) finishJoining() {
+	s.mu.Lock()
+	joining := s.joining
+	s.mu.Unlock()
+	if joining {
+		s.report(domain.PhaseReady, "")
+	}
+}
+
 func (s *Session) joinChannels(confirmed bool) {
+	s.mu.Lock()
+	s.joining = true
+	s.mu.Unlock()
 	s.report(domain.PhaseJoining, "")
 	for _, problem := range s.config.Problems {
 		s.sink.Line(Line{Kind: domain.KindError, Text: problem, Time: time.Now()})
