@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ergochat/irc-go/ircevent"
@@ -180,6 +181,7 @@ type Session struct {
 	sink           Sink
 	conn           *ircevent.Connection
 	limiter        *rate.Limiter
+	answered       atomic.Bool
 	cancel         context.CancelFunc
 	done           chan struct{}
 	// unlabeled holds the one unlabeled raw request whose answer is under
@@ -454,6 +456,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("SETNAME", s.onRoster)
 	conn.AddCallback(ircevent.RPL_WHOSPCRPL, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFWHO, s.onRoster)
+	conn.AddRawCallback(s.noteAnswer)
 	conn.AddRawCallback(s.onAnswer)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onNamesEnd)
 	conn.AddCallback(ircevent.RPL_TOPIC, s.onTopicReply)
@@ -485,6 +488,7 @@ func (s *Session) run(ctx context.Context) {
 		stop := context.AfterFunc(ctx, s.conn.Quit)
 		err := s.conn.Connect()
 		stop()
+		err = s.explainMismatch(err)
 		if err == nil {
 			break
 		}
