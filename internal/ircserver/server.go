@@ -29,6 +29,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/auth"
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/tlsfile"
 )
 
 // serverName is the source of every line blabbrr itself sends.
@@ -113,7 +114,7 @@ func (cfg Config) Serve(ctx context.Context, parts Parts) error {
 	if parts.Accounts == nil || parts.Chat == nil {
 		return errors.New("ircserver: missing accounts or chat")
 	}
-	certificate, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+	config, err := tlsfile.Config(cfg.Cert, cfg.Key, parts.Log)
 	if err != nil {
 		return fmt.Errorf("load the IRC TLS certificate: %w", err)
 	}
@@ -122,7 +123,7 @@ func (cfg Config) Serve(ctx context.Context, parts Parts) error {
 	if err != nil {
 		return fmt.Errorf("listen for IRC clients: %w", err)
 	}
-	listener := tls.NewListener(tcp, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	listener := tls.NewListener(tcp, config)
 	parts.Log.Info().Str("address", listener.Addr().String()).Msg("IRC listener ready")
 	return newServer(parts, defaultLimits).serve(ctx, listener)
 }

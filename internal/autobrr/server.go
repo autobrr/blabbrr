@@ -15,6 +15,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/s0up4200/blabbrr/internal/bouncer"
+	"github.com/s0up4200/blabbrr/internal/tlsfile"
 )
 
 const (
@@ -43,7 +44,7 @@ func (cfg Config) Serve(ctx context.Context, chat Upstream, log zerolog.Logger) 
 	if cfg.Listen == "" || cfg.Cert == "" || cfg.Key == "" {
 		return errors.New("set autobrr-listen, autobrr-cert and autobrr-key together")
 	}
-	certificate, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+	config, err := tlsfile.Config(cfg.Cert, cfg.Key, log)
 	if err != nil {
 		return fmt.Errorf("load the autobrr TLS certificate: %w", err)
 	}
@@ -52,7 +53,7 @@ func (cfg Config) Serve(ctx context.Context, chat Upstream, log zerolog.Logger) 
 	if err != nil {
 		return fmt.Errorf("listen for autobrr: %w", err)
 	}
-	listener := tls.NewListener(tcp, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	listener := tls.NewListener(tcp, config)
 	log.Info().Str("address", listener.Addr().String()).Msg("autobrr listener ready")
 	return serve(ctx, listener, chat, log)
 }
