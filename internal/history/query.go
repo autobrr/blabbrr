@@ -89,11 +89,11 @@ func (q *Query) applyOperator(token string, now time.Time) bool {
 }
 
 func parseMoment(value string, now time.Time, endOfDay bool) (domain.UnixMilli, bool) {
-	if day, err := time.ParseInLocation(time.DateOnly, value, now.Location()); err == nil {
+	if date, err := time.Parse(time.DateOnly, value); err == nil {
 		if endOfDay {
-			day = day.AddDate(0, 0, 1)
+			date = date.AddDate(0, 0, 1)
 		}
-		return domain.UnixMilli(day.UnixMilli()), true
+		return domain.UnixMilli(firstInstantOf(date, now.Location()).UnixMilli()), true
 	}
 	if len(value) < 2 {
 		return 0, false
@@ -116,6 +116,14 @@ func parseMoment(value string, now time.Time, endOfDay bool) (domain.UnixMilli, 
 		return 0, false
 	}
 	return domain.UnixMilli(now.Add(-time.Duration(amount) * unit).UnixMilli()), true
+}
+
+func firstInstantOf(date time.Time, zone *time.Location) time.Time {
+	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, zone)
+	if start.Day() != date.Day() {
+		_, start = start.ZoneBounds()
+	}
+	return start
 }
 
 type queryToken struct {
