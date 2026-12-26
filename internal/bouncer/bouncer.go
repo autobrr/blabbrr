@@ -495,12 +495,15 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 			return
 		}
 	}
-	ctx = context.WithoutCancel(ctx)
+	_, _, soju := sojuBinding(config)
+	if soju {
+		ctx = context.WithoutCancel(ctx)
+	}
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
-	if _, _, soju := sojuBinding(config); soju {
+	if soju {
 		connection.AfterSaved = sink.AfterSaved
 	}
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
@@ -678,13 +681,28 @@ func (b *Bouncer) settled(ctx context.Context) error {
 }
 
 func perform[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, false, work)
+}
+
+func finish[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, true, work)
+}
+
+func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (T, error) {
 	done := make(chan outcome[T], 1)
-	err := b.enqueue(ctx, func(runCtx context.Context) {
-		value, err := work(runCtx)
+	answer := func(value T, err error) {
 		select {
 		case done <- outcome[T]{value: value, err: err}:
 		default:
 		}
+	}
+	err := b.queue(ctx, operation{
+		finish: finish,
+		run:    func(ctx context.Context) { answer(work(ctx)) },
+		refuse: func() {
+			var zero T
+			answer(zero, ErrStopped)
+		},
 	})
 	if err != nil {
 		var zero T
@@ -753,7 +771,7 @@ func (s networkSink) Line(line ircconn.Line) {
 	}
 }
 
-func (s networkSink) AfterSaved(call func()) {
+func (s networkSink) AfterSaved(call func(bool)) {
 	if err := s.bouncer.queue(s.ctx, operation{network: s.id, generation: s.generation, saved: call}); err != nil {
 		s.bouncer.log.Debug().Err(err).Msg("left a message unconfirmed after shutdown")
 	}

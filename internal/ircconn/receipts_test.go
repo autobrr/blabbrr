@@ -1,6 +1,7 @@
 package ircconn_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -13,20 +14,22 @@ import (
 
 type ledger struct {
 	mu      guard.Mutex
-	waiting []func()
+	waiting []func(bool)
 }
 
-func (l *ledger) afterSaved(call func()) {
+func (l *ledger) afterSaved(call func(bool)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.waiting = append(l.waiting, call)
 }
 
-func (l *ledger) save() {
+func (l *ledger) save() { l.settle(true) }
+
+func (l *ledger) settle(saved bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, call := range l.waiting {
-		call()
+		call(saved)
 	}
 	l.waiting = nil
 }
@@ -76,6 +79,12 @@ func heardFrom(sink *recorder, nick string) []string {
 		}
 	}
 	return heard
+}
+
+func heardLine(sink *recorder, text string) ircconn.Line {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	return sink.lines[slices.IndexFunc(sink.lines, func(line ircconn.Line) bool { return line.Text == text })]
 }
 
 func TestSojuGetsAReceiptOnceTheMessageIsSaved(t *testing.T) {
@@ -137,6 +146,7 @@ func TestWhatSojuRepeatsAfterALostConnectionShowsOnce(t *testing.T) {
 	before := session.Generation()
 	server.DropConnections()
 	sink.waitFor(t, "a new connection", func([]ircconn.Line, []ircconn.Status) bool { return session.Generation() > before+1 })
+	saved.save()
 	for _, repeated := range []struct {
 		text   string
 		offset time.Duration
@@ -182,4 +192,98 @@ func TestHearOutEndsWithEverythingSavedAndTakesNothingMore(t *testing.T) {
 	}
 	session.Stop()
 	eventually(t, "the receipt", confirms(server, "before"))
+}
+
+func reconnected(t *testing.T, server *simnet.Server, session *ircconn.Session, sink *recorder) {
+	t.Helper()
+	before := session.Generation()
+	server.DropConnections()
+	sink.waitFor(t, "a new connection", func([]ircconn.Line, []ircconn.Status) bool { return session.Generation() > before+1 })
+}
+
+func TestAMessageThatWasNotSavedHoldsBackLaterReceipts(t *testing.T) {
+	server, session, sink, saved := throughSoju(t, "batch")
+	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Format("2006-01-02T15:04:05.000Z")
+	say := func(text string, tags map[string]string) { server.SayTagged("zeph", "silt", text, tags) }
+	say("failed", map[string]string{"time": at})
+	eventually(t, "the first message", saved.holds(1))
+	saved.settle(false)
+	say("kept", map[string]string{"time": at})
+	eventually(t, "the second message", saved.holds(1))
+	saved.save()
+	if err := session.CaughtUp(t.Context(), session.Generation()); err != nil {
+		t.Fatal(err)
+	}
+	if early := server.Confirmed(); len(early) > 0 {
+		t.Fatalf("confirmed %q past a message that was not saved", early)
+	}
+	reconnected(t, server, session, sink)
+	for _, text := range []string{"failed", "kept", "missed"} {
+		say(text, map[string]string{"batch": "1", "time": at})
+	}
+	eventually(t, "the repeat", func() bool {
+		return slices.Equal(heardFrom(sink, "zeph"), []string{"failed", "kept", "failed", "missed"})
+	})
+	say("live", nil)
+	eventually(t, "the next message", saved.holds(1))
+	saved.save()
+	eventually(t, "its receipt", confirms(server, "live"))
+}
+
+func TestYourOwnMessageThatWasNotSavedGetsNoReceipt(t *testing.T) {
+	server, session, _, saved := throughSoju(t)
+	refused := errors.New("disk full")
+	if _, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) error { return refused }}); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+	server.Say("zeph", "#chat", "after yours")
+	eventually(t, "both messages", saved.holds(2))
+	saved.save()
+	if err := session.CaughtUp(t.Context(), session.Generation()); err != nil {
+		t.Fatal(err)
+	}
+	if early := server.Confirmed(); len(early) > 0 {
+		t.Fatalf("confirmed %q", early)
+	}
+}
+
+func TestARepeatIsNotMistakenForTheMessageBeforeYourOwn(t *testing.T) {
+	server, session, sink, saved := throughSoju(t)
+	server.Say("zeph", "silt", "ok")
+	eventually(t, "the message", saved.holds(1))
+	saved.save()
+	eventually(t, "its receipt", confirms(server, "ok"))
+	second := heardLine(sink, "ok").Time
+	if _, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "your own message", saved.holds(1))
+	server.Withdraw("batch")
+	reconnected(t, server, session, sink)
+	saved.save()
+	server.SayTagged("zeph", "silt", "ok", map[string]string{"batch": "1", "time": second.UTC().Format("2006-01-02T15:04:05.000Z")})
+	eventually(t, "the missed message", func() bool { return slices.Equal(heardFrom(sink, "zeph"), []string{"ok", "ok"}) })
+}
+
+func TestAStopDoesNotWaitForAMessageThatIsStillBeingSaved(t *testing.T) {
+	server, session, _, _ := throughSoju(t)
+	saving, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go func() {
+		_, _ = session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(ircconn.Line) error {
+			close(saving)
+			<-release
+			return nil
+		}})
+	}()
+	<-saving
+	for range 200 {
+		server.Say("zeph", "#chat", "more")
+	}
+	<-time.After(100 * time.Millisecond)
+	started := time.Now()
+	session.Stop()
+	if took := time.Since(started); took >= fastTiming.StopWait {
+		t.Fatalf("the stop took %s", took)
+	}
 }

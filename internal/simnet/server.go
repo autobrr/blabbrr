@@ -749,6 +749,12 @@ func (s *Server) Offer(names ...string) {
 	}
 }
 
+func (s *Server) Withdraw(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Lacks = slices.Concat(s.options.Lacks, names)
+}
+
 func (s *Server) offeredLocked() []string {
 	offered := []string{
 		"sasl", "server-time", "message-tags", "multi-prefix", "userhost-in-names", "extended-join", "account-notify",

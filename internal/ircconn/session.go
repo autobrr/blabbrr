@@ -101,7 +101,7 @@ type Config struct {
 	Live            bool
 	OnSupport       func(Support)
 	OnMissedEcho    func()
-	AfterSaved      func(func())
+	AfterSaved      func(func(saved bool))
 }
 
 type Support struct {
@@ -328,13 +328,14 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 }
 
 func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domain.MessageKind, command string, options SayOptions, patience time.Duration) (Line, bool, error) {
-	saved, sent := s.sending()
-	defer sent()
+	own, sent := s.sending()
+	kept := true
+	defer func() { sent(kept) }()
 	payload := piece
 	if options.Action {
 		payload = actionPrefix + piece + ctcpDelimiter
 	}
-	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, saved)
+	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, own)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
 	}
@@ -351,6 +352,7 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	}
 	if options.Sent != nil {
 		if err := options.Sent(line); err != nil {
+			kept = false
 			return Line{}, false, err
 		}
 	}
@@ -523,7 +525,7 @@ func (s *Session) run(ctx context.Context) {
 		backoff = min(backoff*2, s.timing.MaxBackoff)
 	}
 	<-ctx.Done()
-	s.sendReceipts()
+	s.lastReceipts()
 	s.conn.Quit()
 	s.conn.Wait()
 	s.report(domain.PhaseStopped, "")

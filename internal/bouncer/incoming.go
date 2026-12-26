@@ -21,11 +21,18 @@ const (
 
 type operation struct {
 	run        func(context.Context)
+	refuse     func()
+	finish     bool
 	network    domain.NetworkID
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
-	saved      func()
+	saved      func(bool)
+}
+
+type confirmation struct {
+	network domain.NetworkID
+	saved   func(bool)
 }
 
 func (b *Bouncer) process(ctx context.Context) error {
@@ -43,8 +50,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 	defer stop()
 	var pending []history.Draft
 	var outbound []delivery
-	var confirmations []func()
-	unsaved := false
+	var origins []domain.NetworkID
+	var confirmations []confirmation
+	unsaved := make(map[domain.NetworkID]struct{})
 	timer := time.NewTimer(burstDelay)
 	timer.Stop()
 	defer timer.Stop()
@@ -54,15 +62,19 @@ func (b *Bouncer) process(ctx context.Context) error {
 		if len(pending) > 0 {
 			due = nil
 			if err := b.storeIncoming(incoming, pending, outbound); err != nil {
-				unsaved = true
+				for _, id := range origins {
+					unsaved[id] = struct{}{}
+				}
 			}
 		}
-		if !unsaved {
-			for _, confirm := range confirmations {
-				confirm()
-			}
+		for _, receipt := range confirmations {
+			_, failed := unsaved[receipt.network]
+			receipt.saved(!failed)
 		}
-		unsaved = false
+		for _, receipt := range confirmations {
+			delete(unsaved, receipt.network)
+		}
+		origins = origins[:0]
 		clear(confirmations)
 		confirmations = confirmations[:0]
 		clear(outbound)
@@ -73,8 +85,13 @@ func (b *Bouncer) process(ctx context.Context) error {
 	receive := func(op operation) {
 		if op.run != nil {
 			flush()
-			if ctx.Err() == nil {
+			switch {
+			case ctx.Err() == nil:
 				op.run(ctx)
+			case op.finish:
+				op.run(incoming)
+			case op.refuse != nil:
+				op.refuse()
 			}
 			return
 		}
@@ -85,7 +102,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				return
 			}
 			if op.saved != nil {
-				confirmations = append(confirmations, op.saved)
+				confirmations = append(confirmations, confirmation{network: op.network, saved: op.saved})
 				if len(pending) == 0 {
 					flush()
 				}
@@ -107,7 +124,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			switch {
 			case forgotten:
 			case err != nil:
-				unsaved = true
+				unsaved[op.network] = struct{}{}
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
@@ -118,6 +135,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
 			default:
 				pending = append(pending, draft)
+				origins = append(origins, op.network)
 				if b.options.Autobrr {
 					outbound = append(outbound, running.live.prepare(op.line))
 				}

@@ -10,21 +10,27 @@ import (
 	"github.com/ergochat/irc-go/ircmsg"
 )
 
-type unsaved map[chan struct{}]struct{}
+type saving struct {
+	finished chan struct{}
+	kept     bool
+}
 
-func (s *Session) sending() (saved chan struct{}, sent func()) {
-	saved = make(chan struct{})
+type unsaved map[*saving]struct{}
+
+func (s *Session) sending() (own *saving, sent func(kept bool)) {
+	own = &saving{finished: make(chan struct{})}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.unsaved == nil {
 		s.unsaved = make(unsaved)
 	}
-	s.unsaved[saved] = struct{}{}
-	return saved, func() {
+	s.unsaved[own] = struct{}{}
+	return own, func(kept bool) {
 		s.mu.Lock()
-		delete(s.unsaved, saved)
+		delete(s.unsaved, own)
 		s.mu.Unlock()
-		close(saved)
+		own.kept = kept
+		close(own.finished)
 	}
 }
 
@@ -61,9 +67,9 @@ func (s *Session) CaughtUp(ctx context.Context, generation uint64) error {
 	s.mu.Lock()
 	messages := slices.Collect(maps.Keys(s.unsaved))
 	s.mu.Unlock()
-	for _, saved := range messages {
+	for _, own := range messages {
 		select {
-		case <-saved:
+		case <-own.finished:
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}

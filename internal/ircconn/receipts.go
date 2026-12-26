@@ -13,7 +13,10 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-const sojuReceipt = "soju-msgid-"
+const (
+	sojuReceipt = "soju-msgid-"
+	sojuRepeats = 4000
+)
 
 type utterance struct {
 	command, nick, target, text string
@@ -28,7 +31,7 @@ type delivered struct {
 	said       utterance
 	token      string
 	generation uint64
-	echoes     []<-chan struct{}
+	echoes     []*saving
 	heard      chan struct{}
 }
 
@@ -37,10 +40,10 @@ type receipts struct {
 	due     chan struct{}
 	sending chan struct{}
 	saved   []delivered
-	unsent  []delivered
+	held    bool
 	said    utterance
 	repeats []utterance
-	echoes  []<-chan struct{}
+	echoes  []*saving
 	last    string
 	heard   chan struct{}
 }
@@ -49,16 +52,11 @@ func newReceipts() receipts {
 	return receipts{arrived: make(chan delivered, 64), due: make(chan struct{}, 1), sending: make(chan struct{}, 1)}
 }
 
-func (r *receipts) echoed(saved <-chan struct{}) {
-	r.echoes = slices.DeleteFunc(r.echoes, func(earlier <-chan struct{}) bool {
-		select {
-		case <-earlier:
-			return true
-		default:
-			return false
-		}
-	})
-	r.echoes = append(r.echoes, saved)
+func (r *receipts) echoed(message ircmsg.Message, own *saving) {
+	if len(message.Params) > 1 {
+		r.said = utteranceOf(message)
+	}
+	r.echoes = append(r.echoes, own)
 }
 
 func (s *Session) answerPings() {
@@ -78,12 +76,11 @@ func (s *Session) onPing(message ircmsg.Message) {
 	}
 	s.mu.Lock()
 	receipt := delivered{said: s.receipts.said, token: token, generation: s.generation, echoes: s.receipts.echoes}
-	s.receipts.unsent = append(s.receipts.unsent, receipt)
-	s.receipts.echoes, s.receipts.repeats = nil, nil
+	s.receipts.said, s.receipts.echoes, s.receipts.repeats = utterance{}, nil, nil
 	s.mu.Unlock()
 	select {
 	case s.receipts.arrived <- receipt:
-	case <-s.done:
+	case <-s.ctx.Done():
 	}
 }
 
@@ -91,30 +88,42 @@ func (s *Session) confirmSaved() {
 	for {
 		select {
 		case receipt := <-s.receipts.arrived:
-			for _, saved := range receipt.echoes {
+			kept := true
+			for _, own := range receipt.echoes {
 				select {
-				case <-saved:
-				case <-s.done:
+				case <-own.finished:
+					kept = kept && own.kept
+				case <-s.ctx.Done():
 					return
 				}
 			}
-			s.config.AfterSaved(func() {
-				if receipt.heard != nil {
-					close(receipt.heard)
-					return
-				}
-				s.mu.Lock()
-				s.receipts.saved = append(s.receipts.saved, receipt)
-				s.mu.Unlock()
-				select {
-				case s.receipts.due <- struct{}{}:
-				default:
-				}
-			})
+			s.config.AfterSaved(func(saved bool) { s.settle(receipt, saved && kept) })
 		case <-s.receipts.due:
 			s.sendReceipts()
-		case <-s.done:
+		case <-s.ctx.Done():
 			return
+		}
+	}
+}
+
+func (s *Session) settle(receipt delivered, saved bool) {
+	if receipt.heard != nil {
+		close(receipt.heard)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch current := receipt.generation == s.generation; {
+	case !saved && current:
+		s.receipts.held = true
+	case !saved:
+	case !current:
+		s.receipts.expect(receipt.said)
+	default:
+		s.receipts.saved = append(s.receipts.saved, receipt)
+		select {
+		case s.receipts.due <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -127,24 +136,53 @@ func (s *Session) sendReceipts() {
 	}
 	defer func() { <-s.receipts.sending }()
 	s.mu.Lock()
-	saved, generation := s.receipts.saved, s.generation
-	s.receipts.saved = nil
-	s.receipts.unsent = slices.DeleteFunc(s.receipts.unsent, func(unsent delivered) bool {
-		return slices.ContainsFunc(saved, func(receipt delivered) bool { return receipt.token == unsent.token })
-	})
+	if s.receipts.held && len(s.receipts.saved) < sojuRepeats {
+		s.mu.Unlock()
+		return
+	}
+	saved := s.receipts.saved
+	s.receipts.saved, s.receipts.held = nil, false
 	s.mu.Unlock()
 	for _, receipt := range saved {
-		if receipt.generation == generation {
+		if s.confirmable(receipt) {
 			_ = s.conn.Send("PONG", receipt.token)
 		}
 	}
 }
 
-func (r *receipts) lost() {
-	for _, receipt := range r.unsent {
-		r.repeats = append(r.repeats, receipt.said)
+func (s *Session) confirmable(receipt delivered) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.registered && receipt.generation == s.generation {
+		return true
 	}
-	r.unsent, r.saved = nil, nil
+	s.receipts.expect(receipt.said)
+	return false
+}
+
+func (s *Session) lastReceipts() {
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		s.sendReceipts()
+	}()
+	select {
+	case <-sent:
+	case <-time.After(s.timing.StopWait / 3):
+	}
+}
+
+func (r *receipts) expect(said utterance) {
+	if said != (utterance{}) {
+		r.repeats = append(r.repeats, said)
+	}
+}
+
+func (r *receipts) lost() {
+	for _, receipt := range r.saved {
+		r.expect(receipt.said)
+	}
+	r.saved, r.held, r.said, r.echoes = nil, false, utterance{}, nil
 }
 
 func (s *Session) alreadyHeard(message ircmsg.Message) bool {
