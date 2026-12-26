@@ -10,7 +10,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func openSQLite(path string) (*sql.DB, error) { return sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)") }
+func openSQLite(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+}
 
 func SQLite(t *testing.T, sqlText string) string {
 	t.Helper()
