@@ -87,6 +87,17 @@ func TestAShortSearchReachesOldMessagesInOneCall(t *testing.T) {
 	}
 }
 
+func TestSearchInAnUnknownRoomEndsAtOnce(t *testing.T) {
+	r := openRooms(t)
+	fillSearchHistory(t, r.store, r.lounge, "ivy", "foxes")
+	for _, text := range []string{"fox in:#lou", "ox in:#lou in:#hel"} {
+		result, err := r.reader.Search(t.Context(), SearchRequest{Text: text, Limit: 4})
+		if err != nil || len(result.Hits) != 0 || result.Next != 0 || result.Empty {
+			t.Fatalf("%q gave %+v, want no matches and nothing older: %v", text, result, err)
+		}
+	}
+}
+
 func TestShortSearchFindsSparseMatchesWithoutPagingPastUnrelatedRooms(t *testing.T) {
 	r := openRooms(t)
 	first := r.say(t, line(r.lounge, 0, "ivy", "xy"))[0]
