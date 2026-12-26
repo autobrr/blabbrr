@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/simnet"
@@ -36,7 +37,18 @@ func TestAnAwayReplyFollowsTheFirstMessageOnly(t *testing.T) {
 			}
 			say("hello")
 			hear("mira is away: lunch")
+			heard := make(chan struct{}, 1)
+			c.server.OnHeard(func(line simnet.Heard) {
+				if line.Target == "mira" && line.Text == "anyone" {
+					heard <- struct{}{}
+				}
+			})
 			say("anyone")
+			select {
+			case <-heard:
+			case <-time.After(waitLimit):
+				t.Fatal("the server did not get the second line")
+			}
 			c.server.Away("mira", "asleep")
 			say("good night")
 			hear("mira is away: asleep")
