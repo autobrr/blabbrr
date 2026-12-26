@@ -184,6 +184,19 @@ const sojuRoom = z.object({
   detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
 })
 
+export const sojuMove = z.object({
+  network: id, state: known(["waiting", "checking", "pausing", "fetching", "connecting", "returning", "moved", "failed"], "unknown"),
+  reason: z.string().optional(), untrusted: z.string().optional(), paused: z.boolean().optional(),
+  channels: z.array(z.object({ name: z.string(), reason: z.string().optional(), needs: known(["invite", "key"], undefined).optional() })),
+})
+
+export const movePlan = z.object({
+  network: id, name: z.string(), address: z.string(), tls: z.boolean(), nick: z.string(), username: z.string(), realname: z.string(),
+  login: known(["password", "certificate", "none"], undefined).optional(), account: z.string().optional(),
+  paused: z.boolean(), history: known(["available", "offline"], undefined).optional(), complete: z.boolean(), templates: z.array(z.string()).default([]),
+  channels: z.array(sojuRoom.extend({ inviteOnly: z.boolean(), key: known(["none", "known", "unknown"], "unknown"), checked: z.boolean() })),
+})
+
 export const sojuReview = z.object({
   token: z.string().min(1), name: z.string(), address: z.string(), tls: z.boolean(),
   nick: z.string(), username: z.string(), realname: z.string(),
@@ -262,6 +275,7 @@ export const snapshot = z.object({
   uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
   sojuJobs: z.array(sojuJob).optional(),
+  sojuMoves: z.array(sojuMove).optional(),
   networks: z.array(networkStatus),
   buffers,
   head: id,
@@ -481,6 +495,8 @@ export type NetworkSettings = z.infer<typeof networkSettings>
 export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
 export type SojuJob = z.infer<typeof sojuJob>
+export type SojuMove = z.infer<typeof sojuMove>
+export type MovePlan = z.infer<typeof movePlan>
 export type ReadState = z.infer<typeof readState>
 export type Snapshot = z.infer<typeof snapshot>
 export type Preferences = z.infer<typeof preferences>

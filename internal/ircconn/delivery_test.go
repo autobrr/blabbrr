@@ -177,7 +177,12 @@ func TestAnAnswerThatComesLateConfirmsTheMessage(t *testing.T) {
 				if !line.Unconfirmed {
 					t.Errorf("the line counts as confirmed: %+v", line)
 				}
-				return func(echo ircconn.Line) { late <- echo }, nil
+				return func(echo ircconn.Line) {
+					select {
+					case late <- echo:
+					case <-t.Context().Done():
+					}
+				}, nil
 			}}
 			if _, err := session.Say(t.Context(), "#chat", "one", options); err != nil {
 				t.Fatal(err)

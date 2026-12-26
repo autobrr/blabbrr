@@ -53,7 +53,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		return Sent{}, err
 	}
 	if parsed.kind.speaks() {
-		if err := b.awaitGate(ctx, buffer.Network, gateWait); err != nil {
+		if err := b.awaitGate(ctx, buffer.Network, b.options.Move.withDefaults().Hold); err != nil {
 			return Sent{}, err
 		}
 	}

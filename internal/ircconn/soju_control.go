@@ -97,7 +97,13 @@ func signIn(ctx context.Context, conn *ircevent.Connection) error {
 	var refused atomic.Bool
 	conn.AddCallback(ircevent.ERR_SASLFAIL, func(ircmsg.Message) { refused.Store(true) })
 	connected := make(chan error, 1)
-	go func() { connected <- conn.Connect() }()
+	go func() {
+		err := conn.Connect()
+		select {
+		case connected <- err:
+		default:
+		}
+	}()
 	select {
 	case err := <-connected:
 		if err != nil {

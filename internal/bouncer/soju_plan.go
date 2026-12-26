@@ -21,10 +21,10 @@ type MovePlan struct {
 	Username string           `json:"username"`
 	Realname string           `json:"realname"`
 	// Login says how soju signs in: "password", "certificate" or "none". It is empty if soju did not say.
-	Login    string        `json:"login"`
-	Account  string        `json:"account"`
+	Login    string        `json:"login,omitzero"`
+	Account  string        `json:"account,omitzero"`
 	Paused   bool          `json:"paused"`
-	History  SojuHistory   `json:"history"`
+	History  SojuHistory   `json:"history,omitzero"`
 	Complete bool          `json:"complete"`
 	Channels []PlannedRoom `json:"channels"`
 }

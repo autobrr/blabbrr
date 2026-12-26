@@ -75,7 +75,7 @@ func (m *movingRig) move(t *testing.T, acts ...during) domain.SojuMove {
 func (m *movingRig) say(t *testing.T, text string) {
 	message, answer := personalMessage{room: "#lounge", text: text, tag: rand.Text()}, make(chan error, 1)
 	m.own, m.sending = append(m.own, message), append(m.sending, answer)
-	go func() { answer <- saySame(t.Context(), m.reader.chat, m.network, message) }()
+	sayBehind(t, m.reader.chat, m.network, message, answer)
 }
 
 func (m *movingRig) checkSide(t *testing.T, move domain.SojuMove, moved, paused bool) {

@@ -36,7 +36,12 @@ func startLeaving(t *testing.T, upstream simnet.Upstream, irc simnet.Options, op
 	if l.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", irc); err != nil {
 		t.Fatal(err)
 	}
-	l.irc.OnHeard(func(line simnet.Heard) { l.heard <- line.Text })
+	l.irc.OnHeard(func(line simnet.Heard) {
+		select {
+		case l.heard <- line.Text:
+		case <-t.Context().Done():
+		}
+	})
 	host, port, err := net.SplitHostPort(l.irc.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -191,9 +196,7 @@ func TestWhileAMoveHoldsTheNetworkMessagesWaitAndNothingElseChangesIt(t *testing
 		}
 	}
 	sent := make(chan error, 1)
-	go func() {
-		sent <- saySame(ctx, l.bouncer, l.network, personalMessage{room: "#lounge", text: "waits", tag: "one"})
-	}()
+	sayBehind(t, l.bouncer, l.network, personalMessage{room: "#lounge", text: "waits", tag: "one"}, sent)
 	l.irc.Quit("silt", "Ping timeout")
 	if move := l.reaches(t, domain.MoveMoved); !move.Paused || len(move.Channels) != 0 {
 		t.Errorf("the move ended as %+v", move)

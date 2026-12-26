@@ -34,10 +34,12 @@ type MoveTiming struct {
 	Retry time.Duration
 	// Patience is how long a step tries while soju has the network paused.
 	Patience time.Duration
+	// Hold is how long a send request waits before the client has to ask again. It stays below the request limit of the API.
+	Hold time.Duration
 }
 
 func (t MoveTiming) withDefaults() MoveTiming {
-	return MoveTiming{Retry: cmp.Or(t.Retry, 5*time.Second), Patience: cmp.Or(t.Patience, 3*time.Minute)}
+	return MoveTiming{Retry: cmp.Or(t.Retry, 5*time.Second), Patience: cmp.Or(t.Patience, 3*time.Minute), Hold: cmp.Or(t.Hold, 8*time.Second)}
 }
 
 type MoveRequest struct {
@@ -216,7 +218,10 @@ func (b *Bouncer) runSoju(ctx context.Context) {
 				returning[move.Network] = true
 				go func() {
 					b.newSojuMove(move).comeBack(ctx)
-					returned <- move.Network
+					select {
+					case returned <- move.Network:
+					case <-ctx.Done():
+					}
 				}()
 			}
 		}

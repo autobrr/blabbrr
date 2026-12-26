@@ -207,7 +207,7 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	}
 	own := personalMessage{room: "#lounge", text: "typed after the stop", tag: "after-the-stop"}
 	sending := make(chan error, 1)
-	go func() { sending <- saySame(t.Context(), reader.chat, network, own) }()
+	sayBehind(t, reader.chat, network, own, sending)
 	move := waitForMove(t, reader.chat, network, nil)
 	want := domain.MoveMoved
 	if point.fails {

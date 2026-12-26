@@ -227,6 +227,21 @@ export async function play({ root, irc, version }) {
     assert.equal(lantern.history, "available")
     await session.bringOldMessages(id)
     assert(await ended(id) > 400, "Asking again changed the count")
+    return id
+  }
+  const leaveSoju = async (network) => {
+    const plan = await api.planMove(network)
+    assert.deepEqual([plan.name, plan.nick, plan.channels.map((entry) => entry.name)], ["Lantern", "silt", ["#workshop"]])
+    await session.startMove({
+      network, address: irc.replace("127.0.0.1", "localhost"), tls: false, nick: "silted", username: "", realname: "",
+      channels: plan.channels.map(({ name }) => ({ name })), oldMessages: true,
+    })
+    const move = await until(() => [state().sojuMoves.get(network)].find((entry) => ["moved", "failed"].includes(entry?.state)), "the end of the move off soju")
+    assert.deepEqual(move, { network, state: "moved", paused: true, channels: [] })
+    await until(() => state().networks.find((entry) => entry.id === network)?.phase === "ready", "the network without soju")
+    const workshop = state().buffers.find((buffer) => buffer.network === network && buffer.name === "#workshop")
+    session.send(workshop.id, { text: "hello from the other side", quote: "never" })
+    await until(() => answers["POST /api/buffers/*/messages 200"] && !state().timelines.get(workshop.id)?.pending.length, "a message after the move")
   }
   const members = () => until(() => state().roster.state === "ready", "the members of the channel")
   const delivered = (wanted, name) => until(() => {
@@ -323,7 +338,10 @@ export async function play({ root, irc, version }) {
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
     assert.equal(state().savedPreferences.emoticons, !emoticons, "The reconnect lost the saved preference")
 
-    if (state().support["soju-history"]) await oldMessages()
+    if (state().support["soju-history"]) {
+      const network = await oldMessages()
+      if (state().support["soju-move"]) await leaveSoju(network)
+    }
 
     await chat("good night")
     assert.deepEqual(refused(), [], "The server turned a request down")

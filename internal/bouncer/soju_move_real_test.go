@@ -133,6 +133,16 @@ func saySame(ctx context.Context, chat *Bouncer, network domain.NetworkID, messa
 	}
 }
 
+func sayBehind(t *testing.T, chat *Bouncer, network domain.NetworkID, message personalMessage, answer chan<- error) {
+	go func() {
+		err := saySame(t.Context(), chat, network, message)
+		select {
+		case answer <- err:
+		case <-t.Context().Done():
+		}
+	}()
+}
+
 func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.NetworkID, own []personalMessage, mayShowTwice bool) {
 	t.Helper()
 	twice := 0
@@ -251,7 +261,7 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 		held = append(held, move.State)
 		message := personalMessage{room: "#lounge", text: "said while " + string(move.State) + " " + strconv.Itoa(len(own)), tag: rand.Text()}
 		own = append(own, message)
-		go func() { sending <- saySame(t.Context(), reader.chat, network, message) }()
+		sayBehind(t, reader.chat, network, message, sending)
 	})
 	if move.State != domain.MoveMoved || len(move.Channels) != 0 || !move.Paused {
 		t.Fatalf("the move ended as %+v after %v", move, held)

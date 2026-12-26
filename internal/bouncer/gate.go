@@ -10,8 +10,6 @@ import (
 )
 
 const (
-	// A send request ends after 15 seconds, and the client then tries again.
-	gateWait = 8 * time.Second
 	// An IRC client has nothing that sends its message again.
 	gateWaitIRC = 90 * time.Second
 	gateCheck   = 20 * time.Millisecond
