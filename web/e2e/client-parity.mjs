@@ -1317,16 +1317,16 @@ try {
   })
   assert.equal(networks.grip.opacity, 1)
   await options.click()
-  const entries = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
+  const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
   await entries.first().waitFor()
   networks.actions = (await entries.allTextContents()).filter((label) => label !== "Mark all as read")
   assert(!networks.actions.some((label) => label.startsWith("Move ")))
   await entries.filter({ hasText: "Edit network" }).hover()
   const triggerBox = await options.boundingBox()
   const menuBox = await page.locator('[role="menu"][data-state="open"]').boundingBox()
-  networks.right = triggerBox.x + triggerBox.width - menuBox.x - menuBox.width
+  networks.left = menuBox.x - triggerBox.x
   networks.gap = menuBox.y - triggerBox.y - triggerBox.height
-  assert(Math.abs(networks.right) < 1)
+  assert(Math.abs(networks.left) < 1, "The network menu must open from its button: " + networks.left)
   networks.openOpacity = await options.evaluate((node) => Number(getComputedStyle(node).opacity))
   assert.equal(networks.openOpacity, 1)
   await entries.filter({ hasText: "Collapse channels" }).click()

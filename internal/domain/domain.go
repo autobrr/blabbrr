@@ -269,6 +269,15 @@ type Buffer struct {
 	Mentions       int           `json:"mentions"`
 	Topic          Topic         `json:"topic,omitzero"`
 	Previews       PreviewChoice `json:"previews,omitzero"`
+
+	MentionsExcluded bool      `json:"mentionsExcluded"`
+	MentionsVersion  int64     `json:"mentionsVersion,omitzero"`
+	MentionsThrough  MessageID `json:"-"`
+	RemovedThrough   MessageID `json:"removedThrough,omitzero"`
+}
+
+func (b Buffer) MayAlert(line Message) bool {
+	return line.Origin.Command == "INVITE" || !b.MentionsExcluded && line.ID > b.MentionsThrough
 }
 
 type Topic struct {

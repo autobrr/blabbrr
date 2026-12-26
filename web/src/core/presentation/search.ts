@@ -9,10 +9,14 @@ export async function searchCleanupRunning(status: () => Promise<CleanupStatus>)
   return removing(await status().catch(() => undefined))
 }
 
+export function searchRevision(room: Buffer) {
+  return (room.historyVersion ?? 0) * 2 + Number(room.mentionsExcluded ?? false)
+}
+
 export function searchHistory(buffers: readonly Buffer[], inside: BufferId | null) {
   const versions: Record<BufferId, number> = {}
   for (const room of buffers) {
-    if (inside === null || inside === room.id) versions[room.id] = room.historyVersion ?? 0
+    if (inside === null || inside === room.id) versions[room.id] = searchRevision(room)
   }
   return versions
 }

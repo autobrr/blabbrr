@@ -9,6 +9,14 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 
+## Choose what appears in Mentions
+
+**Network notices** such as sign-in confirmations stay out of **Mentions** by default. Find them in **Open server messages** or search **Everywhere**. To see notices that match your nick or a saved word or phrase, open that network’s menu and choose **Include network notices in Mentions**. Personal invitations always count. Invitations blabbrr requests automatically stay quiet.
+
+**Private chats** count by default. To keep a chat’s unread activity without a mention badge or alerts, open its menu and choose **Exclude from Mentions**. This affects only that chat on that network. Closing and reopening the chat keeps your choice. Choose **Include in Mentions** to undo it.
+
+Both choices apply to saved and new messages on all your devices. They leave channel messages alone. **Mark all mentions as read** skips excluded messages. When you include them again, only the ones you haven’t read count as unread. You won’t get alerts for old messages.
+
 See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
 
 ## Keyboard shortcuts

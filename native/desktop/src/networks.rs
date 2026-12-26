@@ -106,7 +106,7 @@ impl Window {
                 .focus_return(&context.trigger);
         } else {
             menu = menu
-                .placement(rune_kit_core::Placement::BottomEnd)
+                .placement(rune_kit_core::Placement::BottomStart)
                 .gutter(4.);
         }
         menus::commands(
@@ -143,6 +143,19 @@ impl Window {
             }
             Read => self.chat.mark_read(&section.unread.clone()),
             Mute | Unmute => self.fetch(Call::Mute(id, command == Mute), Self::finish),
+            Notices => {
+                let server = section.server;
+                let included = self
+                    .chat
+                    .network_menu(id, false)
+                    .into_iter()
+                    .flatten()
+                    .find(|item| item.command == Notices)
+                    .and_then(|item| item.checked);
+                if let Some((room, included)) = server.zip(included) {
+                    self.fetch(Call::ExcludeMentions(room, included), Self::finish)
+                }
+            }
             Up | Down => {
                 if let Some(over) = if command == Up {
                     section.up

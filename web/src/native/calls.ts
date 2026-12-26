@@ -42,6 +42,7 @@ export const calls = {
   markUnread: ["MarkUnread", "u64", "u64"],
   muteBuffer: ["MuteRoom", "u64", "bool"],
   choosePreviews: ["Previews", "u64", "String"],
+  excludeMentions: ["ExcludeMentions", "u64", "bool"],
   linkPreview: ["Preview", "u64", "String"],
   setRelay: ["Relay", "u64", "String", "bool"],
   replyPlan: ["Reply", "u64", "QuoteMode"],

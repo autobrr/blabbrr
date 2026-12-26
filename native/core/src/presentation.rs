@@ -1471,6 +1471,7 @@ pub struct CommandItem<C> {
     pub command: C,
     pub label: String,
     pub destructive: bool,
+    pub checked: Option<bool>,
 }
 
 impl Chat {

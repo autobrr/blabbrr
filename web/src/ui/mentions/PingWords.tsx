@@ -31,7 +31,7 @@ export function PingWords({ editor, onJump }: Props) {
           <li key={`nick-${nick}`} className="word-chip" data-nick="" title={labels.always}>
             <AtSign size={13} aria-hidden />
             <span>{nick}</span>
-            <span className="sr-only">, your nick, always on</span>
+            <span className="sr-only">, your nick, always on in channels</span>
           </li>
         ))}
         {panel.words.map(({ word, remove }) => (

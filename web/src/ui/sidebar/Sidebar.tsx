@@ -51,6 +51,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   const marked = useSessionState((state) => state.preferences.networkIcons)
   const quietMode = useSessionState((state) => !!state.preferences.doNotDisturbUntil)
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
+  const mentionControls = useSessionState((state) => state.support["mention-controls"])
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
   const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge, overview } = groups
@@ -74,6 +75,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       tucked={tucked}
       active={buffer.id === active}
       linkPreviews={linkPreviews}
+      mentionControls={mentionControls}
       {...roomMoves(buffer, peers, index)}
       onPick={onPick}
       onLeave={onLeave}
@@ -93,6 +95,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
         <NetworkRow
           section={section}
           shut={shut}
+          mentionControls={mentionControls}
           onFold={(fold) => setFolded(network.id, fold)}
           onMarkAllRead={() => unread.forEach((id) => session.markRead(id))}
           onConversation={(privateChat) => onConversation(network.id, privateChat)}
@@ -287,11 +290,12 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly tucked: boolean
   readonly active: boolean
   readonly linkPreviews: boolean
+  readonly mentionControls: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
-  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down })
+  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down, mentionControls })
   const toggleMute = () => session.mute(mute.target, mute.muted)
   const togglePreviews = () => {
     session.choosePreviews(buffer.id, preview.choice)
@@ -308,6 +312,8 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
     unmute: toggleMute,
     show: togglePreviews,
     hide: togglePreviews,
+    exclude: () => session.excludeMentions(buffer.id, true),
+    include: () => session.excludeMentions(buffer.id, false),
     settings: () => onChannelSettings(buffer.id),
     leave: () => onLeave(buffer, "/part"),
     close: () => onLeave(buffer, "/close"),
@@ -375,6 +381,7 @@ function SidebarGroup({ name, badge, children }: {
 type NetworkRowProps = {
   readonly section: NetworkSection
   readonly shut: boolean
+  readonly mentionControls: boolean
   readonly onFold: (fold: boolean) => void
   readonly onMarkAllRead: () => void
   readonly onConversation: (privateChat: boolean) => void
@@ -386,7 +393,7 @@ type NetworkRowProps = {
   readonly children: ReactNode
 }
 
-function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
+function NetworkRow({ section, shut, mentionControls, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
   const session = useSession()
   const { network, server } = section
   const { toggle } = useNetworkSwitch(network)
@@ -399,6 +406,7 @@ function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEd
     read: onMarkAllRead,
     mute: () => session.mute({ network: network.id }, true),
     unmute: () => session.mute({ network: network.id }, false),
+    notices: () => { if (server) session.excludeMentions(server.id, !server.mentionsExcluded) },
     up: () => moves.up?.(),
     down: () => moves.down?.(),
     edit: onEdit,
@@ -406,14 +414,14 @@ function NetworkRow({ section, shut, onFold, onMarkAllRead, onConversation, onEd
     disconnect: toggle,
     remove: onRemove,
   }
-  const actions: Actions = networkMenu(section, shut).map((group) =>
+  const actions: Actions = networkMenu(section, shut, mentionControls).map((group) =>
     group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: run[command] })),
   )
   return (
     <ActionMenu actions={actions} holdOpens={false}>
       <div className="network-row" {...grip}>
         {children}
-        <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" waitForTap />
+        <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" waitForTap align="start" edgeGap={8} />
         <GripVertical className="network-grip" aria-hidden />
       </div>
     </ActionMenu>

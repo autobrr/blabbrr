@@ -290,6 +290,30 @@ export async function play({ root, irc, version }) {
       assert.deepEqual(await foundIn(behind), [], "Search ignored the time zone " + behind)
     }
 
+    if (state().support["mention-controls"]) {
+      const everyMention = async () => (await api.search("is:mention", null, null)).hits.map((hit) => hit.text)
+      const server = () => state().buffers.find((buffer) => buffer.kind === "server")
+      assert((await everyMention()).includes("only for you"), "Mentions did not find the private message")
+      session.excludeMentions(conversation().id, true)
+      await until(() => conversation().mentionsExcluded, "a private conversation to leave Mentions")
+      assert(!(await everyMention()).includes("only for you"), "Mentions still finds the private message")
+      peer.say("nothing urgent", "silt")
+      await until(() => conversation().unread === 1, "an ordinary unread message")
+      assert.equal(conversation().mentions, 0, "A conversation outside Mentions counted a mention")
+      await api.muteBuffer(conversation().id, true)
+      await until(() => conversation().muted, "a mute that another device chose")
+      assert(conversation().mentionsExcluded, "Muting the conversation put it back in Mentions")
+      await api.muteBuffer(conversation().id, false)
+      await api.excludeMentions(conversation().id, false)
+      await until(() => !conversation().mentionsExcluded && conversation().mentions === 1, "the mention to return")
+      await api.markRead(conversation().id, conversation().newest, conversation().readVersion ?? 0)
+      await until(() => conversation().unread === 0, "the returned mention to be read")
+      assert.equal(server().mentionsExcluded, true, "Mentions included network notices from the start")
+      session.excludeMentions(server().id, false)
+      await until(() => !server().mentionsExcluded, "network notices in Mentions")
+      assert.equal(alerts.length, 2, "A message outside Mentions sent an alert")
+    }
+
     const emoticons = !state().preferences.emoticons
     session.changePreferences({ emoticons })
     await until(() => state().savedPreferences.emoticons === emoticons, "the saved preference")

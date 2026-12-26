@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
+import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type PageCursor, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers, type Support } from "../transport"
@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "search-zone": true }),
+    support: () => ({ "search-zone": true, "mention-controls": true }),
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -86,6 +86,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     addNetwork: () => new Promise<NetworkStatus>((resolve, reject) => adds.push({ resolve, reject })),
     muteFor: (target, minutes) => Promise.resolve(buffer(target, { muted: true, mutedUntil: now() + minutes * 60_000 })),
     muteBuffer: (target, muted) => new Promise((resolve, reject) => mutes.push({ target: `buffer ${target}`, muted, resolve: () => resolve(buffer(target, { muted })), reject })),
+    excludeMentions: (target, excluded) => Promise.resolve(buffer(target, { mentionsExcluded: excluded })),
     choosePreviews: (target, choice) => new Promise((resolve, reject) => choices.push({ buffer: target, choice, resolve: () => resolve(buffer(target, { previews: choice })), reject })),
     muteNetwork: (target, muted) =>
       new Promise((resolve, reject) => mutes.push({ target: `network ${target}`, muted, resolve: () => resolve({ network: { ...network, muted }, buffers: [] }), reject })),
@@ -4593,6 +4594,146 @@ describe("retained history", () => {
     await built.flush()
     expect(shown(built)).toEqual([2])
     expect(requests).toBe(2)
+  })
+})
+
+describe("mention choices", () => {
+  const lines = Array.from({ length: 6 }, (_, i) => message(i + 1, { highlight: i % 2 === 0 }))
+  const plain = (log: Message[]) => log.splice(0, log.length, ...log.map((line) => ({ ...line, highlight: false })))
+  const highlighted = (built: Pick<Rig, "session">) => messagesOf(built.session.getState().timelines.get(1)!).filter((line) => line.highlight).map((line) => line.id)
+  const excluded = buffer(1, { newest: 6, historyVersion: 1, mentionsVersion: 1, mentionsExcluded: true, expiredThrough: 6 })
+
+  it.each(["live", "snapshot"])("updates the loaded lines in place after a %s change", async (mode) => {
+    const built = await started([...lines])
+    const { session, emit, flush } = built
+    session.follow(1, false)
+    emit({ type: "message", message: message(7, { highlight: true }) })
+    built.log.push(message(7, { highlight: true }), message(8, { highlight: true, bookmarked: true }))
+    emit({ type: "message", message: message(8, { highlight: true }) })
+    const before = session.getState().timelines.get(1)!
+    expect(before.unseen).toEqual({ count: 2, mentions: 2 })
+    plain(built.log)
+    if (mode === "live") emit({ type: "buffer", buffer: excluded })
+    else emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [excluded, buffer(2)], head: 8, preferences: defaultPreferences } })
+    expect(session.getState().timelines.get(1)?.status).toBe("ready")
+    await flush()
+    const after = session.getState().timelines.get(1)!
+    expect(highlighted(built)).toEqual([])
+    expect(after).toMatchObject({ status: "ready", following: false, unseen: { count: 2, mentions: 0 } })
+    expect(after.load).toBe(before.load)
+    expect(after.chunks.map((chunk) => chunk.key)).toEqual(before.chunks.map((chunk) => chunk.key))
+  })
+
+  it("follows a server that stops and starts supporting the choice on the same history", async () => {
+    const built = await started([...lines])
+    const reconnect = async (room: Buffer) => {
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [room, buffer(2)], head: 6, preferences: defaultPreferences } })
+      await built.flush()
+    }
+    const { mentionsExcluded: _choice, mentionsVersion: _version, ...unsupported } = excluded
+    const flagged = [...built.log]
+    plain(built.log)
+    await reconnect(excluded)
+    expect(highlighted(built)).toEqual([])
+    built.log.splice(0, built.log.length, ...flagged)
+    await reconnect(unsupported)
+    expect(highlighted(built)).toEqual([1, 3, 5])
+    plain(built.log)
+    await reconnect(excluded)
+    expect(highlighted(built)).toEqual([])
+  })
+
+  it("refreshes a page that was requested before the change", async () => {
+    const first = Promise.withResolvers<Page>()
+    let requests = 0
+    const answer = (highlight: boolean): Page => ({ messages: [message(1, { highlight })], head: 1, hasNewer: false, hasOlder: false })
+    const built = rig([], { page: () => ++requests === 1 ? first.promise : Promise.resolve(answer(false)) })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 1, preferences: defaultPreferences } })
+    built.emit({ type: "buffer", buffer: excluded })
+    first.resolve(answer(true))
+    await built.flush()
+    expect(shown(built)).toEqual([1])
+    expect(highlighted(built)).toEqual([])
+  })
+
+  it("reads every loaded line again and takes the newest of two quick changes", async () => {
+    const log = Array.from({ length: 900 }, (_, i) => message(i + 1, { highlight: true }))
+    const asked: PageCursor[] = []
+    const held: Array<() => void> = []
+    let choice = true
+    const built = await started([], { head: 900 }, {
+      page: (_room, cursor, limit) => {
+        asked.push(cursor)
+        const start = "before" in cursor ? Math.max(cursor.before - 1 - limit, 0) : "after" in cursor ? cursor.after : log.length - limit
+        const highlight = choice
+        const answer = { messages: log.slice(start, start + limit).map((line) => ({ ...line, highlight })), head: 900, hasOlder: start > 0, hasNewer: start + limit < log.length }
+        return "after" in cursor && held.length === 0 ? new Promise((resolve) => held.push(() => resolve(answer))) : Promise.resolve(answer)
+      },
+    })
+    for (let turn = 0; turn < 5; turn++) {
+      built.session.near(1, "older", true)
+      await built.flush()
+      built.session.near(1, "older", false)
+    }
+    const loaded = shown(built)
+    expect(loaded.length).toBeGreaterThan(400)
+    asked.length = 0
+    built.emit({ type: "buffer", buffer: excluded })
+    choice = false
+    built.emit({ type: "buffer", buffer: { ...excluded, historyVersion: 2, mentionsVersion: 2 } })
+    await built.flush()
+    held[0]?.()
+    for (let turn = 0; turn < 4; turn++) await built.flush()
+    expect(shown(built)).toEqual(loaded)
+    expect(highlighted(built)).toEqual([])
+    expect(asked[0]).toEqual({ after: loaded[0]! - 1 })
+  })
+
+  it("loads the room again when the lines cannot be read or some expired as well", async () => {
+    for (const [change, refuse] of [[excluded, true], [{ ...excluded, historyVersion: 2 }, false]] as const) {
+      let refused = refuse
+      const log = [...lines]
+      const built = await started(log, {}, {
+        page: (_room, cursor) => {
+          if (refused && "after" in cursor) {
+            refused = false
+            return Promise.reject(new ApiError("offline", "Gone."))
+          }
+          return Promise.resolve({ messages: log.filter((line) => line.buffer === 1), head: 6, hasNewer: false, hasOlder: false })
+        },
+      })
+      const before = built.session.getState().timelines.get(1)?.load
+      plain(log)
+      built.emit({ type: "buffer", buffer: change })
+      await built.flush()
+      expect(highlighted(built)).toEqual([])
+      expect(built.session.getState().timelines.get(1)?.load).not.toBe(before)
+    }
+  })
+
+  it("leaves newer lines alone when older ones expire after a change", async () => {
+    const built = await started([...lines], { buffers: [excluded, buffer(2)] })
+    const before = built.session.getState().timelines.get(1)
+    built.emit({ type: "buffer", buffer: { ...excluded, historyVersion: 2, removedThrough: 0 } })
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)).toBe(before)
+  })
+
+  it("asks the server for the choice and says when it did not change", async () => {
+    const asked: unknown[] = []
+    const answers = [Promise.resolve(buffer(1)), Promise.reject(new ApiError("offline", "Gone."))]
+    const { session, flush } = await started([], {}, { excludeMentions: (...request) => { asked.push(request); return answers.shift()! } })
+    session.excludeMentions(1, true)
+    await flush()
+    expect(session.getState().notice).toBeNull()
+    session.excludeMentions(1, false)
+    session.excludeMentions(99, true)
+    await flush()
+    expect(asked).toEqual([[1, true], [1, false]])
+    expect(session.getState().notice).toBe("Mentions did not change. Check the connection and try again.")
   })
 })
 

@@ -19,11 +19,18 @@ const (
 	newestPossibleID = domain.MessageID(1 << 62)
 )
 
-const messageSelect = `SELECT m.id, m.buffer_id, m.ts, ` + messageKind + `, ` + messageNick + `, coalesce(m.text,''), m.flags,
+const (
+	mentionsExcluded = `coalesce(mentions_excluded, kind = 'server')`
+	excludedRooms    = `(SELECT id FROM buffers WHERE ` + mentionsExcluded + `)`
+	leftOut          = `(m.buffer_id IN ` + excludedRooms + ` AND m.command IS NOT 'INVITE')`
+)
+
+var messageSelect = fmt.Sprintf(`SELECT m.id, m.buffer_id, m.ts, `+messageKind+`, `+messageNick+`, coalesce(m.text,''),
+	CASE WHEN m.flags & %[1]d != 0 AND `+leftOut+` THEN m.flags & ~%[1]d ELSE m.flags END,
 	coalesce(m.client_tag, ''), coalesce(m.reply_to, 0), coalesce(m.reply_kind, ''), m.reply_lead,
-	coalesce(r.speaker, ` + originalNick + `, ''), coalesce(substr(` + originalText + `, r.cut + 1, 160), ''), coalesce(m.style,''), coalesce(m.role, ''),
+	coalesce(r.speaker, `+originalNick+`, ''), coalesce(substr(`+originalText+`, r.cut + 1, 160), ''), coalesce(m.style,''), coalesce(m.role, ''),
 	coalesce(m.speaker, ''), m.cut,r.id IS NULL,coalesce(m.block_id,0),
-	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, '')`
+	coalesce(m.msgid, ''), coalesce(m.userhost, ''), coalesce(m.account, ''), coalesce(m.command, ''), coalesce(m.reply_msgid, '')`, flagHighlight)
 
 const replyJoin = ` LEFT JOIN message_log r ON r.id = m.reply_to AND r.buffer_id = m.buffer_id`
 const messageFrom = ` FROM message_log m` + replyJoin
@@ -64,7 +71,8 @@ type Page struct {
 
 const bufferFrom = ` FROM buffers b JOIN networks n ON n.id = b.network_id AND NOT b.deleting`
 
-var mentionsInBuffer = fmt.Sprintf(`(SELECT count(*) FROM (SELECT 1 FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d = 0 LIMIT %d))`, flagHighlight, flagMentionRead, unreadCountCap)
+var mentionsInBuffer = fmt.Sprintf(`CASE WHEN b.kind = 'query' AND b.id IN `+excludedRooms+` THEN 0
+	ELSE (SELECT count(*) FROM (SELECT 1 FROM message_log m WHERE m.buffer_id = b.id AND m.id > max(b.read_upto, b.mentions_upto) AND m.flags & %d != 0 AND m.flags & %d = 0 AND NOT `+leftOut+` LIMIT %d)) END`, flagHighlight, flagMentionRead, unreadCountCap)
 
 var readMentionsInBuffer = fmt.Sprintf(`(SELECT json_group_array(id ORDER BY id) FROM message_log WHERE buffer_id = b.id AND id > max(b.read_upto, b.mentions_upto) AND flags & %d != 0 AND flags & %d != 0)`, flagHighlight, flagMentionRead)
 
@@ -80,7 +88,8 @@ var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.mut
 	%s,
 	%s,
 	%s,
-	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through`,
+	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through,
+	coalesce(b.mentions_excluded, b.kind = 'server'), b.mentions_version, b.mentions_through`,
 	unreadInBuffer, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
 
 func (r *Reader) UnreadMentions(ctx context.Context) (int, error) {
@@ -146,8 +155,9 @@ func (r *Reader) OpenQuery(ctx context.Context, network domain.NetworkID, nick s
 
 func (r *Reader) BufferMeta(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
 	buffer := domain.Buffer{ID: id}
-	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto, b.mentions_upto`+bufferFrom+` WHERE b.id = ?`, id).
-		Scan(&buffer.Network, &buffer.Name, &buffer.Kind, &buffer.Previews, &buffer.Closed, &buffer.Muted, &buffer.MutedUntil, &buffer.ReadUpTo, &buffer.MentionsUpTo)
+	err := r.db.QueryRowContext(ctx, `SELECT b.network_id, b.name, b.kind, b.previews, b.closed, b.muted OR n.muted, b.muted_until, b.read_upto, b.mentions_upto,
+			coalesce(b.mentions_excluded, b.kind = 'server'), b.mentions_through`+bufferFrom+` WHERE b.id = ?`, id).
+		Scan(&buffer.Network, &buffer.Name, &buffer.Kind, &buffer.Previews, &buffer.Closed, &buffer.Muted, &buffer.MutedUntil, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.MentionsExcluded, &buffer.MentionsThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
@@ -196,7 +206,7 @@ func (r *Reader) Message(ctx context.Context, id domain.MessageID) (domain.Messa
 	return messages[0], nil
 }
 
-const byClientTag = messageSelect + messageFrom + ` WHERE (m.client_tag = ? OR m.client_tag GLOB ?) AND ` + liveRooms + ` ORDER BY m.id`
+var byClientTag = messageSelect + messageFrom + ` WHERE (m.client_tag = ? OR m.client_tag GLOB ?) AND ` + liveRooms + ` ORDER BY m.id`
 
 func (r *Reader) ByClientTag(ctx context.Context, tag string) ([]domain.Message, error) {
 	if tag == "" {
@@ -329,7 +339,7 @@ func (r *Reader) Since(ctx context.Context, after domain.MessageID, limit int) (
 	return messages, true, nil
 }
 
-const mentionsBefore = messageSelect + messageFrom + ` WHERE m.flags & ? != 0 AND m.id < ? AND ` + liveRooms + ` ORDER BY m.id DESC LIMIT ?`
+var mentionsBefore = messageSelect + messageFrom + ` WHERE m.flags & ? != 0 AND m.id < ? AND ` + liveRooms + ` AND NOT ` + leftOut + ` ORDER BY m.id DESC LIMIT ?`
 
 func (r *Reader) Mentions(ctx context.Context, before domain.MessageID, limit int) ([]domain.Message, error) {
 	if before <= 0 {
@@ -347,7 +357,8 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
 	var kind, topicStyle, previews, readMentions string
 	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions, &readMentions,
-		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough)
+		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough,
+		&buffer.MentionsExcluded, &buffer.MentionsVersion, &buffer.MentionsThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
 	}
@@ -356,6 +367,9 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	}
 	if err := json.Unmarshal([]byte(readMentions), &buffer.ReadMentions); err != nil {
 		return domain.Buffer{}, fmt.Errorf("load read mentions: %w", err)
+	}
+	if buffer.ExpiredThrough > 0 && buffer.ExpiredThrough < buffer.MentionsThrough {
+		buffer.RemovedThrough, buffer.ExpiredThrough = buffer.ExpiredThrough, buffer.MentionsThrough
 	}
 	buffer.Muted = buffer.Muted || buffer.MutedUntil > domain.UnixMilli(time.Now().UnixMilli())
 	buffer.Kind = domain.BufferKind(kind)

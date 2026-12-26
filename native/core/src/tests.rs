@@ -1176,6 +1176,49 @@ fn a_search_names_the_time_zone_of_this_computer() {
 }
 
 #[test]
+fn mention_choices_show_only_when_the_server_lists_and_sends_them() {
+    for (features, sent, offered) in [
+        (json!(["mention-controls"]), true, true),
+        (json!(["mention-controls"]), false, false),
+        (json!([]), true, false),
+    ] {
+        let listed = features != json!([]);
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = features;
+        chat.response(version, server);
+        let mut initial = snapshot(6);
+        if sent {
+            initial["buffers"][0]["mentionsExcluded"] = json!(true);
+            initial["buffers"][1]["mentionsExcluded"] = json!(false);
+        }
+        chat.frame("snapshot", initial);
+        let room = chat.room_menu(3).unwrap().groups;
+        let exclude = room
+            .iter()
+            .flatten()
+            .any(|item| item.command == RoomCommand::Exclude);
+        let network = chat.network_menu(1, false);
+        let notices = network
+            .iter()
+            .flatten()
+            .find(|item| item.command == NetworkCommand::Notices);
+        assert_eq!(exclude, offered);
+        assert_eq!(
+            notices.map(|item| item.checked),
+            offered.then_some(Some(false))
+        );
+        chat.request(8, Call::ExcludeMentions(3, true));
+        let asked = chat.effects.iter().any(|effect| {
+            matches!(effect, Effect::Http { method, path, body, .. }
+                if method == "PUT" && path.ends_with("/buffers/3/mentions") && *body == Some(json!({"excluded":true})))
+        });
+        assert_eq!(asked, listed);
+    }
+}
+
+#[test]
 fn search_tracks_mentions_while_the_same_results_stay_open() {
     let mut chat = connected();
     chat.open(1);
