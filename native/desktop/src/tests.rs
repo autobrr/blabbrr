@@ -6076,6 +6076,25 @@ fn cross_busy_channel(keys: bool, head: u64) {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs supplies messages after hidden joins"]
+fn read_before_joins() {
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("reply-context-1200").is_some());
+    click(&mut rt, "reply-context-1200");
+    wait_for(&mut rt, |s| {
+        !s.chat.loading && s.chat.lines.iter().any(|line| line.id == 456)
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    let top = rt.state.timeline_top;
+    assert!(
+        rt.find("msg-5")
+            .is_some_and(|(_, y)| y >= top && y < top + rt.state.timeline_height),
+        "The message being read left the screen while later messages loaded"
+    );
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs supplies hidden activity between messages"]
 fn sparse_history() {
     cross_busy_channel(false, 5000);

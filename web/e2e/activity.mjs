@@ -194,6 +194,49 @@ async function scrollSparseHistory(url, keys, head = 9000) {
   }
 }
 
+function talkAfterJoins(channel) {
+  const head = 1200
+  const talk = id => id <= 30 || id > 455 || (id > 350 && id <= 354) || (id > 50 && id <= 350 && id % 50 >= 10 && id % 50 <= 45 && id % 5 === 0)
+  const lines = Array.from({ length: head }, (_, i) => {
+    const id = i + 1
+    return { id, buffer: 3, nick: id % 7 ? "maple" : "elm", ts: today + id * 1000, kind: talk(id) ? "message" : "join", text: talk(id) ? "Line " + id : "" }
+  })
+  lines[head - 1].reply = { to: 5, nick: "elm", snippet: "Line 5", certainty: "explicit" }
+  const stream = controlledStream([{
+    ...channel, head, preferences: { revision: 1, statusMessages: "hidden" },
+    buffers: [{ ...channel.buffers[0], newest: head, readUpTo: head, unread: 0 }],
+  }])
+  return (path, res) => {
+    if (path !== "/api/buffers/3/messages") return stream(path, res)
+    const params = new URL(res.req.url, "http://127.0.0.1").searchParams
+    const limit = Number(params.get("limit"))
+    const around = params.has("around") && Number(params.get("around"))
+    const start = around ? Math.max(0, around - limit / 2) : params.has("after") ? Number(params.get("after")) : Math.max(0, Number(params.get("before") ?? head + 1) - 1 - limit)
+    const end = around ? around + limit / 2 : params.has("before") ? Number(params.get("before")) - 1 : start + limit
+    const messages = lines.slice(start, end)
+    res.setHeader("Content-Type", "application/json")
+    res.end(JSON.stringify({ head, messages, hasOlder: start > 0, hasNewer: start + messages.length < head }))
+    return true
+  }
+}
+
+async function readBeforeJoins(url) {
+  const { browser, page } = await openHistory(url, '[data-row="m1200"]')
+  try {
+    await page.locator('[data-row="m1200"] .reply-context').click()
+    await page.locator('[data-row="m456"]').waitFor({ state: "attached" })
+    const shown = await page.locator(".scroller").evaluate(async box => {
+      for (let i = 0; i < 10; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+      const area = box.getBoundingClientRect()
+      const rect = box.querySelector('[data-row="m5"]')?.getBoundingClientRect()
+      return !!rect && rect.top >= area.top && rect.bottom <= area.bottom
+    })
+    assert(shown, "The message being read left the screen while later messages loaded")
+  } finally {
+    await browser.close()
+  }
+}
+
 function hiddenJoins(channel) {
   const ready = Promise.withResolvers()
   const joins = Array.from({ length: 100 }, (_, i) => ({ ...messages[2], id: i + 2 }))
@@ -5217,6 +5260,7 @@ try {
   await run("jump_while_paging", jumpWhilePaging, undefined, messages, () => replyHistory(true))
   await run("history_retries", retries, undefined, messages, failingHistory)
   await run("past_hidden_joins", pastHiddenJoins, () => hiddenJoins(channel))
+  await run("read_before_joins", readBeforeJoins, () => talkAfterJoins(channel))
   await run("sparse_history", url => scrollSparseHistory(url, false, 5000), () => sparseHistory(channel, "hidden", 24, 5000))
   await run("grouped_history", url => scrollSparseHistory(url, true), () => sparseHistory(channel, "grouped"))
   await run("empty_history", url => scrollSparseHistory(url, false, 8802), () => sparseHistory(channel, "hidden", 0, 8802))

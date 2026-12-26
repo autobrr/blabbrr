@@ -138,8 +138,33 @@ function windowUsed(chunks: readonly Chunk[]): number {
   return chunks.reduce((sum, chunk) => sum + windowShare(chunk), 0)
 }
 
-export function wouldTrim({ chunks }: Timeline) {
-  return windowUsed(chunks) + pageChunks > limits.chunks
+function regularPageShare({ chunks, edge }: Timeline, slot: "older" | "newer"): number {
+  const last = chunks.at(-1)
+  const refills = slot === "newer" && edge.kind === "detached" && last !== undefined && last.messages.length < limits.chunk
+  return pageChunks + (refills ? 1 - windowShare(last) : 0)
+}
+
+export function wouldTrim(timeline: Timeline) {
+  return windowUsed(timeline.chunks) + regularPageShare(timeline, "newer") > limits.chunks
+}
+
+function withPage({ chunks }: Timeline, slot: "older" | "newer", messages: readonly Message[]): readonly Chunk[] {
+  return slot === "older" ? [...chunked(messages), ...chunks] : appended(chunks, messages)
+}
+
+function fittingPage(timeline: Timeline, slot: "older" | "newer", page: Page): Page {
+  const regular = windowUsed(timeline.chunks) + regularPageShare(timeline, slot)
+  const crowds = (messages: readonly Message[]) => {
+    const chunks = withPage(timeline, slot, messages)
+    return windowUsed(chunks) > regular && wouldTrim({ ...timeline, chunks })
+  }
+  let { messages } = page
+  while (messages.length > limits.page && crowds(messages)) {
+    const kept = Math.max(messages.length - limits.chunk, limits.page)
+    messages = slot === "older" ? messages.slice(-kept) : messages.slice(0, kept)
+  }
+  if (messages === page.messages) return page
+  return { ...page, messages, ...(slot === "older" ? { hasOlder: true } : { hasNewer: true }) }
 }
 
 export function pageLimit(timeline: Timeline | undefined, { slot }: Fetch): number {
@@ -270,8 +295,9 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
   }
 }
 
-function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
+function applyPage(timeline: Timeline, fetch: Fetch, answer: Page): Timeline {
   const { slot, cursor } = fetch
+  const page = slot === "window" ? answer : fittingPage(timeline, slot, answer)
   const settled = { ...timeline, inflight: { ...timeline.inflight, [slot]: false } }
   const accepted = () => timeline.pending.length === 0 ? settled : page.messages.reduce(acknowledge, settled)
   switch (slot) {
@@ -299,7 +325,7 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
       if (page.messages.length === 0) {
         return { ...accepted(), hasOlder: false }
       }
-      return trimNewest({ ...accepted(), chunks: [...chunked(page.messages), ...timeline.chunks], hasOlder: page.hasOlder })
+      return trimNewest({ ...accepted(), chunks: withPage(timeline, slot, page.messages), hasOlder: page.hasOlder })
     }
     case "newer": {
       if (timeline.edge.kind === "attached" || !("after" in cursor) || cursor.after !== (newestId(timeline) ?? 0)) {
@@ -307,7 +333,7 @@ function applyPage(timeline: Timeline, fetch: Fetch, page: Page): Timeline {
       }
       const grown: Timeline = {
         ...accepted(),
-        chunks: appended(timeline.chunks, page.messages),
+        chunks: withPage(timeline, slot, page.messages),
         edge: { ...timeline.edge, behind: page.hasNewer },
       }
       return trimOldest(page.hasNewer ? grown : attach(grown, page.head))
