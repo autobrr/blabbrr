@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
@@ -143,7 +145,7 @@ func TestAPasswordSentToABotIsNotKeptInTheHistory(t *testing.T) {
 func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
 	c := startChat(t)
 	before := c.savedChannels(t)
-	joined := c.command(t, c.status, "/join #ops,,help s3cret,,hunter2")
+	joined := c.command(t, c.status, "/join #ops,,help s3cret,, hunter2")
 	ops, help := c.bufferNamed(t, "#ops"), c.bufferNamed(t, "#help")
 	if joined.Opened != ops.ID {
 		t.Errorf("opened room %d, want #ops (%d)", joined.Opened, ops.ID)
@@ -171,18 +173,55 @@ func TestSeveralChannelsInOneCommandAreSeparateRooms(t *testing.T) {
 }
 
 func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
-	for _, list := range []string{"#ops,#help", "#help,#ops"} {
+	for _, list := range []string{"#ops,#help", "#help,#ops", "#help, #ops,#HELP"} {
 		t.Run(list, func(t *testing.T) {
-			c := startChat(t)
+			var mu guard.Mutex
+			var parts []string
+			c := startChatOn(t, simnet.Options{Received: func(line string) {
+				if words := strings.Fields(line); len(words) > 1 && words[0] == "PART" {
+					mu.Lock()
+					defer mu.Unlock()
+					parts = append(parts, words[1])
+				}
+			}})
+			left := func() []string {
+				c.command(t, c.status, "/whois reader")
+				mu.Lock()
+				defer mu.Unlock()
+				return slices.Sorted(slices.Values(parts))
+			}
 			before := c.savedChannels(t)
-			c.command(t, c.status, "/join #ops,#help")
+			c.command(t, c.status, "/join #ops,#help s3cret,hunter2")
+			rooms := []domain.Buffer{c.bufferNamed(t, "#ops"), c.bufferNamed(t, "#help")}
+			for _, room := range rooms {
+				c.waitFor(t, "own JOIN of "+room.Name, ownLine(domain.KindJoin, room.ID))
+			}
 			networks, err := c.bouncer.store.Networks(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
+			joined := networks[0].Config
 			grant := history.AutobrrGrant{Network: networks[0].ID, Channels: []string{"#ops"}}
-			if err := c.bouncer.store.GrantAutobrr(t.Context(), grant, [32]byte{1}, networks[0].Config); err != nil {
+			if err := c.bouncer.store.GrantAutobrr(t.Context(), grant, [32]byte{1}, joined); err != nil {
 				t.Fatal(err)
+			}
+			untouched := func(when string) {
+				t.Helper()
+				networks, err := c.bouncer.store.Networks(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := networks[0].Config; !slices.Equal(got.Channels, joined.Channels) || !got.Secrets.Equal(joined.Secrets) {
+					t.Errorf("%s changed the saved channels to %v", when, got.Channels)
+				}
+				for _, room := range rooms {
+					if c.bufferNamed(t, room.Name).Closed {
+						t.Errorf("%s closed %s", when, room.Name)
+					}
+				}
+				if sent := left(); len(sent) != 0 {
+					t.Errorf("%s sent PART for %q", when, sent)
+				}
 			}
 			request := SendRequest{Buffer: c.status, Text: "/part " + list, ClientTag: "leave-both"}
 			_, err = c.bouncer.Send(t.Context(), request)
@@ -190,17 +229,26 @@ func TestLeavingSeveralChannelsAsksOnceForAutobrr(t *testing.T) {
 			if !ok {
 				t.Fatalf("leaving a channel autobrr reads got %v, want a warning", err)
 			}
-			joined := c.savedChannels(t)
+			untouched("the warning")
 			request.ConfirmAutobrr = "stale"
-			if _, err := c.bouncer.Send(t.Context(), request); err == nil || !slices.Equal(c.savedChannels(t), joined) {
-				t.Errorf("a stale confirmation gave %v and left %q", err, c.savedChannels(t))
+			if _, err := c.bouncer.Send(t.Context(), request); err == nil {
+				t.Error("a stale confirmation was accepted")
 			}
+			untouched("a stale confirmation")
 			request.ConfirmAutobrr = warning.Revision
 			if _, err := c.bouncer.Send(t.Context(), request); err != nil {
 				t.Fatalf("leaving after confirming: %v", err)
 			}
 			if got := c.savedChannels(t); !slices.Equal(got, before) {
 				t.Errorf("saved %q after leaving both, want %q", got, before)
+			}
+			for _, room := range rooms {
+				if !c.bufferNamed(t, room.Name).Closed {
+					t.Errorf("%s is still open", room.Name)
+				}
+			}
+			if got, want := left(), []string{"#help", "#ops"}; !slices.Equal(got, want) {
+				t.Errorf("sent PART for %q, want %q", got, want)
 			}
 		})
 	}

@@ -45,7 +45,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			}
 			saved := slices.ContainsFunc(b.configOf(running).Channels, sameChannel(room.Name))
 			if !room.Closed || saved {
-				err := b.part(ctx, running, room.Name, "", "")
+				err := b.part(ctx, running, []string{room.Name}, "", "")
 				if _, revoked := errors.AsType[*history.AutobrrRevocationError](err); revoked {
 					return struct{}{}, readByAutobrr(room.Name)
 				}

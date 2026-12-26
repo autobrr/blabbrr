@@ -400,7 +400,7 @@ func (b *Bouncer) joinChannels(ctx context.Context, id domain.NetworkID, list, k
 		if name == "" {
 			continue
 		}
-		room, err := b.joinChannel(ctx, id, name, key, false)
+		room, err := b.joinChannel(ctx, id, name, strings.TrimSpace(key), false)
 		if err != nil {
 			return first, err
 		}
@@ -494,70 +494,55 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 	})
 }
 
-// partChannels leaves each channel in a comma-separated list. A confirmation is
-// spent first, on the channel whose leaving ends autobrr access, so that a stale
-// one leaves nothing.
-func (b *Bouncer) partChannels(ctx context.Context, id domain.NetworkID, list, reason string, confirmed history.AutobrrRevision) error {
-	names := strings.Split(list, ",")
-	if len(names) == 1 {
-		return b.partChannel(ctx, id, list, reason, confirmed)
-	}
-	names = slices.DeleteFunc(names, func(name string) bool { return name == "" })
-	if confirmed != "" {
-		err := history.ErrStaleAutobrr
-		for i := 0; i < len(names) && errors.Is(err, history.ErrStaleAutobrr); i++ {
-			if err = b.partChannel(ctx, id, names[i], reason, confirmed); err == nil {
-				names = slices.Delete(names, i, i+1)
-			}
-		}
-		if err != nil {
-			return err
-		}
-	}
-	for _, name := range names {
-		if err := b.partChannel(ctx, id, name, reason, ""); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (b *Bouncer) partChannel(ctx context.Context, id domain.NetworkID, name, reason string, confirmed history.AutobrrRevision) error {
+func (b *Bouncer) partChannels(ctx context.Context, id domain.NetworkID, names []string, reason string, confirmed history.AutobrrRevision) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		running, err := b.running(id)
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, b.part(ctx, running, name, reason, confirmed)
+		return struct{}{}, b.part(ctx, running, names, reason, confirmed)
 	})
 	return err
 }
 
-func (b *Bouncer) part(ctx context.Context, running *network, name, reason string, confirmed history.AutobrrRevision) error {
+func (b *Bouncer) part(ctx context.Context, running *network, names []string, reason string, confirmed history.AutobrrRevision) error {
 	id := running.id
-	if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
-		return err
-	}
 	config := b.configOf(running)
-	if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
-		stored := config.Channels[at].Name
-		if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
-			return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+	config.Channels = slices.Clone(config.Channels)
+	leaving := make([]string, 0, len(names))
+	for _, name := range names {
+		folded := domain.Fold(name)
+		if slices.ContainsFunc(leaving, func(other string) bool { return domain.Fold(other) == folded }) {
+			continue
 		}
-		name = stored
+		if err := b.checkChannelName(ctx, id, name, running.session); err != nil {
+			return err
+		}
+		if at := slices.IndexFunc(config.Channels, sameChannel(name)); at >= 0 {
+			stored := config.Channels[at].Name
+			if s := running.session; s != nil && s.FoldChannel(stored) != s.FoldChannel(name) {
+				return fmt.Errorf("%w: %w", ErrRefused, ircconn.ErrChannelConflict)
+			}
+			name = stored
+		}
+		config.Channels = slices.DeleteFunc(config.Channels, sameChannel(name))
+		config.Secrets.ForgetChannelKey(name)
+		leaving = append(leaving, name)
 	}
-	config.Channels = slices.DeleteFunc(slices.Clone(config.Channels), sameChannel(name))
-	config.Secrets.ForgetChannelKey(name)
-	buffer, err := b.store.LeaveChannel(ctx, domain.Network{ID: id, Config: config}, name, confirmed)
+	closed, err := b.store.LeaveChannels(ctx, domain.Network{ID: id, Config: config}, leaving, confirmed)
 	if err != nil {
 		return err
 	}
 	b.applySavedNetwork(running, config)
-	running.live.leave(name)
-	if session, err := b.sessionOf(id); err == nil {
-		session.Part(name, reason)
+	for _, name := range leaving {
+		running.live.leave(name)
 	}
-	if buffer.ID != 0 {
+	if session, err := b.sessionOf(id); err == nil {
+		for _, name := range leaving {
+			session.Part(name, reason)
+		}
+	}
+	for _, buffer := range closed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}
 	return nil
