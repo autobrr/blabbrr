@@ -487,6 +487,22 @@ func TestLookupsHoldUpNeitherAMessageNorAPing(t *testing.T) {
 	}
 }
 
+func TestAWaitingLookupKeepsItsLabel(t *testing.T) {
+	timing := fastTiming
+	timing.SendInterval = 50 * time.Millisecond
+	w := startWorldTimed(t, testLimits, simnet.Options{LabelAll: true}, timing)
+	client := w.dial(t, "irssi")
+	client.signInPass("silt", w.token, "labeled-response", "batch", "message-tags")
+	for range 10 {
+		client.send("@label=early MODE #lounge")
+	}
+	client.send("@label=late MODE #lounge", "CAP REQ :-labeled-response")
+	client.expect("the answer to the last lookup", func(message ircmsg.Message) bool {
+		_, label := message.GetTag("label")
+		return label == "late"
+	})
+}
+
 func TestASlowClientIsDroppedInsteadOfHoldingUpTheChat(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()

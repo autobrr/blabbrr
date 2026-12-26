@@ -72,7 +72,7 @@ type attached struct {
 	selfUser string
 
 	// lookups holds what the client asked the network and waits to ask.
-	lookups chan ircmsg.Message
+	lookups chan waitingLookup
 
 	// The rest belongs to the goroutine that follows events.
 	buffers map[domain.BufferID]domain.Buffer
@@ -143,7 +143,7 @@ func (s *server) attach(c *client, reg registration) {
 		pending:   make(map[domain.BufferID]time.Time),
 		partial:   make(map[domain.BufferID]bool),
 		replayed:  make(map[domain.BufferID]domain.MessageID),
-		lookups:   make(chan ircmsg.Message, waitingLookups),
+		lookups:   make(chan waitingLookup, waitingLookups),
 		watch:     newNetworkWatch(c, reg.chat),
 		phase:     down.Network.Phase,
 	}
@@ -939,6 +939,13 @@ func lookup(message ircmsg.Message) bool {
 
 var listModes = map[string]bool{"b": true, "e": true, "I": true, "q": true}
 
+// waitingLookup carries its answer along, because the client may turn labels
+// off before the lookup gets its turn.
+type waitingLookup struct {
+	message ircmsg.Message
+	out     *response
+}
+
 // answerLookups asks the network one lookup at a time. Clients ask about
 // every channel as they connect, and the network takes such lines slowly.
 // On their own they hold up neither a message nor a PING.
@@ -947,10 +954,9 @@ func (a *attached) answerLookups() {
 		select {
 		case <-a.c.ctx.Done():
 			return
-		case message := <-a.lookups:
-			out := a.c.respond(message)
-			a.raw(message, out)
-			out.flush()
+		case next := <-a.lookups:
+			a.raw(next.message, next.out)
+			next.out.flush()
 		}
 	}
 }
@@ -959,7 +965,7 @@ func (a *attached) answerLookups() {
 func (a *attached) command(message ircmsg.Message) bool {
 	if lookup(message) {
 		select {
-		case a.lookups <- message:
+		case a.lookups <- waitingLookup{message, a.c.respond(message)}:
 		case <-a.c.ctx.Done():
 		}
 		return true
