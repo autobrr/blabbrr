@@ -26,10 +26,13 @@ type MovePlan struct {
 	Losing []string
 	// OldMessages is set when the move has to bring all old messages first.
 	OldMessages bool
-	// Known names the channels of the network when it was last compared with this plan.
-	Known []string
-	// Left names the channels that the person left since they asked for the move.
-	Left []string
+	// Since holds the channels that the person joined and left after they asked for the move, in that order.
+	Since []ChannelChange
+}
+
+type ChannelChange struct {
+	Name string `json:"name"`
+	Left bool   `json:"left,omitzero"`
 }
 
 type MoveRecord struct {
@@ -44,8 +47,7 @@ type storedMove struct {
 	Config domain.NetworkConfig          `json:"config"`
 	Sealed map[domain.SecretField]string `json:"sealed,omitempty"`
 	Losing []string                      `json:"losing,omitempty"`
-	Known  []string                      `json:"known,omitempty"`
-	Left   []string                      `json:"left,omitempty"`
+	Since  []ChannelChange               `json:"since,omitempty"`
 
 	OldMessages bool `json:"oldMessages,omitzero"`
 }
@@ -66,7 +68,7 @@ func moveScope(network domain.NetworkID, field domain.SecretField) encryption.Sc
 }
 
 func sealMove(keys *encryption.Keyring, network domain.NetworkID, plan MovePlan) (string, error) {
-	stored := storedMove{Config: plan.Config, Losing: plan.Losing, Known: plan.Known, Left: plan.Left, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
+	stored := storedMove{Config: plan.Config, Losing: plan.Losing, Since: plan.Since, OldMessages: plan.OldMessages, Sealed: make(map[domain.SecretField]string)}
 	fields := plan.Config.Secrets.Fields()
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		sealed, err := keys.Seal(moveScope(network, field), fields[field])
@@ -146,7 +148,7 @@ func (s *Store) SojuMovePlan(ctx context.Context, network domain.NetworkID) (Mov
 	if err != nil {
 		return MovePlan{}, err
 	}
-	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, Known: stored.Known, Left: stored.Left, OldMessages: stored.OldMessages}
+	plan := MovePlan{Config: stored.Config, Losing: stored.Losing, Since: stored.Since, OldMessages: stored.OldMessages}
 	for field, sealed := range stored.Sealed {
 		plain, err := s.keys.Open(moveScope(network, field), sealed)
 		if err != nil {
@@ -194,12 +196,20 @@ func (s *Store) QueueSojuMove(ctx context.Context, network domain.NetworkID, sou
 	return move.SojuMove, nil
 }
 
-// leaveMove tells a move that has not paused the network yet that the person left a channel.
-func leaveMove(ctx context.Context, tx *sql.Tx, network domain.NetworkID, channel string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE soju_moves SET plan=json_set(plan,'$.left',json_insert(coalesce(plan->'$.left','[]'),'$[#]',?)) WHERE network_id=? AND state IN (?,?)`,
-		channel, network, domain.MoveWaiting, domain.MoveChecking)
+// JoinedBeforeMove tells a move that has not paused the network yet about a new channel.
+func (s *Store) JoinedBeforeMove(ctx context.Context, network domain.NetworkID, channel string) error {
+	return followMove(ctx, s.writer, network, ChannelChange{Name: channel})
+}
+
+func followMove(ctx context.Context, db executor, network domain.NetworkID, change ChannelChange) error {
+	blob, err := json.Marshal(change)
 	if err != nil {
-		return fmt.Errorf("leave channel %q in the move of network %d: %w", channel, network, err)
+		return fmt.Errorf("encode the change of channel %q: %w", change.Name, err)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE soju_moves SET plan=json_set(plan,'$.since',json_insert(coalesce(plan->'$.since','[]'),'$[#]',json(?))) WHERE network_id=? AND state IN (?,?)`,
+		string(blob), network, domain.MoveWaiting, domain.MoveChecking)
+	if err != nil {
+		return fmt.Errorf("follow channel %q in the move of network %d: %w", change.Name, network, err)
 	}
 	return nil
 }

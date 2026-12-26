@@ -110,7 +110,6 @@ func (b *Bouncer) StartMove(ctx context.Context, request MoveRequest) (domain.So
 		if b.moving.Load() {
 			return domain.SojuMove{}, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
 		}
-		plan.Known = channelNames(config.Channels)
 		move, err := b.store.QueueSojuMove(ctx, request.Network, sourceOf(config), plan)
 		if err != nil {
 			return domain.SojuMove{}, err
@@ -453,30 +452,32 @@ func (w *sojuMove) followChannels(ctx context.Context, config domain.NetworkConf
 	if err != nil {
 		return false, err
 	}
-	w.plan.Left = saved.Left
-	plan, was := &w.plan.Config, w.plan.Known
-	for _, name := range w.plan.Left {
-		// A channel that was left and joined again is in the settings.
-		if slices.ContainsFunc(config.Channels, sameChannel(name)) || !slices.ContainsFunc(plan.Channels, sameChannel(name)) {
+	w.plan.Since = saved.Since
+	plan, since := &w.plan.Config, saved.Since
+	for i, change := range since {
+		same := func(later history.ChannelChange) bool { return domain.Fold(later.Name) == domain.Fold(change.Name) }
+		if slices.ContainsFunc(since[i+1:], same) {
 			continue
 		}
-		plan.Channels, changed = slices.DeleteFunc(slices.Clone(plan.Channels), sameChannel(name)), true
-		plan.Secrets.ChannelKeys = maps.Clone(plan.Secrets.ChannelKeys)
-		plan.Secrets.ForgetChannelKey(name)
+		at := slices.IndexFunc(plan.Channels, sameChannel(change.Name))
+		if change.Left {
+			if at >= 0 {
+				plan.Channels, changed = slices.Delete(slices.Clone(plan.Channels), at, at+1), true
+				plan.Secrets.ForgetChannelKey(change.Name)
+			}
+			continue
+		}
+		name := change.Name
+		if at < 0 {
+			plan.Channels, changed = append(slices.Clone(plan.Channels), domain.ChannelConfig{Name: name}), true
+		} else {
+			name = plan.Channels[at].Name
+		}
+		if key := config.Secrets.ChannelKeys[change.Name]; key != "" && key != plan.Secrets.ChannelKeys[name] {
+			plan.Secrets.ChannelKeys, changed = maps.Clone(plan.Secrets.ChannelKeys), true
+			plan.Secrets.Put(domain.ChannelKeyField(name), key)
+		}
 	}
-	for _, channel := range config.Channels {
-		if slices.ContainsFunc(was, func(name string) bool { return sameChannel(name)(channel) }) {
-			continue
-		}
-		changed = true
-		if slices.ContainsFunc(plan.Channels, sameChannel(channel.Name)) {
-			continue
-		}
-		plan.Channels = append(slices.Clone(plan.Channels), domain.ChannelConfig{Name: channel.Name})
-		plan.Secrets.ChannelKeys = maps.Clone(plan.Secrets.ChannelKeys)
-		plan.Secrets.Put(domain.ChannelKeyField(channel.Name), config.Secrets.ChannelKeys[channel.Name])
-	}
-	w.plan.Known = channelNames(config.Channels)
 	return changed, nil
 }
 

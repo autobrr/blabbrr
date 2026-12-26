@@ -416,6 +416,8 @@ func (b *Bouncer) checkChannelName(ctx context.Context, id domain.NetworkID, nam
 func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, key string, follow bool) (domain.BufferID, error) {
 	var confirmed *ircconn.Session
 	var generation uint64
+	now, offline := b.sessionOf(id)
+	inside := offline == nil && now.Joined(name)
 	if follow {
 		if key != "" || len(name) < 2 || !strings.HasPrefix(name, "#") || strings.ContainsAny(name, ",:") {
 			return 0, fmt.Errorf("%w: choose one channel", ErrInvalid)
@@ -467,7 +469,10 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 			}
 			name = stored
 			if room, ok := running.buffers[domain.Fold(name)]; confirmed != nil && ok {
-				return room, nil
+				if !inside {
+					err = b.store.JoinedBeforeMove(ctx, id, name)
+				}
+				return room, err
 			}
 		} else {
 			config.Channels = append(slices.Clone(config.Channels), domain.ChannelConfig{Name: name})
@@ -483,6 +488,12 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 			return 0, err
 		}
 		running.buffers[domain.Fold(name)] = buffer.ID
+		// Leaving hides the conversation at once and reaches the server later.
+		if !inside || buffer.Closed {
+			if err := b.store.JoinedBeforeMove(ctx, id, name); err != nil {
+				return 0, err
+			}
+		}
 		if buffer.Closed {
 			if buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false); err != nil {
 				return 0, err

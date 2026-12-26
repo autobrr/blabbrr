@@ -99,6 +99,97 @@ func TestAMoveLeavesOutAChannelOfSojuThatYouLeftWhileItWaited(t *testing.T) {
 	}
 }
 
+// TestAMoveTakesARoomThatLetsYouInOnlyWhileItWaits starts with a join that was
+// refused, so the settings name a room that the plan does not.
+func TestAMoveTakesARoomThatLetsYouInOnlyWhileItWaits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		does  func(t *testing.T, m *awayMove)
+		joins []string
+	}{
+		"joined with the right key": {func(t *testing.T, m *awayMove) { types(t, m.b, m.id, "#lounge", "/join #locked sesame") }, []string{"#locked", "#lounge"}},
+		"joined before a restart": {func(t *testing.T, m *awayMove) {
+			types(t, m.b, m.id, "#lounge", "/join #locked sesame")
+			waitForMembers(t, m.server, "#locked", "silt")
+			m.server.ReleaseArchive()
+			m.stop()
+			m.start(t)
+		}, []string{"#locked", "#lounge"}},
+		"still refused and left alone": {func(*testing.T, *awayMove) {}, []string{"#lounge"}},
+		"opened a room that was left out": {func(t *testing.T, m *awayMove) {
+			if _, err := m.b.Send(t.Context(), SendRequest{Buffer: m.buffer(t, "#lounge").ID, Text: "/join #unwanted", Follow: true, ClientTag: rand.Text()}); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"#lounge"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := startAway(t, &simnet.Archive{}, waitLimit)
+			m.knownToSoju(t, "#unwanted")
+			types(t, m.b, m.id, "#lounge", "/join #locked wrong")
+			holds(t, "the refused room to be saved", func() bool { return slices.Contains(savedChannels(t, m.b, m.id), "#locked") })
+			if slices.Contains(m.server.Members("#locked"), "silt") {
+				t.Fatal("the wrong key was good enough")
+			}
+			m.server.HoldArchive()
+			m.old = true
+			m.move(t)
+			tc.does(t, m)
+			if state := m.movesAs(t); !state.Active() || state.Holds() {
+				t.Fatalf("the move is already %s", state)
+			}
+			m.server.ReleaseArchive()
+			if ended := m.ends(t); ended.State != domain.MoveMoved || len(ended.Channels) != 0 {
+				t.Fatalf("the move ended as %+v", ended)
+			}
+			holds(t, fmt.Sprintf("the network to join %q", tc.joins), func() bool {
+				saved := savedChannels(t, m.b, m.id)
+				slices.Sort(saved)
+				return slices.Equal(saved, tc.joins)
+			})
+			for _, channel := range []string{"#locked", "#lounge", "#unwanted"} {
+				if in := slices.Contains(m.irc.Members(channel), "silt"); in != slices.Contains(tc.joins, channel) {
+					t.Errorf("in %s after the move: %v", channel, in)
+				}
+			}
+		})
+	}
+}
+
+func TestAMoveOffRealSojuTakesARoomThatLetsYouInOnlyWhileItWaits(t *testing.T) {
+	for _, soju := range [][2]string{{"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.8.2", "db"}} {
+		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
+			t.Parallel()
+			began := time.Now().Add(-30 * 24 * time.Hour).UTC().Truncate(time.Second)
+			rig := startRig(t, soju[0], soju[1], simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#locked", Key: "sesame"}}}, backlogtest.SojuTalk{
+				Chats: map[string][]spoken{"zephyr": oldTalk("zephyr", "zephyr", 12000, began, 100*time.Second, time.Second)},
+			})
+			reader := startReader(t, filepath.Join(t.TempDir(), "chat.db"))
+			network := reader.importSim(t, rig.wire.address, false)
+			reader.hearsLive(t, network)
+			waitForRoom(t, reader.chat, network, "#lounge")
+			types(t, reader.chat, network, "#lounge", "/join #locked wrong")
+			rest(t.Context(), 3*time.Second)
+			request := reader.request(t, network)
+			if len(request.Channels) != 1 || request.Channels[0].Name != "#lounge" {
+				t.Fatalf("the plan joins %+v", request.Channels)
+			}
+			if _, err := reader.chat.StartMove(t.Context(), request); err != nil {
+				t.Fatal(err)
+			}
+			types(t, reader.chat, network, "#lounge", "/join #locked sesame")
+			waitForMembers(t, rig.server, "#locked", "silt")
+			rig.server.Say("zeph", "#locked", "welcome")
+			waitForLine(t, reader.chat, network, "#locked", "welcome")
+			move := waitForMove(t, reader.chat, network, nil)
+			if move.State != domain.MoveMoved || len(move.Channels) > 0 {
+				t.Fatalf("the move ended as %+v", move)
+			}
+			waitForMembers(t, rig.server, "#locked", "silt")
+			rig.server.Say("zeph", "#locked", "still here")
+			waitForLine(t, reader.chat, network, "#locked", "still here")
+		})
+	}
+}
+
 func TestAMoveOffRealSojuLeavesOutAnImportedChannelThatYouLeft(t *testing.T) {
 	for _, soju := range [][2]string{{"v0.11.1", "db"}, {"v0.8.2", "fs"}} {
 		for _, stops := range []bool{false, true} {
