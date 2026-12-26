@@ -84,6 +84,7 @@ func joinLines(channels []Channel, targets int) [][]string {
 // whoQueue asks for the people of one channel at a time.
 type whoQueue struct {
 	asked   string
+	asks    uint64
 	waiting []string
 	late    *time.Timer
 }
@@ -108,7 +109,9 @@ func (s *Session) askNextWhoLocked() {
 			continue
 		}
 		s.who.asked = channel
-		s.who.late = time.AfterFunc(whoWait, func() { s.whoAnswered(channel) })
+		s.who.asks++
+		ask := s.who.asks
+		s.who.late = time.AfterFunc(whoWait, func() { s.whoLate(ask) })
 	}
 }
 
@@ -117,6 +120,14 @@ func (s *Session) dropWhoLocked() {
 		s.who.late.Stop()
 	}
 	s.who.asked, s.who.late = "", nil
+}
+
+func (s *Session) whoLate(ask uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.who.asked != "" && s.who.asks == ask {
+		s.askNextWhoLocked()
+	}
 }
 
 func (s *Session) whoAnswered(mask string) {
