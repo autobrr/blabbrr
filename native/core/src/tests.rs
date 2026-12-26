@@ -1125,7 +1125,7 @@ fn warming_a_second_room_loads_history_once_without_selecting_it() {
 fn a_search_names_the_time_zone_of_this_computer() {
     let mut chat = connected();
     chat.request(8, Call::Search("after:2026-07-04".into(), None, None, 0));
-    let zone = iana_time_zone::get_timezone().unwrap();
+    let zone = dates::time_zone();
     let zone = reqwest::Url::parse_with_params("http://chat.test/", [("zone", zone)]).unwrap();
     chat.http(zone.query().unwrap());
 }

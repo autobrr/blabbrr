@@ -162,11 +162,37 @@ pub fn full_time(ts: i64) -> String {
     LOCAL.with(|cal| cal.format(DateFormat::Full, ts))
 }
 
+/// Names the time zone of `chrono::Local`, which follows `TZ` first except on Windows.
+pub(crate) fn time_zone() -> String {
+    zone_from(std::env::var("TZ").ok().filter(|_| cfg!(unix)))
+}
+
+fn zone_from(variable: Option<String>) -> String {
+    variable
+        .map(|zone| zone.trim_start_matches(':').to_owned())
+        .filter(|zone| !zone.is_empty())
+        .or_else(|| iana_time_zone::get_timezone().ok())
+        .unwrap_or_default()
+}
+
 pub(super) fn format_date(style: String, ts: i64) -> rquickjs::Result<String> {
     let key = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&style);
     let format = DateFormat::deserialize(key)
         .map_err(|_| rquickjs::Error::new_from_js("string", "DateFormat"))?;
     Ok(LOCAL.with(|cal| cal.format(format, ts)))
+}
+
+#[test]
+fn the_time_zone_follows_the_variable_that_sets_the_clock() {
+    let system = zone_from(None);
+    assert!(!system.is_empty());
+    for (variable, zone) in [
+        ("Etc/GMT-12", "Etc/GMT-12"),
+        (":Asia/Tokyo", "Asia/Tokyo"),
+        ("", &system),
+    ] {
+        assert_eq!(zone_from(Some(variable.to_owned())), zone);
+    }
 }
 
 #[test]
