@@ -53,7 +53,7 @@ The wait shows how many messages it has read, and it ends:
 
 Before the pause this changes nothing in soju. After it, the network goes back. If the wait fails on the way back, the reason says that messages can be missing here and are still in soju.
 
-This cannot find a message that soju stamped more than a minute earlier than one that is already here, if soju's clock went back while blabbrr was cut off. The same holds in a detached channel, whether blabbrr was connected or not. Such messages stay in soju. Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012. A detached channel that was deleted here before the last restart comes back hidden, because only the running server remembers that.
+This cannot find a message that never arrived live and that soju stamped more than a minute earlier than the newest one here. That takes a clock that goes back, as [ADR 0012](0012-reserve-message-ids-for-older-history.md) describes. In a detached channel, only the messages of that channel count. Such messages stay in soju. Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012. A detached channel that was deleted here before the last restart comes back hidden, because only the running server remembers that.
 
 A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message and counts those of the clock limit apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
 

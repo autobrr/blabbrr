@@ -37,15 +37,6 @@ type MarkedChats struct {
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
-	// Back is set while the network's clock is behind At, because it went back.
-	Back *TurnedClock `json:"back,omitempty"`
-}
-
-// TurnedClock is the time of the last live message on a clock that went back,
-// and when it came, on the clock of this computer.
-type TurnedClock struct {
-	At    domain.UnixMilli `json:"at"`
-	Heard domain.UnixMilli `json:"heard"`
 }
 
 // HiddenMessage tells a hidden message apart without keeping its text, which
