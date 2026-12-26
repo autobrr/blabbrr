@@ -1129,9 +1129,26 @@ func (s *Session) onInvite(message ircmsg.Message) {
 	if len(message.Params) < 2 || !s.isSelf(message.Params[0]) {
 		return
 	}
-	if channel, ok := s.configured(message.Params[1]); ok {
+	name := message.Params[1]
+	if channel, ok := s.configured(name); ok {
 		_ = s.join(channel)
+		return
 	}
+	if !domain.IsChannelName(name) || s.ignores(message.Source) || s.Joined(name) {
+		return
+	}
+	line := s.lineFrom(message, domain.KindNotice, "You are invited to "+name+".")
+	line.Quiet = s.asksForInvites(line.Nick)
+	s.sink.Line(line)
+}
+
+// asksForInvites reports whether the person has blabbrr ask this bot for
+// invites on every connection.
+func (s *Session) asksForInvites(bot string) bool {
+	return slices.ContainsFunc(s.config.InviteCommands, func(command string) bool {
+		name, _, _ := strings.Cut(strings.TrimSpace(command), " ")
+		return domain.Fold(name) == domain.Fold(bot)
+	})
 }
 
 func (s *Session) onMode(message ircmsg.Message) {

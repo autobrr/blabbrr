@@ -1046,3 +1046,29 @@ func TestSessionRetriesAfterARelayTakesTheRetrysRefusal(t *testing.T) {
 		t.Fatalf("%d refusal lines, want only the first", got)
 	}
 }
+
+func TestSessionTellsOfAnInviteOnlyWhenItIsNews(t *testing.T) {
+	server := startNetwork(t, simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}, {Name: "#attic"}}})
+	session, sink := startSession(t, server, ircconn.Config{Nick: "silt", Channels: []ircconn.Channel{{Name: "#lounge"}}, InviteCommands: []string{"Gate invite"}})
+	sink.waitFor(t, "ready", lastNick("silt"))
+	session.SetIgnored([]string{"troll!*@*"})
+	server.Invite("mira", "silt", "#lounge")
+	server.Invite("troll", "silt", "#attic")
+	server.Invite("Gate", "silt", "#attic")
+	server.Invite("mira", "silt", "#attic")
+	invited := func(nick string) func(ircconn.Line) bool {
+		return func(line ircconn.Line) bool { return line.Command == "INVITE" && line.Nick == nick }
+	}
+	sink.waitFor(t, "the invite from mira", hasLine(invited("mira")))
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var told []string
+	for _, line := range sink.lines {
+		if line.Command == "INVITE" {
+			told = append(told, fmt.Sprint(line.Nick, " ", line.Quiet, " ", strings.Contains(line.Text, "invited to #attic")))
+		}
+	}
+	if !slices.Equal(told, []string{"Gate true true", "mira false true"}) {
+		t.Errorf("the invites became %q", told)
+	}
+}

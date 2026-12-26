@@ -1547,6 +1547,13 @@ func TestNotificationsOnlyReachListeningStreamsAndDoNotAdvanceHistory(t *testing
 	if event.id != "" || json.Unmarshal([]byte(event.data), &got) != nil || got.Message != ids[len(ids)-1] || got.Buffer == 0 || got.Title != "zeph in #lounge" || got.Body != "reader: hello" {
 		t.Fatalf("expected a notification without a replay cursor, got %+v", event)
 	}
+	started.irc.Join("mira", "#attic")
+	started.irc.Invite("mira", "reader", "#attic")
+	event = desktop.next(t, "notification")
+	var invite push.Note
+	if err := json.Unmarshal([]byte(event.data), &invite); err != nil || invite.Title != "mira" || invite.Body != "You are invited to #attic." || invite.Kind != domain.BufferServer {
+		t.Fatalf("the invite notified %+v", event)
+	}
 	started.irc.Say("zeph", "#lounge", "next line")
 	deadline := time.After(waitLimit)
 	for {
