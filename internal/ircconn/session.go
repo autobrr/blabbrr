@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ergochat/irc-go/ircevent"
@@ -100,6 +101,7 @@ type Config struct {
 	Live            bool
 	OnSupport       func(Support)
 	OnMissedEcho    func()
+	Receipts        bool
 }
 
 type Support struct {
@@ -147,9 +149,16 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
+	Settled func(saved bool)
 	// Aside is the nick a line the person sent went to when the line is
 	// kept in the server buffer instead, as "nick: text".
 	Aside string
+}
+
+func (line Line) Settle(saved bool) {
+	if line.Settled != nil {
+		line.Settled(saved)
+	}
 }
 
 type Status struct {
@@ -208,6 +217,7 @@ type Session struct {
 	caps          map[string]bool
 	awaited       []*awaited
 	unsaved       unsaved
+	receipts      receipts
 	inquiries     []*inquiry
 	relays        []*relay
 	isupport      isupport
@@ -234,10 +244,14 @@ func Start(ctx context.Context, config Config, sink Sink) *Session {
 		channels:  slices.Clone(config.Channels),
 		roster:    roster.New(),
 		away:      config.Away,
+		receipts:  newReceipts(),
 	}
 	session.SetIgnored(config.Ignored)
 	session.conn = session.newConnection(ctx)
 	go session.run(ctx)
+	if config.Receipts {
+		go session.confirmSaved()
+	}
 	return session
 }
 
@@ -321,12 +335,14 @@ func (s *Session) Say(ctx context.Context, target, text string, options SayOptio
 }
 
 func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domain.MessageKind, command string, options SayOptions, patience time.Duration) (Line, bool, error) {
-	defer s.sending()()
+	own, sent := s.sending()
+	kept := true
+	defer func() { sent(kept) }()
 	payload := piece
 	if options.Action {
 		payload = actionPrefix + piece + ctcpDelimiter
 	}
-	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience)
+	got, err := s.transmit(ctx, command, target, payload, options.ReplyMsgID, patience, own)
 	if err != nil {
 		return Line{}, false, fmt.Errorf("%w: %w", ErrOffline, err)
 	}
@@ -343,6 +359,7 @@ func (s *Session) sayPiece(ctx context.Context, target, piece string, kind domai
 	}
 	if options.Sent != nil {
 		if err := options.Sent(line); err != nil {
+			kept = false
 			return Line{}, false, err
 		}
 	}
@@ -398,6 +415,7 @@ func (s *Session) onRoster(message ircmsg.Message) {
 }
 
 func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
+	answerPings := sync.OnceFunc(s.answerPings)
 	conn := &ircevent.Connection{
 		Server:        s.config.Address,
 		Nick:          s.config.Nick,
@@ -412,6 +430,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 		Version:       "blabbrr",
 		Log:           log.New(io.Discard, "", 0),
 		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
+			answerPings()
 			transport, err := dial(ctx, s.timing.Timeout, network, address, s.config.TLS, s.config.Pins)
 			if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
 				s.sink.Status(Status{Phase: domain.PhaseWaiting, Detail: pin.Error(), Untrusted: pin})
@@ -626,6 +645,7 @@ func (s *Session) onDisconnected() {
 		s.authTimer.Stop()
 		s.authTimer = nil
 	}
+	s.receipts.lost()
 	s.dropWaitersLocked()
 	s.dropRelaysLocked()
 	s.isupport = isupport{}
@@ -864,7 +884,7 @@ func (s *Session) isSelf(nick string) bool {
 
 func (s *Session) onPrivmsg(message ircmsg.Message) {
 	received := time.Now()
-	if s.claim(message) || s.ignores(message.Source) {
+	if s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	if line, readable := s.spoken(message); readable {
@@ -872,7 +892,7 @@ func (s *Session) onPrivmsg(message ircmsg.Message) {
 			line.LiveText = message.Params[1]
 			line.Received = received
 		}
-		s.sink.Line(line)
+		s.told(message, line)
 	}
 }
 
@@ -893,7 +913,7 @@ func (s *Session) spoken(message ircmsg.Message) (Line, bool) {
 }
 
 func (s *Session) onNotice(message ircmsg.Message) {
-	if len(message.Params) < 2 || s.claim(message) || s.ignores(message.Source) {
+	if len(message.Params) < 2 || s.alreadyHeard(message) || s.claim(message) || s.ignores(message.Source) {
 		return
 	}
 	line := s.lineFrom(message, domain.KindNotice, message.Params[1])
@@ -905,7 +925,7 @@ func (s *Session) onNotice(message ircmsg.Message) {
 	if strings.EqualFold(line.Nick, "NickServ") && identifiedNotice(line.Text) {
 		s.markAuthenticated()
 	}
-	s.sink.Line(line)
+	s.told(message, line)
 }
 
 func identifiedNotice(text string) bool {

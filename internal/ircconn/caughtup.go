@@ -10,21 +10,42 @@ import (
 	"github.com/ergochat/irc-go/ircmsg"
 )
 
-type unsaved map[chan struct{}]struct{}
+type saving struct {
+	finished chan struct{}
+	kept     bool
+}
 
-func (s *Session) sending() (sent func()) {
-	saved := make(chan struct{})
+func newSaving() *saving { return &saving{finished: make(chan struct{})} }
+
+func (l *saving) finish(kept bool) {
+	l.kept = kept
+	close(l.finished)
+}
+
+func (l *saving) stored() bool {
+	select {
+	case <-l.finished:
+		return l.kept
+	default:
+		return false
+	}
+}
+
+type unsaved map[*saving]struct{}
+
+func (s *Session) sending() (own *saving, sent func(kept bool)) {
+	own = newSaving()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.unsaved == nil {
 		s.unsaved = make(unsaved)
 	}
-	s.unsaved[saved] = struct{}{}
-	return func() {
+	s.unsaved[own] = struct{}{}
+	return own, func(kept bool) {
 		s.mu.Lock()
-		delete(s.unsaved, saved)
+		delete(s.unsaved, own)
 		s.mu.Unlock()
-		close(saved)
+		own.finish(kept)
 	}
 }
 
@@ -61,9 +82,9 @@ func (s *Session) CaughtUp(ctx context.Context, generation uint64) error {
 	s.mu.Lock()
 	messages := slices.Collect(maps.Keys(s.unsaved))
 	s.mu.Unlock()
-	for _, saved := range messages {
+	for _, own := range messages {
 		select {
-		case <-saved:
+		case <-own.finished:
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		}

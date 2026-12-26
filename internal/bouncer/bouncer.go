@@ -495,10 +495,15 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 			return
 		}
 	}
+	_, _, soju := sojuBinding(config)
+	if soju {
+		ctx = context.WithoutCancel(ctx)
+	}
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
+	connection.Receipts = soju
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
 	session := ircconn.Start(ctx, connection, sink)
 	b.mu.Lock()
@@ -594,9 +599,41 @@ func (b *Bouncer) stopSessions() {
 		}
 	}
 	b.mu.RUnlock()
+	var stopping sync.WaitGroup
 	for _, session := range sessions {
-		session.Stop()
+		stopping.Go(session.Stop)
 	}
+	stopping.Wait()
+}
+
+func (b *Bouncer) hearSojuOut(ctx context.Context) <-chan struct{} {
+	sessions := make(map[domain.NetworkID]*ircconn.Session)
+	b.mu.RLock()
+	for id, running := range b.networks {
+		if _, _, soju := sojuBinding(running.config); soju && running.session != nil {
+			sessions[id] = running.session
+		}
+	}
+	b.mu.RUnlock()
+	if len(sessions) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sojuGoodbye)
+	var hearing sync.WaitGroup
+	for id, session := range sessions {
+		hearing.Go(func() {
+			if err := session.HearOut(ctx); err != nil && !errors.Is(err, ircconn.ErrOffline) {
+				b.log.Warn().Err(err).Int64("network", int64(id)).Msg("stopped before soju had handed over everything")
+			}
+		})
+	}
+	heard := make(chan struct{})
+	go func() {
+		defer close(heard)
+		defer cancel()
+		hearing.Wait()
+	}()
+	return heard
 }
 
 func (b *Bouncer) enqueue(ctx context.Context, run func(context.Context)) error {
@@ -642,13 +679,28 @@ func (b *Bouncer) settled(ctx context.Context) error {
 }
 
 func perform[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, false, work)
+}
+
+func finish[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, true, work)
+}
+
+func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (T, error) {
 	done := make(chan outcome[T], 1)
-	err := b.enqueue(ctx, func(runCtx context.Context) {
-		value, err := work(runCtx)
+	answer := func(value T, err error) {
 		select {
 		case done <- outcome[T]{value: value, err: err}:
 		default:
 		}
+	}
+	err := b.queue(ctx, operation{
+		finish: finish,
+		run:    func(ctx context.Context) { answer(work(ctx)) },
+		refuse: func() {
+			var zero T
+			answer(zero, ErrStopped)
+		},
 	})
 	if err != nil {
 		var zero T
