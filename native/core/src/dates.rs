@@ -164,15 +164,30 @@ pub fn full_time(ts: i64) -> String {
 
 /// Names the time zone of `chrono::Local`, which follows `TZ` first except on Windows.
 pub(crate) fn time_zone() -> String {
-    zone_from(std::env::var("TZ").ok().filter(|_| cfg!(unix)))
+    zone_from(std::env::var("TZ").ok().as_deref().filter(|_| cfg!(unix)))
 }
 
-fn zone_from(variable: Option<String>) -> String {
-    variable
-        .map(|zone| zone.trim_start_matches(':').to_owned())
-        .filter(|zone| !zone.is_empty())
-        .or_else(|| iana_time_zone::get_timezone().ok())
-        .unwrap_or_default()
+fn zone_from(variable: Option<&str>) -> String {
+    let system;
+    let zone = match variable.map(|tz| tz.trim_start_matches(':')) {
+        None | Some("localtime" | "/etc/localtime") => {
+            system = iana_time_zone::get_timezone().unwrap_or_default();
+            &system
+        }
+        Some("") => "UTC",
+        Some(tz) => tz.strip_prefix("/usr/share/zoneinfo/").unwrap_or(tz),
+    };
+    // TZ may name a local file. Only send a zone name to the server.
+    if zone.split('/').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b))
+    }) {
+        zone.to_owned()
+    } else {
+        String::new()
+    }
 }
 
 pub(super) fn format_date(style: String, ts: i64) -> rquickjs::Result<String> {
@@ -184,15 +199,16 @@ pub(super) fn format_date(style: String, ts: i64) -> rquickjs::Result<String> {
 
 #[test]
 fn the_time_zone_follows_the_variable_that_sets_the_clock() {
-    let system = zone_from(None);
-    assert!(!system.is_empty());
     for (variable, zone) in [
         ("Etc/GMT-12", "Etc/GMT-12"),
         (":Asia/Tokyo", "Asia/Tokyo"),
-        ("", &system),
+        ("", "UTC"),
+        (":/usr/share/zoneinfo/America/New_York", "America/New_York"),
+        ("/home/example/.local/clock", ""),
     ] {
-        assert_eq!(zone_from(Some(variable.to_owned())), zone);
+        assert_eq!(zone_from(Some(variable)), zone);
     }
+    assert_eq!(zone_from(Some(":/etc/localtime")), zone_from(None));
 }
 
 #[test]
