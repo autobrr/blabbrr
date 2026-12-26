@@ -52,6 +52,8 @@ func TestTheComposerUnderstandsTheCommandsOfAChatClient(t *testing.T) {
 		{"/mode +k hunter2", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Key, On: true, Text: "hunter2"}}},
 		{"/mode +l 50", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Limit, On: true, Text: "50"}}},
 		{"/mode -b *!*@troll.example", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Unban, Mask: "*!*@troll.example"}}},
+		{"/mode reader  +x", channel, command{kind: commandQuote, text: "MODE reader +x"}},
+		{"/mode reader -i", server, command{kind: commandQuote, text: "MODE reader -i"}},
 		{"/mode +o zeph", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Op, Nick: "zeph"}}},
 		{"/mode -e $a:friend", channel, command{kind: commandModerate, target: "#lounge", action: moderation.Action{Kind: moderation.Unexempt, Mask: "$a:friend"}}},
 	} {
@@ -109,6 +111,7 @@ func TestTheComposerRefusesWhatItCannotSend(t *testing.T) {
 		{"/mode +mi", channel, ErrInvalid},
 		{"/mode +x", channel, ErrInvalid},
 		{"/mode +e friend", channel, ErrInvalid},
+		{"/mode reader", channel, ErrInvalid},
 		{"/mode +m", server, ErrInvalid},
 	} {
 		if _, err := parseCommand(check.text, check.buffer); !errors.Is(err, check.want) {
