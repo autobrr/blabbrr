@@ -90,6 +90,21 @@ func (m *awayMove) moves(t *testing.T) {
 	}
 }
 
+func (m *awayMove) staysClosedAndRead(t *testing.T, name string) {
+	t.Helper()
+	room, err := m.b.reader.BufferNamed(t.Context(), m.id, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the whole room has its counts.
+	if room, err = m.b.reader.Buffer(t.Context(), room.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !room.Closed || room.Unread != 0 || room.Mentions != 0 {
+		t.Errorf("%s has %d unread messages and %d mentions, and closed is %v", name, room.Unread, room.Mentions, room.Closed)
+	}
+}
+
 func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 	for name, textLogs := range map[string]bool{"database": false, "text logs": true} {
 		t.Run(name, func(t *testing.T) {
@@ -113,13 +128,10 @@ func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 					t.Fatalf("message %d is %+v", i, message)
 				}
 			}
-			room, err := m.b.reader.BufferNamed(t.Context(), m.id, "#quiet")
-			if err != nil {
-				t.Fatal(err)
+			if len(said) != 1500 {
+				t.Errorf("the channel has %d messages", len(said))
 			}
-			if len(said) != 1500 || !room.Closed || room.Unread != 0 || room.Mentions != 0 {
-				t.Errorf("the channel has %d messages and is %+v", len(said), room)
-			}
+			m.staysClosedAndRead(t, "#quiet")
 			read := 0
 			for done := false; !done; {
 				select {
@@ -197,12 +209,29 @@ func TestADeletedDetachedChannelStaysGoneUntilSomethingArrivesThere(t *testing.T
 					return
 				}
 				m.reads(t, check.detached, "later")
-				if !room.Closed || room.Unread != 0 {
-					t.Errorf("the channel is %+v", room)
-				}
+				m.staysClosedAndRead(t, check.detached)
 			})
 		})
 	}
+}
+
+func TestADetachedChannelIsReadAfterASecondAttempt(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		m := startAway(t, archive, waitLimit)
+		m.server.Detach("#quiet")
+		m.server.Say("fern", "#quiet", "silt: hello")
+		backlogtest.Alter(t, m.path, `CREATE TRIGGER refuse BEFORE UPDATE OF read_upto ON buffers BEGIN SELECT RAISE(ABORT,'refused'); END`)
+		m.move(t)
+		m.reads(t, "#quiet", "silt: hello")
+		// The channel is marked read right after its messages are saved.
+		rest(t.Context(), 100*time.Millisecond)
+		backlogtest.Alter(t, m.path, `DROP TRIGGER refuse`)
+		if ended := m.ends(t); ended.State != domain.MoveMoved {
+			t.Fatalf("the move ended as %+v", ended)
+		}
+		m.reads(t, "#quiet", "silt: hello")
+		m.staysClosedAndRead(t, "#quiet")
+	})
 }
 
 func TestAMoveStopsWhenSojuDoesNotNameItsDetachedChannels(t *testing.T) {

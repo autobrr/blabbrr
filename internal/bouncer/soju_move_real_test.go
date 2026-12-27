@@ -395,6 +395,10 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 	rig.checkMoved(t, reader.chat, network, own, mostTwice)
 	rig.checkOrder(t, reader.chat, network)
 	quiet, err := reader.chat.reader.BufferNamed(t.Context(), network, "#quiet")
+	if err == nil {
+		// Only the whole room has its counts.
+		quiet, err = reader.chat.reader.Buffer(t.Context(), quiet.ID)
+	}
 	if err != nil || !quiet.Closed || quiet.Unread != 0 {
 		t.Errorf("the detached channel is %+v: %v", quiet, err)
 	} else if said := textsOf(wholeRoom(t, reader.chat, quiet.ID)); !slices.Contains(said, "nobody here sees this live") {

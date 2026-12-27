@@ -333,7 +333,17 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 		// The next attempt has to begin here, even if later ones were saved.
 		running.catchUp.handedOut(name, chat.since, false)
 		return false, errUnsaved
-	case !room.Closed:
+	case room.ID == 0:
+		// An earlier attempt can have saved the messages without marking them read.
+		room, err = b.reader.BufferNamed(ctx, w.network, name)
+		if errors.Is(err, history.ErrNotFound) {
+			return finished, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if !room.Closed {
 		return finished, nil
 	}
 	head, err := b.reader.Head(ctx)
