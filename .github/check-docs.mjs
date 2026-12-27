@@ -50,7 +50,15 @@ function check(source, href) {
   }
 }
 
-for (const file of ["README.md", ...guides]) {
+const rootInstructions = "AGENTS.md"
+for (const [, path] of markdown(rootInstructions).matchAll(/`((?:[\w.-]+\/)+[\w.-]*)`/g)) {
+  if (!statSync(path, { throwIfNoEntry: false })) {
+    console.error(rootInstructions + ": missing path " + path)
+    process.exitCode = 1
+  }
+}
+
+for (const file of ["README.md", rootInstructions, ...guides]) {
   for (const [, href] of markdown(file).matchAll(/\]\(([^\s)]+)/g)) check(file, href)
 }
 for (const file of ["site/index.html", "site/privacy/index.html"]) {
