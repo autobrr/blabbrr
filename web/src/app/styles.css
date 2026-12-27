@@ -807,22 +807,30 @@
       display: none;
     }
 
-    .network-menu,
-    .direct-options {
+    .network-menu {
       inline-size: 2.75rem;
+    }
+
+    .direct-row {
+      min-block-size: 2.75rem;
     }
 
     .direct-row button.list-label > svg {
       margin-inline-start: 2.75rem;
     }
 
-    .direct-row .direct-options {
-      padding: 0.375rem;
-      background-clip: content-box;
+    .direct-options {
+      position: relative;
+      margin-inline: 0.375rem;
+    }
+
+    .direct-options::after {
+      content: "";
+      position: absolute;
+      inset: -0.375rem;
     }
 
     .network-menu,
-    .direct-options,
     .network-fold,
     .network-head[data-mode="fold"] {
       block-size: 2.75rem;
