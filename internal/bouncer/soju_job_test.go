@@ -524,9 +524,94 @@ func TestIgnoredPeopleStayOutOfOldMessages(t *testing.T) {
 	}
 }
 
+type offlineArchive []history.ArchiveLine
+
+func (a offlineArchive) ReadRoom(_ context.Context, _ history.ArchiveRoom, emit func(history.ArchiveLine) error) error {
+	for _, line := range a {
+		if err := emit(line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// importOffline writes a copy of a stopped database with one older message in the network.
+func importOffline(t *testing.T, path string, into domain.NetworkID) string {
+	t.Helper()
+	archive := history.Archive{Format: "soju", Owner: 1, Network: 1, Name: "net0", Nick: "silt", Rooms: []history.ArchiveRoom{{ID: 1, Name: "#busy", Kind: domain.BufferChannel}}}
+	lines := offlineArchive{{ID: 1, Draft: history.Draft{Time: domain.UnixMilli(time.Now().Add(-100 * 24 * time.Hour).UnixMilli()), Kind: domain.KindMessage, Nick: "zeph", Text: "added offline"}}}
+	plan, err := history.PreviewImport(t.Context(), path, archive, lines, history.ImportOptions{Into: into, Overlap: "match"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The copy needs the key file next to the original.
+	target := filepath.Join(filepath.Dir(path), "copy.db")
+	if _, err := plan.Write(t.Context(), history.CopyOptions{Target: target}); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+func TestAWaitingJobEndsAtOnceAfterAnOfflineImport(t *testing.T) {
+	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#busy": oldLines(3, "zeph", time.Now().Add(-90*24*time.Hour), "old %d")}}
+	_, login, names := startSojuWith(t, archive, archive)
+	path := filepath.Join(t.TempDir(), "chat.db")
+	running := func(path string, use func(chat)) {
+		store, err := history.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, stop := context.WithCancel(t.Context())
+		c := chat{bouncer: New(store, hub.New(), zerolog.Nop(), Options{Timing: fastTiming}), reader: store.Reader()}
+		if _, c.events, err = watchRunning(run, t, c.bouncer); err != nil {
+			t.Fatal(err)
+		}
+		use(c)
+		c.events.Close()
+		stop()
+		<-c.bouncer.stopped
+		if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var networks []domain.NetworkID
+	running(path, func(c chat) {
+		statuses, err := c.bouncer.ImportSoju(t.Context(), login, names, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		networks = []domain.NetworkID{statuses[0].ID, statuses[1].ID}
+	})
+	store, err := history.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range networks {
+		if _, err := store.QueueSojuJob(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	running(importOffline(t, path, networks[0]), func(c chat) {
+		c.waitForJob(t, networks[1], domain.SojuDone)
+		job, err := c.reader.SojuJob(t.Context(), networks[0])
+		if err != nil || job.State != domain.SojuFailed || !strings.Contains(job.Reason, "blabbrr import-soju") {
+			t.Errorf("the job of the network with an offline import is %+v: %v", job, err)
+		}
+		if said := textsOf(wholeRoom(t, c.bouncer, c.room(t, networks[0], "#busy").ID)); !slices.Equal(said, []string{"added offline"}) {
+			t.Errorf("the network with an offline import has %q", said)
+		}
+		if _, err := c.bouncer.BringOldMessages(t.Context(), networks[0]); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "blabbrr import-soju") {
+			t.Errorf("trying again answered %v", err)
+		}
+	})
+}
+
 func TestReasonsNeverNameTheLogin(t *testing.T) {
 	work := &sojuImport{chat: "#lounge"}
-	for _, err := range []error{ircconn.ErrNoHistory, ircconn.ErrLoginRefused, ircconn.ErrHistoryFailed, ircconn.ErrHistoryLost, ErrOffline, errSojuLeft, errSojuDisabled, history.ErrTooManyMessages, context.DeadlineExceeded} {
+	for _, err := range []error{ircconn.ErrNoHistory, ircconn.ErrLoginRefused, ircconn.ErrHistoryFailed, ircconn.ErrHistoryLost, ErrOffline, errSojuLeft, errSojuDisabled, history.ErrTooManyMessages, history.ErrNothingReserved, context.DeadlineExceeded} {
 		if state, reason, _ := work.ending(fmt.Errorf("silt/net0 hunter2: %w", err)); (domain.SojuJob{State: state}).Active() || reason == "" || strings.Contains(reason, "hunter2") {
 			t.Errorf("%v ends as %q with %q", err, state, reason)
 		}
