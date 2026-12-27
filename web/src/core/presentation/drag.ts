@@ -3,7 +3,7 @@ import { groupLabels } from "./layout"
 import { type Hidden, listOf, listPlace, type ListState, type RoomList, roomLists } from "./moves"
 
 export type DropList = "pinned" | "direct" | `network:${number}`
-export type DropTarget = { readonly list: DropList; readonly rooms: readonly BufferId[] }
+export type DropTarget = { readonly list: DropList; readonly rooms: readonly BufferId[]; readonly next?: BufferId }
 export type ConversationDrop =
   | { readonly move: ConversationMove; readonly place: string; readonly refusal?: undefined }
   | { readonly refusal: string; readonly move?: undefined; readonly place?: undefined }
@@ -23,10 +23,9 @@ export const networkList = (id: NetworkId): DropList => `network:${id}`
 
 export const canArrange = ({ support }: Pick<State, "support">) => support["conversation-order"] && support["conversation-pins"]
 
-function listsFor(state: State, hidden: Hidden, room: Buffer): RoomList[] {
+function listsFor(state: State, hidden: Hidden, room: Buffer, lists = roomLists(state, hidden)): RoomList[] {
   if (!canArrange(state) || room.closed || room.kind === "server") return []
   const kind = listOf[room.kind]
-  const lists = roomLists(state, hidden)
   const own = lists.filter(({ from, network }) => from === kind && network === room.network)
   const gathered = room.kind === "query" && !hidden.overview && state.preferences.gatherMuted &&
     state.networks.some(({ id, muted }) => id === room.network && muted)
@@ -41,7 +40,13 @@ function keyOf({ from, network }: RoomList): DropList {
 
 export function dropTargets(state: State, hidden: Hidden, id: BufferId): DropTarget[] {
   const room = state.buffers.find((entry) => entry.id === id)
-  return room ? listsFor(state, hidden, room).map((list) => ({ list: keyOf(list), rooms: list.rooms.map((entry) => entry.id) })) : []
+  if (!room) return []
+  const lists = roomLists(state, hidden)
+  const next = lists.find(({ from, network }) => from === "direct" && network === room.network)?.rooms[0]?.id
+  return listsFor(state, hidden, room, lists).map((list) => ({
+    list: keyOf(list), rooms: list.rooms.map((entry) => entry.id),
+    ...(list.from === "channels" && next !== undefined && { next }),
+  }))
 }
 
 export function conversationDrop(state: State, hidden: Hidden, id: BufferId, over: string, index: number): ConversationDrop | null {

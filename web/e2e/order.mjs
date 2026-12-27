@@ -323,21 +323,48 @@ await phone.page.locator("[data-slot='context-menu-content']").waitFor({ state: 
 
 const watcher = await openPage({ width: 1280, height: 800 })
 await watcher.page.locator(".row[data-row]").first().waitFor()
-await phone.page.getByRole("button", { name: "Edit sidebar" }).tap()
-await phone.page.locator(".room-handle").first().waitFor()
-check(await phone.page.locator(".sidebar [data-drop-list=pinned]").isVisible(), "editing shows Pinned while it is empty")
-const place = async (name, y, expected, label) => {
+const settled = (page, held) => page.evaluate(async (held) => {
+  const area = document.querySelector(".sidebar .network-groups")
+  await Promise.all(area.getAnimations({ subtree: true }).map(({ finished }) => finished))
+  const rows = [...area.querySelectorAll(".list-label, .left-hint, .empty-list > p, .network-row, [data-row]")].filter(row => row.getBoundingClientRect().height > 1 && getComputedStyle(row).visibility === "visible" && getComputedStyle(row).opacity !== "0" && row.querySelector(".room-name")?.textContent !== held)
+  return rows.map(row => [(row.querySelector(".room-name") ?? row).textContent, Math.round(row.getBoundingClientRect().top)])
+}, held)
+const place = async (name, y, expected, label, midway) => {
   const saved = phone.page.waitForResponse(response => response.url().endsWith("/place"))
-  await slide(phone.page, await spot(phone.page, `${byName(name)} .room-handle`), y)
+  await slide(phone.page, await spot(phone.page, `${byName(name)} .room-handle`), y, midway)
   check((await saved).ok(), "the server saved the drop")
   check(await until(phone.page, async () => JSON.stringify(await rooms(phone.page)) === JSON.stringify(expected)), label, JSON.stringify(await rooms(phone.page)))
   check(await until(watcher.page, async () => JSON.stringify(await rooms(watcher.page)) === JSON.stringify(expected)), "another open device follows the drop", JSON.stringify(await rooms(watcher.page)))
 }
+const lands = async (y, expected, label) => {
+  const from = await spot(phone.page, byName(top))
+  await phone.page.mouse.move(from.x, from.y)
+  await phone.page.mouse.down()
+  await phone.page.mouse.move(from.x, y, { steps: 8 })
+  const preview = await settled(phone.page, top)
+  await phone.page.mouse.up()
+  check(await until(phone.page, async () => JSON.stringify(await rooms(phone.page)) === JSON.stringify(expected)), label, JSON.stringify(await rooms(phone.page)))
+  const landed = await settled(phone.page, top)
+  check(preview.length > 3 && JSON.stringify(landed) === JSON.stringify(preview), "the other rows stay where they were on the drop", JSON.stringify({ preview, landed }))
+}
+const head = await spot(phone.page, ".sidebar .network-groups")
+await lands(head.top + 10, { pinned: top, channels: others.join() }, "a mouse pins the first channel")
+const heading = await spot(phone.page, ".sidebar [data-group=pinned] .list-label")
+await lands((await spot(phone.page, byName(others[0]))).top + heading.top - heading.bottom, lists, "a mouse unpins the last one")
+await phone.page.getByRole("button", { name: "Edit sidebar" }).tap()
+await phone.page.locator(".room-handle").first().waitFor()
+check(await phone.page.locator(".sidebar [data-drop-list=pinned]").isVisible(), "editing shows Pinned while it is empty")
 await place(last, (await spot(phone.page, byName(top))).top + 2, { pinned: "", channels: [last, top, ...others.slice(0, -1)].join() }, "a handle moves a channel within its network")
 const zone = await spot(phone.page, ".sidebar [data-drop-list=pinned]")
-await place(top, zone.y, { pinned: top, channels: [last, ...others.slice(0, -1)].join() }, "a handle pins the first channel")
+let firstPin = []
+await place(top, zone.y, { pinned: top, channels: [last, ...others.slice(0, -1)].join() }, "a handle pins the first channel", async () => { firstPin = await settled(phone.page, top) })
+const pinned = await settled(phone.page, top)
+check(firstPin.length > 3 && JSON.stringify(pinned) === JSON.stringify(firstPin), "the first pin replaces the empty hint without moving other rows on release", JSON.stringify({ firstPin, pinned }))
 const below = await spot(phone.page, byName(last))
-await place(top, below.top + 2, { pinned: "", channels: [top, last, ...others.slice(0, -1)].join() }, "a handle unpins it beside a channel of its network")
+let opened = []
+await place(top, below.top + 2, { pinned: "", channels: [top, last, ...others.slice(0, -1)].join() }, "a handle unpins it beside a channel of its network", async () => { opened = await settled(phone.page, top) })
+const landed = await settled(phone.page, top)
+check(opened.length > 3 && JSON.stringify(landed) === JSON.stringify(opened), "the other rows and the empty Pinned stay where they were on the drop", JSON.stringify({ opened, landed }))
 check((await title(phone.page)) === phoneTitle, "a drop opens nothing", await title(phone.page))
 if (shots !== null) {
   await phone.page.screenshot({ path: `${shots}/order-edit.png` })

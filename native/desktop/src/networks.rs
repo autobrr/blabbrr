@@ -21,6 +21,7 @@ const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
 const DIRECT: &str = "directClosed";
 
+const GROUP_GAP: f32 = 0.375;
 const NAME_START: f32 = layout::FOLDWIDTH + layout::ROOMGAP;
 
 pub(super) fn phase_dot_color(dot: blabbrr_core::NetworkDot, sidebar: bool) -> Color {
@@ -120,6 +121,29 @@ fn sidebar_note(value: &str, rem: f32) -> El {
             .color(sidebar_colors().quiet)
             .wrap(),
     )
+}
+
+fn group_heading(title: &str, unread: bool, rem: f32) -> El {
+    let color = if unread {
+        sidebar_colors().unread
+    } else {
+        sidebar_colors().quiet
+    };
+    group().h(layout::SIDEROW * rem).px(0.5 * rem).child(
+        text(title.to_uppercase())
+            .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
+            .color(color)
+            .grow(1.),
+    )
+}
+
+fn group_arrow(closed: bool) -> El {
+    let arrow = if closed {
+        &chrome::RIGHT
+    } else {
+        &chrome::DOWN
+    };
+    rune::icon(arrow, 14.).color(sidebar_colors().quiet)
 }
 
 impl Window {
@@ -269,20 +293,10 @@ impl Window {
     ) -> El {
         let rem = self.rem();
         let closed = self.settings[key] == true;
-        let heading = group().h(layout::SIDEROW * rem).px(0.5 * rem).child(
-            text(title.to_uppercase())
-                .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
-                .color(if closed && waiting {
-                    sidebar_colors().unread
-                } else {
-                    sidebar_colors().quiet
-                })
-                .grow(1.),
-        );
+        let heading = group_heading(title, closed && waiting, rem);
         if key == DIRECT && self.chat.sidebar.direct.is_empty() {
-            return self
-                .drop_zone(arrange::DIRECT_ZONE)
-                .wrap(self.direct_head(heading));
+            let head = self.slide(format!("head-{key}"), self.direct_head(heading));
+            return arrange::tracked(arrange::DIRECT_ZONE.to_owned(), col().w_full().child(head));
         }
         let mut button = heading
             .key(key)
@@ -302,16 +316,21 @@ impl Window {
         } else if closed && waiting {
             button = button.description(layout::TOOL_UNREAD);
         }
-        let arrow = if closed {
-            &chrome::RIGHT
-        } else {
-            &chrome::DOWN
-        };
-        let arrow = rune::icon(arrow, 14.).color(sidebar_colors().quiet);
+        let arrow = group_arrow(closed);
         let head = if key == DIRECT && !self.chat.sidebar.direct_menu.is_empty() {
             self.direct_head(button.child(arrow.ml(layout::SIDEROW * rem)))
         } else {
             button.child(arrow)
+        };
+        let head = self.slide(format!("head-{key}"), head);
+        let head = if self.room_drag.leaves(match key {
+            "pinnedClosed" => arrange::PINNED_ZONE,
+            DIRECT => arrange::DIRECT_ZONE,
+            _ => "",
+        }) {
+            head.opacity(0.).opacity_motion(rune::Anim::INSTANT)
+        } else {
+            head
         };
         let mut group = col()
             .key(format!("sidebar-group-{key}"))
@@ -323,8 +342,8 @@ impl Window {
             group = group.child(contents());
         }
         match key {
-            "pinnedClosed" => self.drop_zone(arrange::PINNED_ZONE).wrap(group),
-            DIRECT => self.drop_zone(arrange::DIRECT_ZONE).wrap(group),
+            "pinnedClosed" => arrange::tracked(arrange::PINNED_ZONE.to_owned(), group),
+            DIRECT => arrange::tracked(arrange::DIRECT_ZONE.to_owned(), group),
             _ => group,
         }
     }
@@ -337,7 +356,7 @@ impl Window {
         let mut list = chat_list("rooms")
             .mx(-layout::SIDEINSET * rem)
             .px(layout::SIDEINSET * rem)
-            .gap(0.375 * rem)
+            .gap(GROUP_GAP * rem)
             .scroll(ScrollSpec::default())
             .children(self.empty_zone(arrange::PINNED_ZONE, &sidebar.pinned));
         for (key, title, rooms, badge, waiting) in [
@@ -387,28 +406,31 @@ impl Window {
                 .w_full()
                 .gap(0.375 * rem)
                 .child(
-                    group()
-                        .key("muted-networks")
-                        .label(format!("Muted {}", sidebar.quiet.len()))
-                        .expanded(open)
-                        .role("button")
-                        .focusable(true)
-                        .cursor(Cursor::Pointer)
-                        .h(layout::SIDEROW * rem)
-                        .gap(0.5 * rem)
-                        .hover(hover())
-                        .radius(7.)
-                        .child(
-                            rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
-                                .color(sidebar_colors().quiet),
-                        )
-                        .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
-                        .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
-                        .child(hint(sidebar.quiet.len().to_string()))
-                        .on_press(|s: &mut Window| {
-                            s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
-                            s.persist()
-                        }),
+                    self.slide(
+                        "muted-networks".to_owned(),
+                        group()
+                            .key("muted-networks")
+                            .label(format!("Muted {}", sidebar.quiet.len()))
+                            .expanded(open)
+                            .role("button")
+                            .focusable(true)
+                            .cursor(Cursor::Pointer)
+                            .h(layout::SIDEROW * rem)
+                            .gap(0.5 * rem)
+                            .hover(hover())
+                            .radius(7.)
+                            .child(
+                                rune::icon(if open { &chrome::DOWN } else { &chrome::RIGHT }, rem)
+                                    .color(sidebar_colors().quiet),
+                            )
+                            .child(rune::icon(&chrome::MUTE, 13.).color(sidebar_colors().quiet))
+                            .child(label("Muted", 0.875 * rem, 700., sidebar_colors().quiet))
+                            .child(hint(sidebar.quiet.len().to_string()))
+                            .on_press(|s: &mut Window| {
+                                s.settings["showMuted"] = json!(s.settings["showMuted"] != true);
+                                s.persist()
+                            }),
+                    ),
                 );
             if open || sidebar.quiet.iter().any(|section| section.holds_active) {
                 muted = muted.child(self.sortable_networks(true, &sidebar.quiet, &kit));
@@ -448,7 +470,7 @@ impl Window {
             .color(sidebar_colors().quiet)
             .group_opacity(if lifted { 1. } else { 0. }, 1.);
         let grip_control = drag::Grip { id, quiet };
-        let row_key = format!("network-row-{id}");
+        let row_key = arrange::header_key(id);
         let scope = row_key.clone();
         let mut header = group()
             .key(row_key.clone())
@@ -586,14 +608,14 @@ impl Window {
             } else {
                 sidebar_note(detail, rem)
             };
-            rooms.push(note.pb(0.25 * rem));
+            rooms.push(self.slide(format!("note-{id}"), note.pb(0.25 * rem)));
         }
         if let Some(trust) = &section.trust {
-            rooms.push(
-                editor::edit_link(&format!("trust-{id}"), trust, false, rem)
-                    .pl(NAME_START * rem)
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Network(id), tx)),
-            );
+            let key = format!("trust-{id}");
+            let link = editor::edit_link(&key, trust, false, rem)
+                .pl(NAME_START * rem)
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.show(Screen::Network(id), tx));
+            rooms.push(self.slide(key, link));
         }
         let visible = if folded {
             &section.folded_rooms
@@ -601,6 +623,7 @@ impl Window {
             &section.rooms
         };
         if !visible.is_empty() {
+            let [top, bottom] = self.room_drag.guide(id, visible, &self.chat.channels);
             rooms.push(
                 col()
                     .w_full()
@@ -611,13 +634,13 @@ impl Window {
                     )
                     .child(el().w(1.).fill(sidebar_colors().border).pin(
                         Some(0.5 * layout::FOLDWIDTH * rem),
-                        Some(0.125 * rem),
+                        Some(0.125 * rem + top),
                         None,
-                        Some(0.125 * rem),
+                        Some(0.125 * rem - bottom),
                     )),
             );
         }
-        let zone = self.drop_zone(&arrange::network_zone(id));
+        let slide = self.room_drag.slide(&row_key);
         Some(SortableItem::with_handle(
             sort_key,
             &n.name,
@@ -629,11 +652,13 @@ impl Window {
                     .bind(handle.bind(row))
                     .focusable(false)
                     .on_key(move |s: &mut Window, event, tx| grip_control.key(s, event, tx));
-                zone.wrap(col().w_full().child(header).children(rooms))
-                    .on_layout_tx(move |s: &mut Window, rect, tx| {
+                let header = arrange::tracked(row_key, header).offset(0., slide);
+                col().w_full().child(header).children(rooms).on_layout_tx(
+                    move |s: &mut Window, rect, tx| {
                         s.network_drag.bounds.insert(id, rect);
                         tx.live_only();
-                    })
+                    },
+                )
             },
         ))
     }

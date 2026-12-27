@@ -222,9 +222,7 @@ impl Window {
         if ev.key == Key::Escape
             && ev.mods == rune::Mods::SHIFT
             && self.travels()
-            && !self.following_sort.is_active()
-            && !self.quiet_sort.is_active()
-            && !self.room_drag.is_active()
+            && !self.arranging()
         {
             if !tx.key_repeat() {
                 self.chat.mark_all_read();
