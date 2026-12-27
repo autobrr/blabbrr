@@ -17,7 +17,7 @@ type Arrangement struct {
 }
 
 type spot struct {
-	pinned                     bool
+	pinned, ordinaryUnknown    bool
 	ordinary, amongPins, group int
 }
 
@@ -67,15 +67,16 @@ func (r *placedRoom) rank(list domain.ConversationList) *int {
 type placements []*placedRoom
 
 func loadPlacements(ctx context.Context, db queryer) (placements, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, network_id, kind, closed, pinned, ordinary_rank, pinned_rank, position FROM buffers
+	rows, err := db.QueryContext(ctx, `SELECT id, network_id, kind, closed, pinned, ordinary_unknown, ordinary_rank, pinned_rank, position FROM buffers
 		WHERE kind != 'server' AND NOT deleting ORDER BY `+lowerFunction+`(name), id`)
 	if err != nil {
 		return nil, fmt.Errorf("read the conversation order: %w", err)
 	}
 	rooms, err := collect(rows, func(rows *sql.Rows) (*placedRoom, error) {
 		var room placedRoom
-		err := rows.Scan(&room.id, &room.network, &room.kind, &room.closed, &room.pinned, &room.ordinary, &room.amongPins, &room.group)
+		err := rows.Scan(&room.id, &room.network, &room.kind, &room.closed, &room.pinned, &room.ordinaryUnknown, &room.ordinary, &room.amongPins, &room.group)
 		room.saved = room.spot
+		room.ordinaryUnknown = room.ordinaryUnknown && room.pinned && room.ordinary == 0
 		return &room, err
 	})
 	if err != nil {
@@ -91,8 +92,12 @@ func (p placements) find(id domain.BufferID) *placedRoom {
 	return nil
 }
 
+func (p placements) arranged(list domain.ConversationList) bool {
+	return slices.ContainsFunc(p, func(room *placedRoom) bool { return *room.rank(list) > 0 })
+}
+
 func (p placements) sort(list domain.ConversationList) {
-	if !slices.ContainsFunc(p, func(room *placedRoom) bool { return *room.rank(list) > 0 }) {
+	if !p.arranged(list) {
 		return
 	}
 	last := func(room *placedRoom) int { return cmp.Or(*room.rank(list), math.MaxInt) }
@@ -115,12 +120,11 @@ func (p placements) sequence(of listed) placements {
 func (p placements) saveSequence(of listed) {
 	place := 0
 	for _, room := range p {
-		rank := room.rank(of.list)
-		if *rank == 0 && room.list() != of {
+		if room.ordinaryUnknown && of.list != domain.ListPinned {
 			continue
 		}
 		place++
-		*rank = place
+		*room.rank(of.list) = place
 	}
 }
 
@@ -161,9 +165,28 @@ func (p placements) permute(order []domain.BufferID) {
 	}
 }
 
-func (r *Reader) ConversationOrder(ctx context.Context) (domain.ConversationsOrdered, error) {
+func (r *Reader) Arrangement(ctx context.Context) (Arrangement, error) {
 	rooms, err := loadPlacements(ctx, r.db)
-	return rooms.order(), err
+	if err != nil {
+		return Arrangement{}, err
+	}
+	saved := Arrangement{Order: rooms.order()}
+	for _, group := range rooms.groups() {
+		saved.Groups = append(saved.Groups, group.legacy())
+	}
+	return saved, nil
+}
+
+func (a Arrangement) Place(rooms []domain.Buffer) {
+	places := map[domain.BufferID]int{}
+	for _, group := range a.Groups {
+		for index, id := range group.Buffers {
+			places[id] = index + 1
+		}
+	}
+	for index := range rooms {
+		rooms[index].Position = places[rooms[index].ID]
+	}
 }
 
 func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) (Arrangement, error) {
@@ -187,9 +210,8 @@ func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order doma
 			sequence.saveSequence(moving.list())
 			return nil
 		}
-		moving.pinned = order.Pinned
-		sequence := rooms.sequence(moving.list())
-		sequence = slices.DeleteFunc(sequence, func(room *placedRoom) bool { return room == moving })
+		destination := moving.changePin()
+		sequence := rooms.sequence(destination).without(moving)
 		rank := slices.Index(order.Buffers, id)
 		others := slices.Concat(order.Buffers[:rank], order.Buffers[rank+1:])
 		sequence.permute(others)
@@ -200,54 +222,121 @@ func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order doma
 		case len(others) > 0:
 			at = slices.Index(sequence, rooms.find(others[0]))
 		}
-		slices.Insert(sequence, at, moving).saveSequence(moving.list())
+		slices.Insert(sequence, at, moving).saveSequence(destination)
 		return nil
 	}, id)
+}
+
+func (p placements) without(moving *placedRoom) placements {
+	return slices.DeleteFunc(p, func(room *placedRoom) bool { return room == moving })
+}
+
+func (r *placedRoom) changePin() listed {
+	r.pinned, r.ordinaryUnknown = !r.pinned, false
+	return r.list()
+}
+
+func (p placements) shown(of listed, move domain.ConversationMove) ([]domain.BufferID, bool) {
+	visible := make(map[domain.BufferID]bool, len(move.Visible))
+	for _, id := range move.Visible {
+		visible[id] = true
+	}
+	var current []domain.BufferID
+	for _, room := range p {
+		if !room.closed && room.list() == of && move.Shows(room.network, room.kind) && (move.Visible == nil || visible[room.id]) {
+			current = append(current, room.id)
+		}
+	}
+	return current, move.Visible == nil || len(current) == len(move.Visible)
 }
 
 func (s *Store) MoveConversation(ctx context.Context, id domain.BufferID, move domain.ConversationMove) (Arrangement, error) {
 	return s.arrange(ctx, func(rooms placements) error {
 		moving := rooms.find(id)
-		if moving == nil || moving.list().list != move.From {
-			return ErrNotFound
-		}
-		shown := make(map[domain.BufferID]bool, len(move.Visible))
-		for _, each := range move.Visible {
-			shown[each] = true
-		}
-		sequence := rooms.sequence(moving.list())
-		var current []domain.BufferID
-		for _, room := range sequence {
-			if !room.closed && room.list() == moving.list() && move.Shows(room.network, room.kind) && (move.Visible == nil || shown[room.id]) {
-				current = append(current, room.id)
-			}
-		}
-		if move.Visible != nil && len(current) != len(move.Visible) {
-			return ErrNotFound
-		}
-		target := cmp.Or(move.Before, move.After)
-		if !slices.Contains(current, id) || target == id || (target != 0 && !slices.Contains(current, target)) {
-			return ErrNotFound
-		}
-		next := slices.DeleteFunc(slices.Clone(current), func(each domain.BufferID) bool { return each == id })
-		at := 0
 		switch {
-		case move.Edge == domain.EdgeEnd:
-			at = len(next)
-		case target != 0:
-			at = slices.Index(next, target)
-			if move.After != 0 {
-				at++
-			}
+		case moving == nil || moving.closed || moving.list().list != move.From:
+			return ErrNotFound
+		case move.Restore:
+			return rooms.restore(moving, move.To)
+		case move.From != move.To:
+			return rooms.insert(moving, move)
 		}
-		next = slices.Insert(next, at, id)
-		if slices.Equal(next, current) {
-			return nil
-		}
-		sequence.permute(next)
-		sequence.saveSequence(moving.list())
-		return nil
+		return rooms.shift(moving, move)
 	}, id)
+}
+
+func (p placements) restore(moving *placedRoom, to domain.ConversationList) error {
+	unknown := moving.ordinaryUnknown
+	destination := moving.changePin()
+	if destination.list != to {
+		return ErrNotFound
+	}
+	sequence := p.sequence(destination).without(moving)
+	switch {
+	case moving.pinned && moving.amongPins == 0:
+		slices.Insert(sequence, 0, moving).saveSequence(destination)
+	case !moving.pinned && unknown && sequence.arranged(to):
+		append(sequence, moving).saveSequence(destination)
+	}
+	return nil
+}
+
+func (p placements) insert(moving *placedRoom, move domain.ConversationMove) error {
+	destination := moving.changePin()
+	sequence := p.sequence(destination).without(moving)
+	peers, current := sequence.shown(destination, move)
+	if destination.list != move.To || !current || !move.Shows(moving.network, moving.kind) {
+		return ErrNotFound
+	}
+	target := cmp.Or(move.Before, move.After)
+	below := move.After != 0 || move.Edge == domain.EdgeEnd
+	at := 0
+	switch {
+	case target != 0 && !slices.Contains(peers, target):
+		return ErrNotFound
+	case target == 0 && len(peers) > 0:
+		target = peers[0]
+		if below {
+			target = peers[len(peers)-1]
+		}
+	case target == 0 && below && !moving.pinned:
+		at = len(sequence)
+	}
+	if target != 0 {
+		at = slices.Index(sequence, p.find(target))
+		if below {
+			at++
+		}
+	}
+	slices.Insert(sequence, at, moving).saveSequence(destination)
+	return nil
+}
+
+func (p placements) shift(moving *placedRoom, move domain.ConversationMove) error {
+	sequence := p.sequence(moving.list())
+	peers, current := sequence.shown(moving.list(), move)
+	target := cmp.Or(move.Before, move.After)
+	if !current || !slices.Contains(peers, moving.id) || target == moving.id || (target != 0 && !slices.Contains(peers, target)) {
+		return ErrNotFound
+	}
+	next := slices.DeleteFunc(slices.Clone(peers), func(each domain.BufferID) bool { return each == moving.id })
+	at := 0
+	switch {
+	case move.Edge == domain.EdgeEnd:
+		at = len(next)
+	case target != 0:
+		at = slices.Index(next, target)
+		if move.After != 0 {
+			at++
+		}
+	}
+	next = slices.Insert(next, at, moving.id)
+	if slices.Equal(next, peers) {
+		return nil
+	}
+	sequence.permute(next)
+	sequence.saveSequence(moving.list())
+	return nil
 }
 
 func (s *Store) ResetConversations(ctx context.Context, reset domain.ConversationReset) (Arrangement, error) {
@@ -255,7 +344,7 @@ func (s *Store) ResetConversations(ctx context.Context, reset domain.Conversatio
 		found := false
 		for _, room := range rooms {
 			if room.ordinaryList() == (listed{list: reset.List, network: reset.Network}) {
-				room.ordinary = 0
+				room.ordinary, room.ordinaryUnknown = 0, false
 				found = true
 			}
 		}
@@ -276,16 +365,17 @@ func (s *Store) arrange(ctx context.Context, change func(placements) error, move
 	if err != nil {
 		return Arrangement{}, err
 	}
+	before := rooms.groups()
 	if err := change(rooms); err != nil {
 		return Arrangement{}, err
 	}
-	groups := rooms.regroup(moved)
+	groups := rooms.regroup(before, moved)
 	for _, room := range rooms {
 		if room.spot == room.saved {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE buffers SET pinned = ?, ordinary_rank = ?, pinned_rank = ?, position = ? WHERE id = ?`,
-			room.pinned, room.ordinary, room.amongPins, room.group, room.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE buffers SET pinned = ?, ordinary_unknown = ?, ordinary_rank = ?, pinned_rank = ?, position = ? WHERE id = ?`,
+			room.pinned, room.ordinaryUnknown, room.ordinary, room.amongPins, room.group, room.id); err != nil {
 			return Arrangement{}, fmt.Errorf("place conversation %d: %w", room.id, err)
 		}
 	}
@@ -295,33 +385,51 @@ func (s *Store) arrange(ctx context.Context, change func(placements) error, move
 	return Arrangement{Order: rooms.order(), Groups: groups}, nil
 }
 
-func (p placements) regroup(moved domain.BufferID) []domain.BuffersOrdered {
-	members := map[peers]placements{}
-	var keys []peers
+func (p placements) groups() []placements {
+	rooms := make(map[domain.BufferID]*placedRoom, len(p))
 	for _, room := range p {
-		if _, known := members[room.peers()]; !known {
-			keys = append(keys, room.peers())
-		}
-		members[room.peers()] = append(members[room.peers()], room)
+		rooms[room.id] = room
 	}
-	var groups []domain.BuffersOrdered
-	for _, key := range keys {
-		rooms := members[key]
-		rooms.sort(rooms[0].list().list)
-		group := domain.BuffersOrdered{Pinned: key.pinned}
-		var changed, open bool
-		for index, room := range rooms {
+	order := p.order()
+	places := map[peers]int{}
+	var groups []placements
+	for _, id := range slices.Concat(order.Pinned, order.Channels, order.Direct) {
+		room := rooms[id]
+		place, known := places[room.peers()]
+		if !known {
+			place = len(groups)
+			places[room.peers()] = place
+			groups = append(groups, nil)
+		}
+		groups[place] = append(groups[place], room)
+	}
+	return groups
+}
+
+func (p placements) legacy() domain.BuffersOrdered {
+	group := domain.BuffersOrdered{Buffers: make([]domain.BufferID, len(p)), Pinned: p[0].pinned}
+	for index, room := range p {
+		group.Buffers[index] = room.id
+	}
+	return group
+}
+
+func (p placements) regroup(before []placements, moved domain.BufferID) []domain.BuffersOrdered {
+	var changed []domain.BuffersOrdered
+	for _, group := range p.groups() {
+		affected := !slices.ContainsFunc(before, func(old placements) bool { return slices.Equal(old, group) })
+		open := false
+		for index, room := range group {
 			room.group = 0
 			if *room.rank(room.list().list) > 0 {
 				room.group = index + 1
 			}
-			changed = changed || room.id == moved || room.group != room.saved.group || room.pinned != room.saved.pinned
+			affected = affected || room.id == moved || room.group != room.saved.group
 			open = open || !room.closed
-			group.Buffers = append(group.Buffers, room.id)
 		}
-		if changed && open {
-			groups = append(groups, group)
+		if affected && open {
+			changed = append(changed, group.legacy())
 		}
 	}
-	return groups
+	return changed
 }

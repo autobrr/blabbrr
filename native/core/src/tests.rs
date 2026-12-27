@@ -1282,6 +1282,67 @@ fn pins_move_past_other_networks_only_when_the_server_lists_the_order() {
 }
 
 #[test]
+fn a_pin_returns_to_its_place_only_when_the_server_remembers_it() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order", "conversation-pins"])
+        } else {
+            json!(["conversation-order"])
+        };
+        chat.response(version, server);
+        let room = |id: u64, kind: &str, pinned: bool| json!({"id":id,"network":1,"kind":kind,"name":format!("room{id}"),"pinned":pinned,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["buffers"] = json!([
+            room(11, "channel", true),
+            room(12, "channel", true),
+            room(21, "query", false),
+            room(22, "query", false)
+        ]);
+        initial["order"] = json!({"pinned":[11,12],"channels":[],"direct":[21,22]});
+        chat.frame("snapshot", initial);
+        for (id, pinned, restored, older) in [
+            (
+                21,
+                true,
+                json!({"from":"direct","to":"pinned","restore":true}),
+                json!({"buffers":[21],"pinned":true}),
+            ),
+            (
+                12,
+                false,
+                json!({"from":"pinned","to":"channels","restore":true}),
+                json!({"buffers":[12],"pinned":false}),
+            ),
+        ] {
+            chat.effects.clear();
+            chat.order_buffer(id, pinned, None);
+            let (path, body) = if listed {
+                (format!("/buffers/{id}/place"), restored)
+            } else {
+                (format!("/buffers/{id}/order"), older)
+            };
+            let sent: Vec<_> = chat
+                .effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Http {
+                        method, path, body, ..
+                    } if method == "PUT" => Some((path.as_str(), body.as_ref())),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                matches!(sent[..], [(asked, Some(sent))] if asked.ends_with(&path) && *sent == body),
+                "{sent:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn one_list_is_sorted_only_when_the_server_offers_it() {
     for listed in [true, false] {
         let mut chat = comparing();

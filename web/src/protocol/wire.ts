@@ -462,9 +462,11 @@ export type MentionHit = MentionPreview["hits"][number]
 export type Buffer = z.infer<typeof buffer> & { readonly place?: number }
 export type ConversationOrder = z.infer<typeof conversationOrder>
 
+export type ConversationList = "pinned" | "channels" | "direct"
+
 export type ConversationMove = {
-  readonly from: "pinned" | "channels" | "direct"
-  readonly to: "pinned" | "channels" | "direct"
+  readonly from: ConversationList
+  readonly to: ConversationList
   readonly view: "mixed" | "channels" | "direct" | "network"
   readonly network?: NetworkId
   readonly visible?: readonly BufferId[]
@@ -472,6 +474,8 @@ export type ConversationMove = {
   readonly after?: BufferId
   readonly edge?: "start" | "end"
 }
+
+export type PinChange = ConversationMove | (Pick<ConversationMove, "from" | "to"> & { readonly restore: true })
 export type Topic = z.infer<typeof topic>
 export type NetworkStatus = z.infer<typeof networkStatus>
 export type NetworkMute = z.infer<typeof networkMute>

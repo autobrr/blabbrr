@@ -29,6 +29,6 @@ func (b *Bouncer) setTopic(ctx context.Context, running *network, target string,
 	if err != nil || !moved {
 		return err
 	}
-	b.hub.Publish(domain.BufferChanged{Buffer: changed})
+	b.publishRoom(ctx, changed)
 	return nil
 }
