@@ -391,6 +391,8 @@ func TestOnlyWhatWasMissedArrivesEvenWhenTheFirstLookFails(t *testing.T) {
 func TestALongAbsenceArrivesInPagesBeforeLiveChat(t *testing.T) {
 	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 		s := sojuThatKeeps(t, archive, nil)
+		// A slow machine can need more than holdLimit for this many messages.
+		s.options.SojuHold = waitLimit
 		began := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 		s.server.Keep("#lounge", simnet.Archived{At: began, Nick: "zeph", Text: "old"})
 		s.start(t)

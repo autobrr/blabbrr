@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -26,7 +27,7 @@ type intake struct {
 }
 
 // hold keeps what arrives after a sign-in until what was missed before it is
-// in place. It ends on its own after holdLimit.
+// in place. It ends on its own after holdLimit, or Options.SojuHold.
 type hold struct {
 	entries []heldEntry
 	next    int
@@ -180,7 +181,7 @@ func (c *catchUp) startHold() {
 		return
 	}
 	held := &hold{ended: make(chan struct{})}
-	held.timer = time.AfterFunc(holdLimit, func() {
+	held.timer = time.AfterFunc(cmp.Or(c.bouncer.options.SojuHold, holdLimit), func() {
 		_ = c.bouncer.queue(c.ctx, operation{finish: true, run: func(context.Context) {
 			if c.hold == held {
 				c.log.Debug().Int("lines", len(held.entries)).Msg("live chat goes on before the missed messages")

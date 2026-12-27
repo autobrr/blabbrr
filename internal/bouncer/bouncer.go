@@ -86,6 +86,7 @@ type Options struct {
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
 	SojuPatience    time.Duration
+	SojuHold        time.Duration
 	Move            MoveTiming
 	Icons           IconSource
 	Previews        PreviewSource
