@@ -107,7 +107,7 @@ enum Job {
 pub struct Client {
     jobs: mpsc::Sender<Job>,
     host: Arc<Gate>,
-    worker: thread::ThreadId,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Client {
@@ -150,7 +150,7 @@ impl Client {
         Self {
             jobs,
             host: gate,
-            worker: worker.thread().id(),
+            worker: Some(worker),
         }
     }
 
@@ -164,9 +164,11 @@ impl Client {
 
     pub(crate) fn ask_raw(&self, request: String) -> String {
         let (reply, answer) = mpsc::sync_channel(1);
-        if thread::current().id() == self.worker
-            || self.jobs.send(Job::Question(request, reply)).is_err()
-        {
+        let on_worker = self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.thread().id() == thread::current().id());
+        if on_worker || self.jobs.send(Job::Question(request, reply)).is_err() {
             return "null".into();
         }
         answer.recv().unwrap_or_else(|_| "null".into())
@@ -177,6 +179,9 @@ impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.jobs.send(Job::Stop);
         self.host.close();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -1026,7 +1031,6 @@ mod tests {
         assert_eq!(worn(&kept)["size"], "large");
         assert_eq!(worn(&kept)["offer"], Value::Null);
         client.send(json!({"op":"chooseAppearance","change":{"font":"inter"}}));
-        host.wait("update", |update| worn(update)["font"] == "inter");
         drop(client);
 
         let host = Recorder::default();

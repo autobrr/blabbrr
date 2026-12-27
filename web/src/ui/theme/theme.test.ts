@@ -98,6 +98,7 @@ function rig(options: { stored?: Record<string, string>; dark?: boolean; catalog
     },
     choose(change) {
       const choices = { ...state.choices, ...change, variations: { ...state.choices.variations, ...change.variations } }
+      if (JSON.stringify(choices) === JSON.stringify(state.choices)) return
       values.set(choiceKey, JSON.stringify(choices))
       publish(choices)
     },
@@ -320,6 +321,41 @@ describe("the controller", () => {
     await answer("ink", "load")
     expect(facts(doc).theme).toBe("ink")
     expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, shown: { id: "ink" } })
+  })
+
+  test("choosing the saved theme again ends the preview of another", async () => {
+    const { doc, controller, answer } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "home", variations: {} }) } })
+    controller.start()
+    controller.preview("paper")
+    await answer("paper", "load")
+    controller.choose({ theme: "home" })
+    controller.preview(null)
+    expect(facts(doc)).toMatchObject({ theme: "home", scheme: "light dark" })
+    expect(controller.getState()).toMatchObject({ chosen: { id: "home" }, shown: { id: "home" } })
+  })
+
+  test("choosing the saved theme again stops waiting for another", async () => {
+    const { doc, controller, answer } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "home", variations: {} }) } })
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.choose({ theme: "home" })
+    expect(controller.getState().loading).toBeNull()
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("home")
+  })
+
+  test("a theme chosen in another tab replaces one that is still loading here", async () => {
+    const { doc, controller, values, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    publish({ mode: "dark" })
+    expect(controller.getState().loading).toBe("both")
+    publish({ theme: "ink", mode: "dark" })
+    await answer("ink", "load")
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("ink")
+    expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, loading: null })
+    expect(values.has(choiceKey)).toBe(false)
   })
 
   test("a choice made in another tab shows here, until the controller is stopped", async () => {

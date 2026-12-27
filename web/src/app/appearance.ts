@@ -53,7 +53,7 @@ export function appearanceStore(view: Window): Store {
     read: (key) => parsed(text(prefix + key)) ?? (key === "legacy" ? legacy() : null),
     write(key, value) {
       const saved = put(prefix + key, value === null ? null : JSON.stringify(value))
-      if (key === "legacy") for (const old of legacyKeys) put(old, null)
+      if (key === "legacy" && !saved) for (const old of legacyKeys) put(old, null)
       return saved
     },
     follow(changed) {

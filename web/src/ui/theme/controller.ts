@@ -147,10 +147,8 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     const next = source.getState()
     if (next === kept) return
     const replaced = next.owner !== kept.owner
-    if (replaced) {
-      pendingChoice = null
-      previewing = null
-    }
+    if (replaced || next.choices.theme !== kept.choices.theme) pendingChoice = null
+    if (replaced) previewing = null
     kept = next
     choice = themeChoice(catalog, next.choices)
     if (replaced) paint(resolveTarget(catalog, choice, catalog.themes[0].id, systemDark.matches))
@@ -159,8 +157,10 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
   }
 
   function keep(change: AppearanceChoices): void {
+    const before = turn
     source.choose(change)
     follow()
+    if (turn === before) show()
   }
 
   function show(): void {

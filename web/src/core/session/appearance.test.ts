@@ -706,7 +706,6 @@ describe("a device that is out of space", () => {
     expect(tab.state()).toMatchObject({ choices: legacyChoices, offer: null })
     tab.session.chooseAppearance({ mode: "dark" })
     expect(tab.state()).toMatchObject({ choices: { ...legacyChoices, mode: "dark" }, offer: null })
-    expect(desk.values.get("legacy")).toBe(JSON.stringify({ choices: legacyChoices }))
     desk.full.on = false
     const next = desk.open(host)
     await next.start()
@@ -714,6 +713,24 @@ describe("a device that is out of space", () => {
     await next.session.answerAppearance("keep")
     expect(next.state()).toMatchObject({ choices: legacyChoices, offer: null })
     expect(desk.values.get("legacy")).toBe('"retired"')
+  })
+
+  it("saves the previous appearance before retiring it when a second try has space", async () => {
+    const desk = device({ choices: legacyChoices })
+    const host = server(modern("ada", "a1"))
+    const tab = desk.open(host)
+    await tab.start()
+    desk.full.on = true
+    await tab.session.answerAppearance("keep")
+    await tab.session.signOut()
+    await tab.signIn(modern("ada", "a1"))
+    expect(tab.offer()).toEqual({ gate: true })
+    desk.full.on = false
+    await tab.session.answerAppearance("keep")
+    expect(tab.state()).toMatchObject({ choices: legacyChoices, offer: null })
+    const next = desk.open(host)
+    await next.start()
+    expect(next.state()).toMatchObject({ choices: legacyChoices, offer: null })
   })
 
   it("keeps the choices from an older server, and a question that was put off stays in Appearance", async () => {

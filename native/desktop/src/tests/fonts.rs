@@ -1,4 +1,6 @@
-use super::*;
+use super::{appearance_offer::open, provider::Keyring, *};
+use blabbrr_core::SessionStore;
+use std::sync::Arc;
 
 fn ready(rt: &mut Runtime<Window>) {
     rt.settle_all();
@@ -300,12 +302,16 @@ fn chat_fonts() {
     );
     ready(&mut rt);
     try_fonts(&mut rt, &web);
-    let look = rt.state.look.clone();
+    let server = string(&rt.state.settings["server"]).to_owned();
+    let settings = json!({
+        "server": server, "remember": true, "appearance": rt.state.settings["appearance"],
+    });
     drop(rt);
 
-    let mut rt = focused_window((1280., 800.));
+    let keyring = Arc::new(Keyring::default());
+    keyring.save(&format!("{server}/api"), Some("session=fixture"));
+    let mut rt = open(settings, &server, &keyring);
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
-    put_on(&mut rt, look);
     ready(&mut rt);
     compare_families(&rt, &web["kept"]);
     let from = text_point(&rt, "text-83", 2);

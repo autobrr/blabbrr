@@ -11,7 +11,7 @@ beforeEach(() => { localStorage.clear() })
 afterEach(() => { vi.restoreAllMocks() })
 
 describe("the saved appearance of a browser", () => {
-  it("reads the older choices as one record without changing them", () => {
+  it("retires the older choices and leaves them for an older version", () => {
     localStorage.setItem("snug.theme", JSON.stringify({ theme: "nord", mode: "dark", variations: { catppuccin: "peach" } }))
     localStorage.setItem("snug.text", '"large"')
     localStorage.setItem("blabbrr.chatFont", "inter")
@@ -19,10 +19,18 @@ describe("the saved appearance of a browser", () => {
     expect(store.read("legacy")).toEqual({
       choices: { theme: "nord", mode: "dark", variations: { catppuccin: "peach" }, font: "inter", size: "large" },
     })
-    expect(localStorage).toHaveLength(3)
+    const older = Object.fromEntries(Object.entries(localStorage))
     store.write("legacy", "retired")
-    expect(Object.entries(localStorage)).toEqual([[prefix + "legacy", '"retired"']])
+    expect(Object.fromEntries(Object.entries(localStorage))).toEqual({ ...older, [prefix + "legacy"]: '"retired"' })
     expect(appearanceStore(window).read("legacy")).toBe("retired")
+  })
+
+  it("removes the older choices when there is no space to retire them", () => {
+    localStorage.setItem("snug.text", '"large"')
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError") })
+    appearanceStore(window).write("legacy", "retired")
+    full.mockRestore()
+    expect(appearanceStore(window).read("legacy")).toBeNull()
   })
 
   it.each([
@@ -87,8 +95,11 @@ describe("the saved appearance of a browser", () => {
     expect(next.getState().appearance).toMatchObject({ choices: {}, offer: { gate: true } })
     await next.answerAppearance("keep")
     expect(next.getState().appearance).toMatchObject({ choices, offer: null })
-    expect(localStorage.getItem("snug.theme")).toBeNull()
+    expect(Object.fromEntries(Object.entries(localStorage))).toMatchObject(older)
     next.stop()
+    const again = await open()
+    expect(again.getState().appearance).toMatchObject({ choices, offer: null })
+    again.stop()
   })
 
   it("sees another tab sign out even when the last appearance change did not fit", () => {

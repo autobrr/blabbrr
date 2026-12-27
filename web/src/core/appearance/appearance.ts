@@ -100,8 +100,10 @@ export function createAppearance(
 
   const readProfile = (key: string) => profileIn(store.read(key))
 
+  const saveProfile = (key: string, profile: Profile) => store.write(key, same(profile, emptyProfile) ? null : profile)
+
   const writeProfile = (key: string, profile: Profile) => {
-    return same(profile, readProfile(key)) || store.write(key, same(profile, emptyProfile) ? null : profile)
+    if (!same(profile, readProfile(key))) saveProfile(key, profile)
   }
 
   const homeOf = ({ id, username }: Holder) => id === null ? localProfile(username) : profileKey(id)
@@ -185,7 +187,7 @@ export function createAppearance(
       if (answer === "later") {
         writeProfile(home, { ...profile, deferred: true })
       } else {
-        if (writeProfile(home, { ...emptyProfile, choices: answer === "keep" ? mergedChoices(profile.choices, waiting) : profile.choices })) {
+        if (saveProfile(home, { ...emptyProfile, choices: answer === "keep" ? mergedChoices(profile.choices, waiting) : profile.choices })) {
           if (next.id !== null) writeProfile(localProfile(account.username), emptyProfile)
           if (!isFollowing(legacyFor(account))) store.write(legacyKey, retired)
         } else settledHere = true

@@ -19,7 +19,7 @@ fn size(id: &str) -> usize {
         .unwrap()
 }
 
-fn open(settings: Value, server: &str, keyring: &Arc<Keyring>) -> Runtime<Window> {
+pub(super) fn open(settings: Value, server: &str, keyring: &Arc<Keyring>) -> Runtime<Window> {
     let mut rt = focused_window((1280., 800.));
     rt.update(|s, _| {
         s.clear_local_session();
