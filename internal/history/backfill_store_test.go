@@ -120,6 +120,72 @@ func TestOldRepliesPointAtTheirMessage(t *testing.T) {
 	}
 }
 
+func TestALateReplyInABusyChatPointsAtItsOldMessage(t *testing.T) {
+	b := openReserved(t)
+	room := b.open(t, b.network, "#room")
+	question := line(room, 0, "oak", "question")
+	question.MsgID = "asked"
+	var live []Draft
+	for i := range comparedAtOnce {
+		live = append(live, line(room, 10+i, "zeph", "chatter "+strconv.Itoa(i)))
+	}
+	answer := line(room, 10+comparedAtOnce, "ivy", "answer")
+	answer.Origin.ReplyTo, answer.Reply.MsgID = question.MsgID, question.MsgID
+	b.say(t, append(live, answer)...)
+	b.stage(t, room, "", "end", question)
+	b.settle(t)
+	b.place(t)
+	b.pointsAt(t, room, "answer", "question")
+}
+
+func TestALiveReplyDuringTheImportPointsAtItsOldMessage(t *testing.T) {
+	for _, moment := range []string{"fetched", "partly placed"} {
+		t.Run(moment, func(t *testing.T) {
+			b := openReserved(t)
+			room, other := b.open(t, b.network, "#room"), b.open(t, b.network, "#other")
+			question, elsewhere := line(room, 1, "oak", "question"), line(other, 0, "oak", "same id elsewhere")
+			question.MsgID, elsewhere.MsgID = "asked", "asked"
+			answer := line(room, 900, "ivy", "answer")
+			answer.Origin.ReplyTo, answer.Reply.MsgID = "asked", "asked"
+			old := []Draft{question}
+			for i := range placedPerStep {
+				old = append(old, line(room, 10+i, "zeph", "chatter"))
+			}
+			b.stage(t, other, "", "end", elsewhere)
+			b.stage(t, room, "", "end", old...)
+			if moment == "fetched" {
+				b.say(t, answer)
+			}
+			b.settle(t)
+			if step, err := b.store.PlaceBackfill(t.Context(), b.network); err != nil || step.Done {
+				t.Fatalf("the first step gave %+v: %v", step, err)
+			}
+			if moment == "partly placed" {
+				b.say(t, answer)
+			}
+			b.place(t)
+			b.pointsAt(t, room, "answer", "question")
+		})
+	}
+}
+
+func TestAnOldReplyPointsAtItsLiveMessage(t *testing.T) {
+	b := openReserved(t)
+	room, other := b.open(t, b.network, "#room"), b.open(t, b.network, "#other")
+	question, elsewhere := line(room, 1, "oak", "question"), line(other, 1, "oak", "same id elsewhere")
+	question.MsgID, elsewhere.MsgID = "asked", "asked"
+	answer := line(room, 2, "ivy", "answer")
+	answer.MsgID, answer.Origin.ReplyTo = "answered", "asked"
+	b.say(t, elsewhere, question, line(room, 3, "zeph", "live"))
+	b.stage(t, room, "", "end", line(room, 0, "zeph", "old"), question, answer)
+	b.settle(t)
+	b.place(t)
+	b.pointsAt(t, room, "answer", "question")
+	if got, want := b.texts(t, room), []string{"old", "answer", "question", "live"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
+	}
+}
+
 func TestDeletedChatsLeaveTheirOldMessagesOut(t *testing.T) {
 	b := openReserved(t)
 	kept, gone := b.open(t, b.network, "#kept"), b.open(t, b.network, "ivy")
@@ -571,4 +637,55 @@ func collectText(rows *sql.Rows) ([]string, error) {
 		var text string
 		return text, row.Scan(&text)
 	})
+}
+
+func TestOldMessagesStayOfflineAfterAnOfflineImport(t *testing.T) {
+	for name, interrupted := range map[string]bool{"at once": false, "resumed": true} {
+		t.Run(name, func(t *testing.T) {
+			original := openReserved(t)
+			room := original.open(t, original.network, "#room")
+			neighbor := original
+			neighbor.network = original.addNetwork(t, "neighbor")
+			next := neighbor.open(t, neighbor.network, "#next")
+			original.say(t, line(room, 900, "zeph", "live"), line(next, 901, "zeph", "live next door"))
+
+			b := original.importOffline(t, "ten days old", 10, interrupted)
+			page := BackfillPage{Buffer: room, Through: "end", Lines: []Draft{line(room, 700, "oak", "three days old")}}
+			if err := b.store.StageBackfill(t.Context(), b.network, page); !errors.Is(err, ErrNothingReserved) {
+				t.Fatalf("fetching after an offline import answered %v", err)
+			}
+			if _, err := b.reader.Backfill(t.Context(), b.network); !errors.Is(err, ErrNothingReserved) {
+				t.Fatalf("the network still offers its reserved IDs: %v", err)
+			}
+			neighbor.store, neighbor.reader = b.store, b.reader
+			neighbor.stage(t, next, "", "end", line(next, 1, "oak", "old next door"))
+			neighbor.settle(t)
+			neighbor.place(t)
+			if got, want := b.texts(t, next), []string{"old next door", "live next door"}; !slices.Equal(got, want) {
+				t.Fatalf("the other network reads %q, want %q", got, want)
+			}
+
+			b = b.importOffline(t, "three days old", 700, false)
+			if got, want := b.texts(t, room), []string{"ten days old", "three days old", "live"}; !slices.Equal(got, want) {
+				t.Fatalf("the chat reads %q, want %q", got, want)
+			}
+			b.say(t, line(room, 950, "zeph", "after the import"))
+			if got := b.texts(t, room); got[len(got)-1] != "after the import" {
+				t.Fatalf("the chat reads %q", got)
+			}
+		})
+	}
+}
+
+func TestAnOfflineImportThatAddsNothingKeepsTheReservedIDs(t *testing.T) {
+	b := openReserved(t)
+	room := b.open(t, b.network, "#room")
+	b.say(t, line(room, 900, "oak", "live"))
+	b = b.importOffline(t, "live", 900, false)
+	b.stage(t, room, "", "end", line(room, 1, "oak", "old"))
+	b.settle(t)
+	b.place(t)
+	if got, want := b.texts(t, room), []string{"old", "live"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
+	}
 }
