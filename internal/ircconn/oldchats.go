@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -592,7 +593,8 @@ func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli
 		if len(backward) < o.page {
 			read.crowded = false
 			if read.through == since || !slices.ContainsFunc(backward, inMilliseconds) && !sameLines(read.lines, backward) {
-				read.lines = backward
+				read.lines = withMissing(backward, read.lines)
+				slices.SortStableFunc(read.lines, func(a, b oldLine) int { return cmp.Compare(a.at, b.at) })
 			}
 			return read, nil
 		}
@@ -606,13 +608,33 @@ func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli
 }
 
 // joinMoment puts both ends of a crowded moment together, with what they share
-// once. Only an ID shows that they meet, since people can repeat a text.
+// once. soju on PostgreSQL gives the messages of one moment in any order, so
+// the ends can share more than where they meet. Then only what the first end
+// lacks is added. Only IDs show that nothing is missing in between, since
+// people can repeat a text.
 func joinMoment(first, last []oldLine) (lines []oldLine, unsure bool) {
 	shared := min(len(first), len(last))
-	for !slices.EqualFunc(first[len(first)-shared:], last[:shared], func(a, b oldLine) bool { return a.sum == b.sum }) {
+	for !slices.EqualFunc(first[len(first)-shared:], last[:shared], func(a, b oldLine) bool { return a.key() == b.key() }) {
 		shared--
 	}
+	inFirst, inLast := countLines(first), countLines(last)
+	once := func(line oldLine) bool { return inFirst[line.key()] == 1 && inLast[line.key()] == 1 }
+	if !slices.ContainsFunc(last[:shared], once) || slices.ContainsFunc(last[shared:], once) {
+		return withMissing(first, last), true
+	}
 	return slices.Concat(first, last[shared:]), !slices.ContainsFunc(last[:shared], hasID)
+}
+
+func withMissing(lines, others []oldLine) []oldLine {
+	have, all := countLines(lines), slices.Clone(lines)
+	for _, line := range others {
+		if have[line.key()] > 0 {
+			have[line.key()]--
+			continue
+		}
+		all = append(all, line)
+	}
+	return all
 }
 
 func hasID(line oldLine) bool {
@@ -635,26 +657,27 @@ func nearer(since, through, newest domain.UnixMilli, lines []oldLine) domain.Uni
 
 func inMilliseconds(line oldLine) bool { return line.at%1000 != 0 }
 
-func sameLines(a, b []oldLine) bool {
-	if len(a) != len(b) {
-		return false
+func sameLines(a, b []oldLine) bool { return maps.Equal(countLines(a), countLines(b)) }
+
+type lineKey struct {
+	at          domain.UnixMilli
+	target, sum string
+}
+
+func (l oldLine) key() lineKey {
+	key := lineKey{at: l.at, sum: l.sum}
+	if len(l.message.Params) > 0 {
+		key.target = l.message.Params[0]
 	}
-	type mark struct {
-		at  domain.UnixMilli
-		sum string
+	return key
+}
+
+func countLines(lines []oldLine) map[lineKey]int {
+	counts := make(map[lineKey]int, len(lines))
+	for _, line := range lines {
+		counts[line.key()]++
 	}
-	left := make(map[mark]int, len(a))
-	for _, line := range a {
-		left[mark{line.at, line.sum}]++
-	}
-	for _, line := range b {
-		seen := mark{line.at, line.sum}
-		if left[seen] == 0 {
-			return false
-		}
-		left[seen]--
-	}
-	return true
+	return counts
 }
 
 func betweenRequest(chat string, from, to domain.UnixMilli, limit int) []string {

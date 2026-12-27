@@ -372,8 +372,8 @@ func TestACrowdedMomentKeepsWhatSojuHandsOut(t *testing.T) {
 		crowd{name: "1500 looped with IDs", said: looped(1500, 7), want: looped(1500, 7), ids: true},
 		crowd{name: "2500 different", said: numbered(2500), want: ends(numbered(2500)), gap: true},
 		crowd{name: "2500 different with IDs", said: numbered(2500), want: ends(numbered(2500)), ids: true, gap: true},
-		crowd{name: "2500 looped out of step", said: looped(2500, 950), want: looped(1550, 950), gap: true},
-		crowd{name: "2850 looped that share none", said: looped(2850, 950), want: ends(looped(2850, 950)), gap: true},
+		crowd{name: "2500 looped out of step", said: looped(2500, 950), want: slices.Concat(numbered(950), numbered(600)[550:]), gap: true},
+		crowd{name: "2850 looped that share none", said: looped(2850, 950), want: slices.Concat(numbered(950), numbered(950)[900:]), gap: true},
 		crowd{name: "two texts", said: spam, want: spam, gap: true},
 	)
 	for _, period := range []int{1, 2, 600, 950, 990} {
@@ -423,6 +423,51 @@ func TestACrowdedMomentKeepsWhatSojuHandsOut(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestACrowdedMomentInAnyOrderIsKeptOnce(t *testing.T) {
+	at := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1).Add(9*time.Hour + 123*time.Millisecond)
+	ops := numbered(1890)
+	ops[10], ops[1889] = "to the ops first", "to the ops first"
+	for name, crowd := range map[string]struct {
+		said   []string
+		ids    bool
+		turned int
+		target map[int]string
+	}{
+		"as PostgreSQL turned it": {said: numbered(1001), turned: 220},
+		"with IDs":                {said: numbered(1001), turned: 220, ids: true},
+		"with a few equal":        {said: withThreeEvery(150, "ok", numbered(1001)), turned: 220},
+		"meeting at one line":     {said: numbered(1001), turned: 899},
+		"to the ops and to all":   {said: ops, target: map[int]string{10: "@#room"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stored []simnet.Archived
+			for i, text := range crowd.said {
+				said := simnet.Archived{At: at, Nick: "zeph", Text: text, Target: crowd.target[i]}
+				if crowd.ids {
+					said.MsgID = "m" + strconv.Itoa(i)
+				}
+				stored = append(stored, said)
+			}
+			stored = append(stored, simnet.Archived{At: at.Add(time.Minute), Nick: "zeph", Text: "after"})
+			lines, _, gaps := chatWithGaps(t, openOldChats(t, &simnet.Archive{Chats: map[string][]simnet.Archived{"#room": stored}, Turned: crowd.turned}), "#room")
+			got, want := textsFrom(lines), append(slices.Clone(crowd.said), "after")
+			for i, target := range crowd.target {
+				want[i] = target + ": " + want[i]
+			}
+			if !slices.Equal(got[:min(900, len(got))], want[:900]) || got[len(got)-1] != "after" {
+				t.Error("the messages lost their order")
+			}
+			slices.Sort(got)
+			if slices.Sort(want); !slices.Equal(got, want) {
+				t.Errorf("fetched %d messages, want each of the %d once", len(got), len(want))
+			}
+			if gaps != 1 {
+				t.Errorf("reported %d gaps, want 1", gaps)
+			}
+		})
 	}
 }
 
