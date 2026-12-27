@@ -28,6 +28,8 @@ type intake struct {
 type hold struct {
 	entries []heldEntry
 	next    int
+	// only names the chats to hold. It is nil for all of them.
+	only []string
 	// listed is set once soju named every chat with news. Then only the
 	// waiting ones are held.
 	listed  bool
@@ -66,7 +68,7 @@ func isChat(chat string) func(string) bool {
 }
 
 func (h *hold) covers(chat string) bool {
-	if chat == "" || slices.ContainsFunc(h.done, isChat(chat)) {
+	if chat == "" || slices.ContainsFunc(h.done, isChat(chat)) || h.only != nil && !slices.ContainsFunc(h.only, isChat(chat)) {
 		return false
 	}
 	return !h.listed || slices.ContainsFunc(h.waiting, isChat(chat))
@@ -110,7 +112,7 @@ func (b *Bouncer) holdsBack(op operation) bool {
 
 func (c *catchUp) startHold() {
 	if c.hold != nil {
-		c.hold.listed, c.hold.waiting, c.hold.done = false, nil, nil
+		c.hold.only, c.hold.listed, c.hold.waiting, c.hold.done = nil, false, nil, nil
 		return
 	}
 	held := &hold{ended: make(chan struct{})}
@@ -123,6 +125,22 @@ func (c *catchUp) startHold() {
 		}})
 	})
 	c.hold = held
+}
+
+// holdAfter holds a chat until its message that could not be saved is fetched.
+// Only the first failure starts a hold, so a message that is refused every
+// time does not keep live chat waiting.
+func (c *catchUp) holdAfter(line *ircconn.Line) {
+	chat := chatOf(line)
+	if chat == "" || !line.Kind.Conversational() || line.Unconfirmed || !c.compares() {
+		return
+	}
+	if c.hold == nil && c.current && !c.closed && c.soon() {
+		c.startHold()
+		c.hold.only = []string{chat}
+	} else if c.hold != nil && c.hold.only != nil {
+		c.hold.listed, c.hold.only = false, append(c.hold.only, chat)
+	}
 }
 
 // giveUp lets everything go that is held.
