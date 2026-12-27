@@ -34,6 +34,7 @@ export function resolveTarget(catalog: Catalog, choice: Choice, previewing: stri
 
 export const appearance = {
   title: "Appearance",
+  theme: "Theme",
   search: "Find a theme",
   hint: "Move through the list to try a theme on. It is kept when you pick it.",
   empty: "No theme has that name.",

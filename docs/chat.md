@@ -19,6 +19,14 @@ Both choices apply to saved and new messages on all your devices. They leave cha
 
 See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
 
+## Choose a chat font
+
+Open **Settings → Appearance** and try a font in **Chat font**. The preview uses messages from the conversation you have open. If there are no messages, it uses examples.
+
+Choose **Use this font** to save your choice on this device or **Cancel** to keep the font you had. The font applies to messages and the text you type, even when you switch themes. Choose **Theme default** to use each theme’s own font again.
+
+**Text size** changes the whole app, including the sidebar and menus. In **Jump to**, search for **Change the theme**, **Change the text size** or **Change the chat font**.
+
 ## Keyboard shortcuts
 
 Press **Ctrl+/** to see the shortcuts in your browser or Rune. On Mac, use **Option** for **Alt** and **⌘** for **Ctrl**.

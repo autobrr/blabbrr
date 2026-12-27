@@ -180,10 +180,15 @@ impl Drop for Client {
 }
 
 pub fn catalog() -> String {
+    let fonts: Vec<_> = layout::CHAT_FONTS
+        .iter()
+        .map(|(id, family)| json!({"id":id, "family":family}))
+        .collect();
     format!(
-        r#"{{"themes":{},"textSizes":{}}}"#,
+        r#"{{"themes":{},"textSizes":{},"chatFonts":{}}}"#,
         layout::THEMES,
-        json!(layout::SIZES)
+        json!(layout::SIZES),
+        json!(fonts)
     )
 }
 
@@ -1219,12 +1224,20 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_lists_themes_and_text_sizes() {
+    fn the_catalog_lists_themes_text_sizes_and_chat_fonts() {
         let catalog: Value = serde_json::from_str(&catalog()).unwrap();
         assert!(catalog["themes"].as_array().unwrap().len() > 10);
         assert_eq!(
             catalog["textSizes"].as_array().unwrap().len(),
             layout::TEXT_LABELS.len()
+        );
+        let fonts = catalog["chatFonts"].as_array().unwrap();
+        assert_eq!(fonts.len(), 6);
+        assert_eq!(fonts[0], json!({"id":"theme", "family":null}));
+        assert!(
+            fonts[1..]
+                .iter()
+                .all(|font| font["family"].as_str().is_some_and(|name| !name.is_empty()))
         );
     }
 }

@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import postcss from "postcss"
 import { embedFonts } from "./rune-fonts.mjs"
 import { bundleRune } from "./rune-bundle.mjs"
-import { renderedPalettes } from "./themes/compile.mjs"
+import { fontNames, renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Smile, Plus, Reply, Search, SendHorizontal, Settings, Ellipsis, Play, Pause, GripVertical, Users, X } from "lucide-react"
@@ -97,6 +97,7 @@ const sizes = textSizes.map((size) => {
   return 16 * Number(scale) / 100
 })
 const { appearance, appearanceKeys } = await import("../src/core/presentation/appearance.ts")
+const { chatFonts, chatFontLabels } = await import("../src/core/presentation/chatFont.ts")
 const { searchTips, searchKeys } = await import("../src/core/presentation/search.ts")
 const panelGap = css.match(/--panel-gap: clamp\(([\d.]+)rem, ([\d.]+)dvh, ([\d.]+)rem\)/)
 if (!panelGap) throw new Error("Keep --panel-gap in web/src/app/styles.css in clamp(rem, dvh, rem) form")
@@ -165,6 +166,7 @@ const sideCases = Array.from({ length: 2 ** inputs.length }, (_, mask) => {
   const toggles = docking === null ? "None" : `Some((${docking.channels},${docking.people === null ? "None" : "Some(" + docking.people + ")"}))`
   return `(${Object.values(flags).join(",")}) => SidePanels {channels: Placement::${channels}, people: Placement::${people}, docking: ${toggles}},`
 })
+const nativeFonts = await embedFonts(process.argv[2])
 await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...constants,
   "#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Placement {" + [...placements].join(",") + "}",
@@ -190,6 +192,8 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub struct Panel {pub width:f32, pub height:Option<f32>, pub drawer:bool}",
   ...frames,
   ...Object.entries(appearance).map(([key, text]) => "pub const THEME_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  ...Object.entries(chatFontLabels).map(([key, text]) => "pub const FONT_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  "pub const CHAT_FONTS:&[(&str,Option<&str>)]=&[" + chatFonts.map(({ id, family }) => "(" + JSON.stringify(id) + "," + (family === null ? "None" : "Some(" + JSON.stringify(nativeFonts(fontNames(family))) + ")") + ")").join(",") + "];",
   ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys]].map(([name, hints]) =>
     "pub const " + name + "_KEYS:&[(&[&str],&str)]=&[" + hints.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];"),
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
@@ -198,7 +202,6 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
   "#[derive(serde::Serialize,serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
 ].join("\n"))
-const nativeFonts = await embedFonts(process.argv[2])
 const themes = await Promise.all(catalog.themes.map(async (theme) => {
   const file = theme.href ? "public/" + theme.href : "src/app/default-theme.css"
   const colors = renderedPalettes(theme, file, await readFile(file, "utf8"), variables, nativeFonts)

@@ -353,6 +353,7 @@ fn questions(session: &mut Session) {
     for chosen in [
         Value::Null,
         json!("chat"),
+        json!("appearance"),
         json!("interface"),
         json!("notifications"),
         json!("networks"),
@@ -364,6 +365,24 @@ fn questions(session: &mut Session) {
             session.ask(json!({"kind":"settings","chosen":chosen,"split":false,"size":1,"device":device,"now":DAY}));
         }
     }
+    let look = json!({"theme":"meridian","font":"fira-code"});
+    let panel = session.ask(json!({"kind":"settings","chosen":"appearance","split":false,"size":1,"device":"off","now":DAY,"look":look}));
+    assert_eq!(
+        panel["menu"][1]["summary"],
+        "Meridian. Chat in Fira Code. Default text."
+    );
+    for status in ["loading", "ready", "failed"] {
+        let panel = session.ask(json!({"kind":"chatFont","saved":"inter","trial":{"id":"fira-code","status":status},"now":DAY}));
+        let shown = if status == "ready" {
+            "fira-code"
+        } else {
+            "inter"
+        };
+        assert_eq!(panel["shown"], shown);
+        assert_eq!(panel["ready"], status == "ready");
+        assert!(!panel["rows"].as_array().unwrap().is_empty());
+    }
+    session.ask(json!({"kind":"chatFont","saved":"unknown","trial":null,"now":DAY}));
     session.chat.storage(crate::storage::StorageAction::Enter);
     let report = session.chat.http("/storage");
     let forever = json!({"days":0,"count":0,"includeEarlier":false});

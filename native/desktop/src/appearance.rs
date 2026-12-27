@@ -140,7 +140,7 @@ impl Window {
                     .wrap(),
             )
             .child(el().h(rem))
-            .child(picker.modes(panel, rem))
+            .child(picker.modes(panel, rem, false))
             .child(el().h(0.75 * rem))
             .child(picker.details(panel, rem))
             .border_sides(BOTTOM_DIVIDER, edge());
@@ -212,7 +212,7 @@ fn entry(id: &str) -> &'static Value {
 }
 
 impl Picker {
-    fn modes(&self, panel: &Appearance, rem: f32) -> El {
+    pub(super) fn modes(&self, panel: &Appearance, rem: f32, small: bool) -> El {
         let modes = &panel.modes;
         let mut row = chrome::radios("appearance-modes", layout::GROUP_SCHEME)
             .w_full()
@@ -228,6 +228,12 @@ impl Picker {
                 .render(key, &button.label, active, rem, i, modes.buttons.len())
                 .disabled(modes.locked)
                 .grow(grow);
+            if small {
+                item = item.px(0.25 * rem).gap(0.25 * rem);
+                if button.id == ThemeMode::System {
+                    item = item.grow(2.);
+                }
+            }
             if !modes.locked {
                 item = item.on_press(move |s: &mut Window| {
                     s.settings["light"] = value.clone();
@@ -240,7 +246,7 @@ impl Picker {
         row
     }
 
-    fn details(&self, panel: &Appearance, rem: f32) -> El {
+    pub(super) fn details(&self, panel: &Appearance, rem: f32) -> El {
         let mut details = group()
             .key("appearance-details")
             .clip_rounded(0.)
@@ -364,7 +370,7 @@ impl Picker {
         item
     }
 
-    fn swatch(&self, theme: &Value, scheme: &str, rem: f32) -> El {
+    pub(super) fn swatch(&self, theme: &Value, scheme: &str, rem: f32) -> El {
         let swatches = &theme["swatch"];
         let colors = swatches
             .get(scheme)

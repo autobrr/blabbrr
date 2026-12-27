@@ -219,7 +219,7 @@ function readHeader(text) {
   return meta
 }
 
-function fontNames(value) {
+export function fontNames(value) {
   const families = []
   let current = []
   for (const node of valueParser(value).nodes) {

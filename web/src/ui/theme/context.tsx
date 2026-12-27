@@ -1,22 +1,35 @@
 import { createContext, use, useSyncExternalStore, type ReactNode } from "react"
 
+import type { ChatFontController } from "./chatFont"
 import type { ThemeController, ThemeState } from "./controller"
 
-const ThemeContext = createContext<ThemeController | null>(null)
+type Controllers = { readonly controller: ThemeController; readonly chatFont: ChatFontController }
 
-export function ThemeProvider({ controller, children }: { controller: ThemeController; children: ReactNode }) {
-  return <ThemeContext value={controller}>{children}</ThemeContext>
+const ThemeContext = createContext<Controllers | null>(null)
+
+export function ThemeProvider({ controllers, children }: { controllers: Controllers; children: ReactNode }) {
+  return <ThemeContext value={controllers}>{children}</ThemeContext>
+}
+
+function useControllers(): Controllers {
+  const controllers = use(ThemeContext)
+  if (controllers === null) {
+    throw new Error("ThemeProvider is missing above this component")
+  }
+  return controllers
 }
 
 export function useThemeController(): ThemeController {
-  const controller = use(ThemeContext)
-  if (controller === null) {
-    throw new Error("ThemeProvider is missing above this component")
-  }
-  return controller
+  return useControllers().controller
 }
 
 export function useThemeState(): ThemeState {
   const controller = useThemeController()
   return useSyncExternalStore(controller.subscribe, controller.getState)
+}
+
+export function useChatFont() {
+  const { chatFont } = useControllers()
+  const state = useSyncExternalStore(chatFont.subscribe, chatFont.getState)
+  return { ...state, controller: chatFont }
 }

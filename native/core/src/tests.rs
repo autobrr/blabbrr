@@ -1866,6 +1866,25 @@ fn check_session_storage(writable: bool) {
 }
 
 #[test]
+fn chat_font_preview_keeps_the_right_lines_across_a_day_boundary() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    let mut today = line(6);
+    today["ts"] = json!(86_400_000);
+    chat.response(history, page(vec![line(5), today], 6, false));
+
+    let preview = chat
+        .chat_font("theme", Some("jetbrains-mono"), 86_400_000)
+        .unwrap();
+    let texts: Vec<_> = preview
+        .rows
+        .iter()
+        .map(|row| preview.lines[row.first].text.as_str())
+        .collect();
+    assert_eq!(texts, ["Line 5", "Line 6"]);
+}
+
+#[test]
 fn paging_reuses_unchanged_messages_and_recomputes_day_boundaries() {
     let mut chat = connected_with(snapshot(1100));
     let history = chat.http("/messages?");

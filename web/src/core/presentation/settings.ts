@@ -2,6 +2,7 @@ import type { Message, NetworkStatus, Preferences, StatusMode } from "@/protocol
 
 import { optimizedLabel } from "./upload"
 import { startOfDay } from "./day"
+import { chatFontFor, type ChatFont } from "./chatFont"
 import { sections, textLabels, toolLabels, type TextSize } from "./layout"
 
 export type SettingsSection = (typeof sections)[number]["id"]
@@ -34,6 +35,17 @@ type Profile = {
   readonly username: string | null
 }
 
+type Appearance = {
+  readonly theme: string | null
+  readonly font: ChatFont["id"]
+  readonly size: TextSize
+}
+
+function appearanceSummary({ theme, font, size }: Appearance) {
+  const chat = font === "theme" ? null : `Chat in ${chatFontFor(font).name}`
+  return [theme, chat, `${textLabels[size]} text`].filter((part) => part !== null).join(". ") + "."
+}
+
 function networkSummary(networks: readonly NetworkStatus[]) {
   const total = networks.length
   if (total === 0) return "None yet"
@@ -42,11 +54,12 @@ function networkSummary(networks: readonly NetworkStatus[]) {
   return off === 0 ? named : `${named}, ${off} switched off`
 }
 
-export function settingsSummaries({ preferences, networks, username }: Profile, size: TextSize, words: number, device: keyof typeof deviceLabels) {
+export function settingsSummaries({ preferences, networks, username }: Profile, look: Appearance, words: number, device: keyof typeof deviceLabels) {
   const pings = words === 0 ? "Pings on your nick" : `Pings on your nick and ${words === 1 ? "1 word" : `${words} words`}`
   return {
     chat: `${statusLabels[preferences.statusMessages]}. ${preferences.linkPreviews ? "Link previews on" : "Plain links"}.`,
-    interface: `${textLabels[size]} text. Muted networks ${preferences.gatherMuted ? "gathered at the end" : "left in place"}.`,
+    appearance: appearanceSummary(look),
+    interface: `Muted networks ${preferences.gatherMuted ? "gathered at the end" : "left in place"}.`,
     notifications: `${pings}. ${deviceLabels[device]}.`,
     networks: networkSummary(networks),
     uploads: preferences.imageMode === "resolution" ? "Original resolution, lossless PNG" : optimizedLabel(preferences),
@@ -57,7 +70,7 @@ export function settingsSummaries({ preferences, networks, username }: Profile, 
 
 export const textSetting = {
   title: "Text size",
-  hint: "Everything grows or shrinks with it: messages, the channel list and the menus. This applies on this device only.",
+  hint: "Resize messages, menus and the sidebar.",
 }
 
 const firstId = Number.MAX_SAFE_INTEGER - 100

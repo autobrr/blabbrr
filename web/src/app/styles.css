@@ -1430,6 +1430,11 @@
     box-shadow: inset var(--msg-mark-width) 0 var(--accent-ink);
   }
 
+  .row .text,
+  .composer textarea {
+    font-family: var(--chat-font, inherit);
+  }
+
   .row .text {
     white-space: pre-wrap;
   }
@@ -3503,6 +3508,10 @@
     padding-block-end: var(--bottom-inset);
   }
 
+  .settings-section[data-section="appearance"] > .setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .settings-heading {
     padding: 1rem 1rem 0;
     font-weight: 750;
@@ -3744,12 +3753,16 @@
     }
   }
 
-  .status-example {
-    --gutter: 0.75rem;
+  .status-example,
+  .font-preview {
     padding-block: 0.375rem 0.625rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  }
+
+  .status-example {
+    --gutter: 0.75rem;
     font-size: 0.9375rem;
   }
 
@@ -3758,8 +3771,14 @@
     padding-inline-start: var(--gutter);
   }
 
-  .status-example .row-actions {
+  .status-example .row-actions,
+  .font-preview .row-actions {
     display: none;
+  }
+
+  .font-preview {
+    max-block-size: 18rem;
+    overflow: hidden;
   }
 
   .network-settings ul {

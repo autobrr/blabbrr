@@ -11,6 +11,7 @@ import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
 import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
+import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
@@ -1218,8 +1219,8 @@ async function previewBounds(url) {
     const chooseSize = async name => {
       await page.keyboard.press("Control+,")
       await page.locator("[data-panel='settings']").waitFor()
-      const panel = await openSettings(page, "interface")
-      await panel.locator(`button[data-size="${name}"]`).click()
+      const panel = await openSettings(page, "appearance")
+      await panel.locator(`button[role="radio"][data-size="${name}"]`).click()
       await dismissPanel(page, "settings")
       assert.equal(await page.evaluate(() => document.documentElement.dataset.text ?? "default"), name)
     }
@@ -2681,7 +2682,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
+      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "appearance", font: "appearance", muted: "interface", network: "interface", icons: "interface", badges: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
@@ -2705,7 +2706,7 @@ async function jumpActions(url) {
         if (key === "unread") await page.getByText("No other unread conversations.", { exact: true }).waitFor()
         await page.locator(".stage-title h1", { hasText: destination }).waitFor()
       } else {
-        const setting = sections.find(section => section.id === destination)
+        const setting = key === "appearance" ? undefined : sections.find(section => section.id === destination)
         const name = setting ? "settings" : destination
         const panel = page.locator('[data-panel="' + name + '"]')
         await panel.waitFor()
@@ -5234,6 +5235,7 @@ try {
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
+  await run("fonts::chat_fonts", (url) => measureChatFonts(url, openHistory), [north], fontLines(messages))
   await run("jump_actions", jumpActions, () => menuRequests(controlledStream([channel]), [
     ["/api/buffers/4/read", { upTo: head, readVersion: 0 }, { buffer: 4, readUpTo: head, unread: 0, mentions: 0 }],
   ]))

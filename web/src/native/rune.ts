@@ -1,6 +1,12 @@
 import { emojiCatalog } from "@/core/emoji"
 import {
   catalog,
+  chatFontFor,
+  chatFontPanel,
+  type ChatFont,
+  type FontTrial,
+  fontPreview,
+  messageBody,
   matchingThemes,
   resolveTarget,
   themeModes,
@@ -48,6 +54,7 @@ import {
   timelineJumps,
   buildRows,
   landingRow,
+  messageActions,
   type Docking,
   memberButton,
   placeName,
@@ -117,6 +124,7 @@ import {
   withSite,
 } from "@/core/presentation"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
+import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
 import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
@@ -742,7 +750,8 @@ export type QueryInput =
   | { kind: "unavailable" }
   | { kind: "secure" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number; look?: { theme: string; font: ChatFont["id"] } }
+  | { kind: "chatFont"; saved: ChatFont["id"]; trial: FontTrial | null; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -824,7 +833,9 @@ export function answer(request: QueryInput) {
     const status = {
       off: "off", enabling: "off", on: "on", checking: "checking", blocked: "systemBlocked", unavailable: "unsupported",
     } as const
-    const summaries = settingsSummaries(state, size, pings.get().words.length, status[request.device])
+    const theme = catalog.themes.find((entry) => entry.id === request.look?.theme)?.name ?? null
+    const look = { theme, font: chatFontFor(request.look?.font).id, size }
+    const summaries = settingsSummaries(state, look, pings.get().words.length, status[request.device])
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -865,6 +876,21 @@ export function answer(request: QueryInput) {
       swatch: choice.mode === "system" ? system : choice.mode,
       modes: themeModes(theme, choice.mode, system),
     }
+  }
+  if (request.kind === "chatFont") {
+    const { active, timelines, buffers, networks, roster } = session.getState()
+    const room = buffers.find((entry) => entry.id === active)
+    const timeline = active === null ? undefined : timelines.get(active)
+    const nicks = trackNicks(transcriptNames(room, roster.names), networks.find((entry) => entry.id === room?.network)?.nick ?? "").find
+    const lines = fontPreview(timeline ? messagesOf(timeline) : [], request.now)
+    const rows = buildRows(lines, null, null, "hidden")
+      .filter((row) => row.kind === "message")
+      .map((row, first) => ({
+        first, lead: row.lead, mark: row.lead ? roleMark(row.message.role) : null,
+        actions: messageActions(row.message, row.showReply), ...messageBody(row.message, row.showReply, nicks), previews: [],
+      }))
+    const saved = chatFontFor(request.saved).id
+    return { ...chatFontPanel(saved, request.trial), saved, lines, rows }
   }
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)

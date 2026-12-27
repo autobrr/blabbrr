@@ -135,6 +135,7 @@ pub struct Form {
     pub invite_revision: String,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
+    pub font_trial: Option<String>,
     pub account: settings::AccountForm,
     pub destination: settings::DestinationEditor,
     pub switching: HashMap<u64, u64>,
@@ -339,6 +340,7 @@ impl Window {
             self.close_destination();
         }
         self.form.account = settings::AccountForm::default();
+        self.form.font_trial = None;
         self.form.section = section;
         if section == Some(layout::Section::Storage) {
             self.chat
@@ -373,7 +375,10 @@ impl Window {
         let previous = self.screen;
         let networks = self.form.section == Some(layout::Section::Networks);
         let alerts = self.form.section == Some(layout::Section::Notifications);
-        let returning = (networks || alerts && self.screen == Screen::Quiet(None))
+        let looks = self.form.section == Some(layout::Section::Appearance);
+        let returning = (networks
+            || alerts && self.screen == Screen::Quiet(None)
+            || looks && self.screen == Screen::Themes)
             && self.screen != Screen::Settings
             && screen == Screen::None;
         let nested = matches!(
@@ -386,6 +391,8 @@ impl Window {
         self.form = Form::default();
         if alerts && (returning || screen == Screen::Quiet(None)) {
             self.choose_section(Some(layout::Section::Notifications));
+        } else if looks && (returning || screen == Screen::Themes) {
+            self.choose_section(Some(layout::Section::Appearance));
         } else if returning || (networks && nested) {
             self.choose_section(Some(layout::Section::Networks));
         }

@@ -770,6 +770,25 @@ pub struct SettingsItem {
 }
 
 #[derive(Deserialize)]
+pub struct ChatFontPanel {
+    pub choices: Vec<FontChoice>,
+    pub saved: String,
+    pub selected: String,
+    pub shown: String,
+    pub trying: bool,
+    pub ready: bool,
+    pub keep: String,
+    pub lines: Vec<Message>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+pub struct FontChoice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
 pub struct TextSetting {
     pub title: String,
     pub hint: String,
@@ -977,11 +996,18 @@ impl Chat {
         size: usize,
         device: DeviceState,
         now: i64,
+        look: &Value,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "device":device, "now":now}),
+            "device":device, "now":now, "look":look}),
         )
+    }
+
+    /// Fonts come with the app, so a font on trial is ready at once.
+    pub fn chat_font(&self, saved: &str, trial: Option<&str>, now: i64) -> Option<ChatFontPanel> {
+        let trial = trial.map(|id| json!({"id":id, "status":"ready"}));
+        self.query(json!({"kind":"chatFont", "saved":saved, "trial":trial, "now":now}))
     }
 }
 

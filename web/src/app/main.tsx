@@ -12,7 +12,7 @@ import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/t
 import { followVisibleHeight, ServicesProvider, stored } from "@/ui/kit"
 import { TooltipProvider } from "@/ui/primitives"
 import { announceUpdate, AppNotices, AppShell } from "@/ui/shell"
-import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
+import { catalog, createChatFontController, createThemeController, fontLoader, ThemeProvider } from "@/ui/theme"
 
 import { prepareImage } from "./image"
 import { browserSignIn } from "./oidc"
@@ -24,13 +24,17 @@ const lastRoom = stored<number | null>("snug.lastRoom", (value) => typeof value 
 const tooltipDelayMs = 350
 const tooltipGraceMs = 250
 
+const storage = { getItem: (key: string) => localStorage.getItem(key), setItem: (key: string, value: string) => localStorage.setItem(key, value) }
 const theme = createThemeController({
   document,
-  storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
+  storage,
   systemDark: matchMedia("(prefers-color-scheme: dark)"),
   catalog,
 })
 theme.start()
+const chatFont = createChatFontController({ document, storage, load: fontLoader(document) })
+chatFont.start()
+const looks = { controller: theme, chatFont }
 followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
@@ -85,7 +89,7 @@ if (signIn === null) {
     <StrictMode>
       <QueryClientProvider client={queries}>
         <ServicesProvider services={{ session, lookups: api, alerts, signIn }}>
-          <ThemeProvider controller={theme}>
+          <ThemeProvider controllers={looks}>
             <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
               <AppShell />
               {createPortal(<AppNotices />, document.body)}
