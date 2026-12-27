@@ -56,8 +56,12 @@ impl Window {
             .child(chrome::close().size(2.25 * rem, 2.25 * rem))
             .border_sides(BOTTOM_DIVIDER, edge());
         let mut page = row().w_full().grow(1.).min_h(0.);
+        let mut section_width = width - 2. * border;
         if panel.view != SettingsView::Section {
-            page = page.child(self.settings_menu(&panel, width - 2. * border));
+            let menu_width = (section_width * layout::SETTINGSNAVSHARE / 100.)
+                .clamp(layout::SETTINGSNAVMIN * rem, layout::SETTINGSNAV * rem);
+            page = page.child(self.settings_menu(&panel, menu_width));
+            section_width -= menu_width;
         }
         if let Some(section) = panel.shown {
             let mut content = col().w_full().key("drawer-top");
@@ -70,7 +74,7 @@ impl Window {
             {
                 content = content.child(hint(&self.form.error).padding(rem));
             }
-            content = content.child(self.section_body(section, &panel, width));
+            content = content.child(self.section_body(section, &panel, section_width));
             page = page.child(
                 col()
                     .key("drawer")
@@ -165,8 +169,7 @@ impl Window {
             return nav.w_full();
         }
         row()
-            .w((width * layout::SETTINGSNAVSHARE / 100.)
-                .clamp(layout::SETTINGSNAVMIN * rem, layout::SETTINGSNAV * rem))
+            .w(width)
             .h_full()
             .child(nav.min_w(0.).grow(1.))
             .child(el().w(1.).h_full().fill(edge()))
@@ -195,8 +198,9 @@ impl Window {
             Section::Appearance => {
                 let small = panel.view == SettingsView::Section;
                 let inset = (0.5 * width - 8.5 * rem).clamp(0.375 * rem, rem);
+                let compact = width - 2. * inset < 25. * rem;
                 body = body
-                    .child(self.theme_setting(small).px(inset))
+                    .child(self.theme_setting(compact).px(inset))
                     .child(self.size_setting(&panel.text_setting).px(inset))
                     .children(self.font_setting(small).map(|group| group.px(inset)));
             }

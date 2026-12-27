@@ -22,7 +22,7 @@ function ThemeSettings({ onThemes }: { readonly onThemes: () => void }) {
   const { chosen, scheme } = useThemeState()
   const headingId = useId()
   return (
-    <div className="setting" role="group" aria-labelledby={headingId}>
+    <div className="setting @container" role="group" aria-labelledby={headingId}>
       <h3 id={headingId}>{appearance.theme}</h3>
       <Button type="button" variant="outline" className="h-auto w-full justify-start gap-3 px-3 py-2" aria-haspopup="dialog" data-theme-button="" onClick={onThemes}>
         <Swatch theme={chosen} scheme={scheme} />
@@ -32,7 +32,7 @@ function ThemeSettings({ onThemes }: { readonly onThemes: () => void }) {
         </span>
         <ChevronRight aria-hidden />
       </Button>
-      <SchemeChoice className="max-[25rem]:[&>button]:flex-auto max-[25rem]:[&>button]:gap-1 max-[25rem]:[&>button]:px-1" />
+      <SchemeChoice className="@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1" />
       {(chosen.variations.length > 0 || chosen.scheme !== "both") && <ThemeDetails />}
     </div>
   )

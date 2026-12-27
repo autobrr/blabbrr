@@ -229,7 +229,7 @@ impl Picker {
                 .disabled(modes.locked)
                 .grow(grow);
             if small {
-                item = item.px(0.25 * rem).gap(0.25 * rem);
+                item = item.px(0.125 * rem).gap(0.25 * rem);
                 if button.id == ThemeMode::System {
                     item = item.grow(2.);
                 }

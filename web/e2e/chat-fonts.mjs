@@ -322,15 +322,22 @@ async function touchFont(url, openHistory) {
     await look(page, { theme: "phosphor", mode: "dark" })
     await page.setViewportSize({ width: 320, height: 640 })
     await panel.locator('[data-size="larger"]').tap()
-    await page.evaluate(() => document.fonts.ready)
-    const clipped = await panel.locator("[data-font]").evaluateAll((items) => items.filter((item) => {
-      const range = document.createRange()
-      range.selectNodeContents(item)
-      const text = range.getBoundingClientRect()
-      const bounds = item.getBoundingClientRect()
-      return text.left < bounds.left || text.right > bounds.right
-    }).map((item) => item.textContent))
-    assert.deepEqual(clipped, [], "Every font name fits in its button")
+    const choices = panel.locator('.settings-section [data-slot="toggle-group-item"][data-variant="outline"]')
+    for (const width of [640, 412, 320]) {
+      await page.setViewportSize({ width, height: 640 })
+      await panel.locator(width === 640 ? '.settings[data-view="split"]' : '.settings[data-view="section"]').waitFor()
+      await panel.evaluate((node) => Promise.allSettled(node.getAnimations().map((animation) => animation.finished)))
+      await page.evaluate(() => document.fonts.ready)
+      assert.equal(await choices.count(), 13)
+      const clipped = await choices.evaluateAll((items) => items.filter((item) => {
+        const range = document.createRange()
+        range.selectNodeContents(item)
+        const text = range.getBoundingClientRect()
+        const bounds = item.getBoundingClientRect()
+        return text.left < bounds.left || text.right > bounds.right
+      }).map((item) => item.textContent))
+      assert.deepEqual(clipped, [], "Every Appearance label fits at " + width)
+    }
     await panel.locator('[data-font="roboto-mono"]').tap()
     await page.waitForFunction(() => !document.querySelector(".sheet-actions button:last-child").disabled)
     await checkTrialInView(panel)
