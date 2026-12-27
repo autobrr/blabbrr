@@ -241,6 +241,7 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 			running = newNetwork(saved)
 		} else {
 			b.disconnect(running)
+			b.leaveSoju(run, running.id)
 		}
 		b.mu.Lock()
 		running.session = session

@@ -154,7 +154,12 @@ func rest(ctx context.Context, wait time.Duration) bool {
 }
 
 func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, final bool) {
+	unread, isChat := errors.AsType[*ircconn.UnreadError](err)
 	switch {
+	case errors.Is(err, errCatchingUp) && isChat && errors.Is(err, ircconn.ErrHistoryFailed):
+		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.Chat), false
+	case errors.Is(err, errCatchingUp):
+		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ircconn.ErrNoHistory):
 		return domain.SojuUnavailable, "No old messages were added because soju has none saved.", true
 	case errors.Is(err, ircconn.ErrLoginRefused):
@@ -181,6 +186,7 @@ var (
 	errSojuLeft     = errors.New("bouncer: the network left soju")
 	errSojuDisabled = errors.New("bouncer: the network is turned off")
 	errSojuChanged  = errors.New("bouncer: the network uses another soju network now")
+	errCatchingUp   = errors.New("bouncer: what was missed before the sign-in is not saved yet")
 )
 
 func sourceOf(config domain.NetworkConfig) string {
@@ -301,7 +307,22 @@ func (w *sojuImport) place(ctx context.Context) error {
 }
 
 func (w *sojuImport) fetch(ctx context.Context) error {
-	if _, _, err := w.live(); err != nil {
+	_, generation, err := w.live()
+	if err != nil {
+		return err
+	}
+	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
+	if err != nil {
+		return err
+	}
+	if job.State != domain.SojuFetching {
+		if err := w.end(ctx, domain.SojuFetching, ""); err != nil {
+			return err
+		}
+	}
+	// soju, or a proxy before it, can allow one connection next to the live one,
+	// and the catch-up needs it first.
+	if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
 		return err
 	}
 	if err := w.open(ctx); err != nil {
@@ -323,16 +344,10 @@ func (w *sojuImport) fetch(ctx context.Context) error {
 		return err
 	}
 	w.fetched = saved.Fetched
-	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
-	if err != nil {
+	if job, err = w.bouncer.reader.SojuJob(ctx, w.network); err != nil {
 		return err
 	}
 	w.chat = ""
-	if job.State != domain.SojuFetching {
-		if err := w.end(ctx, domain.SojuFetching, ""); err != nil {
-			return err
-		}
-	}
 	if !job.Listed {
 		if err := w.list(ctx); err != nil {
 			return err
@@ -390,18 +405,22 @@ func (w *sojuImport) open(ctx context.Context) error {
 		return err
 	}
 	config := w.bouncer.configOf(running)
-	username, name, _ := sojuBinding(config)
 	w.source = sourceOf(config)
-	w.old, err = ircconn.OpenOldChats(ctx, ircconn.HistoryLogin{
+	w.old, err = ircconn.OpenOldChats(ctx, historyLogin(config, w.bouncer.statusOf(running).Nick))
+	return err
+}
+
+func historyLogin(config domain.NetworkConfig, nick string) ircconn.HistoryLogin {
+	username, name, _ := sojuBinding(config)
+	return ircconn.HistoryLogin{
 		Pins:     config.Pins,
 		Address:  config.Address,
 		TLS:      config.TLS,
 		Account:  sojuAccount(username, name) + "@" + sojuHistoryClient,
 		Password: config.Secrets.AccountPassword,
-		Nick:     w.bouncer.statusOf(running).Nick,
+		Nick:     nick,
 		Network:  name,
-	})
-	return err
+	}
 }
 
 func (w *sojuImport) list(ctx context.Context) error {
@@ -431,30 +450,35 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			return err
 		}
 		if page.Skipped {
-			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju can have more messages from one second than it hands out, so some of them can be missing")
 			if err := w.bouncer.store.MissSojuMessages(ctx, w.network); err != nil {
 				return err
 			}
 		}
 		if len(page.Lines) > 0 {
+			if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
+				return err
+			}
 			if err := session.CaughtUp(ctx, generation); err != nil {
 				return err
 			}
 		}
 		page.Lines = slices.DeleteFunc(page.Lines, session.Ignores)
-		if chat.Buffer == 0 && len(page.Lines) == 0 {
-			if page.Through == through {
-				return nil
-			}
-			through = page.Through
-			continue
+		if chat.Buffer != 0 || len(page.Lines) > 0 {
+			chat.Buffer, err = perform(ctx, w.bouncer, func(ctx context.Context) (domain.BufferID, error) { return w.stage(ctx, chat, page) })
 		}
-		chat.Buffer, err = perform(ctx, w.bouncer, func(ctx context.Context) (domain.BufferID, error) { return w.stage(ctx, chat, page) })
 		if errors.Is(err, history.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if chat.Buffer == 0 {
+			if page.Through == through {
+				return nil
+			}
+			through = page.Through
+			continue
 		}
 		through, complete = w.reached(chat)
 		w.moved = true
@@ -476,6 +500,8 @@ func (w *sojuImport) reached(chat history.SojuChat) (through string, complete bo
 	return through, place.Complete
 }
 
+// stage saves a page for later. A chat gets its conversation with its first
+// message, so it returns none while there is nothing to save.
 func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircconn.OldPage) (domain.BufferID, error) {
 	b := w.bouncer
 	running, err := b.running(w.network)
@@ -489,8 +515,19 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	if domain.IsChannelName(chat.Name) {
 		kind = domain.BufferChannel
 	}
+	name, err := b.nameOf(ctx, running, page)
+	if err != nil {
+		return 0, err
+	}
+	if running.catchUp.deletedOld(name, &page) {
+		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
+			return 0, err
+		}
+	}
 	if chat.Buffer == 0 {
-		name := running.nameOf(page)
+		if len(page.Lines) == 0 {
+			return 0, nil
+		}
 		if running.leaving[domain.Fold(name)].deleted {
 			return 0, history.ErrNotFound
 		}
@@ -514,17 +551,45 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	return chat.Buffer, nil
 }
 
-// Text logs name their files without slashes, so the file of #a/b is #a-b.
-func (n *network) nameOf(page ircconn.OldPage) string {
-	if _, known := n.buffers[domain.Fold(page.Name)]; known || slices.ContainsFunc(page.Lines, func(line ircconn.Line) bool { return line.Time.Nanosecond() != 0 }) {
-		return page.Name
+// nameOf finds the conversation that a page belongs to. Text logs name their
+// files without slashes, so #a/b and #a-b share one. What it has belongs to the
+// channel that you are in. A channel that you just deleted does not count, even
+// if soju is still in it. A message from there then shows in the other one.
+func (b *Bouncer) nameOf(ctx context.Context, running *network, page ircconn.OldPage) (string, error) {
+	if !fromFiles(page.Lines) || !strings.Contains(ircconn.FileName(page.Name), "-") {
+		return page.Name, nil
 	}
-	for name := range n.buffers {
-		if ircconn.SameChat(name, page.Name) {
-			return name
+	channel := domain.IsChannelName(page.Name)
+	same := func(name string) bool {
+		return ircconn.SameChat(name, page.Name) || channel && ircconn.SameFile(name, page.Name)
+	}
+	channels := b.configOf(running).Channels
+	if slices.ContainsFunc(channels, sameChannel(page.Name)) {
+		return page.Name, nil
+	}
+	for _, joined := range channels {
+		if same(joined.Name) {
+			return joined.Name, nil
 		}
 	}
-	return page.Name
+	chats, err := b.reader.SavedChats(ctx, running.id)
+	if err != nil {
+		return "", err
+	}
+	chats = slices.DeleteFunc(chats, func(chat history.SavedChat) bool { return !same(chat.Name) })
+	own := slices.IndexFunc(chats, func(chat history.SavedChat) bool { return domain.Fold(chat.Name) == domain.Fold(page.Name) })
+	open := func(chat history.SavedChat) bool { return !chat.Closed && !running.catchUp.justDeleted(chat.Name) }
+	if own >= 0 && (!channel || open(chats[own])) {
+		return page.Name, nil
+	}
+	other := slices.IndexFunc(chats, open)
+	switch {
+	case other >= 0:
+		return chats[other].Name, nil
+	case own >= 0 || len(chats) == 0:
+		return page.Name, nil
+	}
+	return chats[0].Name, nil
 }
 
 func (b *Bouncer) judgeOld(ctx context.Context, buffer domain.BufferID, page ircconn.OldPage) {

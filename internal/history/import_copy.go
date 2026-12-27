@@ -241,6 +241,11 @@ func (j *copyJob) importAll(ctx context.Context, src ArchiveSource) error {
 			return err
 		}
 	}
+	if j.plan.Report.Renumbered > 0 {
+		if err := j.moveElsewhere(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "DROP TABLE import_rooms; DROP TABLE import_moves; DROP TABLE import_replies; UPDATE import_state SET room=-1,committed=0,remapped=0"); err != nil {
 		return err
 	}

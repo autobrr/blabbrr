@@ -9,12 +9,16 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-const clockDrift = 60_000
+const (
+	clockDrift = 60_000
+	clockAhead = 10 * time.Minute
+)
 
 type overlap struct {
 	cut     int64
@@ -147,10 +151,7 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 		}
 		for _, m := range page {
 			after = m.ID
-			person := m.Nick
-			if to, text, sent := strings.Cut(m.Text, ": "); m.Self && sent {
-				person, m.Text = to, text
-			}
+			person := noticeWith(&m)
 			if room, fetched := people[domain.Fold(person)]; fetched {
 				notices[room] = append(notices[room], m)
 			}
@@ -160,6 +161,16 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 		}
 	}
 	return notices, nil
+}
+
+// noticeWith names the other side of a private notice, which live chat keeps
+// in the server conversation, and brings its text back to what was said.
+func noticeWith(m *domain.Message) string {
+	if to, text, sent := strings.Cut(m.Text, ": "); m.Self && sent {
+		m.Text = text
+		return to
+	}
+	return m.Nick
 }
 
 func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved domain.MessageID, notices []domain.Message) (overlap, error) {
@@ -225,13 +236,19 @@ func wordingOf(m domain.Message) wording {
 func (f fingerprint) of(words wording) uint64 { return maphash.Comparable(f.seed, words) }
 
 func (f fingerprint) withoutLabel(words wording, channel string) uint64 {
-	target, text, labeled := strings.Cut(words.text, ": ")
-	at := strings.IndexByte(target, '#')
-	if !labeled || at < 1 || domain.Fold(target[at:]) != channel || strings.ContainsFunc(target[:at], notARank) {
+	_, text, labeled := cutLabel(words.text, channel)
+	if !labeled {
 		return 0
 	}
 	words.text = text
 	return f.of(words)
+}
+
+func cutLabel(text, channel string) (target, said string, labeled bool) {
+	target, said, labeled = strings.Cut(text, ": ")
+	at := strings.IndexByte(target, '#')
+	labeled = labeled && at > 0 && domain.Fold(target[at:]) == channel && !strings.ContainsFunc(target[:at], notARank)
+	return target, said, labeled
 }
 
 func notARank(symbol rune) bool {
@@ -327,14 +344,10 @@ func (c *liveChat) leaveOut(fetched iter.Seq2[fetchedLine, error]) (overlap, err
 }
 
 func (c *liveChat) takeCopy(line fetchedLine) bool {
-	if line.msgid != 0 {
-		for _, i := range c.msgids[line.msgid] {
-			if live := &c.lines[i]; !live.taken && live.said == line.said {
-				live.taken = true
-				c.next = min(c.next, i)
-				return true
-			}
-		}
+	if i := c.sameID(line); i >= 0 {
+		c.lines[i].taken = true
+		c.next = min(c.next, i)
+		return true
 	}
 	if c.parted || c.wentBack(line.at, line.newest) {
 		c.parted = true
@@ -347,19 +360,64 @@ func (c *liveChat) takeCopy(line fetchedLine) bool {
 	return false
 }
 
+func (c *liveChat) sameID(line fetchedLine) int {
+	if line.msgid != 0 {
+		for _, i := range c.msgids[line.msgid] {
+			if live := &c.lines[i]; !live.taken && live.said == line.said {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func (c *liveChat) excuse(line fetchedLine) bool {
+	i := c.unanswered(line)
+	if i >= 0 {
+		c.lines[i].taken = true
+	}
+	return i >= 0
+}
+
+func (c *liveChat) unanswered(line fetchedLine) int {
 	for _, i := range slices.Backward(c.unconfirmed[line.said]) {
 		live := &c.lines[i]
 		if !live.taken && live.sameWords(line.sighting) && live.id <= line.liveHead && max(live.at-line.at, line.at-live.at) <= clockDrift {
-			live.taken = true
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
+// takeAnywhere takes the first copy of a line, whatever surrounds it.
+func (c *liveChat) takeAnywhere(line fetchedLine, whole bool) (int, bool) {
+	at := c.sameID(line)
+	end := line.at + 1
+	if whole {
+		end = line.at + 1000
+	}
+	first, _ := slices.BinarySearchFunc(c.byTime, line.at, c.compareTime)
+	for _, i := range c.byTime[first:] {
+		if at >= 0 || c.lines[i].at >= end {
+			break
+		}
+		if c.equals(i, line) {
+			at = i
+		}
+	}
+	if at < 0 {
+		at = c.unanswered(line)
+	}
+	if at >= 0 {
+		c.lines[at].taken = true
+	}
+	return at, at >= 0
+}
+
+func (c *liveChat) compareTime(i int, at domain.UnixMilli) int { return cmp.Compare(c.lines[i].at, at) }
+
 func (c *liveChat) takeInMillisecond(line fetchedLine) bool {
-	end, _ := slices.BinarySearchFunc(c.byTime, line.at+1, func(i int, at domain.UnixMilli) int { return cmp.Compare(c.lines[i].at, at) })
+	end, _ := slices.BinarySearchFunc(c.byTime, line.at+1, c.compareTime)
 	for _, i := range slices.Backward(c.byTime[:end]) {
 		if c.lines[i].at != line.at {
 			break
@@ -384,8 +442,12 @@ func (c *liveChat) takeInOrder(line fetchedLine) bool {
 }
 
 func (c *liveChat) provesCopy(i int, line fetchedLine) bool {
+	return c.equals(i, line) && !c.wentBack(c.lines[i].at, c.lines[i].newest)
+}
+
+func (c *liveChat) equals(i int, line fetchedLine) bool {
 	live := c.lines[i]
-	return !live.taken && !live.unconfirmed && live.id <= line.liveHead && live.sameWords(line.sighting) && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds) && !c.wentBack(live.at, live.newest)
+	return !live.taken && !live.unconfirmed && live.id <= line.liveHead && live.sameWords(line.sighting) && line.msgid == 0 && (live.msgid == 0 || !c.milliseconds)
 }
 
 func (c *liveChat) wentBack(at, newest domain.UnixMilli) bool {
