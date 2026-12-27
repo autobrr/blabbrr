@@ -13,6 +13,10 @@ import (
 // your own.
 const deletionReach = 10 * clockDrift
 
+// spansPerChat limits how many spans an import leaves of one chat, because each
+// deletion reads all of them.
+const spansPerChat = 10
+
 // moveElsewhere keeps the notes about another soju on the messages that this
 // import gives new IDs.
 func (j *copyJob) moveElsewhere(ctx context.Context, tx *sql.Tx) error {
@@ -57,9 +61,15 @@ func (j *copyJob) moveElsewhere(ctx context.Context, tx *sql.Tx) error {
 	return saveSojuMark(ctx, tx, j.network, mark)
 }
 
+// movedSpans has only the moved messages. A line that the import adds between two
+// of them has no known soju, so it counts like every other added one. Only
+// between the oldest messages of a chat with too many spans it does not.
 func movedSpans(ctx context.Context, tx *sql.Tx, span MessageSpan, since domain.UnixMilli) ([]MessageSpan, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT min(v.new_id)-1,max(v.new_id) FROM import_moves v JOIN message_log m ON m.id=v.new_id
- WHERE v.old_id>? AND v.old_id<=? AND m.ts>? GROUP BY m.buffer_id ORDER BY 1`, span.After, span.Through, since)
+	rows, err := tx.QueryContext(ctx, `WITH moved AS (
+ SELECT v.new_id AS id,m.buffer_id AS room,v.new_id-row_number() OVER (PARTITION BY m.buffer_id ORDER BY v.new_id) AS run
+ FROM import_moves v JOIN message_log m ON m.id=v.new_id WHERE v.old_id>? AND v.old_id<=? AND m.ts>?
+), runs AS (SELECT id,room,min(dense_rank() OVER (PARTITION BY room ORDER BY run DESC),?) AS newest FROM moved)
+SELECT min(id)-1,max(id) FROM runs GROUP BY room,newest ORDER BY 1`, span.After, span.Through, since, spansPerChat)
 	if err != nil {
 		return nil, fmt.Errorf("find the messages that moved: %w", err)
 	}

@@ -208,11 +208,11 @@ func (c *catchUp) holdAfter(line *ircconn.Line) {
 
 // reopen holds a chat again that was let go, until the hold ends.
 func (h *hold) reopen(chat string) {
+	h.done = slices.DeleteFunc(h.done, func(each string) bool { return sameChat(h.files, chat, each) })
 	if h.only != nil {
 		h.listed, h.only = false, append(h.only, chat)
 		return
 	}
-	h.done = slices.DeleteFunc(h.done, func(each string) bool { return sameChat(h.files, chat, each) })
 	h.waiting = append(h.waiting, chat)
 }
 
@@ -241,9 +241,19 @@ func (c *catchUp) let(entries []heldEntry) {
 		if entry.line.Kind.Conversational() {
 			c.sift()
 		}
-		c.hand(entry)
+		c.handOrKeep(entry)
 	}
 	c.sift()
+}
+
+// handOrKeep keeps a line back again when one before it in its chat could not
+// be saved, so the two stay in order.
+func (c *catchUp) handOrKeep(entry heldEntry) {
+	if c.broken && c.hold != nil && c.hold.covers(entry.chat) {
+		c.keep(entry.operation, entry.chat)
+		return
+	}
+	c.hand(entry)
 }
 
 func (c *catchUp) hand(entry heldEntry) {
@@ -283,7 +293,7 @@ func (c *catchUp) sift() {
 			entry.line.Settle(true)
 			continue
 		}
-		c.hand(entry)
+		c.handOrKeep(entry)
 	}
 	c.bouncer.intake.flush()
 }
@@ -301,20 +311,37 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 		for _, i := range places {
 			lines = append(lines, *repeats[i].line)
 		}
+		running, err := c.bouncer.running(c.network)
+		if err != nil {
+			continue
+		}
 		copies, files, err := c.exactCopies(chat, lines)
 		if err != nil {
 			c.log.Error().Err(err).Str("chat", chat).Msg("could not compare what soju repeated, so some of it can show twice")
 			continue
 		}
+		name := c.bouncer.nameOf(running, ircconn.OldPage{Name: chat, Lines: lines})
 		for n, i := range places {
 			known, found := take(copies, lines[n])
 			if found && known.Unconfirmed {
 				c.confirm(known.ID, lines[n])
 			}
 			here[i] = found || c.hidesRepeat(chat, lines[n], nil, files)
+			if files {
+				belongsTo(repeats[i].line, name)
+			}
 		}
 	}
 	return here
+}
+
+// belongsTo moves what soju repeated to the channel that it is from. soju
+// repeats a text log under the name of every channel that it ever sent from it,
+// even one that was left.
+func belongsTo(line *ircconn.Line, channel string) {
+	if line.Repeated && domain.IsChannelName(line.Target) {
+		line.Target = channel
+	}
 }
 
 // release lets the held lines of a chat go up to an entry. What soju keeps no

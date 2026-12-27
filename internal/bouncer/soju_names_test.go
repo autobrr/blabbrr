@@ -271,6 +271,51 @@ func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
 	}
 }
 
+// soju repeats up to 4,000 messages after a sign-in, but hands out only the
+// first 900 and the last 1,000 of one second. A tenth of that is enough here.
+func TestRepeatedMessagesFillTheMiddleOfACrowdedSecond(t *testing.T) {
+	const said = 210
+	texts := make([]string, said)
+	for i := range texts {
+		texts[i] = strconv.Itoa(i)
+	}
+	for name, crowd := range map[string]struct {
+		repeated, want, late []string
+	}{
+		"all of them":         {repeated: texts, want: texts},
+		"from the middle on":  {repeated: texts[95:], want: slices.Concat(texts[:90], texts[95:])},
+		"in some other order": {repeated: slices.Concat(texts[150:], texts[:150]), want: slices.Concat(texts[:90], texts[110:]), late: texts[90:110]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true, Page: 100}, nil)
+			s.start(t)
+			s.catchesUp(t)
+			s.stop()
+			moment := time.Now().Truncate(time.Second).Add(2 * time.Second)
+			s.server.Keep("#lounge", simnet.Archived{At: moment.Add(-time.Second), Nick: "zeph", Text: "before"})
+			for _, text := range texts {
+				s.server.Keep("#lounge", simnet.Archived{At: moment, Nick: "zeph", Text: text})
+			}
+			s.server.Keep("#lounge", simnet.Archived{At: moment.Add(time.Second), Nick: "zeph", Text: "after"})
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			holds(t, "live chat to wait", func() (waits bool) {
+				s.do(t, func(c *catchUp) { waits = c.hold != nil })
+				return waits
+			})
+			for _, text := range crowd.repeated {
+				s.server.SayBare(simnet.Bare{Source: "zeph", Target: "#lounge", Text: text, At: moment, Replayed: true})
+			}
+			s.server.SayBare(simnet.Bare{Source: "zeph", Target: "#lounge", Text: "after", At: moment.Add(time.Second), Replayed: true})
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#lounge", slices.Concat([]string{"before"}, crowd.want, []string{"after"}, crowd.late)...)
+			s.lacks(t, "#lounge", true)
+		})
+	}
+}
+
 func TestTextLogsWithYourAddressBringNothingTwice(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true, AddsYou: true}, nil)
 	s.start(t)
@@ -337,4 +382,73 @@ func TestADeletedChannelStaysOutOfTheOneWithTheSameFileName(t *testing.T) {
 		s.catchesUp(t)
 		s.reads(t, "#a/b", "slash", "missed")
 	})
+}
+
+func TestWhatAChannelMissedStaysOutOfTheOneThatWasLeft(t *testing.T) {
+	type repeated int
+	const never, first, last repeated = 0, 1, 2
+	for left, open := range map[string]string{"#a-b": "#a/b", "#a/b": "#a-b"} {
+		for name, test := range map[string]struct {
+			restarts bool
+			repeated repeated
+		}{
+			"after a restart":                              {restarts: true},
+			"after a lost connection":                      {},
+			"after a restart, repeated before it is found": {restarts: true, repeated: first},
+			"after a restart, repeated later":              {restarts: true, repeated: last},
+			"repeated before it is found":                  {repeated: first},
+			"repeated later":                               {repeated: last},
+		} {
+			t.Run(left+" "+name, func(t *testing.T) {
+				t.Parallel()
+				inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+					s := sojuThatKeeps(t, archive, inChannels("#a/b", "#a-b"))
+					for _, name := range []string{"#a/b", "#a-b"} {
+						s.server.Join("wren", name)
+					}
+					s.start(t)
+					s.catchesUp(t)
+					s.isIn(t, "#a/b", "#a-b")
+					s.server.Say("wren", open, "seen")
+					s.reads(t, open, "seen")
+					if err := s.b.Part(t.Context(), s.id, left, ""); err != nil {
+						t.Fatal(err)
+					}
+					holds(t, "the channel to be left", func() bool { return !slices.Contains(s.server.Members(left), "silt") })
+					if test.restarts {
+						s.stop()
+					} else {
+						s.connects(t, false)
+						holds(t, "the lost connection", func() bool { return !slices.Contains(s.server.Members(open), "silt") })
+					}
+					rest(t.Context(), 1100*time.Millisecond)
+					at := time.Now()
+					s.server.Say("wren", open, "missed")
+					s.server.HoldArchive()
+					if test.restarts {
+						s.start(t)
+					} else {
+						s.connects(t, true)
+					}
+					s.signsIn(t)
+					// soju repeats a text log for each channel that it ever sent from it.
+					repeats := func(when repeated) {
+						if test.repeated == when && archive.TextLogs {
+							s.server.SayBare(simnet.Bare{Source: "wren", Target: left, Text: "missed", At: at.Truncate(time.Second), Replayed: true})
+						}
+					}
+					repeats(first)
+					rest(t.Context(), 50*time.Millisecond)
+					s.server.ReleaseArchive()
+					s.catchesUp(t)
+					repeats(last)
+					s.server.Say("wren", open, "live")
+					s.reads(t, open, "seen", "missed", "live")
+					if said := s.room(t, left); len(said) > 0 {
+						t.Errorf("%s reads %q", left, textsOf(said))
+					}
+				})
+			})
+		}
+	}
 }

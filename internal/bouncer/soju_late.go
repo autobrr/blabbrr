@@ -205,7 +205,7 @@ func (w *sojuMove) tryDetached(ctx context.Context) error {
 		if err := w.fetchChannel(ctx, old, name, blocked); errors.Is(err, ircconn.ErrNoHistory) {
 			return nil
 		} else if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return &unreadError{name, err}
 		}
 	}
 	return nil
@@ -263,7 +263,7 @@ func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixM
 	if err != nil {
 		return 0, err
 	}
-	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, running.nameOf(ircconn.OldPage{Name: name}))
+	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, w.bouncer.nameOf(running, ircconn.OldPage{Name: name}))
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return 0, err
 	}
@@ -290,7 +290,7 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 	if err != nil {
 		return false, err
 	}
-	name := running.nameOf(page.OldPage)
+	name := w.bouncer.nameOf(running, page.OldPage)
 	folded := domain.Fold(name)
 	if running.leaving[folded].deleted || running.catchUp == nil {
 		return true, nil

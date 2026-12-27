@@ -129,6 +129,14 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if len(jobs) > 0 {
+		if _, err := perform(ctx, b, func(context.Context) (struct{}, error) {
+			b.eachCatchUp((*catchUp).beforeExpiry)
+			return struct{}{}, nil
+		}); err != nil {
+			return err
+		}
+	}
 	queue := jobs
 	pause := time.NewTimer(0)
 	defer pause.Stop()

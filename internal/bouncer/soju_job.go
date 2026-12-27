@@ -151,7 +151,12 @@ func rest(ctx context.Context, wait time.Duration) bool {
 }
 
 func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, final bool) {
+	unread, isChat := errors.AsType[*unreadError](err)
 	switch {
+	case errors.Is(err, errCatchingUp) && isChat && errors.Is(err, ircconn.ErrHistoryFailed):
+		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.name), false
+	case errors.Is(err, errCatchingUp):
+		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ircconn.ErrNoHistory):
 		return domain.SojuUnavailable, "No old messages were added because soju has none saved.", true
 	case errors.Is(err, ircconn.ErrLoginRefused):
@@ -166,8 +171,6 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved.", w.chat), false
 	case errors.Is(err, ircconn.ErrHistoryFailed):
 		return domain.SojuFailed, "soju could not list chats with old messages.", false
-	case errors.Is(err, errCatchingUp):
-		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return domain.SojuFailed, "This network is not connected right now. Try again once it connects.", false
 	case errors.Is(err, ircconn.ErrHistoryLost):
@@ -305,6 +308,15 @@ func (w *sojuImport) fetch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
+	if err != nil {
+		return err
+	}
+	if job.State != domain.SojuFetching {
+		if err := w.end(ctx, domain.SojuFetching, ""); err != nil {
+			return err
+		}
+	}
 	// soju, or a proxy before it, can allow one connection next to the live one,
 	// and the catch-up needs it first.
 	if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
@@ -329,16 +341,10 @@ func (w *sojuImport) fetch(ctx context.Context) error {
 		return err
 	}
 	w.fetched = saved.Fetched
-	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
-	if err != nil {
+	if job, err = w.bouncer.reader.SojuJob(ctx, w.network); err != nil {
 		return err
 	}
 	w.chat = ""
-	if job.State != domain.SojuFetching {
-		if err := w.end(ctx, domain.SojuFetching, ""); err != nil {
-			return err
-		}
-	}
 	if !job.Listed {
 		if err := w.list(ctx); err != nil {
 			return err
@@ -531,7 +537,7 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	if domain.IsChannelName(chat.Name) {
 		kind = domain.BufferChannel
 	}
-	name := running.nameOf(page)
+	name := b.nameOf(running, page)
 	if running.catchUp.deletedOld(name, &page) {
 		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
 			return 0, err
@@ -564,12 +570,26 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	return chat.Buffer, nil
 }
 
-// Text logs name their files without slashes, so the file of #a/b is #a-b.
-func (n *network) nameOf(page ircconn.OldPage) string {
-	if _, known := n.buffers[domain.Fold(page.Name)]; known || !fromFiles(page.Lines) {
+// nameOf finds the conversation that a page belongs to. Text logs name their
+// files without slashes, so #a/b and #a-b share one. What it has belongs to the
+// channel that you are in.
+func (b *Bouncer) nameOf(running *network, page ircconn.OldPage) string {
+	if !fromFiles(page.Lines) {
 		return page.Name
 	}
-	for name := range n.buffers {
+	channels := b.configOf(running).Channels
+	if slices.ContainsFunc(channels, sameChannel(page.Name)) {
+		return page.Name
+	}
+	for _, channel := range channels {
+		if ircconn.SameChat(channel.Name, page.Name) {
+			return channel.Name
+		}
+	}
+	if _, known := running.buffers[domain.Fold(page.Name)]; known {
+		return page.Name
+	}
+	for name := range running.buffers {
 		if ircconn.SameChat(name, page.Name) {
 			return name
 		}
