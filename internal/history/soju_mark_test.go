@@ -208,7 +208,7 @@ func TestTheLookForCopiesReadsOnlyTheMessagesAroundThem(t *testing.T) {
 	}
 }
 
-func TestADeletionCountsWhenTheAnswerCame(t *testing.T) {
+func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 	r := openRooms(t)
 	room, err := r.reader.BufferMeta(t.Context(), r.lounge)
 	if err != nil {
@@ -227,9 +227,15 @@ func TestADeletionCountsWhenTheAnswerCame(t *testing.T) {
 	if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, 0)
-	if err != nil || gone.Soju.Until != answered || len(gone.Soju.Unechoed) != 0 {
-		t.Errorf("the deletion reaches to %+v instead of %d: %v", gone.Soju, answered, err)
+	mark := SojuMark{At: theirs.Time}
+	if err := r.store.SaveSojuMark(t.Context(), room.Network, mark); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, mark, 0)
+	want := SojuDeletion{Until: theirs.Time, Unechoed: map[string][]HiddenMessage{"wren": {UnechoedMessage(answered, "bye")}}}
+	gone.Soju.At = 0
+	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
+		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
 	}
 }
 
@@ -297,7 +303,7 @@ func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON soju_marks BEGIN SELECT RAISE(ABORT,'disk full'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err == nil {
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, SojuMark{}, 0); err == nil {
 		t.Error("the deletion succeeded without its mark")
 	}
 	if left, err := r.reader.BufferNamed(ctx, room.Network, "wren"); err != nil || left.ID != chat.ID {
@@ -306,10 +312,14 @@ func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err != nil {
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, SojuMark{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	mark, err := r.reader.SojuMark(ctx, room.Network)
+	if mark.Chats.Deleted["wren"] < 400_000 {
+		t.Errorf("the mark does not say when the chat was deleted: %+v", mark.Chats)
+	}
+	mark.Chats.Deleted = nil
 	want := MarkedChats{Gone: map[string]domain.UnixMilli{"wren": 400_000}, Hidden: map[string][]HiddenMessage{"wren": {UnechoedMessage(600_000, "unechoed")}}}
 	if err != nil || !reflect.DeepEqual(mark.Chats, want) {
 		t.Errorf("the mark holds %+v, %v, want %+v", mark.Chats, err, want)

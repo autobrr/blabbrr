@@ -34,41 +34,48 @@ func Since(at domain.UnixMilli) (string, error) {
 func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 	now := time.Now()
 	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
-	latest := make(map[string]domain.UnixMilli)
-	for list := o.ChatsSince(historyStart); !list.Last && list.since <= ahead; {
-		chats, err := list.More(ctx)
-		if err != nil {
-			return Edge{}, err
-		}
-		for _, chat := range chats {
-			latest[chat.Name] = chat.Latest
-		}
+	chats, err := o.newestFirst(ctx, ahead)
+	if err != nil {
+		return Edge{}, err
 	}
-	var newest domain.UnixMilli
-	files := true
-	for _, at := range latest {
-		if at <= ahead {
-			newest = max(newest, at)
-		}
-		files = files && at%1000 == 0
-	}
-	if files {
-		// Text logs list the time that a file was written, on the clock of soju.
-		newest -= fileDrift
+	// Text logs list the time that a file was written, on the clock of soju.
+	drift := domain.UnixMilli(fileDrift)
+	if slices.ContainsFunc(chats, func(chat OldChat) bool { return chat.Latest%1000 != 0 }) {
+		drift = 0
 	}
 	edge := Edge{Seen: make(map[string]int)}
 	tails := make(map[string][]oldLine)
-	for name, at := range latest {
-		if at < newest {
-			continue
+	for {
+		newest := edge.At
+		if at := slices.IndexFunc(chats, func(chat OldChat) bool { return chat.Latest <= ahead }); newest == 0 && at >= 0 {
+			newest = chats[at].Latest
 		}
-		tail, err := o.between(ctx, name, ahead, historyStart-1, recentTail)
+		older := slices.IndexFunc(chats, func(chat OldChat) bool { return chat.Latest < newest-drift })
+		if older < 0 {
+			older = len(chats)
+		}
+		asked := chats[:min(older, probesAtOnce)]
+		if len(asked) == 0 {
+			break
+		}
+		chats = chats[len(asked):]
+		requests := make([][]string, 0, len(asked))
+		for _, chat := range asked {
+			requests = append(requests, betweenRequest(chat.Name, ahead, historyStart-1, recentTail))
+		}
+		batches, err := o.ask(ctx, requests...)
 		if err != nil {
 			return Edge{}, err
 		}
-		tails[name] = tail
-		for _, line := range tail {
-			edge.At = max(edge.At, line.at)
+		for i, batch := range batches {
+			tail, err := readOldLines(batch)
+			if err != nil {
+				return Edge{}, err
+			}
+			tails[asked[i].Name] = tail
+			for _, line := range tail {
+				edge.At = max(edge.At, line.at)
+			}
 		}
 	}
 	if edge.At == 0 {
@@ -90,6 +97,35 @@ func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 		}
 	}
 	return edge, nil
+}
+
+func (o *OldChats) newestFirst(ctx context.Context, ahead domain.UnixMilli) ([]OldChat, error) {
+	latest := make(map[string]domain.UnixMilli)
+	list := o.ChatsSince(historyStart)
+	for !list.Last && list.since <= ahead {
+		chats, err := list.More(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, chat := range chats {
+			latest[chat.Name] = chat.Latest
+		}
+	}
+	if list.partial {
+		chats, err := o.targets(ctx, historyEnd, historyStart-1)
+		if err != nil {
+			return nil, err
+		}
+		for _, chat := range chats {
+			latest[chat.Name] = chat.Latest
+		}
+	}
+	chats := make([]OldChat, 0, len(latest))
+	for name, at := range latest {
+		chats = append(chats, OldChat{Name: name, Latest: at})
+	}
+	slices.SortFunc(chats, func(a, b OldChat) int { return cmp.Compare(b.Latest, a.Latest) })
+	return chats, nil
 }
 
 // Trusted is the time of a message, or now when its time is far ahead.

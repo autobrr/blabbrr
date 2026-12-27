@@ -183,42 +183,47 @@ func (job *Expiry) nextByTime(ctx context.Context) ([]domain.MessageID, error) {
 	return ids, nil
 }
 
-func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time) (domain.Buffer, int, error) {
+func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time) (Deletion, int, error) {
 	if len(batch.ids) == 0 || len(batch.ids) > expiryBatchSize {
-		return domain.Buffer{}, 0, ErrRetention
+		return Deletion{}, 0, ErrRetention
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.Buffer{}, 0, fmt.Errorf("begin expiry: %w", err)
+		return Deletion{}, 0, fmt.Errorf("begin expiry: %w", err)
 	}
 	defer rollback(tx)
 	var revision, last int64
 	if err := tx.QueryRowContext(ctx, "SELECT revision,last_check FROM history_settings").Scan(&revision, &last); err != nil {
-		return domain.Buffer{}, 0, fmt.Errorf("read retention version: %w", err)
+		return Deletion{}, 0, fmt.Errorf("read retention version: %w", err)
 	}
 	if revision != batch.revision {
-		return domain.Buffer{}, 0, ErrStaleRetention
+		return Deletion{}, 0, ErrStaleRetention
 	}
 	if clockGap(last, now) || clockGap(batch.planned, now) {
-		return domain.Buffer{}, 0, ErrClockGap
+		return Deletion{}, 0, ErrClockGap
 	}
 	if gone, err := deleting(ctx, tx, batch.limits.buffer); gone || err != nil {
-		return domain.Buffer{}, 0, err
+		return Deletion{}, 0, err
 	}
 	ids, err := json.Marshal(batch.ids)
 	if err != nil {
-		return domain.Buffer{}, 0, fmt.Errorf("encode expiry batch: %w", err)
+		return Deletion{}, 0, fmt.Errorf("encode expiry batch: %w", err)
 	}
 	args := append(batch.limits.args(), string(ids))
 	const where = ` WHERE buffer_id=?1 AND ` + pastLimit + ` AND ` + canExpire + ` AND id IN (SELECT value FROM json_each(?6))`
 	if err := removePostings(ctx, tx, batch.ids[0], batch.ids[len(batch.ids)-1], where, args...); err != nil {
-		return domain.Buffer{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
+		return Deletion{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
+	}
+	newest, err := expireFromSoju(ctx, tx, batch.limits.buffer, where, args)
+	if err != nil {
+		return Deletion{}, 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `DELETE FROM message_log`+where+removedHistory, args...)
 	if err != nil {
-		return domain.Buffer{}, 0, fmt.Errorf("expire messages: %w", err)
+		return Deletion{}, 0, fmt.Errorf("expire messages: %w", err)
 	}
-	return s.finishRemoval(ctx, tx, batch.limits.buffer, rows, 0)
+	buffer, removed, err := s.finishRemoval(ctx, tx, batch.limits.buffer, rows, 0)
+	return Deletion{Buffer: buffer, Soju: SojuDeletion{Until: newest}}, removed, err
 }
 
 const removedHistory = ` RETURNING id,coalesce(block_id,0)`

@@ -17,6 +17,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func queuedChat(t testing.TB, capacity int) (*Bouncer, networkSink, context.CancelFunc) {
@@ -502,5 +503,21 @@ func BenchmarkNetsplit(b *testing.B) {
 		if err != nil || head != expected {
 			b.Fatalf("stored %d of %d lines, err %v", head, expected, err)
 		}
+	}
+}
+
+func TestAStopLetsAStepFinishThatHasBegun(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	_, err := finish(t.Context(), s.b, func(ctx context.Context) (struct{}, error) {
+		go s.stop()
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+		return struct{}{}, ctx.Err()
+	})
+	if err != nil {
+		t.Errorf("the stop interrupted the step: %v", err)
 	}
 }

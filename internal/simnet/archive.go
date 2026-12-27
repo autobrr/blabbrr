@@ -34,8 +34,15 @@ type Archive struct {
 	Chats    map[string][]Archived
 	Detached []string
 	TextLogs bool
-	Asked    func(request []string)
-	Refuses  func(request []string) string
+	// AddsYou puts your address on your own lines from text logs, as soju did
+	// before 0.6.0.
+	AddsYou bool
+	// Turned moves the messages of one moment by this many places when they are
+	// asked for backward, as PostgreSQL can.
+	Turned  int
+	Page    int
+	Asked   func(request []string)
+	Refuses func(request []string) string
 }
 
 type Archived struct {
@@ -66,7 +73,7 @@ func (s *Server) chatHistoryLocked(c *client, params []string) {
 	bounds := params[len(params)-3:]
 	from, to := archiveBound(bounds[0]), archiveBound(bounds[1])
 	limit, err := strconv.Atoi(bounds[2])
-	if err != nil || limit < 1 || limit > archivePage {
+	if err != nil || limit < 1 || limit > cmp.Or(archive.Page, archivePage) {
 		s.sendLocked(c, "", "FAIL", "CHATHISTORY", "INVALID_PARAMS", params[0], "Invalid limit")
 		return
 	}
@@ -119,10 +126,18 @@ func (s *Server) Straggle(nick, target, text string) {
 	}
 }
 
+func (a *Archive) stored(chat string) string {
+	if a.TextLogs {
+		return strings.NewReplacer("/", "-", `\`, "-").Replace(chat)
+	}
+	return chat
+}
+
 func (a *Archive) keep(chat string, said Archived) {
 	if a.Chats == nil {
 		a.Chats = make(map[string][]Archived)
 	}
+	chat = a.stored(chat)
 	a.Chats[chat] = append(a.Chats[chat], said)
 	if a.Kept != nil {
 		a.Kept(chat, said)
@@ -146,12 +161,12 @@ func (s *Server) SetOutdated(outdated bool) {
 }
 
 func (s *Server) historySupportLocked(c *client) []string {
-	limit := "CHATHISTORY=" + strconv.Itoa(archivePage)
+	limit := func(page int) string { return "CHATHISTORY=" + strconv.Itoa(page) }
 	if s.options.Outdated {
-		return []string{limit}
+		return []string{limit(archivePage)}
 	}
 	if bound, _ := s.boundLocked(c); bound.Archive != nil {
-		return []string{limit, "MSGREFTYPES=timestamp"}
+		return []string{limit(cmp.Or(bound.Archive.Page, archivePage)), "MSGREFTYPES=timestamp"}
 	}
 	return nil
 }
@@ -238,7 +253,7 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 			to = c.nick
 		}
 		source := line.Nick
-		if !archive.TextLogs {
+		if !archive.TextLogs || archive.AddsYou && domain.Fold(line.Nick) == domain.Fold(c.nick) {
 			source = sourceOf(line.Nick)
 		}
 		message := ircmsg.MakeMessage(tags, source, cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
@@ -255,8 +270,15 @@ func archiveBound(bound string) time.Time {
 }
 
 func (a *Archive) targets(from, to time.Time, limit int) []Archived {
+	forward := from.Before(to)
+	if !forward {
+		from, to = to, from
+	}
 	var targets []Archived
 	for name, lines := range a.Chats {
+		if !a.TextLogs {
+			lines = slices.DeleteFunc(slices.Clone(lines), Archived.joins)
+		}
 		if len(lines) == 0 {
 			continue
 		}
@@ -266,9 +288,29 @@ func (a *Archive) targets(from, to time.Time, limit int) []Archived {
 		}
 	}
 	slices.SortFunc(targets, func(x, y Archived) int { return cmp.Or(x.At.Compare(y.At), cmp.Compare(x.Nick, y.Nick)) })
+	if !forward {
+		slices.Reverse(targets)
+	}
 	targets = targets[:min(limit, len(targets))]
 	return slices.DeleteFunc(targets, func(t Archived) bool { return slices.Contains(a.Detached, t.Nick) })
 }
+
+func (a *Archive) turn(lines []Archived) {
+	if a.Turned == 0 {
+		return
+	}
+	for len(lines) > 0 {
+		end := slices.IndexFunc(lines, func(l Archived) bool { return !l.At.Equal(lines[0].At) })
+		if end < 0 {
+			end = len(lines)
+		}
+		by := a.Turned % end
+		copy(lines, slices.Concat(lines[by:end], lines[:by]))
+		lines = lines[end:]
+	}
+}
+
+func (l Archived) joins() bool { return l.Command == "JOIN" }
 
 func (a *Archive) kept(at time.Time) time.Time {
 	if a.TextLogs {
@@ -282,7 +324,7 @@ func (a *Archive) between(chat string, from, to time.Time, limit int) []Archived
 	if !forward {
 		from, to = to, from
 	}
-	lines := slices.Clone(a.Chats[chat])
+	lines := slices.DeleteFunc(slices.Clone(a.Chats[a.stored(chat)]), Archived.joins)
 	for i := range lines {
 		lines[i].At = a.kept(lines[i].At)
 		if a.TextLogs {
@@ -300,6 +342,7 @@ func (a *Archive) between(chat string, from, to time.Time, limit int) []Archived
 		return midnight || !line.At.After(from) || !line.At.Before(to)
 	})
 	if !forward {
+		a.turn(lines)
 		slices.Reverse(lines)
 	}
 	if a.TextLogs {

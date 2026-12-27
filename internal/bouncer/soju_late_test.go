@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
@@ -475,6 +477,170 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 				t.Errorf("the move ended as %+v, paused %t", ended, m.server.Paused("sim"))
 			}
 		})
+	}
+}
+
+// keepsRefusing checks that a move which could not get everything does not
+// succeed later without it, and that a new attempt leaves soju connected.
+func (m *awayMove) keepsRefusing(t *testing.T, ended domain.SojuMove, reason string) {
+	t.Helper()
+	refused := func(when string) {
+		if ended.State != domain.MoveFailed || !strings.Contains(ended.Reason, reason) || ended.Paused || m.server.Paused("sim") {
+			t.Fatalf("the move %s ended as %+v", when, ended)
+		}
+	}
+	refused("before a new attempt")
+	var paused atomic.Bool
+	m.joins = func() { paused.Store(true) }
+	m.move(t)
+	ended = m.ends(t)
+	refused("after a new attempt")
+	m.stop()
+	m.start(t)
+	m.catchesUp(t)
+	m.move(t)
+	ended = m.ends(t)
+	refused("after a restart")
+	if m.joins = nil; paused.Load() {
+		t.Error("a new attempt joined the channels directly before it looked for the missing messages")
+	}
+}
+
+func TestAMoveNeedsEveryChatThatSojuHas(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		m := startAway(t, archive, waitLimit)
+		var once sync.Once
+		at := time.Now().Truncate(time.Second)
+		m.signsIn = func() {
+			once.Do(func() {
+				for i := range 1001 {
+					name := fmt.Sprint("friend", i)
+					m.server.Keep(name, simnet.Archived{At: at, Nick: name, Text: "hi"})
+				}
+			})
+		}
+		m.move(t)
+		m.keepsRefusing(t, m.ends(t), "in more conversations than it can list")
+		for i := range 10 {
+			name := fmt.Sprint("friend", i)
+			m.server.Keep(name, simnet.Archived{At: at.Add(time.Second), Nick: name, Text: "again"})
+		}
+		m.moves(t)
+		for i := range 1001 {
+			if said := m.room(t, fmt.Sprint("friend", i)); len(said) == 0 {
+				t.Fatalf("friend%d has no message", i)
+			}
+		}
+	})
+}
+
+func TestAMoveChecksWhatAnUnclearAnswerLeftOpen(t *testing.T) {
+	for _, detached := range []int{0, 1000} {
+		t.Run(strconv.Itoa(detached), func(t *testing.T) {
+			t.Parallel()
+			archive := &simnet.Archive{}
+			for i := range detached {
+				archive.Detached = append(archive.Detached, fmt.Sprint("#away", i))
+			}
+			m := startAway(t, archive, waitLimit)
+			m.stop()
+			now := time.Now().Truncate(time.Second)
+			for _, name := range archive.Detached {
+				m.server.Keep(name, simnet.Archived{At: now, Nick: "zeph", Text: "unseen"})
+			}
+			m.server.Keep("wren", simnet.Archived{At: now.Add(time.Second), Nick: "wren", Text: "missed"})
+			m.chatters.Store(true)
+			m.start(t)
+			m.catchesUp(t)
+			m.lacks(t, "", true)
+			m.chatters.Store(false)
+			if detached > 0 {
+				m.move(t)
+				m.keepsRefusing(t, m.ends(t), "in more conversations than it can list")
+				return
+			}
+			m.moves(t)
+			m.reads(t, "wren", "missed")
+		})
+	}
+}
+
+func TestARefusedMessageOfADetachedChannelIsFetchedAgain(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		m := startAway(t, archive, waitLimit, "#quiet")
+		m.server.ShiftClock(-10 * time.Minute)
+		m.server.Say("zeph", "#quiet", "attached")
+		m.server.ShiftClock(10 * time.Minute)
+		holds(t, "the live message", func() bool {
+			room, err := m.b.reader.BufferNamed(t.Context(), m.id, "#quiet")
+			return err == nil && slices.Contains(textsOf(wholeRoom(t, m.b, room.ID)), "attached")
+		})
+		m.server.Detach("#quiet")
+		for i, text := range []string{"one", "two", "three"} {
+			m.server.Keep("#quiet", simnet.Archived{At: time.Now().Truncate(time.Second).Add(time.Duration(i-3) * 2 * time.Minute), Nick: "zeph", Text: text})
+		}
+		m.refuses(t, "two")
+		m.move(t)
+		holds(t, "the message to be refused", func() bool {
+			short := false
+			m.do(t, func(c *catchUp) { _, short = c.mark.Chats.Short["#quiet"] })
+			return short
+		})
+		backlogtest.Alter(t, m.path, `DROP TRIGGER refuse`)
+		if ended := m.ends(t); ended.State != domain.MoveMoved {
+			t.Errorf("the move ended as %+v", ended)
+		}
+		texts := textsOf(m.room(t, "#quiet"))
+		if slices.Sort(texts); !slices.Equal(texts, []string{"attached", "one", "three", "two"}) {
+			t.Errorf("#quiet has %q", texts)
+		}
+	})
+}
+
+func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
+	for _, chat := range []string{"#lounge", "#quiet"} {
+		for name, crowd := range map[string]struct {
+			said, kept int
+			ids, moves bool
+		}{
+			"a short answer":      {said: 999, kept: 999, moves: true},
+			"proven by IDs":       {said: 1001, kept: 1001, ids: true, moves: true},
+			"nothing to prove it": {said: 1000, kept: 1000},
+			"too many with IDs":   {said: 2500, kept: 1900, ids: true},
+		} {
+			t.Run(chat[1:]+" "+name, func(t *testing.T) {
+				t.Parallel()
+				m := startAway(t, &simnet.Archive{TextLogs: !crowd.ids}, waitLimit, "#quiet")
+				m.server.Detach("#quiet")
+				var once sync.Once
+				m.signsIn = func() {
+					once.Do(func() {
+						at := time.Now().Truncate(time.Second)
+						for i := range crowd.said {
+							said := simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
+							if crowd.ids {
+								said.MsgID = "crowd" + said.Text
+							}
+							m.server.Keep(chat, said)
+						}
+					})
+				}
+				m.move(t)
+				ended := m.ends(t)
+				if !crowd.moves {
+					m.keepsRefusing(t, ended, "more messages from one second in "+chat)
+				} else if ended.State != domain.MoveMoved {
+					t.Errorf("the move ended as %+v", ended)
+				}
+				if texts := textsOf(m.room(t, chat)); len(texts) != crowd.kept || texts[0] != "0" || texts[len(texts)-1] != strconv.Itoa(crowd.said-1) {
+					t.Errorf("%s has %d messages, want %d with both ends", chat, len(texts), crowd.kept)
+				}
+				if !crowd.moves {
+					m.deletes(t, chat)
+					m.moves(t)
+				}
+			})
+		}
 	}
 }
 

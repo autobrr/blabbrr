@@ -534,7 +534,13 @@ func (w *sojuMove) check(ctx context.Context) error {
 	if err := w.collect(ctx, w.bouncer.sojuPatience()); err != nil {
 		return err
 	}
+	if err := w.fillGaps(ctx, w.bouncer.sojuPatience()); err != nil {
+		return err
+	}
 	if err := w.fetchDetached(ctx, w.bouncer.sojuPatience()); err != nil {
+		return err
+	}
+	if err := w.gotAll(ctx); err != nil {
 		return err
 	}
 	_, err := w.bouncer.moveStep(ctx, func(ctx context.Context) (struct{}, error) {
@@ -768,6 +774,9 @@ func (w *sojuMove) fetchLast(ctx context.Context) error {
 	if err == nil {
 		err = w.fetchDetached(ctx, w.timing.Patience)
 	}
+	if err == nil {
+		err = w.gotAll(ctx)
+	}
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
@@ -995,7 +1004,9 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 
 // fetchMissed brings what soju stored and did not send live since the pause.
 func (w *sojuMove) fetchMissed(ctx context.Context) (note string, err error) {
-	err = w.lookAgain(ctx, reviveWait)
+	if err = w.lookAgain(ctx, reviveWait); err == nil {
+		err = w.gotAll(ctx)
+	}
 	switch {
 	case err == nil:
 		return "", nil

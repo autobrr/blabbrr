@@ -757,7 +757,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 		var online []string
 		for _, name := range params {
-			if s.nickTakenLocked(name, nil) {
+			if s.onlineLocked(name) {
 				online = append(online, name)
 			}
 		}
@@ -969,6 +969,12 @@ func (s *Server) nickLocked(c *client, nick string) {
 	for _, ch := range seated {
 		s.grantAccessLocked(ch, nick)
 	}
+}
+
+func (s *Server) onlineLocked(nick string) bool {
+	_, ghost := s.ghosts[domain.Fold(nick)]
+	c := s.clientLocked(nick)
+	return ghost || c != nil && c.registered
 }
 
 func (s *Server) nickTakenLocked(nick string, asking *client) bool {

@@ -156,10 +156,12 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 		}
 		took, err := perform(ctx, b, func(ctx context.Context) (time.Duration, error) {
 			start := time.Now()
-			buffer, removed, err := b.store.PruneStep(ctx, batch, start)
+			expired, removed, err := b.store.PruneStep(ctx, batch, start)
 			if err == nil && removed != 0 {
-				b.pruned(ctx, buffer)
-				b.publishRoom(ctx, buffer)
+				if running, err := b.running(expired.Network); err == nil {
+					running.catchUp.expired(expired.Name, expired.Soju.Until)
+				}
+				b.publishRoom(ctx, expired.Buffer)
 			}
 			return time.Since(start), err
 		})
