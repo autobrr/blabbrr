@@ -50,6 +50,7 @@ import {
 import type { PrepareImage } from "../media"
 import { autobrrAccess } from "./autobrr"
 import { choosing, closingHint, createClosing, type ChatClosing } from "./closing"
+import { movedOrder } from "./order"
 import { createUploads } from "./uploads"
 import { createRoster, keptRooms, type Roster } from "./roster"
 
@@ -275,6 +276,7 @@ export type Session = {
   readonly excludeMentions: (buffer: BufferId, excluded: boolean) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly moveConversation: (room: BufferId, move: ConversationMove) => void
+  readonly dropConversation: (room: BufferId, move: ConversationMove) => void
   readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
   readonly unfinished: (buffer: BufferId) => "sending" | "failed" | "upload" | null
   readonly manageChats: () => void
@@ -516,10 +518,17 @@ export function createSession(options: SessionOptions): Session {
   let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
   let places: ReadonlyMap<BufferId, Place> | null = null
+  let order: ConversationOrder | null = null
+  let drops: readonly { readonly room: BufferId; readonly move: ConversationMove }[] = []
   const inOrder = (buffers: readonly Buffer[]): Buffer[] => buffers.map((entry) => {
     const place = places?.get(entry.id)
     return !place || (entry.place === place.place && !!entry.pinned === place.pinned) ? entry : { ...entry, ...place }
   }).sort(inSidebarOrder)
+
+  const arrange = (confirmed: ConversationOrder | null, buffers = state.buffers) => {
+    order = confirmed
+    places = order && placesOf(drops.reduce((shown, { room, move }) => movedOrder(shown, buffers, room, move), order))
+  }
 
   const requestFailure = () => {
     const version = credentialVersion
@@ -564,6 +573,31 @@ export function createSession(options: SessionOptions): Session {
       if (save.requested !== sent && !sameOrder(save.requested, confirmedOrder)) continue
       orderSave = null
       patch({ networks: arranged(state.networks, confirmedOrder) })
+    }
+  }
+
+  const moveRefused = (error: unknown) => {
+    const stale = error instanceof ApiError && error.failure === "rejected"
+    patch({ notice: stale ? "The list changed. Try moving the conversation again." : "Could not move that conversation. Check your connection and try again." })
+  }
+
+  const saveDrops = async () => {
+    const connection = stream
+    for (let drop = drops[0]; drop; drop = drops[0]) {
+      const { room, move } = drop
+      const refused = requestFailure()
+      const sent = order
+      let failure: unknown = null
+      try {
+        await (move.from === move.to ? api.moveConversation(room, move) : api.pinConversation(room, move))
+      } catch (error) {
+        failure = error
+      }
+      if (connection !== stream || drops[0] !== drop) return
+      drops = drops.slice(1)
+      arrange(failure === null && order === sent && order ? movedOrder(order, state.buffers, room, move) : order)
+      patch({ buffers: inOrder(state.buffers) })
+      if (failure !== null && !refused(failure)) moveRefused(failure)
     }
   }
 
@@ -750,6 +784,7 @@ export function createSession(options: SessionOptions): Session {
     quietTimer?.()
     quietTimer = null
     orderSave = null
+    drops = []
     muteTurns.clear()
     stream?.close()
     stream = null
@@ -780,7 +815,7 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
-    places = null
+    arrange(null)
     patch({ ...initial, appearance: looks.state(), auth: "locked", access: state.access, support: state.support })
   }
 
@@ -1285,7 +1320,7 @@ export function createSession(options: SessionOptions): Session {
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
-        places = event.snapshot.order ? placesOf(event.snapshot.order) : null
+        arrange(event.snapshot.order ?? null, event.snapshot.buffers)
         patch({
           synced: true,
           support: options.build ? state.support : api.support(event.snapshot.features ?? [
@@ -1364,7 +1399,7 @@ export function createSession(options: SessionOptions): Session {
         if (bufferOf(event.buffer)) drop(new Set([event.buffer]), event.network)
         return
       case "conversationsOrdered": {
-        places = placesOf(event.order)
+        arrange(event.order)
         const versions = new Map(event.order.states?.map(({ id, stateVersion }) => [id, stateVersion]))
         patch({ buffers: inOrder(state.buffers.map((entry) => {
           const stateVersion = versions.get(entry.id)
@@ -2075,10 +2110,15 @@ export function createSession(options: SessionOptions): Session {
       const connection = stream
       const refused = requestFailure()
       api.moveConversation(room, move).catch((error: unknown) => {
-        if (connection !== stream || refused(error)) return
-        const stale = error instanceof ApiError && error.failure === "rejected"
-        patch({ notice: stale ? "The list changed. Try moving the conversation again." : "Could not move that conversation. Check your connection and try again." })
+        if (connection === stream && !refused(error)) moveRefused(error)
       })
+    },
+    dropConversation(room, move) {
+      if (!order || !state.support["conversation-order"] || !state.support["conversation-pins"]) return
+      drops = [...drops, { room, move }]
+      arrange(order)
+      patch({ buffers: inOrder(state.buffers) })
+      if (drops.length === 1) void saveDrops()
     },
     resetConversations: (channelsOf) => api.resetConversations(channelsOf),
     unfinished,

@@ -17,6 +17,7 @@ import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
+import { draggedRooms, draggedStream } from "./dragged-rooms.mjs"
 import { measureNotice } from "./notices.mjs"
 import { passwordServer, refusedPasswords } from "./passwords.mjs"
 import { measureGifs } from "./preview-cards.mjs"
@@ -5686,6 +5687,7 @@ try {
   await run("sidebar_read_network", readNetwork, networkStream)
   await run("sidebar::mixed_pins", mixedPins, pinnedStream)
   await run("sidebar::list_orders", listOrders, listStream)
+  await run("sidebar::dragged_rooms", async url => draggedRooms(await openHistory(url, ".composer"), () => advance(url)), () => draggedStream(north, controlledStream))
   await run("sidebar::manage_chats", manageChats, chatStream)
   const phaseNetworks = {
     head,

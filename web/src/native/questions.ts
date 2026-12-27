@@ -46,6 +46,8 @@ export const questions = {
   conversation: { id: "u64", privateChat: "bool", name: "String", key: "String", saving: "bool" },
   nickActions: { nick: "String" },
   roomMenu: { id: "u64", collapsed: "Value?" },
+  conversationDrag: { id: "u64", collapsed: "Value" },
+  conversationDrop: { id: "u64", collapsed: "Value", list: "String", index: "i64" },
   deletion: { id: "u64", messages: "Option<u64>" },
   channelPanel: { id: "u64", drafts: "Value" },
   people: { filter: "String" },

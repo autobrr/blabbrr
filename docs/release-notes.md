@@ -24,6 +24,8 @@ To try alerts, turn on notifications on your phone, write in a demo channel and 
 
 ### Arrange channels and private chats
 
+You can now drag a channel or private chat to move it, pin it or put it back. On a touch screen, choose **Edit sidebar** first. Rearranging pins on one tab leaves the other tab’s pins in place.
+
 When you [move a channel or private chat](chat.md#arrange-channels-and-private-chats), new conversations go to the bottom of that list in the order they arrive. You can switch a single network’s channels or all of **Direct messages** back to alphabetical order. Your pins stay in place.
 
 ### One list for all your pins

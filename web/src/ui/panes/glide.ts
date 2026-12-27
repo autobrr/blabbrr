@@ -141,6 +141,10 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
       cancel()
       return
     }
+    if (event.target instanceof Element && event.target.closest("[data-drag-handle]")) {
+      swipe = null
+      return
+    }
     swipe = {
       origin: interactivePane(), start: offset, width: 0, direction: 1,
       x: point.clientX, y: point.clientY, time: event.timeStamp, last: point.clientX, speed: 0, moving: false,

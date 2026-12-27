@@ -87,6 +87,16 @@
   flex: 1;
 }
 
+.overview-tools .edit-sidebar {
+  flex: none;
+  justify-content: center;
+  padding: 0;
+}
+
+.overview-tools .edit-sidebar span {
+  display: none;
+}
+
 .overview-tools .overview-clear {
   display: flex;
   align-items: center;

@@ -3256,6 +3256,94 @@ describe("signing in", () => {
       built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: true })
       expect(pinned()).toEqual([2, 1, 3])
     })
+
+    describe("a drop", () => {
+      const features = ["conversation-order", "conversation-pins"]
+      const dropping = async (sent: Partial<Snapshot> = { order, features }) => {
+        const asked: unknown[] = []
+        const replies: Deferred<void>[] = []
+        const ask = (kind: string) => (...args: unknown[]) => { asked.push([kind, ...args]); return new Promise<void>((resolve, reject) => replies.push({ resolve, reject })) }
+        return { ...await opened({ moveConversation: ask("move"), pinConversation: ask("pin") }, sent), asked, replies }
+      }
+      const pinned = (...ids: number[]) => ({ pinned: ids, channels: [6], direct: [5, 4] })
+      const first = { from: "pinned", to: "pinned", view: "mixed", before: 1 } as const
+      const pin = { from: "direct", to: "pinned", view: "mixed", before: 3 } as const
+
+      it("shows the new place at once and saves it once", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, { ...first, view: "channels" })
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        expect(built.asked).toEqual([["move", 2, { ...first, view: "channels" }]])
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        built.emit({ type: "conversationsOrdered", order: pinned(2, 3, 1) })
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        expect(built.asked).toHaveLength(1)
+      })
+
+      it("pins and unpins at the drop, one request at a time", async () => {
+        const built = await dropping()
+        built.session.dropConversation(4, pin)
+        built.session.dropConversation(1, { from: "pinned", to: "channels", view: "network", network: 1, edge: "start" })
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        expect(built.asked).toEqual([["pin", 4, pin]])
+        built.emit({ type: "conversationsOrdered", order: { pinned: [1, 4, 3, 2], channels: [6], direct: [5] } })
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(built.asked).toHaveLength(2)
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        built.replies[1]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        expect(built.session.getState().buffers.find((entry) => entry.id === 1)).toMatchObject({ pinned: false })
+      })
+
+      it("returns to the saved order and explains a refusal", async () => {
+        const built = await dropping()
+        built.session.dropConversation(4, pin)
+        built.emit({ type: "conversationsOrdered", order: { pinned: [2, 1], channels: [6], direct: [5, 4, 3] } })
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        built.replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        expect(built.session.getState().notice).toBe("The list changed. Try moving the conversation again.")
+        built.session.dropConversation(2, { from: "pinned", to: "pinned", view: "mixed", after: 1 })
+        expect(listed(built)).toEqual([[1, 2], [5, 4, 3]])
+        built.replies[1]!.reject(new ApiError("offline", "Offline"))
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        expect(built.session.getState().notice).toContain("Could not move")
+      })
+
+      it("keeps the drop over an unrelated reorder and a reconnect", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, first)
+        built.emit({ type: "conversationsOrdered", order: { pinned: [1, 3, 2], channels: [6], direct: [4, 5] } })
+        expect(listed(built)).toEqual([[2, 1, 3], [4, 5]])
+        built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order: pinned(2, 1, 3), features, head: 0, preferences: defaultPreferences } })
+        expect(listed(built)).toEqual([[2, 1, 3], [5, 4]])
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1, 3], [5, 4]])
+      })
+
+      it("forgets a drop that was waiting at sign-out", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, first)
+        await built.session.signOut()
+        built.replies[0]!.reject(new ApiError("offline", "Offline"))
+        await built.flush()
+        expect(built.session.getState().notice).toBeNull()
+      })
+
+      it("is never sent to a server that cannot save it", async () => {
+        const built = await dropping({ order, features: ["conversation-order"] })
+        built.session.dropConversation(2, first)
+        expect(built.asked).toEqual([])
+        expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      })
+    })
   })
 
   it("expires temporary mutes and Do Not Disturb without clearing permanent mutes or unread messages", async () => {

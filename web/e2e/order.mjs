@@ -272,6 +272,118 @@ check(shownAfter === "start", "the drag does not slide the panes", String(shownA
 if (shots !== null) {
   await phone.page.screenshot({ path: `${shots}/order-phone.png` })
 }
+
+const rooms = (page) => page.evaluate(() => {
+  const names = (list) => [...document.querySelectorAll(`.sidebar [data-drop-list="${list}"] .room-name`)].map(name => name.textContent).join()
+  const network = [...document.querySelectorAll(".sidebar .network")].find(section => section.querySelector(".network-name")?.textContent === "Simnet")
+  return { pinned: names("pinned"), channels: names(network.dataset.dropList) }
+})
+const spot = (page, selector) => page.locator(selector).first().evaluate(node => {
+  const box = node.getBoundingClientRect()
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: box.top, bottom: box.bottom }
+})
+const byName = (name) => `.sidebar li:has(.room-name:text-is("${name}"))`
+const slide = async (page, from, y, midway) => {
+  await press("touchStart", from.x, from.y)
+  for (let step = 1; step <= 8; step++) {
+    await press("touchMove", from.x, from.y + ((y - from.y) * step) / 8)
+    await page.waitForTimeout(16)
+  }
+  await midway?.()
+  await press("touchEnd")
+}
+const lists = await rooms(phone.page)
+const [top, ...others] = lists.channels.split(",")
+const last = others.at(-1)
+check(lists.pinned === "" && others.length > 0, "the phone lists the channels with nothing pinned", JSON.stringify(lists))
+const parked = await phone.page.locator(byName(last)).evaluate((row) => {
+  const scroll = row.closest(".sidebar-scroll")
+  scroll.style.maxHeight = "120px"
+  row.scrollIntoView({ block: "nearest" })
+  return scroll.scrollTop
+})
+const finger = await spot(phone.page, byName(last))
+let swiped = null
+await slide(phone.page, finger, finger.y + 60, async () => {
+  swiped = await phone.page.evaluate(() => ({ top: document.querySelector(".sidebar-scroll").scrollTop, lifted: document.querySelectorAll(".sidebar [data-lifted]").length, handles: document.querySelectorAll(".room-handle").length }))
+})
+check(parked > 0 && swiped.top < parked && swiped.lifted === 0 && swiped.handles === 0, "a finger on a channel still scrolls the list", JSON.stringify({ parked, ...swiped }))
+await phone.page.evaluate(() => {
+  const scroll = document.querySelector(".sidebar-scroll")
+  scroll.style.maxHeight = ""
+  scroll.scrollTop = 0
+})
+const pressed = await spot(phone.page, byName(top))
+await press("touchStart", pressed.x, pressed.y)
+const menuOpened = await phone.page.locator("[data-slot='context-menu-content'][data-state='open']").waitFor({ timeout: 3_000 }).then(() => true, () => false)
+await press("touchEnd")
+check(menuOpened, "holding a channel still opens its menu")
+await phone.page.keyboard.press("Escape")
+await phone.page.locator("[data-slot='context-menu-content']").waitFor({ state: "detached" })
+
+const watcher = await openPage({ width: 1280, height: 800 })
+await watcher.page.locator(".row[data-row]").first().waitFor()
+await phone.page.getByRole("button", { name: "Edit sidebar" }).tap()
+await phone.page.locator(".room-handle").first().waitFor()
+check(await phone.page.locator(".sidebar [data-drop-list=pinned]").isVisible(), "editing shows Pinned while it is empty")
+const place = async (name, y, expected, label) => {
+  const saved = phone.page.waitForResponse(response => response.url().endsWith("/place"))
+  await slide(phone.page, await spot(phone.page, `${byName(name)} .room-handle`), y)
+  check((await saved).ok(), "the server saved the drop")
+  check(await until(phone.page, async () => JSON.stringify(await rooms(phone.page)) === JSON.stringify(expected)), label, JSON.stringify(await rooms(phone.page)))
+  check(await until(watcher.page, async () => JSON.stringify(await rooms(watcher.page)) === JSON.stringify(expected)), "another open device follows the drop", JSON.stringify(await rooms(watcher.page)))
+}
+await place(last, (await spot(phone.page, byName(top))).top + 2, { pinned: "", channels: [last, top, ...others.slice(0, -1)].join() }, "a handle moves a channel within its network")
+const zone = await spot(phone.page, ".sidebar [data-drop-list=pinned]")
+await place(top, zone.y, { pinned: top, channels: [last, ...others.slice(0, -1)].join() }, "a handle pins the first channel")
+const below = await spot(phone.page, byName(last))
+await place(top, below.top + 2, { pinned: "", channels: [top, last, ...others.slice(0, -1)].join() }, "a handle unpins it beside a channel of its network")
+check((await title(phone.page)) === phoneTitle, "a drop opens nothing", await title(phone.page))
+if (shots !== null) {
+  await phone.page.screenshot({ path: `${shots}/order-edit.png` })
+}
+const target = await slot(phone.page, "127.0.0.2")
+await slide(phone.page, await spot(phone.page, `${byName(last)} .room-handle`), target.y)
+check(
+  await phone.page.getByText(`${last} belongs to Simnet and cannot move to another network.`).first().waitFor({ timeout: 3_000 }).then(() => true, () => false),
+  "a drop on another network says why it is refused",
+)
+await place(last, (await spot(phone.page, byName(others.at(-2) ?? top))).bottom - 2, lists, "the channels are back in their first order")
+const beside = await spot(phone.page, `${byName(top)} .room-handle`)
+const shifts = phone.page.evaluate(() => new Promise((resolve) => {
+  const sidebar = document.querySelector(".sidebar")
+  const start = sidebar.getBoundingClientRect().x
+  const until = performance.now() + 600
+  let most = 0
+  const look = () => {
+    most = Math.max(most, Math.abs(sidebar.getBoundingClientRect().x - start))
+    if (performance.now() < until) requestAnimationFrame(look)
+    else resolve(most)
+  }
+  look()
+}))
+await press("touchStart", beside.x, beside.y)
+for (let step = 1; step <= 8; step++) {
+  await press("touchMove", beside.x - step * 8, beside.y + (step <= 4 ? step : 8 - step) * 6)
+  await phone.page.waitForTimeout(16)
+}
+const pulled = await phone.page.locator(".sidebar li[data-lifted]").count()
+await press("touchEnd")
+check(pulled === 1 && await shifts < 1, "a diagonal pull on a handle leaves the panes still", String(await shifts))
+check(JSON.stringify(await rooms(phone.page)) === JSON.stringify(lists), "letting go where it started moves nothing", JSON.stringify(await rooms(phone.page)))
+const heights = () => phone.page.evaluate(() => [...document.querySelectorAll(".sidebar .network li[data-tucked]")].map(row => row.getBoundingClientRect().height))
+await phone.page.getByRole("button", { name: "Simnet channels" }).tap()
+await phone.page.locator(".sidebar .network li[data-tucked]").first().waitFor({ state: "attached" })
+check(await until(phone.page, async () => (await heights()).every(height => height === 0)), "a folded network leaves no blank rows while editing", JSON.stringify(await heights()))
+await phone.page.getByRole("button", { name: "Simnet channels" }).tap()
+await phone.page.getByRole("tab", { name: "DMs" }).tap()
+const noDirect = await phone.page.locator(".overview-list[data-state=active]").evaluate(list => ({ said: list.innerText.split("No direct messages yet.").length - 1, zones: list.querySelectorAll("[data-drop-list]").length }))
+check(noDirect.said === 1 && noDirect.zones === 0, "DMs say once that there are none and offer nowhere to drop", JSON.stringify(noDirect))
+await phone.page.getByRole("tab", { name: "Channels" }).tap()
+await phone.page.getByRole("button", { name: "Done", exact: true }).tap()
+await phone.page.locator(".room-handle").first().waitFor({ state: "detached" })
+await watcher.browser.close()
+
 await clearExtras(phone.page)
 const phoneReal = phone.problems.filter((problem) => !problem.includes("Service Worker registration blocked") && !problem.includes("net::ERR") && !/status of 40[04]/.test(problem))
 check(phoneReal.length === 0, "the console stays clean on the phone", phoneReal.join(" | "))

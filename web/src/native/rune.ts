@@ -81,6 +81,9 @@ import {
   operatorPanel,
   nickActions,
   roomMenu,
+  conversationDrop,
+  dragWords,
+  dropTargets,
   deletionFor,
   roomMoves,
   orderReset,
@@ -328,6 +331,7 @@ type Input =
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
   | { op: "orderBuffer"; room: number; pinned: boolean; over: ConversationMove | null }
+  | { op: "dropConversation"; room: number; move: ConversationMove }
   | { op: "open" | "warm"; room: number }
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
@@ -644,6 +648,7 @@ export function input(raw: string) {
       if (event.over) session.moveConversation(event.room, event.over)
       else session.orderBuffer(event.room, event.pinned)
       return
+    case "dropConversation": session.dropConversation(event.room, event.move); return
     case "manageChats": session.manageChats(); return
     case "chooseChats": session.chooseChats(event.rooms, event.chosen); return
     case "closeChats": void session.closeChats(event.drafts); return
@@ -832,6 +837,8 @@ export type QueryInput =
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
   | { kind: "roomMenu"; id: number; collapsed?: Collapsed }
+  | { kind: "conversationDrag"; id: number; collapsed: Collapsed }
+  | { kind: "conversationDrop"; id: number; collapsed: Collapsed; list: string; index: number }
   | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -1004,6 +1011,16 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
     return roomMenu(room, network, preferences, { ...roomMoves(session.getState(), room.id, request.collapsed ?? { overview: false, networks: [] }), mentionControls })
+  }
+  if (request.kind === "conversationDrag" || request.kind === "conversationDrop") {
+    const { id, collapsed } = request
+    const name = buffers.find((entry) => entry.id === id)?.name ?? ""
+    if (request.kind === "conversationDrag") {
+      const targets = dropTargets(session.getState(), collapsed, id)
+      return targets.length ? { targets, lifted: dragWords.lifted(name), back: dragWords.back(name) } : null
+    }
+    const drop = conversationDrop(session.getState(), collapsed, id, request.list, request.index)
+    return drop?.move ? { ...drop, over: dragWords.over(name, drop.place), dropped: dragWords.dropped(name, drop.place) } : drop
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {
