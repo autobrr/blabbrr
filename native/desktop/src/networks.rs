@@ -620,9 +620,11 @@ impl Window {
             &c.badge,
             grouped,
             network,
+            c.closed,
         );
-        rune::memo(format!("room-{id}"), version, || {
+        rune::memo(format!("room-row-{id}"), version, || {
             let colors = sidebar_colors();
+            let can_close = c.kind == "query" && !c.closed;
             let detail = if selected {
                 colors.active_fg
             } else {
@@ -636,9 +638,6 @@ impl Window {
                         s.chat.warm(id)
                     }
                 })
-                .on_secondary_press(move |s: &mut Window, point, _| {
-                    s.overlay = Some(Overlay::Room { id, point })
-                })
                 .role("button")
                 .label(name.to_owned())
                 .focusable(true)
@@ -646,7 +645,11 @@ impl Window {
                 .h(layout::SIDEROW * rem)
                 .pl(if grouped { 0.5 * rem } else { NAME_START * rem })
                 .gap(0.5 * rem)
-                .pr(0.5 * rem)
+                .pr(if can_close {
+                    (layout::SIDEROW + 0.25) * rem
+                } else {
+                    0.5 * rem
+                })
                 .radius(radius_lg(rem))
                 .fill(if selected { colors.active } else { colors.bg })
                 .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx));
@@ -674,7 +677,9 @@ impl Window {
                 .truncate(),
             );
             if !selected {
-                button = button.hover(colors.room_hover);
+                button = button
+                    .hover(colors.room_hover)
+                    .group_fill(colors.room_hover);
             }
             if !grouped && c.pinned {
                 button = button.child(
@@ -698,7 +703,19 @@ impl Window {
                         .truncate(),
                 );
             }
-            button
+            let key = format!("room-row-{id}");
+            let mut line = row()
+                .key(key.clone())
+                .w_full()
+                .hover_group_pointer()
+                .on_secondary_press(move |s: &mut Window, point, _| {
+                    s.overlay = Some(Overlay::Room { id, point })
+                })
+                .child(button.min_w(0.).grow(1.));
+            if can_close {
+                line = line.child(close_room(id, name, selected, rem).group_focus_within(key));
+            }
+            line
         })
     }
     fn network_header(
@@ -756,4 +773,41 @@ impl Window {
                 .border_sides(BOTTOM_DIVIDER, edge()),
         )
     }
+}
+
+fn close_room(id: u64, name: &str, selected: bool, rem: f32) -> El {
+    let colors = sidebar_colors();
+    let size = layout::SIDEROW * rem - 4.;
+    let (fill, ink, hovered) = if selected {
+        (colors.active, colors.active_fg, colors.active_fg)
+    } else {
+        (colors.room_hover, colors.detail, colors.unread)
+    };
+    row()
+        .key(format!("room-{id}-close"))
+        .role("button")
+        .label(format!("{} with {name}", layout::CLOSE_CHAT))
+        .help(layout::CLOSE_CHAT)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .pin(None, Some(2.), Some(2.), None)
+        .size(size, size)
+        .center()
+        .radius(radius_lg(rem))
+        .fill(fill)
+        .group_opacity(0., 1.)
+        .hover_group_pointer()
+        .child(
+            rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Close), 15.)
+                .key(format!("room-{id}-close-icon"))
+                .color(ink)
+                .group_color(hovered),
+        )
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
+            if tx.touch_tap() {
+                s.open(id, tx)
+            } else {
+                s.room_command(id, blabbrr_core::RoomCommand::Close, tx)
+            }
+        })
 }

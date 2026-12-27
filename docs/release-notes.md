@@ -86,6 +86,10 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 
 In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
 
+### Close a private chat from the sidebar
+
+You can now close a private chat while you read another conversation. Point to the chat and choose **×**, or swipe left and tap **Close**. Closing it clears its unread count on all devices and keeps its history.
+
 ### Delete a conversation
 
 Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](storage.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.
