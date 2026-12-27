@@ -243,9 +243,8 @@ func TestWhatExpiresBeforeANewLookStaysGone(t *testing.T) {
 			rest(t.Context(), 5*time.Millisecond)
 		}
 		s.reads(t, "#lounge", "one", "two", "three", "four")
-		if archive.TextLogs {
-			rest(t.Context(), 1100*time.Millisecond)
-		}
+		// What is refused in the second of a saved message holds that one back too.
+		rest(t.Context(), 1100*time.Millisecond)
 		s.server.HoldArchive()
 		backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='five' BEGIN SELECT RAISE(ABORT,'refused'); END`)
 		s.server.Say("zeph", "#lounge", "five")
@@ -437,6 +436,55 @@ func TestExpiryHidesNothingThatIsMissingWhileBehind(t *testing.T) {
 				if times := len(here) - len(slices.DeleteFunc(slices.Clone(here), func(text string) bool { return text == "wanted" })); times != 1 {
 					t.Errorf("the missing message shows %d times in %q", times, here)
 				}
+			})
+		}
+	}
+}
+
+func TestAMessageRefusedInTheSecondOfTheMarkArrivesAfterExpiry(t *testing.T) {
+	for _, after := range []time.Duration{0, -200 * time.Millisecond, 400 * time.Millisecond} {
+		for _, long := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v after it, for long: %v", after, long), func(t *testing.T) {
+				t.Parallel()
+				inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+					s := sojuThatKeeps(t, archive, nil)
+					s.start(t)
+					s.catchesUp(t)
+					s.limits(t, 1)
+					backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='wanted' BEGIN SELECT RAISE(ABORT,'refused'); END`)
+					live := func(text string, at time.Time) {
+						s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text})
+						line := loungeLine(text, at)
+						s.do(t, func(c *catchUp) {
+							c.follow(&line)
+							s.receives(line)
+						})
+					}
+					at := time.Now().Truncate(time.Second).Add(1300 * time.Millisecond)
+					live("saved", at)
+					s.reads(t, "#lounge", "saved")
+					s.server.HoldArchive()
+					live("wanted", at.Add(after))
+					holds(t, "blabbrr to be behind", func() bool { caught, _ := s.state(t); return !caught })
+					live("last", at.Add(2*time.Second))
+					s.do(t, func(c *catchUp) { c.giveUp() })
+					s.reads(t, "#lounge", "saved", "last")
+					want := []string{"saved", "last", "wanted"}
+					if long {
+						s.isLateForLong(t)
+						want = []string{"last", "saved", "wanted"}
+					}
+					if err := s.expires(t); err != nil {
+						t.Fatal(err)
+					}
+					backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+					s.server.ReleaseArchive()
+					s.catchesUp(t)
+					if after < 0 && long && !archive.TextLogs {
+						want = []string{"last", "wanted", "saved"}
+					}
+					s.reads(t, "#lounge", want...)
+				})
 			})
 		}
 	}
