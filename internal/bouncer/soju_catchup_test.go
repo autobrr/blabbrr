@@ -772,6 +772,68 @@ func TestALostConnectionKeepsTheOrderBehindARefusedMessage(t *testing.T) {
 	})
 }
 
+func TestWhatWasLetGoWaitsForTheOneThatWasRefused(t *testing.T) {
+	for _, test := range []struct{ repeated, answered bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("repeated %t, after the answer %t", test.repeated, test.answered), func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+			s.start(t)
+			s.catchesUp(t)
+			s.server.HoldArchive()
+			var before uint64
+			s.do(t, func(c *catchUp) { before = c.registration })
+			s.server.DropConnections()
+			holds(t, "another sign-in", func() (again bool) {
+				s.do(t, func(c *catchUp) { again = c.registration != before && c.hold != nil })
+				return again
+			})
+			s.refuses(t, "first")
+			at := time.Now()
+			said := func(text string) simnet.Archived {
+				return simnet.Archived{At: at.Add(time.Duration(len(text)) * time.Millisecond), Nick: "zeph", Text: text, MsgID: text}
+			}
+			hears := func(repeated bool, texts ...string) {
+				t.Helper()
+				s.do(t, func(c *catchUp) {
+					for _, text := range texts {
+						line := loungeLine(text, said(text).At)
+						line.MsgID, line.Repeated = text, repeated
+						c.follow(&line)
+						s.receives(line)
+					}
+				})
+			}
+			keeps := func(texts ...string) {
+				for _, text := range texts {
+					s.server.Keep("#lounge", said(text))
+				}
+			}
+			if !test.answered {
+				keeps("first", "second")
+			}
+			hears(test.repeated, "first", "second")
+			failures := s.b.ingestStats.failures.Load
+			s.server.ReleaseArchive()
+			holds(t, "the failed save", func() bool { return failures() > 0 })
+			hears(false, "retry gap")
+			if test.answered {
+				keeps("first", "second")
+			}
+			keeps("retry gap")
+			seen := failures()
+			holds(t, "another look", func() bool { return failures() > seen })
+			if said := textsOf(s.room(t, "#lounge")); len(said) > 0 {
+				t.Errorf("%q did not wait", said)
+			}
+			s.server.Say("wren", "silt", "another chat")
+			s.reads(t, "wren", "another chat")
+			backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+			s.catchesUp(t)
+			s.reads(t, "#lounge", "first", "second", "retry gap")
+		})
+	}
+}
+
 func TestAChatGoesOnWhenItsMessageCanNeverBeSaved(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)

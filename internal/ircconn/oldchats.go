@@ -288,8 +288,8 @@ type ChatList struct {
 	// Crowded is set when more chats share one time than fit in a page, or when
 	// detached channels fill one. No request returns the chats that soju left out.
 	Crowded bool
-	// Unsure is set when soju did not name its channels, so detached ones can
-	// hide chats behind the last page.
+	// Unsure is set when detached channels can hide chats behind the last page,
+	// because soju did not name them or the page can have been full.
 	Unsure bool
 }
 
@@ -337,7 +337,7 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 		l.Last, l.partial, l.Crowded = true, true, true
 	case len(listed) == 0 || l.stale >= staleLists:
 		if l.rooms.Complete || l.asked >= discoveryAttempts {
-			l.Last, l.partial, l.Unsure = true, true, !l.rooms.Complete
+			l.Last, l.partial, l.Unsure = true, true, !l.rooms.Complete || len(listed)+detached >= l.old.page
 		}
 	case newest == l.since:
 		l.Crowded, l.partial = l.Crowded || len(listed)+detached >= l.old.page, true
@@ -372,6 +372,11 @@ var inFileName = strings.NewReplacer("/", "-", `\`, "-")
 func SameChat(name, listed string) bool {
 	folded := domain.Fold(listed)
 	return domain.Fold(name) == folded || domain.Fold(inFileName.Replace(name)) == folded
+}
+
+// SameFile reports whether soju keeps two chats in one text log.
+func SameFile(a, b string) bool {
+	return domain.Fold(inFileName.Replace(a)) == domain.Fold(inFileName.Replace(b))
 }
 
 // unnamed returns the channels that are not among the listed chats. Only text

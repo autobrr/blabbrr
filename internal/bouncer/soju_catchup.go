@@ -577,8 +577,12 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 		return err
 	}
 	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
-		c.giveUp()
+		if c.hold != nil {
+			c.finishChats(func(string) bool { return true })
+		}
+		c.sift()
 		if c.bouncer.intake.flush(); !c.broken {
+			c.giveUp()
 			c.caughtUp()
 		}
 		return struct{}{}, nil
@@ -700,7 +704,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 	if list.Crowded {
 		c.log.Warn().Msg("soju can have missed messages in more chats than it lists. This can happen with 1,000 detached channels, or after soju's text logs are restored without their modification times")
 	} else if list.Unsure {
-		c.log.Debug().Msg("soju did not say which channels are detached, so it can have missed messages in chats that it did not list")
+		c.log.Debug().Msg("soju can have missed messages in chats that it did not list, because of detached channels")
 	}
 	return nil
 }

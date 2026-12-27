@@ -283,3 +283,34 @@ func TestTextLogsWithYourAddressBringNothingTwice(t *testing.T) {
 	s.catchesUp(t)
 	s.reads(t, "#lounge", "theirs", "yours", "missed")
 }
+
+func TestADeletedChannelStaysOutOfTheOneWithTheSameFileName(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, inChannels("#a/b", "#a-b"))
+		for _, name := range []string{"#a/b", "#a-b"} {
+			s.server.Join("wren", name)
+		}
+		s.start(t)
+		s.catchesUp(t)
+		s.isIn(t, "#a/b", "#a-b")
+		s.server.Say("wren", "#a/b", "slash")
+		s.server.Say("wren", "#a-b", "dash")
+		s.reads(t, "#a/b", "slash")
+		s.reads(t, "#a-b", "dash")
+		if _, err := s.b.Send(t.Context(), SendRequest{Buffer: s.buffer(t, "#a/b").ID, Text: "/quote PRIVMSG @#a-b :a secret", ClientTag: "raw"}); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "the hidden message", func() (hidden bool) {
+			s.do(t, func(c *catchUp) { hidden = len(c.mark.Chats.Hidden) > 0 })
+			return hidden
+		})
+		s.deletes(t, "#a-b")
+		for range 2 {
+			s.stop()
+			s.start(t)
+			s.catchesUp(t)
+			s.reads(t, "#a/b", "slash")
+			s.hasNo(t, "#a-b")
+		}
+	})
+}
