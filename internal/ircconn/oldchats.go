@@ -250,49 +250,92 @@ func stamped(at domain.UnixMilli) string {
 	return "timestamp=" + time.UnixMilli(int64(at)).UTC().Format(historyStamp)
 }
 
-// List returns every chat that soju saved. soju counts detached channels in a
-// page and then leaves them out, and any channel can detach while the list is
-// read. So a page is only known to be the last one when it had room for all
-// channels. Those that no page names are added at the end, because soju still
-// hands out their messages by name.
+// List returns every chat that soju saved. Channels that no page names are
+// added at the end, because soju still hands out their messages by name.
 func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, err error) {
-	rooms := &BouncerChannels{}
+	list := o.ChatsSince(historyStart)
 	for range discoveryAttempts {
-		if rooms = discoverChannels(ctx, o.conn, o.network); rooms.Complete || ctx.Err() != nil {
+		if list.rooms = discoverChannels(ctx, o.conn, o.network); list.rooms.Complete || ctx.Err() != nil {
 			break
 		}
 	}
-	complete = rooms.Complete
-	seen := make(map[string]bool)
-	for since, stale := historyStart, 0; ; {
-		listed, err := o.targets(ctx, since)
+	for !list.Last {
+		more, err := list.More(ctx)
 		if err != nil {
 			return nil, false, err
 		}
-		newest, targets := since, len(listed)
-		stale++
-		for _, chat := range listed {
-			newest = max(newest, chat.Latest)
-			if !seen[chat.Name] {
-				seen[chat.Name], stale = true, 0
-				chats = append(chats, chat)
-			}
-		}
-		room := targets+len(rooms.Rooms) < o.page
-		if room && rooms.Complete {
-			break
-		}
-		if targets == 0 || stale == staleLists {
-			complete = complete && room
-			break
-		}
-		if newest == since {
-			complete = false
-			newest++
-		}
-		since = newest
+		chats = append(chats, more...)
 	}
-	return append(chats, o.unnamed(rooms.Rooms, chats)...), complete, context.Cause(ctx)
+	return append(chats, o.unnamed(list.rooms.Rooms, chats)...), !list.partial, context.Cause(ctx)
+}
+
+// ChatList goes through the chats with a message since a time, those that went
+// quiet first. soju counts detached channels in a page and then leaves them
+// out, and any channel can detach meanwhile. So a page is only known to be the
+// last one when it had room for all channels.
+type ChatList struct {
+	old   *OldChats
+	rooms *BouncerChannels
+	since domain.UnixMilli
+	seen  map[string]bool
+	stale int
+	// partial is set when soju can have more chats than it listed.
+	partial bool
+
+	Last bool
+	// Crowded is set when more chats share one time than fit in a page. soju
+	// picks some of them, and no request returns the rest.
+	Crowded bool
+}
+
+func (o *OldChats) ChatsSince(since domain.UnixMilli) *ChatList {
+	return &ChatList{old: o, since: since, seen: make(map[string]bool)}
+}
+
+// More returns the chats of the next page that no page before it had.
+func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
+	discovering, stop := context.WithCancel(ctx)
+	defer stop()
+	var discovery sync.WaitGroup
+	if l.rooms == nil {
+		discovery.Go(func() { l.rooms = discoverChannels(discovering, l.old.conn, l.old.network) })
+	}
+	listed, err := l.old.targets(ctx, l.since)
+	if err != nil {
+		stop()
+	}
+	if discovery.Wait(); err != nil {
+		return nil, err
+	}
+	newest := l.since
+	for _, chat := range listed {
+		newest = max(newest, chat.Latest)
+		if !l.seen[chat.Name] {
+			l.seen[chat.Name] = true
+			fresh = append(fresh, chat)
+		}
+	}
+	if l.stale++; len(fresh) > 0 {
+		l.stale = 0
+	}
+	detached := 0
+	for _, room := range l.rooms.Rooms {
+		if room.Detached {
+			detached++
+		}
+	}
+	switch {
+	case l.rooms.Complete && len(listed)+len(l.rooms.Rooms) < l.old.page:
+		l.Last = true
+	case len(listed) == 0 || l.stale == staleLists:
+		l.Last, l.partial = true, true
+	case newest == l.since:
+		l.Crowded, l.partial = l.Crowded || len(listed)+detached >= l.old.page, true
+		l.since++
+	default:
+		l.since = newest
+	}
+	return fresh, nil
 }
 
 func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {

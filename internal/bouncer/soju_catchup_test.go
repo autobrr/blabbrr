@@ -1,11 +1,14 @@
 package bouncer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -27,6 +30,7 @@ type awaySoju struct {
 	network domain.NetworkConfig
 	id      domain.NetworkID
 	signIns atomic.Int64
+	log     zerolog.Logger
 
 	b    *Bouncer
 	stop func()
@@ -63,7 +67,7 @@ func (s *awaySoju) start(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.b = New(store, hub.New(), zerolog.Nop(), Options{Timing: fastTiming})
+	s.b = New(store, hub.New(), s.log, Options{Timing: fastTiming})
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() {
@@ -746,6 +750,37 @@ func TestMissedChatsAfterAThousandFromOneMomentArrive(t *testing.T) {
 	s.start(t)
 	s.catchesUp(t)
 	s.reads(t, "#lounge", "missed")
+}
+
+func TestTheLogSaysOnceThatSojuCannotNameEveryChat(t *testing.T) {
+	for _, tied := range []int{999, 1100} {
+		t.Run(strconv.Itoa(tied), func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+			var logged bytes.Buffer
+			s.log = zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.WarnLevel)
+			moment := time.Now().Add(-time.Hour)
+			s.server.Keep("#lounge", simnet.Archived{At: moment, Nick: "zeph", Text: "old"})
+			s.start(t)
+			s.catchesUp(t)
+			s.stop()
+			for i := range tied {
+				s.server.Keep(fmt.Sprint("friend", i), simnet.Archived{At: moment, Nick: "zeph", Command: "TOPIC", Text: "no message"})
+			}
+			s.server.Say("zeph", "#lounge", "missed")
+			s.start(t)
+			s.catchesUp(t)
+			s.reads(t, "#lounge", "missed")
+			s.stop()
+			want := 0
+			if tied > 1000 {
+				want = 1
+			}
+			if got := strings.Count(logged.String(), "have the same time in soju"); got != want || strings.Contains(logged.String(), "friend") {
+				t.Errorf("the log has %d warnings, want %d:\n%s", got, want, logged.String())
+			}
+		})
+	}
 }
 
 func TestYourOwnMissedMessageKeepsItsWords(t *testing.T) {
