@@ -749,6 +749,7 @@ fn delete_from_menu(rt: &mut Runtime<Window>, web: &Value) {
         rt.key(Key::Enter.into());
         rt.frame(0.016);
     };
+    wait_for(rt, |s| s.chat.network().is_some_and(|n| n.nick == "silt"));
     say(rt, "/join #garden");
     wait_for(rt, |s| {
         s.chat.channel().is_some_and(|c| c.name == "#garden")

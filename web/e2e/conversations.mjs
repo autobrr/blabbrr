@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, measureControls, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
+import { baseUrl, demoNick, measureControls, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
@@ -699,6 +699,7 @@ try {
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
   await closeChat.click()
   await page.locator(".room", { hasText: "BlueMoon" }).waitFor({ state: "detached" })
+  assert.equal(await demoNick(page, "silt"), "silt", "Simnet should restore the nick before joining #garden")
   await options.click()
   await join.click()
   await form.getByLabel("Channel name").fill("garden")
