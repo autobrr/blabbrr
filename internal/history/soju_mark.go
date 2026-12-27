@@ -38,11 +38,6 @@ type MessageSpan struct {
 	Through domain.MessageID `json:"through,omitzero"`
 }
 
-type TimeSpan struct {
-	From  domain.UnixMilli `json:"from"`
-	Until domain.UnixMilli `json:"until"`
-}
-
 type MarkedChats struct {
 	// First names the chats that live chat had heard from when Floor was only
 	// the time of the first live message. What soju has before is old.
@@ -60,12 +55,6 @@ type MarkedChats struct {
 	Deleted map[string]domain.UnixMilli `json:"deleted,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
-	// Heard has the times after At in which live chat got everything that soju
-	// stored. Outside of them, messages can be missing.
-	Heard []TimeSpan `json:"heard,omitempty"`
-	// Expired has the time up to which messages of a chat expired here, where
-	// that is after At.
-	Expired map[string]domain.UnixMilli `json:"expired,omitempty"`
 	// Doubt is set by an upgrade when messages were removed here before
 	// blabbrr noted from which chat. A message up to then can be one of them,
 	// unless its chat still has an older one.
@@ -130,53 +119,15 @@ func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
 	}
 }
 
-// Expire notes what expired from a chat, up to its newest message that did. It
-// reports whether that is new. A message that was never here does not count as
-// expired, even if it is older.
-func (m *SojuMark) Expire(chat string, newest domain.UnixMilli) (changed bool) {
-	now := time.Now()
-	if newest > domain.UnixMilli(now.Add(clockAhead).UnixMilli()) {
-		newest = domain.UnixMilli(now.UnixMilli())
-	}
-	chat = domain.Fold(chat)
-	if until := min(newest, m.At); until >= m.From()-2*clockDrift && until > m.Chats.Gone[chat] {
-		m.Chats.Delete(chat, SojuDeletion{Until: until})
-		changed = true
-	}
-	if newest <= max(m.At, m.Chats.Expired[chat]) || len(m.Chats.Heard) == 0 {
-		return changed
-	}
-	if m.Chats.Expired == nil {
-		m.Chats.Expired = make(map[string]domain.UnixMilli)
-	}
-	m.Chats.Expired[chat] = newest
-	return true
-}
-
-func (c *MarkedChats) heard(at domain.UnixMilli) bool {
-	return slices.ContainsFunc(c.Heard, func(span TimeSpan) bool { return span.From <= at && at <= span.Until })
-}
-
-// Removed reports whether a message that is not here was deleted or expired.
-func (c *MarkedChats) Removed(at domain.UnixMilli, isIn func(chat string) bool) bool {
-	removed := func(until map[string]domain.UnixMilli) bool {
-		for chat, last := range until {
-			if at <= last && isIn(chat) {
-				return true
-			}
-		}
+// Expire notes the newest message that expired from a chat, but nothing after
+// the mark. It reports whether that is new.
+func (m *SojuMark) Expire(chat string, newest domain.UnixMilli) bool {
+	until := min(newest, m.At)
+	if until < m.From()-2*clockDrift || until <= m.Chats.Gone[domain.Fold(chat)] {
 		return false
 	}
-	return removed(c.Gone) || c.heard(at) && removed(c.Expired)
-}
-
-// CaughtUp moves the mark to where nothing is missing any more.
-func (m *SojuMark) CaughtUp(at domain.UnixMilli) {
-	m.At = max(m.At, at)
-	for chat, until := range m.Chats.Expired {
-		m.Chats.Delete(chat, SojuDeletion{Until: min(until, m.At)})
-	}
-	m.Chats.Expired, m.Chats.Heard = nil, nil
+	m.Chats.Delete(chat, SojuDeletion{Until: until})
+	return true
 }
 
 // EnterSoju returns how far a network is caught up with the soju it connects

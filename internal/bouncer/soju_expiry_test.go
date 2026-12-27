@@ -10,6 +10,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -194,6 +195,7 @@ func TestExpiryOnAnotherSojuHidesNothingFromTheFirst(t *testing.T) {
 				first.server.HoldArchive()
 				s.moves(t, first)
 				s.signsIn(t)
+				s.isLateForLong(t)
 			}
 			s.keepsTheLast(t, 1)
 			s.reads(t, "#quiet", "two")
@@ -285,15 +287,16 @@ func TestNothingExpiresUntilItsPlaceInSojuIsSaved(t *testing.T) {
 	s.reads(t, "#lounge", "four")
 }
 
-// Until a look at soju is through, soju can have messages from before live chat
-// that are missing here.
-func TestWhatExpiresFromLiveChatBeforeTheLookIsThroughStaysGone(t *testing.T) {
+func (s *awaySoju) isLateForLong(t *testing.T) {
+	t.Helper()
+	s.do(t, func(c *catchUp) { c.late = c.late.Add(-catchUpSpares) })
+}
+
+func TestLiveChatExpiresOnceTheLookIsThrough(t *testing.T) {
 	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 		s := sojuThatKeeps(t, archive, nil)
 		s.start(t)
 		s.catchesUp(t)
-		s.server.Say("zeph", "#lounge", "seen")
-		s.reads(t, "#lounge", "seen")
 		pause := func() {
 			if archive.TextLogs {
 				rest(t.Context(), 1100*time.Millisecond)
@@ -301,57 +304,142 @@ func TestWhatExpiresFromLiveChatBeforeTheLookIsThroughStaysGone(t *testing.T) {
 				rest(t.Context(), 5*time.Millisecond)
 			}
 		}
-		s.limits(t, 2)
-		backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='refused' BEGIN SELECT RAISE(ABORT,'refused'); END`)
-		var last []string
-		for _, round := range []string{"first", "second"} {
-			s.stop()
-			pause()
-			s.server.Say("zeph", "#lounge", "missed "+round)
-			pause()
-			s.server.HoldArchive()
-			s.start(t)
-			s.signsIn(t)
-			s.do(t, func(c *catchUp) { c.giveUp() })
-			s.server.Say("wren", "silt", "live "+round)
-			pause()
-			for i := range 4 {
-				s.server.Say("zeph", "#lounge", fmt.Sprint(round, " ", i))
+		say := func(texts ...string) {
+			for _, text := range texts {
+				s.server.Say("zeph", "#lounge", text)
 				pause()
-			}
-			if round == "second" {
-				s.server.Say("zeph", "#lounge", "refused")
-				pause()
-				s.server.Say("wren", "silt", "live again")
-				pause()
-				for i := range 3 {
-					s.server.Say("zeph", "#lounge", fmt.Sprint("last ", i))
-					pause()
-				}
-				last = []string{"last 1", "last 2"}
-			} else {
-				last = []string{"first 2", "first 3"}
-			}
-			holds(t, "the live messages", func() bool {
-				said := textsOf(s.room(t, "#lounge"))
-				return len(said) > 0 && said[len(said)-1] == last[1]
-			})
-			if err := s.expires(t); err != nil {
-				t.Fatal(err)
-			}
-			s.reads(t, "#lounge", last...)
-			if round == "first" {
-				s.server.Say("zeph", "#lounge", "expires after the restart")
-				s.reads(t, "#lounge", append(last, "expires after the restart")...)
 			}
 		}
+		say("old", "seen")
+		s.reads(t, "#lounge", "old", "seen")
+		s.limits(t, 1)
 		s.stop()
-		backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+		say("missed")
+		s.server.HoldArchive()
+		s.start(t)
+		s.signsIn(t)
+		s.do(t, func(c *catchUp) { c.giveUp() })
+		say("one", "two")
+		s.reads(t, "#lounge", "old", "seen", "one", "two")
+		if err := s.expires(t); err != nil {
+			t.Fatal(err)
+		}
+		s.reads(t, "#lounge", "one", "two")
 		s.server.ReleaseArchive()
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "one", "two", "missed")
+		if err := s.expires(t); err != nil {
+			t.Fatal(err)
+		}
+		s.reads(t, "#lounge", "missed")
+		s.stop()
 		s.start(t)
 		s.catchesUp(t)
-		s.reads(t, "#lounge", append(last, "missed first", "missed second", "refused")...)
+		s.reads(t, "#lounge", "missed")
 	})
+}
+
+func TestExpiryHidesNothingThatIsMissingWhileBehind(t *testing.T) {
+	type steps struct {
+		*awaySoju
+		at     time.Time
+		stored func(text string, at time.Time) ircconn.Line
+		live   func(text string, at time.Time)
+	}
+	for name, test := range map[string]struct {
+		files  bool
+		ahead  time.Duration
+		before func(steps)
+		after  func(steps)
+	}{
+		"refused in the second of a saved one": {files: true, after: func(s steps) {
+			s.live("saved", s.at)
+			s.live("wanted", s.at)
+		}},
+		"missed in the millisecond of a saved one": {
+			before: func(s steps) { s.stored("wanted", s.at) },
+			after:  func(s steps) { s.live("saved", s.at) },
+		},
+		"refused while an older one was held": {after: func(s steps) {
+			held := loungeLine("held", s.at)
+			held.Target = "#other"
+			s.do(t, func(c *catchUp) {
+				c.startHold()
+				c.hold.only = []string{"#other"}
+				c.follow(&held)
+				s.receives(held)
+			})
+			s.live("wanted", s.at.Add(time.Millisecond))
+			s.do(t, func(c *catchUp) { c.giveUp() })
+		}},
+		"missed after an own one that is saved late": {
+			before: func(s steps) { s.stored("wanted", s.at.Add(time.Millisecond)) },
+			after: func(s steps) {
+				own := loungeLine("own", s.at)
+				s.do(t, func(*catchUp) { s.b.sent(s.id, &own, true) })
+			},
+		},
+		"missed by a soju whose clock is ahead": {
+			ahead:  12 * time.Minute,
+			before: func(s steps) { s.stored("wanted", s.at) },
+			after: func(s steps) {
+				s.live("saved", s.at.Add(12*time.Minute))
+				rest(t.Context(), time.Until(s.at)+10*time.Millisecond)
+			},
+		},
+	} {
+		for _, long := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, for long: %v", name, long), func(t *testing.T) {
+				t.Parallel()
+				away := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: test.files}, nil)
+				away.start(t)
+				away.catchesUp(t)
+				away.limits(t, 2)
+				away.stop()
+				backlogtest.Alter(t, away.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='wanted' BEGIN SELECT RAISE(ABORT,'refused'); END`)
+				s := steps{awaySoju: away, at: time.Now().Truncate(time.Second).Add(time.Second)}
+				s.stored = func(text string, at time.Time) ircconn.Line {
+					s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text})
+					return loungeLine(text, at)
+				}
+				s.live = func(text string, at time.Time) {
+					line := s.stored(text, at)
+					s.do(t, func(c *catchUp) {
+						c.follow(&line)
+						s.receives(line)
+					})
+				}
+				if test.before != nil {
+					test.before(s)
+				}
+				s.server.HoldArchive()
+				s.start(t)
+				s.signsIn(t)
+				s.do(t, func(c *catchUp) { c.giveUp() })
+				test.after(s)
+				last := []string{"last 0", "last 1", "last 2"}
+				for i, text := range last {
+					s.live(text, s.at.Add(test.ahead+time.Duration(i+1)*time.Second))
+				}
+				if long {
+					s.isLateForLong(t)
+				}
+				if err := s.expires(t); err != nil {
+					t.Fatal(err)
+				}
+				if long {
+					s.reads(t, "#lounge", last[1:]...)
+				}
+				backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+				s.server.ReleaseArchive()
+				s.catchesUp(t)
+				here := textsOf(s.room(t, "#lounge"))
+				if times := len(here) - len(slices.DeleteFunc(slices.Clone(here), func(text string) bool { return text == "wanted" })); times != 1 {
+					t.Errorf("the missing message shows %d times in %q", times, here)
+				}
+			})
+		}
+	}
 }
 
 func TestExpiryFromAnotherSojuIsNotNotedForThisOne(t *testing.T) {
@@ -370,4 +458,43 @@ func TestExpiryFromAnotherSojuIsNotNotedForThisOne(t *testing.T) {
 			t.Errorf("the mark has %v", c.mark.Chats.Gone)
 		}
 	})
+}
+
+func TestAMessageMissedBetweenLiveOnesArrivesAfterExpiry(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.limits(t, 1)
+	s.stop()
+	s.server.HoldArchive()
+	s.start(t)
+	s.signsIn(t)
+	s.server.Say("zeph", "#lounge", "held")
+	holds(t, "the held message", func() (held bool) {
+		s.do(t, func(c *catchUp) {
+			held = c.hold != nil && slices.ContainsFunc(c.hold.entries, func(each heldEntry) bool { return each.line.Text == "held" })
+		})
+		return held
+	})
+	before := s.registration(t)
+	s.server.DropConnections()
+	s.server.Keep("#lounge", simnet.Archived{At: time.Now(), Nick: "zeph", Text: "missed"})
+	rest(t.Context(), 5*time.Millisecond)
+	holds(t, "the next sign-in", func() bool { return s.registration(t) > before })
+	s.signsIn(t)
+	for _, text := range []string{"one", "two"} {
+		s.server.Say("zeph", "#lounge", text)
+		rest(t.Context(), 5*time.Millisecond)
+	}
+	s.do(t, func(c *catchUp) { c.giveUp() })
+	s.reads(t, "#lounge", "held", "one", "two")
+	s.isLateForLong(t)
+	if err := s.expires(t); err != nil {
+		t.Fatal(err)
+	}
+	s.reads(t, "#lounge", "two")
+	s.server.ReleaseArchive()
+	s.catchesUp(t)
+	// What expired after the mark comes back, because soju is asked for it.
+	s.reads(t, "#lounge", "two", "held", "missed", "one")
 }

@@ -30,6 +30,9 @@ const (
 	// sojuLeaves is how long soju can need to leave a channel. It sends ten
 	// messages at once and then one every two seconds.
 	sojuLeaves = 2 * time.Minute
+	// catchUpSpares is how long the history limit leaves new messages alone
+	// while a network is behind.
+	catchUpSpares = time.Hour
 )
 
 var errUnsaved = errors.New("bouncer: a message could not be saved")
@@ -63,13 +66,13 @@ type catchUp struct {
 	mixed   bool
 	history bool
 	// current is set while everything that soju stored is saved or on its way.
+	// Otherwise late has when that ended.
 	current bool
-	// hears is set while live chat goes on without a gap.
-	hears  bool
-	broken bool
-	closed bool
-	done   chan struct{}
-	hold   *hold
+	late    time.Time
+	broken  bool
+	closed  bool
+	done    chan struct{}
+	hold    *hold
 	// repeats came from soju without a hold and still have to be compared.
 	repeats []heldEntry
 	sifting *time.Timer
@@ -118,7 +121,7 @@ func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config doma
 		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
 		return nil
 	}
-	c := &catchUp{bouncer: b, network: running.id, mark: mark, marked: marked, newest: mark.At, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
+	c := &catchUp{bouncer: b, network: running.id, mark: mark, marked: marked, newest: mark.At, late: time.Now(), wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
 	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	running.catchUp = c
 	b.catchUps.Go(c.run)
@@ -195,7 +198,6 @@ func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistor
 	c.behind()
 	c.sift()
 	c.registration, c.history = registration, hasHistory
-	c.hears = false
 	head, err := c.bouncer.reader.Head(ctx)
 	if err != nil {
 		c.log.Error().Err(err).Msg("could not read the newest message")
@@ -230,7 +232,7 @@ func (c *catchUp) start() {
 
 func (c *catchUp) behind() {
 	if c.current {
-		c.current, c.done = false, make(chan struct{})
+		c.current, c.late, c.done = false, time.Now(), make(chan struct{})
 	}
 }
 
@@ -253,7 +255,7 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	case !c.history:
 		return
 	case !kept:
-		c.broken, c.mixed, c.hears = true, true, false
+		c.broken, c.mixed = true, true
 		c.lost(line)
 		c.holdAfter(line)
 		c.behind()
@@ -264,9 +266,6 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	}
 	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
 	c.newest = max(c.newest, at)
-	if !c.current && !line.Repeated {
-		c.hear(at)
-	}
 	switch {
 	case !c.marked:
 		c.mark.At, c.mark.Floor, c.marked, c.unbased = at, at, true, c.registration
@@ -279,16 +278,6 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 			c.write()
 		}
 	}
-}
-
-// hear notes a live message. Between it and the last one, nothing is missing.
-func (c *catchUp) hear(at domain.UnixMilli) {
-	if last := len(c.mark.Chats.Heard) - 1; c.hears && last >= 0 {
-		c.mark.Chats.Heard[last].Until = max(c.mark.Chats.Heard[last].Until, at)
-		return
-	}
-	c.mark.Chats.Heard = append(c.mark.Chats.Heard, history.TimeSpan{From: at, Until: at})
-	c.hears = true
 }
 
 // lost makes sure that a message is fetched which could not be saved while
@@ -421,6 +410,16 @@ func (c *catchUp) beforeExpiry(ctx context.Context) error {
 	return c.save(ctx)
 }
 
+// spares is the time after which messages do not expire yet, and false when all
+// of them can. soju is asked for everything after the mark, so what expires from
+// there before the network is caught up would come back as new.
+func (c *catchUp) spares() (after domain.UnixMilli, some bool) {
+	if c == nil || !c.marked || c.current || time.Since(c.late) >= catchUpSpares {
+		return 0, false
+	}
+	return c.mark.At, true
+}
+
 func (c *catchUp) expired(chat string, deleted history.SojuDeletion) {
 	if c != nil && deleted.Source == c.mark.Source && c.mark.Expire(chat, deleted.Until) {
 		c.write()
@@ -440,7 +439,12 @@ func (c *catchUp) justDeleted(channel string) bool {
 }
 
 func (c *catchUp) isGone(chat string, at domain.UnixMilli, files bool) bool {
-	return c.mark.Chats.Removed(at, func(removed string) bool { return sameChat(files, removed, chat) })
+	for gone, until := range c.mark.Chats.Gone {
+		if at <= until && sameChat(files, gone, chat) {
+			return true
+		}
+	}
+	return false
 }
 
 // deletedOld takes out the old messages that a person deleted here with their
@@ -663,7 +667,7 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 }
 
 func (c *catchUp) caughtUp() {
-	c.mark.CaughtUp(c.newest)
+	c.mark.At = max(c.mark.At, c.newest)
 	c.current = true
 	c.problem.Store(nil)
 	c.write()
@@ -1102,10 +1106,8 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		if line.Self && line.Kind == domain.KindNotice && !domain.IsChannelName(name) {
 			line = aside(line)
 		}
-		c.mixed = true
-		missed := line
-		missed.Repeated = true
-		line.Settled = func(kept bool) { c.saved(&missed, kept) }
+		line.Settled, c.mixed = nil, true
+		c.follow(&line)
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true, missed: true})
 		added, adding = added+1, true
 	}
