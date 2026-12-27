@@ -755,7 +755,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 		var online []string
 		for _, name := range params {
-			if s.nickTakenLocked(name, nil) {
+			if s.onlineLocked(name) {
 				online = append(online, name)
 			}
 		}
@@ -969,6 +969,12 @@ func (s *Server) nickLocked(c *client, nick string) {
 	}
 }
 
+func (s *Server) onlineLocked(nick string) bool {
+	_, ghost := s.ghosts[domain.Fold(nick)]
+	c := s.clientLocked(nick)
+	return ghost || c != nil && c.registered
+}
+
 func (s *Server) nickTakenLocked(nick string, asking *client) bool {
 	if _, ghost := s.ghosts[domain.Fold(nick)]; ghost {
 		return true
@@ -1035,8 +1041,8 @@ func (s *Server) registerLocked(c *client) {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "STATUSMSG="+roleSymbols, "WHOX", "are supported by this server")
-	if s.liveArchiveLocked() != nil {
-		s.sendLocked(c, "", "005", c.nick, "CHATHISTORY="+strconv.Itoa(archivePage), "are supported by this server")
+	if archive := s.liveArchiveLocked(); archive != nil {
+		s.sendLocked(c, "", "005", c.nick, "CHATHISTORY="+strconv.Itoa(cmp.Or(archive.Page, archivePage)), "are supported by this server")
 	}
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")

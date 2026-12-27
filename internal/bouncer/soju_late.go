@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -77,25 +79,40 @@ func (w *sojuMove) doubt(ctx context.Context) error {
 	return w.tellCatchUp(ctx, func(c *catchUp) error { c.behind(); return nil })
 }
 
-// lookAgain compares what is here since that place with what soju has.
+// lookAgain compares what is here since that place, and since anything that
+// soju could not hand out before, with what soju has.
 func (w *sojuMove) lookAgain(ctx context.Context, patience time.Duration) error {
-	if err := w.tellCatchUp(ctx, func(c *catchUp) error { c.again(); return nil }); err != nil {
+	if err := w.tellCatchUp(ctx, func(c *catchUp) error { c.full = true; c.again(); return nil }); err != nil {
 		return err
 	}
-	if err := w.collect(ctx, patience); err != nil {
-		return err
-	}
-	return w.gotAll(ctx)
+	return w.collect(ctx, patience)
 }
 
-// gotAll fails when soju could not hand out everything that it has. Another
-// look would end the same way.
+// fillGaps looks again only if soju could not hand out everything before.
+func (w *sojuMove) fillGaps(ctx context.Context, patience time.Duration) error {
+	gaps := false
+	if err := w.tellCatchUp(ctx, func(c *catchUp) error { gaps = len(c.mark.Chats.Short) > 0; return nil }); err != nil || !gaps {
+		return err
+	}
+	return w.lookAgain(ctx, patience)
+}
+
+// gotAll fails when soju could not hand out everything that it has. This is
+// saved with the mark, so neither a restart nor a new attempt forgets it.
 func (w *sojuMove) gotAll(ctx context.Context) error {
 	return w.tellCatchUp(ctx, func(c *catchUp) error {
-		if c.skipped == "" {
+		short := slices.Sorted(maps.Keys(c.mark.Chats.Short))
+		switch {
+		case len(short) == 0:
 			return nil
+		case short[len(short)-1] == "":
+			return &moveError{reason: "soju may have messages in more conversations than it can list, so blabbrr could not check that all of them are here."}
 		}
-		return &moveError{reason: fmt.Sprintf("soju has more messages from one second in %s than it can hand out, so blabbrr could not get all of them.", c.skipped)}
+		name := short[len(short)-1]
+		if room, err := w.bouncer.reader.BufferNamed(ctx, w.network, name); err == nil {
+			name = room.Name
+		}
+		return &moveError{reason: fmt.Sprintf("soju may have more messages from one second in %s than it can hand out, so blabbrr could not check that all of them are here.", name)}
 	})
 }
 
@@ -195,16 +212,31 @@ func (w *sojuMove) tryDetached(ctx context.Context) error {
 }
 
 func (w *sojuMove) fetchChannel(ctx context.Context, old *ircconn.OldChats, name string, blocked map[string]bool) error {
-	complete, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) { return w.completeUntil(ctx, name) })
+	complete, err := perform(ctx, w.bouncer, func(ctx context.Context) (domain.UnixMilli, error) {
+		running, err := w.unchanged()
+		if err != nil {
+			return 0, err
+		}
+		complete, err := w.completeUntil(ctx, name)
+		complete = max(0, complete-catchUpOverlap)
+		if c := running.catchUp; c != nil {
+			for chat, since := range c.mark.Chats.Short {
+				if sameChat(true, chat, name) {
+					complete = min(complete, since)
+				}
+			}
+		}
+		return complete, err
+	})
 	if err != nil {
 		return err
 	}
-	since := max(0, complete-catchUpOverlap)
-	through, err := ircconn.Since(since - since%1000)
+	since := complete - complete%1000
+	through, err := ircconn.Since(since)
 	if err != nil {
 		return err
 	}
-	chat := &missedChat{name: name, through: through}
+	chat := &missedChat{name: name, since: since, through: through}
 	for {
 		page, err := old.Page(ctx, chat.name, chat.through)
 		if err != nil {
@@ -288,6 +320,8 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 	case err != nil:
 		return false, err
 	case failed.Load():
+		// The next attempt has to begin here, even if later ones were saved.
+		running.catchUp.handedOut(name, chat.since, false)
 		return false, errUnsaved
 	case !room.Closed:
 		return finished, nil

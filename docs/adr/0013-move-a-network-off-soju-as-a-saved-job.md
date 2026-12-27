@@ -52,7 +52,7 @@ A move that fails makes the same comparison on the way back. The place from whic
 The wait shows how many messages it has read, and it ends:
 
 - A soju that stores no history has nothing to fetch, so the move goes on. A message from the moment between its answer and the closed connection is then lost.
-- When soju cannot be reached, cannot read its messages or does not say which channels are detached, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once. So does a last look at a conversation with more than 1,000 messages from one second, because soju cannot hand out all of them.
+- When soju cannot be reached, cannot read its messages or does not say which channels are detached, the step ends with that reason after five minutes without progress, or three once the messages wait. A login that soju refuses ends it at once. So does a gap that soju cannot fill: more than 1,000 messages from one second in a conversation, or more conversations than it can list. The gap is saved, so another attempt or a restart does not move without those messages. It is gone once soju returns everything from that point, or once the conversation is deleted here.
 - When the connection breaks more than five times before everything is here, the step ends and says that the connection keeps breaking.
 
 Before the pause this changes nothing in soju. After it, the network goes back. If the wait fails on the way back, the reason says that messages can be missing here and are still in soju.

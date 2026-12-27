@@ -93,3 +93,17 @@ func TestABlockedNickIsBlockedInAnyCase(t *testing.T) {
 		t.Errorf("the archive keeps %q", got)
 	}
 }
+
+func TestOnlyAPersonWhoIsThereCountsAsOnline(t *testing.T) {
+	server, err := Listen(t.Context(), "127.0.0.1:0", Options{Upstreams: []Upstream{{Name: "sim", Nick: "silt", Archive: &Archive{Live: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Hold("wren")
+	send, hears := talkingTo(t, server, "silt")
+	talkingTo(t, server, "silt")
+	send("ISON silt wren nobody")
+	if heard := hears(" 303 "); !strings.HasSuffix(strings.TrimSpace(heard), ":silt wren") {
+		t.Errorf("heard %q", heard)
+	}
+}

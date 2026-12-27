@@ -44,6 +44,18 @@ type MarkedChats struct {
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
+	// Short has the chats that soju could not hand out completely, with the time
+	// from which it was asked. The empty name stands for chats it did not list.
+	Short map[string]domain.UnixMilli `json:"short,omitempty"`
+}
+
+// From is the time from which something can still be missing.
+func (m SojuMark) From() domain.UnixMilli {
+	from := m.At
+	for _, since := range m.Chats.Short {
+		from = min(from, since)
+	}
+	return from
 }
 
 // HiddenMessage tells a hidden message apart without keeping its text, which
@@ -64,7 +76,7 @@ func UnechoedMessage(at domain.UnixMilli, text string) HiddenMessage {
 
 type SojuDeletion struct {
 	Until    domain.UnixMilli
-	Unechoed []HiddenMessage
+	Unechoed map[string][]HiddenMessage
 }
 
 func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
@@ -74,11 +86,11 @@ func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
 		}
 		c.Gone[chat] = deleted.Until
 	}
-	if len(deleted.Unechoed) > 0 {
+	for target, messages := range deleted.Unechoed {
 		if c.Hidden == nil {
 			c.Hidden = make(map[string][]HiddenMessage)
 		}
-		c.Hidden[chat] = append(c.Hidden[chat], deleted.Unechoed...)
+		c.Hidden[target] = append(c.Hidden[target], messages...)
 	}
 }
 
@@ -149,12 +161,21 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 	}
 	deleted.Until = max(deleted.Until, mark.At)
 	unechoed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.flags&?=?`,
-		buffer.ID, mark.At-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed)
+		buffer.ID, mark.From()-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed)
 	if err != nil {
 		return SojuDeletion{}, err
 	}
+	folded := domain.Fold(buffer.Name)
+	deleted.Unechoed = make(map[string][]HiddenMessage)
+	sentTo := func(message domain.Message, at domain.UnixMilli) {
+		deleted.Unechoed[folded] = append(deleted.Unechoed[folded], UnechoedMessage(at, message.Text))
+		if part, said, labeled := cutLabel(message.Text, folded); labeled {
+			target := domain.Fold(part)
+			deleted.Unechoed[target] = append(deleted.Unechoed[target], UnechoedMessage(at, said))
+		}
+	}
 	for _, message := range unechoed {
-		deleted.Unechoed = append(deleted.Unechoed, UnechoedMessage(message.Time, message.Text))
+		sentTo(message, message.Time)
 	}
 	// soju has it at the time of the answer.
 	answered, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.echoed_ts>?`, buffer.ID, deleted.Until-confirmWithin, deleted.Until)
@@ -162,19 +183,38 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 		return SojuDeletion{}, err
 	}
 	for _, message := range answered {
-		deleted.Unechoed = append(deleted.Unechoed, UnechoedMessage(message.Echoed.At, message.Text))
+		sentTo(message, message.Echoed.At)
 	}
 	mark.Chats.Delete(buffer.Name, deleted)
+	// Nothing of it is missing any more.
+	delete(mark.Chats.Short, folded)
 	return deleted, saveSojuMark(ctx, tx, buffer.Network, mark)
 }
 
-// OldestSaid returns when the oldest message of a conversation was sent, or 0.
-func (r *Reader) OldestSaid(ctx context.Context, room domain.BufferID) (domain.UnixMilli, error) {
-	var at domain.UnixMilli
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND flags&?!=0 ORDER BY ts LIMIT 1),0)`, room, flagConversational).Scan(&at); err != nil {
-		return 0, fmt.Errorf("find the oldest message of conversation %d: %w", room, err)
+func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where string, args []any) (domain.UnixMilli, error) {
+	var network domain.NetworkID
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT b.network_id,b.name FROM buffers b JOIN soju_marks s ON s.network_id=b.network_id WHERE b.id=?`, room).Scan(&network, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
 	}
-	return at, nil
+	if err != nil {
+		return 0, fmt.Errorf("find the soju mark of conversation %d: %w", room, err)
+	}
+	var newest domain.UnixMilli
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(+ts),0) FROM message_log`+where+` AND flags&`+strconv.Itoa(flagConversational)+`!=0`, args...).Scan(&newest); err != nil {
+		return 0, fmt.Errorf("find the newest expired message of conversation %d: %w", room, err)
+	}
+	mark, err := sojuMark(ctx, tx, network)
+	if err != nil {
+		return 0, err
+	}
+	until := min(newest, mark.At)
+	if until < mark.From()-2*clockDrift || until <= mark.Chats.Gone[domain.Fold(name)] {
+		return newest, nil
+	}
+	mark.Chats.Delete(name, SojuDeletion{Until: until})
+	return newest, saveSojuMark(ctx, tx, network, mark)
 }
 
 // Copies tells which messages from soju are already here. Each message here
@@ -208,8 +248,12 @@ type Copy struct {
 	Unconfirmed bool
 }
 
+func NewCopies(whole bool) *Copies {
+	return &Copies{words: fingerprint{maphash.MakeSeed()}, whole: whole}
+}
+
 func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, error) {
-	copies := &Copies{words: fingerprint{maphash.MakeSeed()}, whole: search.Whole}
+	copies := NewCopies(search.Whole)
 	from, to := wholeSecond(search.From)-clockDrift, search.To+clockDrift
 	for _, room := range search.Rooms {
 		channel, err := foldedName(ctx, r.db, room)

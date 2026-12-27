@@ -410,22 +410,34 @@ func TestTheListEndsWhileSomeoneKeepsTalking(t *testing.T) {
 
 func TestAWholePageFromOneSecondIsFetched(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -1)
-	stored := make([]simnet.Archived, 1000)
-	for i := range stored {
-		stored[i] = simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
-	}
-	chats := openOldChats(t, &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{"#room": stored}})
-	lines := 0
-	for through, ended := "", false; !ended; {
-		page, err := chats.Page(t.Context(), "#room", through)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines += len(page.Lines)
-		ended = len(page.Lines) == 0 && page.Through == through
-		through = page.Through
-	}
-	if lines != 1000 {
-		t.Fatalf("fetched %d of 1000 messages", lines)
+	for name, test := range map[string]struct {
+		count   int
+		text    func(int) string
+		skipped bool
+	}{
+		"a full page":                     {1000, strconv.Itoa, false},
+		"one more":                        {1001, strconv.Itoa, true},
+		"a full page with two equal ones": {1000, func(i int) string { return strconv.Itoa(i % 899) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stored := make([]simnet.Archived, test.count)
+			for i := range stored {
+				stored[i] = simnet.Archived{At: at, Nick: "zeph", Text: test.text(i)}
+			}
+			chats := openOldChats(t, &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{"#room": stored}})
+			lines, skipped := 0, false
+			for through, ended := "", false; !ended; {
+				page, err := chats.Page(t.Context(), "#room", through)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines, skipped = lines+len(page.Lines), skipped || page.Skipped
+				ended = len(page.Lines) == 0 && page.Through == through
+				through = page.Through
+			}
+			if lines != 1000 || skipped != test.skipped {
+				t.Errorf("fetched %d of %d messages, skipped: %v", lines, test.count, skipped)
+			}
+		})
 	}
 }

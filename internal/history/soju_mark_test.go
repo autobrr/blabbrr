@@ -231,7 +231,7 @@ func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, 0)
-	want := SojuDeletion{Until: theirs.Time, Unechoed: []HiddenMessage{UnechoedMessage(answered, "bye")}}
+	want := SojuDeletion{Until: theirs.Time, Unechoed: map[string][]HiddenMessage{"wren": {UnechoedMessage(answered, "bye")}}}
 	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
 		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
 	}

@@ -34,6 +34,7 @@ type operation struct {
 	// waiting is the row that the line waited in until now.
 	waiting  int64
 	released bool
+	missed   bool
 	members  *membership
 }
 

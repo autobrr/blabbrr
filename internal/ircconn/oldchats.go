@@ -212,6 +212,7 @@ func stamped(at domain.UnixMilli) string {
 // added at the end, because soju still hands out their messages by name.
 func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, err error) {
 	list := o.ChatsSince(historyStart)
+	list.asked = discoveryAttempts
 	for range discoveryAttempts {
 		if list.rooms = discoverChannels(ctx, o.conn, o.network); list.rooms.Complete || ctx.Err() != nil {
 			break
@@ -234,6 +235,7 @@ func (o *OldChats) List(ctx context.Context) (chats []OldChat, complete bool, er
 type ChatList struct {
 	old   *OldChats
 	rooms *BouncerChannels
+	asked int
 	since domain.UnixMilli
 	seen  map[string]bool
 	stale int
@@ -244,6 +246,9 @@ type ChatList struct {
 	// Crowded is set when more chats share one time than fit in a page, or when
 	// detached channels fill one. No request returns the chats that soju left out.
 	Crowded bool
+	// Unsure is set when soju did not name its channels, so detached ones can
+	// hide chats behind the last page.
+	Unsure bool
 }
 
 func (o *OldChats) ChatsSince(since domain.UnixMilli) *ChatList {
@@ -255,10 +260,11 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	discovering, stop := context.WithCancel(ctx)
 	defer stop()
 	var discovery sync.WaitGroup
-	if l.rooms == nil {
+	if l.rooms == nil || !l.rooms.Complete && l.asked < discoveryAttempts {
+		l.asked++
 		discovery.Go(func() { l.rooms = discoverChannels(discovering, l.old.conn, l.old.network) })
 	}
-	listed, err := l.old.targets(ctx, l.since)
+	listed, err := l.old.targets(ctx, max(l.since, historyStart)-1, historyEnd)
 	if err != nil {
 		stop()
 	}
@@ -285,8 +291,12 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	switch {
 	case l.rooms.Complete && len(listed)+len(l.rooms.Rooms) < l.old.page:
 		l.Last = true
-	case len(listed) == 0 || l.stale == staleLists:
-		l.Last, l.partial, l.Crowded = true, true, l.Crowded || len(listed) == 0 && detached >= l.old.page
+	case len(listed) == 0 && detached >= l.old.page:
+		l.Last, l.partial, l.Crowded = true, true, true
+	case len(listed) == 0 || l.stale >= staleLists:
+		if l.rooms.Complete || l.asked >= discoveryAttempts {
+			l.Last, l.partial, l.Unsure = true, true, !l.rooms.Complete
+		}
 	case newest == l.since:
 		l.Crowded, l.partial = l.Crowded || len(listed)+detached >= l.old.page, true
 		l.since++
@@ -313,8 +323,8 @@ func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool,
 	return names, rooms.Complete, rooms.err
 }
 
-func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {
-	batches, err := o.ask(ctx, []string{"TARGETS", stamped(max(since, historyStart) - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+func (o *OldChats) targets(ctx context.Context, from, to domain.UnixMilli) ([]OldChat, error) {
+	batches, err := o.ask(ctx, []string{"TARGETS", stamped(from), stamped(to), strconv.Itoa(o.page)})
 	if err != nil {
 		return nil, err
 	}
@@ -600,8 +610,12 @@ func sameLines(a, b []oldLine) bool {
 	return true
 }
 
+func betweenRequest(chat string, from, to domain.UnixMilli, limit int) []string {
+	return []string{"BETWEEN", chat, stamped(from), stamped(to), strconv.Itoa(limit)}
+}
+
 func (o *OldChats) between(ctx context.Context, chat string, from, to domain.UnixMilli, limit int) ([]oldLine, error) {
-	batches, err := o.ask(ctx, []string{"BETWEEN", chat, stamped(from), stamped(to), strconv.Itoa(limit)})
+	batches, err := o.ask(ctx, betweenRequest(chat, from, to, limit))
 	if err != nil {
 		return nil, err
 	}

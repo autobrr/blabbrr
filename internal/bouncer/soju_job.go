@@ -166,6 +166,8 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved.", w.chat), false
 	case errors.Is(err, ircconn.ErrHistoryFailed):
 		return domain.SojuFailed, "soju could not list chats with old messages.", false
+	case errors.Is(err, errCatchingUp):
+		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return domain.SojuFailed, "This network is not connected right now. Try again once it connects.", false
 	case errors.Is(err, ircconn.ErrHistoryLost):
@@ -178,6 +180,7 @@ var (
 	errSojuLeft     = errors.New("bouncer: the network left soju")
 	errSojuDisabled = errors.New("bouncer: the network is turned off")
 	errSojuChanged  = errors.New("bouncer: the network uses another soju network now")
+	errCatchingUp   = errors.New("bouncer: what was missed before the sign-in is not saved yet")
 )
 
 func sourceOf(config domain.NetworkConfig) string {
@@ -298,7 +301,13 @@ func (w *sojuImport) place(ctx context.Context) error {
 }
 
 func (w *sojuImport) fetch(ctx context.Context) error {
-	if _, _, err := w.live(); err != nil {
+	_, generation, err := w.live()
+	if err != nil {
+		return err
+	}
+	// soju, or a proxy before it, can allow one connection next to the live one,
+	// and the catch-up needs it first.
+	if err := w.bouncer.awaitCatchUp(ctx, w.network, generation); err != nil {
 		return err
 	}
 	if err := w.open(ctx); err != nil {
@@ -442,7 +451,7 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			return err
 		}
 		if page.Skipped {
-			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju can have more messages from one second than it hands out, so some of them can be missing")
 			if err := w.bouncer.store.MissSojuMessages(ctx, w.network); err != nil {
 				return err
 			}
@@ -545,7 +554,7 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 
 // Text logs name their files without slashes, so the file of #a/b is #a-b.
 func (n *network) nameOf(page ircconn.OldPage) string {
-	if _, known := n.buffers[domain.Fold(page.Name)]; known || slices.ContainsFunc(page.Lines, func(line ircconn.Line) bool { return line.Time.Nanosecond() != 0 }) {
+	if _, known := n.buffers[domain.Fold(page.Name)]; known || !fromFiles(page.Lines) {
 		return page.Name
 	}
 	for name := range n.buffers {
