@@ -45,6 +45,30 @@ bash .github/release-macos.sh v0.1.0-beta.1
 
 The command builds the current commit in a temporary checkout. It runs `make parity-macos`, checks that the Apple silicon server keeps its data across a restart, and builds and verifies the DMG. Open the image in `native/target/macos-rehearsal/` to inspect it. The rehearsal uses an ad hoc signature. It skips notarization, uploads and tag pushes.
 
+### Check by hand before a release
+
+**Browsers and desktops**
+
+- [ ] In each browser and desktop client, use a real mouse’s side buttons to go back and forward between chats.
+- [ ] In Chrome and Firefox, press Shift+Esc. Check whether Mark all as read runs or the browser task manager opens.
+- [ ] On real devices, allow and block notifications. Check the system prompts, banners and the chat that opens when you click a banner.
+- [ ] Compare fonts, dialog contents and theme colors in the browser and Rune, including colors outside the automated comparison.
+
+**On each desktop**
+
+- [ ] Restart the app and check that chat still uses the font you saved.
+- [ ] Pinch to zoom in the image viewer and save a picture through the system dialog.
+- [ ] Check the tray icon, unread dot, tooltip, menu and taskbar or Dock mention count. Close to the tray and reopen the window.
+- [ ] Drag, resize from the edges, snap and tile the window. Try the window buttons. On Linux, repeat with blabbrr’s title bar after restarting.
+
+**Across devices and upgrades**
+
+- [ ] Sign out and restart offline with a customized appearance. Try the same profile with an older server.
+- [ ] Share appearance on one account across two devices with different fonts, accents and text sizes. Check which choices follow the account and which stay local.
+- [ ] Check saved bookmarks and hidden mention controls on an older server. Keep Search open while reconnecting after the upgrade.
+- [ ] After upgrading, compare the first sidebar drag with the same move by keyboard and through the phone bridge.
+- [ ] Close private chats from two sessions. Try a lost response, a message arriving during confirmation and unfinished sends and uploads.
+
 ### Publish a version
 
 Run `make parity` on Linux before a release. On the Mac, sign in to GitHub CLI with push access, unlock the login keychain and check that it contains your Developer ID Application certificate and private key. Set up the Apple notary profile once with `xcrun notarytool store-credentials soup-notary`. To select another profile, set `BLABBRR__NOTARY_PROFILE`. If you have several identities, set `BLABBRR__SIGN_IDENTITY` to the certificate fingerprint from `security find-identity -v -p codesigning`.
