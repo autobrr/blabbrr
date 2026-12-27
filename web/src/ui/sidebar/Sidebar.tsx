@@ -94,8 +94,11 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   const emptyList = (name: "pinned" | "direct", entries: typeof pinned, sources: typeof pinned) => {
     const accepts = (id: BufferId) => rows.targets(id).some(({ list }) => list === name)
     return movable && entries.length === 0 &&
-      <EmptyList name={name} editing={editing && sources.some(({ buffer }) => accepts(buffer.id))} accepts={accepts} />
+      <EmptyList name={name} editing={editing && sources.some(({ buffer }) => accepts(buffer.id))} accepts={accepts} inTabs={inTabs} />
   }
+  const manages = canManageChats({ buffers, support })
+  const emptied = (name: "pinned" | "direct", entries: typeof pinned) =>
+    movable && entries.length === 1 && !(name === "direct" && manages) ? editing ? "hint" : "gone" : undefined
   const inNetworks = [...following, ...quiet].flatMap((section) => section.rooms)
   const neighbors = roomNeighbors(roomLists({ networks, buffers, active, preferences: { gatherMuted: gather }, support }, { overview: inTabs, networks: [...folded] }, groups))
 
@@ -234,7 +237,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       )}
     </>
   )
-  const directActions: Actions = directMenu(overview.directRooms.length, canReset, canManageChats({ buffers, support })).map((group) =>
+  const directActions: Actions = directMenu(overview.directRooms.length, canReset, manages).map((group) =>
     group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: command === "manage" ? onManageChats : () => onResetOrder(null) })))
   const directHead = (label: ReactNode) => directActions.length === 0 ? label : (
     <ActionMenu actions={directActions}>
@@ -253,8 +256,9 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
 
   if (overviewSearch) {
     const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label, shown = entries.length > 0) => shown && (
-      <section className="sidebar-group" data-group={name} data-drop-list={name} aria-label={groupLabels[name]}>
+      <section className="sidebar-group" data-group={name} data-drop-list={name} data-emptied={emptied(name, entries)} aria-label={groupLabels[name]}>
         {head(<h2 className="list-label" data-slide="">{groupLabels[name]}</h2>)}
+        {emptied(name, entries) === "hint" && <p className="left-hint" aria-hidden>{emptyHints[name]}</p>}
         {entries.length > 0 && <ul>{entries.map(entry => room(entry, true))}</ul>}
       </section>
     )
@@ -310,13 +314,13 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
         <SortableArea className="network-groups" rows={rows}>
           {emptyList("pinned", pinned, [...direct, ...inNetworks])}
           {pinned.length > 0 && (
-            <SidebarGroup name="pinned" badge={pinnedBadge}>
+            <SidebarGroup name="pinned" badge={pinnedBadge} emptied={emptied("pinned", pinned)}>
               <ul>{pinned.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           )}
           {directActions.length === 0 && emptyList("direct", direct, pinned)}
           {direct.length > 0 ? (
-            <SidebarGroup name="direct" badge={directBadge} head={directHead}>
+            <SidebarGroup name="direct" badge={directBadge} emptied={emptied("direct", direct)} head={directHead}>
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           ) : directActions.length > 0 && (
@@ -429,13 +433,21 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
   )
 })
 
-function EmptyList({ name, editing, accepts }: { readonly name: "pinned" | "direct"; readonly editing: boolean; readonly accepts: (id: BufferId) => boolean }) {
+const emptyHints = { pinned: arrangeLabels.empty, direct: arrangeLabels.unpin }
+
+function EmptyList({ name, editing, accepts, inTabs }: { readonly inTabs: boolean; readonly name: "pinned" | "direct"; readonly editing: boolean; readonly accepts: (id: BufferId) => boolean }) {
   const lifted = useLifted()
   if (!editing && (lifted === null || !accepts(lifted))) return null
+  const closed = !inTabs && sectionFolds.pinned.read()
   return (
-    <section className="empty-list" data-group={name} data-over={editing ? undefined : ""} aria-label={groupLabels[name]}>
+    <section className="empty-list" data-group={name} data-over={editing ? undefined : ""} data-closed={closed ? "" : undefined} aria-label={groupLabels[name]}>
       {editing && <h2 className="list-label" data-slide="">{groupLabels[name]}</h2>}
-      <p data-drop-list={name} data-slide={editing || name === "direct" ? "" : undefined}>{name === "pinned" ? arrangeLabels.empty : editing ? arrangeLabels.unpin : groupLabels.direct}</p>
+      {!editing && name === "pinned" && (
+        <h2 className="list-label added-label">
+          {inTabs ? groupLabels.pinned : <><span>{groupLabels.pinned}</span><ChevronDown size={14} data-state={closed ? "closed" : "open"} aria-hidden /></>}
+        </h2>
+      )}
+      <p data-drop-list={name} data-slide={editing || name === "direct" ? "" : undefined}>{editing || name === "pinned" ? emptyHints[name] : groupLabels.direct}</p>
     </section>
   )
 }
@@ -444,8 +456,9 @@ function Badge({ value }: { value: ReturnType<typeof roomActivity>["badge"] }) {
   return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>
 }
 
-function SidebarGroup({ name, badge, head = (label) => label, children }: {
+function SidebarGroup({ name, badge, emptied, head = (label) => label, children }: {
   name: keyof typeof sectionFolds
+  emptied?: "hint" | "gone" | undefined
   badge: ReturnType<typeof roomActivity>["badge"]
   head?: (label: ReactNode) => ReactNode
   children: ReactNode
@@ -455,7 +468,7 @@ function SidebarGroup({ name, badge, head = (label) => label, children }: {
   const unread = useSidebar().groups.unreadGroups[name] && closed
   const id = useId()
   return (
-    <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} aria-label={groupLabels[name]}>
+    <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} data-emptied={emptied} aria-label={groupLabels[name]}>
       {head(<button
         className="list-label" type="button" data-slide="" aria-expanded={!closed} aria-controls={id}
         data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}
@@ -465,6 +478,7 @@ function SidebarGroup({ name, badge, head = (label) => label, children }: {
         {closed && <Badge value={badge} />}
         <ChevronDown size={14} data-state={closed ? "closed" : "open"} aria-hidden />
       </button>)}
+      {emptied === "hint" && name !== "following" && <p className="left-hint" aria-hidden>{emptyHints[name]}</p>}
       <div id={id} hidden={closed}>{children}</div>
     </section>
   )

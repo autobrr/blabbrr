@@ -14,23 +14,45 @@ pub(super) fn network_zone(id: u64) -> String {
     format!("network:{id}")
 }
 
+#[derive(Clone, Copy)]
+struct Shift {
+    zone: &'static str,
+    below: f32,
+    by: f32,
+}
+
+impl Shift {
+    fn at(self, top: f32) -> f32 {
+        if top >= self.below { self.by } else { 0. }
+    }
+}
+
 struct Aim {
     list: String,
     index: usize,
     drop: Option<ConversationDrop>,
+    emptied: Option<Shift>,
+    added: Option<Shift>,
     slides: HashMap<String, f32>,
 }
 
-fn slides(rects: &HashMap<String, [f32; 4]>, from: [f32; 4], to: f32) -> HashMap<String, f32> {
+fn slides(
+    rects: &HashMap<String, [f32; 4]>,
+    from: [f32; 4],
+    to: f32,
+    shifts: [Option<Shift>; 2],
+) -> HashMap<String, f32> {
     let [_, from, _, height] = from;
     let slide = |top: f32| {
-        if top >= to && top < from {
-            height
-        } else if top > from && top < to {
-            -height
-        } else {
-            0.
-        }
+        let shifted: f32 = shifts.iter().flatten().map(|shift| shift.at(top)).sum();
+        shifted
+            + if top >= to && top < from {
+                height
+            } else if top > from && top < to {
+                -height
+            } else {
+                0.
+            }
     };
     let slid = rects
         .iter()
@@ -79,13 +101,27 @@ impl RoomDrag {
             .map_or(0., |by| *by)
     }
 
+    pub(super) fn leaves(&self, zone: &str) -> bool {
+        self.emptied().is_some_and(|emptied| emptied.zone == zone)
+    }
+
+    fn emptied(&self) -> Option<Shift> {
+        self.aim.as_ref().and_then(|aim| aim.emptied)
+    }
+
+    fn added(&self) -> Option<Shift> {
+        self.aim.as_ref().and_then(|aim| aim.added)
+    }
+
     pub(super) fn guide(&self, network: u64, rooms: &[usize], channels: &[Channel]) -> [f32; 2] {
         let top = self.slide(&header_key(network));
         let split = self.aim.as_ref().is_some_and(|aim| {
             aim.list == network_zone(network)
                 || rooms.iter().any(|&index| channels[index].id == self.id)
         });
-        [top, if split { 0. } else { top }]
+        let shifts = [self.emptied(), self.added()];
+        let shifted = shifts.iter().flatten().map(|shift| shift.by).sum();
+        [top, if split { shifted } else { top }]
     }
 }
 
@@ -190,6 +226,15 @@ impl Window {
             .fill(sidebar_colors().bg)
             .child(sidebar_note(title, rem).pl(0.));
         Some(if pinned {
+            let hint = if self.room_drag.added().is_some() {
+                let heading = group_heading(layout::GROUP_PINNED, false, rem);
+                col()
+                    .key("added-pinned")
+                    .fill(sidebar_colors().bg)
+                    .child(heading.child(group_arrow(self.collapsed().pinned)))
+            } else {
+                hint
+            };
             let top = self.network_drag.scroll.get().offset[1];
             let inset = layout::SIDEINSET * rem;
             tracked(zone.to_owned(), hint).h(2. * rem + 2.).raise().pin(
@@ -205,7 +250,45 @@ impl Window {
         })
     }
 
+    fn emptied_by(&self, id: u64) -> Option<Shift> {
+        let sidebar = &self.chat.sidebar;
+        let manages = sidebar
+            .direct_menu
+            .iter()
+            .flatten()
+            .any(|item| item.command == NetworkCommand::Manage);
+        let groups = [
+            (PINNED_ZONE, &sidebar.pinned, false),
+            (DIRECT_ZONE, &sidebar.direct, manages),
+        ];
+        let (zone, ..) = groups.into_iter().find(|(_, rooms, stays)| {
+            !stays && matches!(rooms[..], [index] if self.chat.channels[index].id == id)
+        })?;
+        let [_, top, _, height] = self.room_drag.rect(zone)?;
+        let row = self.room_drag.rect(&row_key(id))?;
+        Some(Shift {
+            zone,
+            below: top + height,
+            by: row[3] - height - GROUP_GAP * self.rem(),
+        })
+    }
+
     fn aim_room(&self, id: u64, y: f32, targets: &[blabbrr_core::DropTarget]) -> Option<Aim> {
+        let emptied = self.emptied_by(id);
+        let next = self.aim_past(id, y, targets, emptied);
+        if emptied.is_none() || next.as_ref().is_some_and(|aim| aim.emptied.is_some()) {
+            return next;
+        }
+        self.aim_past(id, y, targets, None)
+    }
+
+    fn aim_past(
+        &self,
+        id: u64,
+        y: f32,
+        targets: &[blabbrr_core::DropTarget],
+        emptied: Option<Shift>,
+    ) -> Option<Aim> {
         let drag = &self.room_drag;
         let sidebar = &self.chat.sidebar;
         let collapsed = self.collapsed();
@@ -217,7 +300,11 @@ impl Window {
                 let rect = self.network_drag.bounds.get(&section.id)?;
                 Some((network_zone(section.id), *rect))
             });
-        let distance = |[_, top, _, height]: [f32; 4]| (top - y).max(y - top - height).max(0.);
+        let at = |top: f32| y - emptied.map_or(0., |emptied| emptied.at(top));
+        let distance = |[_, top, _, height]: [f32; 4]| {
+            let y = at(top);
+            (top - y).max(y - top - height).max(0.)
+        };
         let (list, zone) = [PINNED_ZONE, DIRECT_ZONE]
             .into_iter()
             .filter_map(|zone| Some((zone.to_owned(), drag.rect(zone)?)))
@@ -233,15 +320,23 @@ impl Window {
             .filter(|&&room| room != id)
             .filter_map(|&room| drag.rect(&row_key(room)))
             .collect();
-        let above = |rect: &[f32; 4]| rect[1] + rect[3] * 0.5 < y;
+        let above = |rect: &[f32; 4]| rect[1] + rect[3] * 0.5 < at(rect[1]);
         let index = others.iter().filter(|rect| above(rect)).count();
         let drop = self.chat.conversation_drop(id, &collapsed, &list, index);
         let from = drag.rect(&row_key(id))?;
-        let slides = if matches!(drop, Some(ConversationDrop::Move { .. })) {
-            let hint = (list == PINNED_ZONE && sidebar.pinned.is_empty())
-                || (list == DIRECT_ZONE
-                    && sidebar.direct.is_empty()
-                    && sidebar.direct_menu.is_empty());
+        let adds = list == PINNED_ZONE && sidebar.pinned.is_empty();
+        let direct_hint =
+            list == DIRECT_ZONE && sidebar.direct.is_empty() && sidebar.direct_menu.is_empty();
+        let hint = adds || direct_hint;
+        let moves = matches!(drop, Some(ConversationDrop::Move { .. }));
+        let emptied = emptied.filter(|emptied| moves && !direct_hint && emptied.zone != list);
+        let hidden = if closed { from[3] } else { 0. };
+        let added = (moves && adds).then(|| Shift {
+            zone: PINNED_ZONE,
+            below: zone[1],
+            by: (layout::SIDEROW + GROUP_GAP) * self.rem() - hidden,
+        });
+        let slides = if moves {
             let bottom = |rect: &[f32; 4]| rect[1] + rect[3];
             let empty = if hint && zone[1] < from[1] {
                 zone[1]
@@ -253,6 +348,7 @@ impl Window {
                 &drag.rects,
                 from,
                 row.or(others.last().map(bottom)).unwrap_or(empty),
+                [emptied, added],
             )
         } else {
             HashMap::new()
@@ -261,6 +357,8 @@ impl Window {
             list,
             index,
             drop,
+            emptied,
+            added,
             slides,
         })
     }

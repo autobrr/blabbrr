@@ -615,8 +615,14 @@ fn drawn_tops(rt: &Runtime<Window>) -> HashMap<String, f32> {
         "networksClosed",
         "muted-networks",
     ];
-    let elements = rt.elements().into_iter().filter(|el| !el.exiting);
-    let tops = elements.filter_map(|el| Some((el.key?, el.rect[1] + scroll)));
+    let elements = rt
+        .elements()
+        .into_iter()
+        .filter(|el| !el.exiting && el.opacity > 0.);
+    let tops = elements.filter_map(|el| {
+        let key = el.key?.replace("added-pinned", "pinnedClosed");
+        Some((key, el.rect[1] + scroll))
+    });
     tops.filter(|(key, _)| {
         heads.contains(&key.as_str())
             || key.starts_with("room-row-")
@@ -736,10 +742,13 @@ fn dragged_rooms() {
         let id = step["id"].as_u64().unwrap();
         let list = step["list"].as_str().unwrap();
         let scroll = step["scroll"] == true;
-        if step["first"] == true {
+        if step["folded"] == true {
+            click(&mut rt, "pinnedClosed");
+        }
+        if step["stage"] == true {
             advance_fixture();
             advance_fixture();
-            wait_for(&mut rt, |s| s.chat.sidebar.pinned.is_empty());
+            wait_for(&mut rt, |s| same(s, &step["before"]));
             before = shown(&rt.state);
         }
         rt.settle_all();
@@ -784,7 +793,6 @@ fn dragged_rooms() {
             before = shown(&rt.state);
             continue;
         }
-        let resting = ["room-row-9", "network-row-1"].map(|key| rect(&rt, key));
         rt.pointer_down(x, y);
         rt.pointer_move(x, y + 3.);
         rt.frame(0.016);
@@ -808,6 +816,7 @@ fn dragged_rooms() {
                 zone[1] + zone[3] * 0.5
             }
         };
+        let target = target - step["left"].as_f64().unwrap() as f32;
         if scroll {
             rt.pointer_move(x, rect(&rt, "rooms").unwrap()[1] + 4.);
             for _ in 0..60 {
@@ -828,19 +837,27 @@ fn dragged_rooms() {
         let slid: serde_json::Map<String, Value> = preview
             .iter()
             .filter(|(key, _)| **key != row_key)
-            .map(|(key, top)| (key, (top - rest[key]).round()))
+            .filter_map(|(key, top)| Some((key, (top - rest.get(key)?).round())))
             .filter(|(_, by)| *by != 0.)
             .map(|(key, by)| (key.clone(), json!(by as i64)))
             .collect();
         assert_eq!(json!(slid), step["slid"], "{step}");
         if step["first"] == true {
-            let zone = rect(&rt, "empty-pinned").unwrap();
+            let zone = rect(&rt, "added-pinned").unwrap();
             let list = rect(&rt, "rooms").unwrap();
             let over = rt.drawn_above(&row_key);
             assert!(over.is_empty(), "{over:?} covers the lifted row");
             assert!(zone[0] + zone[2] < list[0] + list[2], "{zone:?} {list:?}");
-            let still = ["room-row-9", "network-row-1"].map(|key| rect(&rt, key));
-            assert_eq!(still, resting, "rows below the gap stay in place");
+        }
+        if step["first"] == true {
+            rt.pointer_move(x, target + 15.);
+            for _ in 0..6 {
+                rt.frame(0.016);
+                assert!(
+                    rect(&rt, "added-pinned").is_some(),
+                    "the edge of Pinned flickers"
+                );
+            }
         }
         if !scroll {
             for by in [1., 0.] {
@@ -849,6 +866,22 @@ fn dragged_rooms() {
             }
             settle_slides(&mut rt);
             assert_tops(&rt, &preview, "sliding rows leave the target alone");
+            if step["last"] == true && step["cancel"] == true {
+                for (at, tops) in [(y, &rest), (target, &preview)] {
+                    rt.pointer_move(x, at);
+                    rt.frame(0.016);
+                    settle_slides(&mut rt);
+                    let others = |tops: &HashMap<String, f32>| {
+                        let mut tops = tops.clone();
+                        tops.remove(&row_key);
+                        tops
+                    };
+                    assert_eq!(others(&drawn_tops(&rt)).len(), others(tops).len());
+                    for (key, top) in others(&drawn_tops(&rt)) {
+                        assert!((top - tops[&key]).abs() < 0.1, "{key} on the way back");
+                    }
+                }
+            }
         }
         let at = if scroll {
             rect(&rt, "rooms").unwrap()[1] + 4.
@@ -862,6 +895,18 @@ fn dragged_rooms() {
         rt.pointer_up(x, at);
         rt.frame(0.016);
         assert!(!rt.state.room_drag.is_active());
+        if (step["last"] == true || step["first"] == true) && step["cancel"] != true {
+            for _ in 0..20 {
+                for (key, top) in drawn_tops(&rt) {
+                    let held = preview.get(&key).filter(|_| key != row_key);
+                    assert!(
+                        held.is_none_or(|held| (top - held).abs() < 0.5),
+                        "{key} after the drop"
+                    );
+                }
+                rt.frame(0.016);
+            }
+        }
         if step["cancel"] == true || step["refused"] == true {
             settle_slides(&mut rt);
             assert_tops(&rt, &rest, "every row goes back");
@@ -876,7 +921,7 @@ fn dragged_rooms() {
             });
         }
         wait_for(&mut rt, |s| same(s, step));
-        if step["cancel"] != true && notice.is_none() && step["first"] != true {
+        if step["cancel"] != true && notice.is_none() {
             settle_slides(&mut rt);
             let landed = drawn_tops(&rt);
             for (key, top) in preview.iter().filter(|(key, _)| **key != row_key) {
@@ -888,6 +933,9 @@ fn dragged_rooms() {
         }
         if step["muted"] == true {
             click(&mut rt, "muted-networks");
+        }
+        if step["folded"] == true {
+            click(&mut rt, "pinnedClosed");
         }
         if scroll {
             rt.set_viewport((1280., 800.), 1.);

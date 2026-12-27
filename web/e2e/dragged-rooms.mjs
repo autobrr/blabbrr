@@ -19,7 +19,16 @@ const drags = [
   { id: 13, list: "pinned", index: 1, cancel: true },
   { id: 10, list: "pinned", index: 0, muted: true, cancel: true },
   { id: 13, list: "pinned", index: 0, scroll: true, cancel: true },
-  { id: 8, list: "pinned", index: 0, first: true, sent: { ...pins, from: "direct", edge: "start" }, order: { pinned: [8], direct: [10, 6, 9, 7] } },
+  { id: 9, list: "pinned", index: 1, stage: { pinned: [11, 3, 7, 8, 6], channels: [12, 5, 13], direct: [10, 9] }, sent: { ...pins, from: "direct", before: 3 }, order: { pinned: [11, 9, 3, 7, 8, 6], direct: [10] } },
+  { id: 11, list: "network:1", index: 1, last: true, stage: { pinned: [11], channels: [3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }, cancel: true },
+  { id: 11, list: "network:2", index: 0, notice: "#trails belongs to North and cannot move to another network." },
+  { id: 11, list: "network:1", index: 1, last: true, sent: { from: "pinned", to: "channels", view: "network", network: 1, before: 12 }, order: { pinned: [], channels: [3, 11, 12, 5, 13] } },
+  { id: 8, list: "pinned", index: 0, first: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }, sent: { ...pins, from: "direct", edge: "start" }, order: { pinned: [8], direct: [10, 6, 9, 7] } },
+  { id: 8, list: "direct", index: 1, last: true, sent: { from: "pinned", to: "direct", view: "direct", visible: [6, 9], before: 9 }, order: { pinned: [], direct: [10, 6, 8, 9, 7] } },
+  { id: 12, list: "pinned", index: 0, first: true, cancel: true },
+  { id: 12, list: "pinned", index: 0, first: true, sent: { ...pins, from: "channels", edge: "start" }, order: { pinned: [12], channels: [11, 3, 5, 13] } },
+  { id: 11, list: "pinned", index: 0, first: true, folded: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }, sent: { ...pins, from: "channels", edge: "start" }, order: { pinned: [11], channels: [3, 12, 5, 13] } },
+  { id: 8, list: "pinned", index: 0, first: true, swaps: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8], closed: [6, 9] }, sent: { ...pins, from: "direct", edge: "start" }, order: { pinned: [8], direct: [] } },
 ]
 
 export function draggedStream(snapshot, controlledStream) {
@@ -27,25 +36,26 @@ export function draggedStream(snapshot, controlledStream) {
   const all = ["mention-controls", "conversation-order", "conversation-pins"]
   let features = all
   let order = { pinned: [5, 6, 11, 7], channels: [3, 12, 13], direct: [8, 10, 9] }
+  let closed = []
   const network = { 6: 2, 7: 3, 9: 2, 10: 3, 13: 2 }
   const buffers = () => Object.entries(names).map(([key, name]) => {
     const id = Number(key)
     return {
       ...snapshot.buffers[0], id, name, network: network[id] ?? 1, kind: name.startsWith("#") ? "channel" : "query",
-      ...(id > 3 && { newest: 0, readUpTo: 0 }), ...(order.pinned.includes(id) && { pinned: true, position: 1 }),
+      ...(id > 3 && { newest: 0, readUpTo: 0 }), ...(closed.includes(id) && { closed: true }), ...(order.pinned.includes(id) && { pinned: true, position: 1 }),
     }
   })
   const current = () => ({ ...snapshot, networks, features, preferences: { revision: 1, gatherMuted: true }, buffers: buffers(), order })
   const steps = [
     emit => emit("snapshot", current()),
-    null,
-    emit => {
-      order = { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }
+    ...drags.flatMap(({ stage }) => stage ? [null, emit => {
+      ;({ closed = [], ...order } = stage)
       emit("snapshot", current())
-    },
+    }] : []),
     null,
     emit => {
-      order = { ...order, direct: [9, 7, 10, 6] }
+      closed = []
+      order = { ...order, pinned: [8], direct: [9, 7, 10, 6] }
       emit("snapshot", current())
     },
   ]
@@ -53,7 +63,7 @@ export function draggedStream(snapshot, controlledStream) {
   const waiting = drags.filter(drag => drag.sent)
   let ended = 0
   const respond = (path, res) => {
-    if (path === "/advance" && ++ended === 3) features = all.slice(0, 2)
+    if (path === "/advance" && ++ended === 2 * drags.filter(({ stage }) => stage).length + 1) features = all.slice(0, 2)
     if (path === "/api/version") {
       res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
       return true
@@ -86,6 +96,12 @@ const lists = () => {
   return { pinned: list("pinned"), direct: list("direct"), north: list("network:1"), south: list("network:2") }
 }
 
+const leaves = ({ id }) => {
+  const row = document.querySelector(`.sidebar [data-row="${id}"]`)
+  const group = row.closest(".sidebar-group")
+  return group.nextElementSibling.getBoundingClientRect().top - group.getBoundingClientRect().top - row.getBoundingClientRect().height
+}
+
 const spot = ({ id, list, index }) => {
   const zone = document.querySelector(list === "muted" ? ".sidebar .muted-head" : `.sidebar [data-drop-list="${list}"]`)
   const box = zone.getBoundingClientRect()
@@ -97,7 +113,7 @@ const places = () => {
   const area = document.querySelector(".sidebar .network-groups")
   const heads = { pinned: "pinnedClosed", direct: "directClosed", following: "networksClosed" }
   return Object.fromEntries([...area.querySelectorAll(".list-label, .network-row, .muted-head, [data-row]:not([data-lifted])")]
-    .filter(node => !node.closest("[inert]") && node.getBoundingClientRect().height > 1).map(node => {
+    .filter(node => !node.closest("[inert]") && node.getBoundingClientRect().height > 1 && getComputedStyle(node).opacity !== "0" && getComputedStyle(node).visibility === "visible").map(node => {
       const network = node.matches(".network-row") && node.closest("[data-drop-list]").dataset.dropList.replace(":", "-row-")
       const key = node.dataset.row ? "room-row-" + node.dataset.row
         : network || (node.matches(".muted-head") ? "muted-networks" : heads[node.closest("[data-group]").dataset.group])
@@ -189,11 +205,14 @@ export async function draggedRooms({ browser, page }, advance) {
     await comparedSlides(page)
     const steps = []
     for (const drag of drags) {
-      const { id, order, notice, cancel, scroll, first, muted } = drag
-      if (first) {
+      const { id, order, notice, cancel, scroll, first, muted, last, swaps, folded, stage } = drag
+      const foldPinned = () => page.locator('.sidebar [data-group="pinned"] button.list-label').click()
+      if (folded) await foldPinned()
+      if (stage) {
         await advance()
         await advance()
-        await reaches({ pinned: "" })
+        const listed = (ids) => ids.map(id => names[id]).join()
+        await reaches({ pinned: listed(stage.pinned), "network:1": listed(stage.channels.filter(id => id !== 13)) })
       }
       if (scroll) {
         await page.setViewportSize({ width: 1280, height: 360 })
@@ -204,6 +223,7 @@ export async function draggedRooms({ browser, page }, advance) {
       await page.waitForFunction(resting)
       const before = await shown()
       const rest = await page.evaluate(places)
+      const left = last ? await page.evaluate(leaves, drag) : 0
       const box = await row(id).boundingBox()
       const x = box.x + 40
       const y = box.y + box.height / 2
@@ -218,7 +238,7 @@ export async function draggedRooms({ browser, page }, advance) {
         await page.mouse.move(x, top + 4, { steps: 4 })
         await page.waitForFunction(() => document.querySelector(".sidebar-scroll").scrollTop === 0)
       } else {
-        await page.mouse.move(x, await page.evaluate(spot, drag), { steps: 4 })
+        await page.mouse.move(x, await page.evaluate(spot, drag) - left, { steps: 4 })
       }
       const refused = !!notice && !drag.sent
       if (refused) await page.locator(".network-groups[data-refused]").waitFor()
@@ -228,16 +248,30 @@ export async function draggedRooms({ browser, page }, advance) {
       const preview = await page.evaluate(places)
       const guided = await page.evaluate(guides)
       const slid = Object.fromEntries(Object.entries(preview).map(([key, top]) => [key, Math.round(top - rest[key])]).filter(([, by]) => by))
-      assert.equal(Object.keys(slid).length === 0, refused, "rows open a gap only where the conversation can go")
+      assert.equal(Object.keys(slid).length === 0, refused || !!swaps, "rows open a gap only where the conversation can go")
       if (!scroll) {
         const at = await page.evaluate(({ id }) => {
           const { x, y, height } = document.querySelector(`.sidebar [data-lifted][data-row="${id}"]`).getBoundingClientRect()
           return { x: x + 40, y: y + height / 2 }
         }, drag)
+        if (first) {
+          await page.mouse.move(at.x, at.y + 15)
+          await page.waitForFunction(resting)
+          assert.deepEqual(await page.evaluate(places), preview, "the edge of Pinned keeps the target")
+        }
         await page.mouse.move(at.x, at.y + 1)
         await page.mouse.move(at.x, at.y)
         await page.waitForFunction(resting)
         assert.deepEqual(await page.evaluate(places), preview, "sliding rows leave the target alone")
+        if (last && cancel) {
+          await page.mouse.move(at.x, y)
+          await page.waitForFunction(resting)
+          const others = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== `room-row-${id}`))
+          assert.deepEqual(await page.evaluate(places), others, "the last pin can go back to Pinned")
+          await page.mouse.move(at.x, at.y)
+          await page.waitForFunction(resting)
+          assert.deepEqual(await page.evaluate(places), preview, "the last pin can leave again")
+        }
       }
       if (process.env.BLABBRR__SHOTS) await page.screenshot({ path: `${process.env.BLABBRR__SHOTS}/drag-${steps.length}.png`, clip: { x: 0, y: 0, width: 320, height: 800 } })
       if (cancel) await page.keyboard.press("Escape")
@@ -245,7 +279,8 @@ export async function draggedRooms({ browser, page }, advance) {
       await page.locator(".sidebar [data-lifted]").waitFor({ state: "detached" })
       if (order?.pinned) await reaches({ pinned: order.pinned.map(id => names[id]).join() })
       if (notice) await page.getByText(notice).first().waitFor()
-      if (order && !first) {
+      if (order) assert.equal(await page.evaluate(({ list, index }) => document.querySelectorAll(`.sidebar [data-drop-list="${list}"] .room-name`)[index].textContent, drag), names[id], "the conversation lands in the gap")
+      if (order) {
         const landed = await page.evaluate(places)
         for (const [key, top] of Object.entries(preview)) assert(Math.abs(landed[key] - top) < 1, `${key} jumped from ${top} to ${landed[key]} on the drop of ${id}`)
         const lines = await page.evaluate(guides)
@@ -257,9 +292,10 @@ export async function draggedRooms({ browser, page }, advance) {
         if (!scroll) assert.deepEqual(await page.evaluate(places), rest, "every row goes back")
       }
       if (muted) await page.locator(".muted-head").click()
+      if (folded) await foldPinned()
       if (scroll) await page.setViewportSize({ width: 1280, height: 800 })
       assert.equal(await title(), opened, "a drag opens nothing")
-      steps.push({ ...drag, sent: undefined, order: undefined, slid, refused, ...await shown() })
+      steps.push({ ...drag, sent: undefined, order: undefined, stage: !!stage, before, left, slid, refused, ...await shown() })
     }
     await advance()
     await advance()
