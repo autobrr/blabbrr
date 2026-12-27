@@ -83,6 +83,11 @@ func (s *Store) SaveNetwork(ctx context.Context, config domain.NetworkConfig) (d
 	if err != nil {
 		return domain.Network{}, err
 	}
+	if id == 0 {
+		if err := reserveIDs(ctx, tx, saved.ID); err != nil {
+			return domain.Network{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.Network{}, fmt.Errorf("commit network %q: %w", config.Name, err)
 	}
@@ -304,6 +309,11 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		message, err := rows.add(ctx, draft)
 		if err != nil {
 			return nil, rollbackAppend(tx, err)
+		}
+		if message.Reply == nil && message.Origin.ReplyTo != "" && message.Kind.Conversational() {
+			if err := (question{message.Buffer, message.Origin.ReplyTo}).await(ctx, tx, message.ID); err != nil {
+				return nil, rollbackAppend(tx, err)
+			}
 		}
 		messages = append(messages, message)
 	}

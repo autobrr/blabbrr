@@ -58,6 +58,7 @@ func TestVerifyDetectsMissingPostings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	forgetReservedIDs(t, store.writer)
 	room, _, err := store.EnsureBuffer(ctx, network.ID, "#feed", domain.BufferChannel, false)
 	if err != nil {
 		t.Fatal(err)
