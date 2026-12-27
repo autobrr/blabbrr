@@ -259,7 +259,7 @@ func (b *Bouncer) workOnSoju(ctx context.Context, moves []history.MoveRecord) (w
 		return at >= 0
 	}
 	move := moves[next]
-	if slices.ContainsFunc(jobs, func(job domain.SojuJob) bool { return job.Network == move.Network && job.Active() }) {
+	if move.State == domain.MoveWaiting && slices.ContainsFunc(jobs, func(job domain.SojuJob) bool { return job.Network == move.Network && job.Active() }) {
 		b.runSojuJob(ctx, move.Network)
 		return true
 	}
@@ -399,6 +399,9 @@ func (w *sojuMove) begin(ctx context.Context) error {
 	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return err
+	}
+	if w.plan.OldMessages && job.OnlyOffline {
+		return &moveError{reason: "The network did not move because blabbrr cannot add its old messages while it runs. You can still move it without them."}
 	}
 	if w.plan.OldMessages && job.State == domain.SojuFailed {
 		return &moveError{reason: "The network did not move because its old messages did not all arrive. " + job.Reason}

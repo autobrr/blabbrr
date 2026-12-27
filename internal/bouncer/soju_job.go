@@ -45,7 +45,11 @@ func (b *Bouncer) BringOldMessages(ctx context.Context, id domain.NetworkID) (do
 		if _, _, soju := sojuBinding(b.configOf(running)); !soju {
 			return domain.SojuJob{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
 		}
-		if b.holds(running) {
+		move, err := b.reader.SojuMove(ctx, id)
+		if err != nil && !errors.Is(err, history.ErrNotFound) {
+			return domain.SojuJob{}, err
+		}
+		if err == nil && move.State.Active() || b.holds(running) {
 			return domain.SojuJob{}, errMovingChange
 		}
 		return b.store.QueueSojuJob(ctx, id)

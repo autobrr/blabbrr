@@ -325,7 +325,7 @@ func leaveUnfinishedHistory(ctx context.Context, tx *sql.Tx, network domain.Netw
 	if state.Stage == BackfillPlacing {
 		return nil, ErrBackfillRunning
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE soju_jobs SET reason=? WHERE network_id=? AND state=?`, movedWithoutHistory, network, domain.SojuFailed); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE soju_jobs SET state=?1,reason=?2 WHERE network_id=?3 AND state IN (?1,?4,?5)`, domain.SojuFailed, movedWithoutHistory, network, domain.SojuWaiting, domain.SojuFetching); err != nil {
 		return nil, fmt.Errorf("explain the missing old messages: %w", err)
 	}
 	return dropFetched(ctx, tx, network)

@@ -389,7 +389,7 @@ func TestAMoveWithOldMessagesEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 	refuses.Store(false)
 	m.path = importOffline(t, m.path, m.id)
 	m.start(t)
-	if ended := m.ends(t); ended.State != domain.MoveFailed || ended.Paused || !strings.Contains(ended.Reason, "blabbrr import-soju") {
+	if ended := m.ends(t); ended.State != domain.MoveFailed || ended.Paused || ended.Reason != "The network did not move because blabbrr cannot add its old messages while it runs. You can still move it without them." {
 		t.Fatalf("the move ended as %+v", ended)
 	}
 	m.old = false
