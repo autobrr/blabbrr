@@ -50,7 +50,8 @@ type HiddenMessage struct {
 	At       domain.UnixMilli `json:"at"`
 	Length   int              `json:"length"`
 	Unechoed bool             `json:"unechoed,omitzero"`
-	// Check is too short to find the text of an unechoed message again.
+	// Check tells unechoed messages of one length apart. It does not hide the
+	// text from someone who can guess it.
 	Check uint16 `json:"check,omitzero"`
 }
 
