@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/simnet"
@@ -150,4 +151,70 @@ func (s *awaySoju) sendsWithoutEcho(t *testing.T, name, text, shown string) time
 	s.connects(t, false)
 	s.server.ReleaseAnswers()
 	return time.UnixMilli(int64(sent.Time))
+}
+
+func TestExpiryOnAnotherSojuHidesNothingFromTheFirst(t *testing.T) {
+	for name, returned := range map[string]bool{"on the second": false, "after the return": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			both := inChannels("#quiet")
+			first := sojuThatKeeps(t, &simnet.Archive{Live: true}, both)
+			s := &awaySoju{server: first.server, archive: first.archive, path: first.path, network: first.network}
+			s.start(t)
+			s.catchesUp(t)
+			s.server.Say("zeph", "#lounge", "seen")
+			s.reads(t, "#lounge", "seen")
+			now := time.Now()
+			s.do(t, func(c *catchUp) {
+				c.mark.Floor = domain.UnixMilli(now.Add(-time.Hour).UnixMilli())
+				c.mark.Chats.Short = map[string]domain.UnixMilli{"#quiet": c.mark.Floor}
+				c.write()
+			})
+
+			s.moves(t, sojuThatKeeps(t, nil, both))
+			s.signsIn(t)
+			s.isIn(t, "#quiet")
+			first.server.Keep("#quiet", simnet.Archived{At: now.Add(-10 * time.Second), Nick: "wren", Text: "missed"})
+			for _, text := range []string{"one", "two"} {
+				s.server.Say("wren", "#quiet", text)
+				rest(t.Context(), 5*time.Millisecond)
+			}
+			s.reads(t, "#quiet", "one", "two")
+			if returned {
+				first.server.HoldArchive()
+				s.moves(t, first)
+				s.signsIn(t)
+			}
+			s.keepsTheLast(t, 1)
+			s.reads(t, "#quiet", "two")
+			if returned {
+				first.server.ReleaseArchive()
+			} else {
+				s.moves(t, first)
+			}
+			s.catchesUp(t)
+			s.reads(t, "#quiet", "two", "missed")
+		})
+	}
+}
+
+func TestWhatExpiresStaysGoneWhenNothingIsSavedAfterIt(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		for _, text := range []string{"one", "two", "three", "four"} {
+			s.server.Say("zeph", "#lounge", text)
+			rest(t.Context(), 5*time.Millisecond)
+		}
+		s.reads(t, "#lounge", "one", "two", "three", "four")
+		backlogtest.Alter(t, s.path, `CREATE TRIGGER crash BEFORE UPDATE ON soju_marks WHEN (SELECT expired FROM history_settings)>0 BEGIN SELECT RAISE(ABORT,'crashed'); END`)
+		s.keepsTheLast(t, 1)
+		s.reads(t, "#lounge", "four")
+		s.stop()
+		backlogtest.Alter(t, s.path, `DROP TRIGGER crash`)
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "four")
+	})
 }

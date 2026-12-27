@@ -3,6 +3,7 @@ package history_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"testing"
 
@@ -109,10 +110,13 @@ func TestAnOfflineImportKeepsWhichSojuAMessageCameFrom(t *testing.T) {
 		visits  []string
 		source  string
 		reaches map[string]int
+		// between is how far finch reaches with the line that the import adds
+		// between two that move.
+		between int
 	}{
-		"on another soju": {visits: []string{"first", "second"}, source: "second", reaches: map[string]int{"wren": 7, "zeph": 1, "finch": 7, "oak": 1}},
-		"during a visit":  {visits: []string{"first", "elsewhere"}, source: "first", reaches: map[string]int{"wren": 3, "zeph": 3, "finch": 1, "oak": 3}},
-		"after a visit":   {visits: []string{"first", "elsewhere", "first"}, source: "first", reaches: map[string]int{"wren": 9, "zeph": 3, "finch": 1, "oak": 3}},
+		"on another soju": {visits: []string{"first", "second"}, source: "second", reaches: map[string]int{"wren": 7, "zeph": 1, "finch": 7, "oak": 1}, between: 7},
+		"during a visit":  {visits: []string{"first", "elsewhere"}, source: "first", reaches: map[string]int{"wren": 3, "zeph": 3, "finch": 1, "oak": 3}, between: 6},
+		"after a visit":   {visits: []string{"first", "elsewhere", "first"}, source: "first", reaches: map[string]int{"wren": 9, "zeph": 3, "finch": 1, "oak": 3}, between: 6},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -159,11 +163,13 @@ func TestAnOfflineImportKeepsWhichSojuAMessageCameFrom(t *testing.T) {
 				return err
 			}
 
+			imported := maps.Clone(test.reaches)
+			imported["finch"] = test.between
 			target := filepath.Join(t.TempDir(), "copy.db")
 			if err := writes(history.CopyOptions{Target: target}); err != nil {
 				t.Fatal(err)
 			}
-			v.check(t, target, test.source, away, test.reaches)
+			v.check(t, target, test.source, away, imported)
 
 			paused := errors.New("paused")
 			for stop, done := 2, false; !done; stop++ {
@@ -181,7 +187,7 @@ func TestAnOfflineImportKeepsWhichSojuAMessageCameFrom(t *testing.T) {
 				if err := writes(history.CopyOptions{Target: target, Resume: true}); err != nil {
 					t.Fatal(err)
 				}
-				v.check(t, target, test.source, away, test.reaches)
+				v.check(t, target, test.source, away, imported)
 			}
 
 			unmoved := filepath.Join(t.TempDir(), "unmoved.db")

@@ -432,20 +432,26 @@ func TestAMoveWaitsForWhatABrokenConnectionMissed(t *testing.T) {
 }
 
 func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
-	var broken, breaks atomic.Bool
+	var broken, breaks, unreadable atomic.Bool
 	for name, tc := range map[string]struct {
 		trouble func(*awayMove)
 		reason  string
 	}{
 		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "could not read its newest messages"},
+		"soju cannot read one chat": {func(m *awayMove) {
+			m.server.Say("zeph", "#lounge", "before")
+			m.reads(t, "#lounge", "before")
+			unreadable.Store(true)
+		}, "could not read the newest messages from #lounge"},
 		"the connection breaks": {func(*awayMove) { breaks.Store(true) }, "keeps breaking"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			broken.Store(false)
 			breaks.Store(false)
+			unreadable.Store(false)
 			patience := 300 * time.Millisecond
-			archive := &simnet.Archive{Refuses: func([]string) string {
-				if broken.Load() || breaks.Load() {
+			archive := &simnet.Archive{Refuses: func(request []string) string {
+				if broken.Load() || breaks.Load() || unreadable.Load() && slices.Contains(request, "#lounge") {
 					return "database is locked"
 				}
 				return ""

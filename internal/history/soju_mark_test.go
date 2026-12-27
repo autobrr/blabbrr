@@ -239,6 +239,34 @@ func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 	}
 }
 
+func TestADeletionCountsOnlyTheTimesThatSojuKnows(t *testing.T) {
+	for name, kind := range map[string]domain.BufferKind{"wren": domain.BufferQuery, "#quiet": domain.BufferChannel} {
+		t.Run(name, func(t *testing.T) {
+			r := openRooms(t)
+			room, err := r.reader.BufferMeta(t.Context(), r.lounge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat, _, err := r.store.EnsureBuffer(t.Context(), room.Network, name, kind, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			heard, direct, refused := said(chat.ID, 1000, "wren", "hi"), said(chat.ID, 200_000, "wren", "over here"), said(chat.ID, 300_000, "silt", "hello")
+			direct.Direct, refused.Self, refused.Unconfirmed = true, true, true
+			if err := r.store.Refuse(t.Context(), r.say(t, heard, direct, refused)[2].ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			gone, err := r.store.BeginDeletion(t.Context(), chat.ID, SojuMark{}, 0)
+			if err != nil || gone.Soju.Until != heard.Time {
+				t.Errorf("the chat is gone up to %d instead of %d: %v", gone.Soju.Until, heard.Time, err)
+			}
+		})
+	}
+}
+
 func TestTheSavedOnesShowWhereTheOldOnesOfASecondEnd(t *testing.T) {
 	r := openRooms(t)
 	r.say(t, said(r.lounge, 1000, "ivy", "ok"), said(r.lounge, 1000, "ivy", "live"), said(r.lounge, 1000, "ivy", "ok"))

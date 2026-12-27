@@ -371,6 +371,7 @@ func (w *sojuMove) giveUp(ctx context.Context, cause error) error {
 
 func (w *sojuMove) explain(err error) string {
 	known, ok := errors.AsType[*moveError](err)
+	unread, isChat := errors.AsType[*unreadError](err)
 	switch {
 	case ok:
 		return known.reason
@@ -386,6 +387,8 @@ func (w *sojuMove) explain(err error) string {
 		return "soju rejected the username or password for this network. Update them in the network settings and try again."
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return "This network is not connected to soju right now. Try again once it connects."
+	case errors.Is(err, ircconn.ErrHistoryFailed) && isChat:
+		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check that soju can read them and try again.", unread.name)
 	case errors.Is(err, ircconn.ErrHistoryFailed):
 		return "soju could not read its newest messages, so blabbrr could not check that all of them are here."
 	case errors.Is(err, errDetachedUnknown):

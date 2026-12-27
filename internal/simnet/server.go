@@ -408,7 +408,7 @@ func (s *Server) SayTagged(nick, target, text string, tags map[string]string) {
 }
 
 // Bare is a message without the host of its author, as the text logs of soju
-// keep it. Replayed sends it as history.
+// keep it. Replayed sends it as history, to live chat alone.
 type Bare struct {
 	Source, Command, Target, Text string
 	At                            time.Time
@@ -429,6 +429,9 @@ func (s *Server) SayBare(said Bare) {
 		return
 	}
 	for c := range s.clients {
+		if said.Replayed && c.shadow {
+			continue
+		}
 		if said.Replayed {
 			s.taggedLocked(c, nil, "BATCH", "+"+batch, "chathistory", said.Target)
 		}

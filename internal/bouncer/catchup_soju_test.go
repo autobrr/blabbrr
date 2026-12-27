@@ -271,6 +271,8 @@ func TestRealSojuKeepsADeletedChannelOutOfTheOneInItsFile(t *testing.T) {
 							t.Errorf("#a/b went from %d unread and %d mentions to %d and %d", before.Unread, before.Mentions, after.Unread, after.Mentions)
 						}
 					}
+					// Until soju has left it, both channels are open with one text log.
+					holds(t, "#a-b", func() bool { return !slices.Contains(server.Members("#a-b"), "silt") })
 					server.Say("wren", "#a/b", "still here")
 					waitForLine(t, reader.chat, network, "#a/b", "still here")
 					reader.stop()

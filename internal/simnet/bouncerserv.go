@@ -73,7 +73,7 @@ func (s *Server) serviceAnswerLocked(c *client, command string) []string {
 			}
 			lines := channelStatus(upstream)
 			if upstream.ChattersOverChannels != nil && upstream.ChattersOverChannels() {
-				lines[len(lines)-1] = "message in #away: <fern> over here"
+				lines = append(lines[:max(0, len(lines)-1)], "message in #away: <fern> over here")
 			}
 			return lines
 		}

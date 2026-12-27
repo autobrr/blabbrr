@@ -63,7 +63,7 @@ soju can also store a message without sending it when another client changes the
 
 When a channel is detached right after blabbrr came back and before the catch-up has read it, blabbrr can have a newer message from it than the ones it missed. The ones from more than a minute before that message then stay in soju, too.
 
-Messages from people who are blocked in soju also stay there, as in live chat. Which messages can show twice is listed in ADR 0012. A detached channel that was deleted here before the last restart comes back hidden, because only the running server remembers that.
+Messages from people who are blocked in soju also stay there, as in live chat. So do the messages of a detached channel from before it was deleted here. If another detached channel shares its text log, that channel’s messages from before that moment stay there too, and a job for old messages reports a possible gap. Which messages can show twice is listed in ADR 0012.
 
 A random test makes moves with new and known chats, detached channels, broken connections, restarts, clock steps in both directions, both kinds of storage, and people who talk before, during and after the pause. It compares every message, also those that arrived directly before a move ended, and counts those of these limits apart. `BLABBRR__RANDOM_MOVES` sets how many moves it makes.
 
