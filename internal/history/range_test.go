@@ -1,11 +1,17 @@
 package history
 
 import (
+	"cmp"
 	"errors"
+	"math"
+	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -232,5 +238,155 @@ func TestActiveCountsLinesInsideTheInterval(t *testing.T) {
 	}
 	if later, err := r.reader.Active(ctx, lounge.Network, to, stored[1].Time+1, 10, false); err != nil || len(later) != 1 || later[0].Latest != stored[1].Time {
 		t.Fatalf("the conversations active later are %+v: %v", later, err)
+	}
+}
+
+func TestActiveMatchesTheStoredLinesOverGeneratedRanges(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	lounge, err := r.reader.BufferMeta(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.store.SaveNetwork(ctx, domain.NetworkConfig{Name: "other", Address: "127.0.0.1:1", Nick: "reader"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	const minutes = 16 * activeProbe
+	var drafts []Draft
+	listed := map[domain.BufferID]string{}
+	for i := range 14 {
+		network, kind, name := lounge.Network, domain.BufferChannel, "#room"+strconv.Itoa(i)
+		switch i {
+		case 10, 11:
+			kind, name = domain.BufferQuery, "friend"+strconv.Itoa(i)
+		case 12:
+			kind, name = domain.BufferServer, domain.ServerBufferName
+		case 13:
+			network = other.ID
+		}
+		buffer, _, err := r.store.EnsureBuffer(ctx, network, name, kind, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 12 {
+			listed[buffer.ID] = name
+		}
+		quietAfter := []int{minutes, 0, minutes / 2, minutes - activeProbe, minutes - activeProbe - 1, minutes - 1}[i%6]
+		chatty := 1 + random.IntN(100)
+		for minute := range minutes {
+			draft := line(buffer.ID, minute, "zeph", "chat")
+			if i%2 == 1 {
+				draft.Time += domain.UnixMilli(random.IntN(3) * 60_000)
+			}
+			if minute >= quietAfter || random.IntN(100) >= chatty {
+				draft.Kind, draft.Text = []domain.MessageKind{domain.KindJoin, domain.KindQuit}[minute%2], ""
+			}
+			drafts = append(drafts, draft)
+		}
+	}
+	stored := r.say(t, drafts...)
+
+	base := domain.UnixMilli(firstMoment.UnixMilli())
+	for round := range 400 {
+		moment := func() domain.UnixMilli { return base + domain.UnixMilli((random.IntN(minutes+20)-10)*60_000) }
+		from, to, limit, newest := moment(), moment(), 1+random.IntN(14), round%2 == 1
+		if round%10 < 2 {
+			from, to = 0, base+domain.UnixMilli(minutes*120_000)
+		}
+		latest := map[domain.BufferID]domain.UnixMilli{}
+		for _, m := range stored {
+			if _, ok := listed[m.Buffer]; ok && m.Kind.Conversational() && m.Time > min(from, to) && m.Time < max(from, to) {
+				latest[m.Buffer] = max(latest[m.Buffer], m.Time)
+			}
+		}
+		var want []Activity
+		for id, at := range latest {
+			kind := domain.BufferQuery
+			if strings.HasPrefix(listed[id], "#") {
+				kind = domain.BufferChannel
+			}
+			want = append(want, Activity{Buffer: id, Name: listed[id], Kind: kind, Latest: at})
+		}
+		slices.SortFunc(want, func(a, b Activity) int {
+			return cmp.Or(cmp.Compare(a.Latest, b.Latest), cmp.Compare(a.Buffer, b.Buffer))
+		})
+		if newest {
+			want = want[max(len(want)-limit, 0):]
+		} else {
+			want = want[:min(limit, len(want))]
+		}
+		got, err := r.reader.Active(ctx, lounge.Network, from, to, limit, newest)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("from %d to %d, limit %d, newest %v gave\n%+v, want\n%+v: %v", from, to, limit, newest, got, want, err)
+		}
+	}
+}
+
+func TestActiveLooksUpEachConversationOnceInsteadOfJoiningEveryLine(t *testing.T) {
+	r := openRooms(t)
+	const lookup = "INDEX messages_buffer_time (buffer_id=? AND ts>? AND ts<?)"
+	for _, newest := range []bool{false, true} {
+		plan := queryPlan(t, r.reader, activeSQL(newest), 1, 0, newestPossibleID, 200)
+		steps := map[string]int{}
+		for _, step := range plan {
+			steps[step]++
+		}
+		if steps["MATERIALIZE conversations"] != 1 || steps["MATERIALIZE active"] != 1 ||
+			steps["SEARCH message_log USING COVERING "+lookup] != 1 || steps["SEARCH message_log USING "+lookup] != 2 {
+			t.Errorf("wanted one probe and one read of the rest for each conversation, SQLite used %v", plan)
+		}
+	}
+}
+
+func TestActiveDoesNotReadTheChatBeforeTheNewestLines(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	lounge, err := r.reader.BufferMeta(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.store.reader.SetMaxOpenConns(1)
+	pages := func() (total int) {
+		t.Helper()
+		conn, err := r.store.reader.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.Raw(func(raw any) error {
+			for _, counter := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+				n, _, err := raw.(sqlite.DBStatus).Status(counter, false)
+				if err != nil {
+					return err
+				}
+				total += n
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return total
+	}
+	said := 0
+	read := func(count int) int {
+		t.Helper()
+		drafts := make([]Draft, count)
+		for i := range drafts {
+			drafts[i] = line(r.lounge, said, "ivy", "a line of chat")
+			said++
+		}
+		r.say(t, drafts...)
+		before := pages()
+		active, err := r.reader.Active(ctx, lounge.Network, 0, domain.UnixMilli(math.MaxInt64), 10, false)
+		if err != nil || len(active) != 1 {
+			t.Fatalf("active conversations are %+v: %v", active, err)
+		}
+		return pages() - before
+	}
+	few := read(2 * activeProbe)
+	if many := read(5000); many > few+20 {
+		t.Fatalf("listing the active conversations read %d pages for %d messages and %d for %d", few, 2*activeProbe, many, said)
 	}
 }

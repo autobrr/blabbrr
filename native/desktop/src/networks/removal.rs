@@ -45,7 +45,7 @@ impl Window {
         } else {
             &prompt.remove.label
         };
-        let dark = scheme(selected(&self.settings)) == "dark";
+        let dark = scheme(selected(&self.look)) == "dark";
         let remove = settings::destructive_button("confirm", label, rem, dark)
             .on_press(|s: &mut Window| s.submit_removal(Removal::Remove));
         self.alert_dialog(

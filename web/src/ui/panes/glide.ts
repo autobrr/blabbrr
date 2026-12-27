@@ -1,4 +1,4 @@
-import { paneWheel } from "@/core/presentation"
+import { paneWheel, slop } from "@/core/presentation"
 
 import { drag, nearest, position, release, type Pane } from "./settle"
 
@@ -6,7 +6,6 @@ const glideMs = 150
 const frameMs = 1000 / 60
 const catchUpMs = 25
 const maxSlideMs = 250
-const slop = 8
 
 type Swipe = {
   readonly origin: Pane
@@ -140,6 +139,10 @@ export function paneMotion({ track, start, scrim, land, settle, choose }: View) 
     const point = event.touches[0]
     if (event.touches.length !== 1 || !point || (window.visualViewport?.scale ?? 1) > 1) {
       cancel()
+      return
+    }
+    if (event.target instanceof Element && event.target.closest("[data-drag-handle]")) {
+      swipe = null
       return
     }
     swipe = {

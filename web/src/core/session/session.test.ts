@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
+import { defaultPreferences, type Buffer, type Member, type MemberList, type Message, type NetworkStatus, type Page, type PageCursor, type Attachment, type Preferences, type PreferencesChange, type PreviewChoice, type SendResult, type Snapshot, type Uploaded } from "@/protocol"
 
 import { messagesOf } from "../timeline"
 import { ApiError, createApi, type SendBody, type StreamEvent, type StreamHandlers, type Support } from "../transport"
@@ -63,11 +63,12 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "search-zone": true, "soju-history": true }),
+    support: createApi().support,
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
     signOut: () => Promise.resolve(undefined),
+    closeChats: () => Promise.reject(new Error("Unexpected close")),
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
@@ -75,6 +76,9 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
+    moveConversation: () => Promise.resolve(),
+    pinConversation: () => Promise.resolve(),
+    resetConversations: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
     readMentions: () => Promise.reject(new Error("Unexpected mention read")),
@@ -86,6 +90,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     addNetwork: () => new Promise<NetworkStatus>((resolve, reject) => adds.push({ resolve, reject })),
     muteFor: (target, minutes) => Promise.resolve(buffer(target, { muted: true, mutedUntil: now() + minutes * 60_000 })),
     muteBuffer: (target, muted) => new Promise((resolve, reject) => mutes.push({ target: `buffer ${target}`, muted, resolve: () => resolve(buffer(target, { muted })), reject })),
+    excludeMentions: (target, excluded) => Promise.resolve(buffer(target, { mentionsExcluded: excluded })),
     choosePreviews: (target, choice) => new Promise((resolve, reject) => choices.push({ buffer: target, choice, resolve: () => resolve(buffer(target, { previews: choice })), reject })),
     muteNetwork: (target, muted) =>
       new Promise((resolve, reject) => mutes.push({ target: `network ${target}`, muted, resolve: () => resolve({ network: { ...network, muted }, buffers: [] }), reject })),
@@ -107,6 +112,9 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setUploadDefault: () => Promise.resolve(undefined),
     removeDestination: () => Promise.resolve(undefined),
     saveMentionWords: (words) => Promise.resolve([...words]),
+    preferences: () => Promise.reject(new Error("Unexpected preference read")),
+    shareAppearance: () => Promise.reject(new Error("Unexpected shared appearance")),
+    changeAppearance: () => Promise.reject(new Error("Unexpected appearance edit")),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
     upload: (file, onCancel, _hosting, external) => new Promise<Uploaded>((resolve, reject) => {
       const transfer = { file, destination: external?.destination.version.id, resolve, reject, aborted: false }
@@ -3053,6 +3061,293 @@ describe("signing in", () => {
     built.session.stop()
   })
 
+  describe("one order for every network", () => {
+    const second = { ...network, id: 2, name: "Other" }
+    const buffers = [
+      buffer(1, { name: "#alpha", pinned: true, position: 1 }), buffer(2, { name: "#beta", pinned: true, position: 2 }),
+      buffer(3, { name: "fern", kind: "query", network: 2, pinned: true, position: 1 }),
+      buffer(4, { name: "amy", kind: "query", network: 2 }), buffer(5, { name: "zoe", kind: "query" }), buffer(6, { name: "#a", network: 2 }),
+    ]
+    const order = { pinned: [1, 3, 2], channels: [6], direct: [5, 4] }
+    const past = { from: "pinned", to: "pinned", view: "mixed", before: 1 } as const
+    const listed = (built: Rig) => {
+      const placed = built.session.getState().buffers.filter((entry) => entry.place !== undefined).sort((left, right) => left.place! - right.place!)
+      return [placed.filter((entry) => entry.pinned), placed.filter((entry) => !entry.pinned && entry.kind === "query")].map((list) => list.map((entry) => entry.id))
+    }
+    const opened = (api: Partial<SessionOptions["api"]> = {}, sent: Partial<Snapshot> = { order }) => started([], { networks: [network, second], buffers, ...sent }, api)
+
+    it("takes the order from the snapshot, from either update and again after a reconnect", async () => {
+      const built = await opened()
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      built.emit({ type: "conversationsOrdered", order: { ...order, pinned: [3, 2, 1] } })
+      expect(listed(built)).toEqual([[3, 2, 1], [5, 4]])
+      built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: true })
+      expect(listed(built)).toEqual([[3, 2, 1], [5, 4]])
+      built.emit({ type: "conversationsOrdered", order: { pinned: [3, 5, 2, 1], channels: [6], direct: [4] } })
+      expect(listed(built)).toEqual([[3, 5, 2, 1], [4]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order, head: 0, preferences: defaultPreferences } })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+    })
+
+    it("places a chat that opens later and keeps the place of one that changes", async () => {
+      const built = await opened()
+      built.emit({ type: "conversationsOrdered", order: { ...order, direct: [5, 7, 4] } })
+      built.emit({ type: "buffer", buffer: buffer(7, { name: "bay", kind: "query" }) })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 7, 4]])
+      built.emit({ type: "buffer", buffer: { ...buffers[2]!, muted: true } })
+      built.emit({ type: "networksOrdered", networks: [2, 1] })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 7, 4]])
+    })
+
+    it("sends one move, waits for the order and explains a refusal", async () => {
+      const sent: unknown[] = []
+      const replies: Deferred<void>[] = []
+      const built = await opened({ moveConversation: (...args) => { sent.push(args); return new Promise((resolve, reject) => replies.push({ resolve, reject })) } })
+      built.session.moveConversation(3, past)
+      expect(sent).toEqual([[3, past]])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try moving the conversation again.")
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      built.session.moveConversation(3, past)
+      replies[1]!.reject(new ApiError("offline", "Offline"))
+      await built.flush()
+      expect(built.session.getState().notice).toContain("Could not move")
+    })
+
+    it("sorts one list on request and keeps every row still when chat arrives", async () => {
+      const sent: unknown[] = []
+      const built = await opened({ resetConversations: (...args) => { sent.push(args); return Promise.resolve() } })
+      await built.session.submitForm(built.session.resetConversations(null))
+      await built.session.submitForm(built.session.resetConversations(2))
+      expect(sent).toEqual([[null], [2]])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      const sorted = { ...order, direct: [4, 5] }
+      built.emit({ type: "conversationsOrdered", order: sorted })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "message", message: message(9, { buffer: 5 }) })
+      expect(built.session.getState().buffers.find((entry) => entry.id === 5)).toMatchObject({ newest: 9, unread: 1 })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order: sorted, head: 9, preferences: defaultPreferences } })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+    })
+
+    it("leaves the order alone and passes on the reason when a reset is refused", async () => {
+      const built = await opened({ resetConversations: () => Promise.reject(new ApiError("rejected", "those conversations are no longer in the list")) })
+      await expect(built.session.submitForm(built.session.resetConversations(2))).rejects.toThrow("those conversations are no longer in the list")
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      expect(built.session.getState().notice).toBeNull()
+    })
+
+    it("keeps moves and hides Sort when a web tab reconnects to a server with only moves", async () => {
+      const api = createApi({ exchange: () => Promise.reject(new Error("Unexpected reset request")) })
+      const built = await opened({ support: api.support, resetConversations: api.resetConversations })
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      const offered = () => {
+        const { support } = built.session.getState()
+        return [support["conversation-order"], support["conversation-reset"]]
+      }
+      expect(offered()).toEqual([true, false])
+      const current = { ...snapshot, order, features: ["conversation-order", "conversation-reset"] }
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(offered()).toEqual([true, false])
+      await expect(built.session.resetConversations(null)).rejects.toThrow("Update the blabbrr server")
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(offered()).toEqual([false, false])
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
+    })
+
+    it("switches move requests when a web tab reconnects across server versions", async () => {
+      const sent: unknown[] = []
+      const built = await opened({
+        orderBuffers: (...args) => { sent.push(args); return Promise.resolve() },
+        moveConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      })
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(built.session.getState().support["conversation-order"]).toBe(false)
+      built.session.moveConversation(2, past)
+      expect(sent).toEqual([[2, [2, 1], true]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(built.session.getState().support["conversation-order"]).toBe(true)
+      built.session.moveConversation(3, past)
+      expect(sent[1]).toEqual([3, past])
+    })
+
+    it("asks for the remembered place, waits for the order and explains a refusal", async () => {
+      const sent: unknown[] = []
+      const replies: Deferred<void>[] = []
+      const built = await opened({
+        orderBuffers: () => Promise.reject(new Error("The older request replaces the remembered place")),
+        pinConversation: (...args) => { sent.push(args); return new Promise((resolve, reject) => replies.push({ resolve, reject })) },
+      }, { order, features: ["conversation-order", "conversation-pins"] })
+      built.session.orderBuffer(4, true)
+      built.session.orderBuffer(6, true)
+      built.session.orderBuffer(3, false)
+      built.session.orderBuffer(2, false)
+      expect(sent).toEqual([
+        [4, { from: "direct", to: "pinned", restore: true }], [6, { from: "channels", to: "pinned", restore: true }],
+        [3, { from: "pinned", to: "direct", restore: true }], [2, { from: "pinned", to: "channels", restore: true }],
+      ])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try pinning the conversation again.")
+      built.emit({ type: "conversationsOrdered", order: { pinned: [1, 2], channels: [6], direct: [5, 3, 4] } })
+      expect(listed(built)).toEqual([[1, 2], [5, 3, 4]])
+      replies[3]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try unpinning the conversation again.")
+      replies[2]!.reject(new ApiError("offline", "Offline"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("Could not unpin that conversation. Check your connection and try again.")
+    })
+
+    it("does nothing for a pin that is already there and brings a reopened pin back to its place", async () => {
+      const sent: unknown[] = []
+      const built = await opened({
+        orderBuffers: (...args) => { sent.push(args); return Promise.resolve() },
+        pinConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      }, { order, features: ["conversation-order", "conversation-pins"] })
+      built.session.orderBuffer(3, true)
+      built.session.orderBuffer(4, false)
+      built.emit({ type: "buffer", buffer: { ...buffers[2]!, closed: true } })
+      built.session.orderBuffer(3, false)
+      expect(sent).toEqual([])
+      built.emit({ type: "conversationsOrdered", order: { ...order, pinned: [2, 3, 1] } })
+      built.emit({ type: "buffer", buffer: buffers[2]! })
+      expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+    })
+
+    it("keeps the older Pin and Unpin when a web tab reconnects to a server that cannot restore a place", async () => {
+      const sent: unknown[] = []
+      const older: unknown[] = []
+      const built = await opened({
+        support: createApi({ exchange: () => Promise.reject(new Error("Unexpected request")) }).support,
+        orderBuffers: (...args) => { older.push(args); return Promise.resolve() },
+        pinConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      })
+      const snapshot = { networks: [network, second], buffers, order, head: 0, preferences: defaultPreferences }
+      expect(built.session.getState().support["conversation-pins"]).toBe(false)
+      built.session.orderBuffer(4, true)
+      expect(older).toEqual([[4, [4, 3], true]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, features: ["conversation-order", "conversation-pins"] } })
+      built.session.orderBuffer(4, true)
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      built.session.orderBuffer(3, false)
+      expect(sent).toEqual([[4, { from: "direct", to: "pinned", restore: true }]])
+      expect(older.slice(1)).toEqual([[3, [3, 4], false]])
+    })
+
+    it("uses the older request and order with an older server", async () => {
+      const saves: unknown[] = []
+      const built = await opened({
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false }),
+        orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
+        moveConversation: () => Promise.reject(new Error("An older server got the new request")),
+      }, {})
+      const pinned = () => built.session.getState().buffers.filter((entry) => entry.pinned).map((entry) => entry.id)
+      expect(pinned()).toEqual([1, 2, 3])
+      expect(listed(built)).toEqual([[], []])
+      built.session.moveConversation(2, past)
+      expect(saves).toEqual([[2, [2, 1], true]])
+      built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: true })
+      expect(pinned()).toEqual([2, 1, 3])
+    })
+
+    describe("a drop", () => {
+      const features = ["conversation-order", "conversation-pins"]
+      const dropping = async (sent: Partial<Snapshot> = { order, features }) => {
+        const asked: unknown[] = []
+        const replies: Deferred<void>[] = []
+        const ask = (kind: string) => (...args: unknown[]) => { asked.push([kind, ...args]); return new Promise<void>((resolve, reject) => replies.push({ resolve, reject })) }
+        return { ...await opened({ moveConversation: ask("move"), pinConversation: ask("pin") }, sent), asked, replies }
+      }
+      const pinned = (...ids: number[]) => ({ pinned: ids, channels: [6], direct: [5, 4] })
+      const first = { from: "pinned", to: "pinned", view: "mixed", before: 1 } as const
+      const pin = { from: "direct", to: "pinned", view: "mixed", before: 3 } as const
+
+      it("shows the new place at once and saves it once", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, { ...first, view: "channels" })
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        expect(built.asked).toEqual([["move", 2, { ...first, view: "channels" }]])
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        built.emit({ type: "conversationsOrdered", order: pinned(2, 3, 1) })
+        expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+        expect(built.asked).toHaveLength(1)
+      })
+
+      it("pins and unpins at the drop, one request at a time", async () => {
+        const built = await dropping()
+        built.session.dropConversation(4, pin)
+        built.session.dropConversation(1, { from: "pinned", to: "channels", view: "network", network: 1, edge: "start" })
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        expect(built.asked).toEqual([["pin", 4, pin]])
+        built.emit({ type: "conversationsOrdered", order: { pinned: [1, 4, 3, 2], channels: [6], direct: [5] } })
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(built.asked).toHaveLength(2)
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        built.replies[1]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[4, 3, 2], [5]])
+        expect(built.session.getState().buffers.find((entry) => entry.id === 1)).toMatchObject({ pinned: false })
+      })
+
+      it("returns to the saved order and explains a refusal", async () => {
+        const built = await dropping()
+        built.session.dropConversation(4, pin)
+        built.emit({ type: "conversationsOrdered", order: { pinned: [2, 1], channels: [6], direct: [5, 4, 3] } })
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        built.replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        expect(built.session.getState().notice).toBe("The list changed. Try moving the conversation again.")
+        built.session.dropConversation(2, { from: "pinned", to: "pinned", view: "mixed", after: 1 })
+        expect(listed(built)).toEqual([[1, 2], [5, 4, 3]])
+        built.replies[1]!.reject(new ApiError("offline", "Offline"))
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1], [5, 4, 3]])
+        expect(built.session.getState().notice).toContain("Could not move")
+      })
+
+      it("keeps the drop over an unrelated reorder and a reconnect", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, first)
+        built.emit({ type: "conversationsOrdered", order: { pinned: [1, 3, 2], channels: [6], direct: [4, 5] } })
+        expect(listed(built)).toEqual([[2, 1, 3], [4, 5]])
+        built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order: pinned(2, 1, 3), features, head: 0, preferences: defaultPreferences } })
+        expect(listed(built)).toEqual([[2, 1, 3], [5, 4]])
+        built.replies[0]!.resolve()
+        await built.flush()
+        expect(listed(built)).toEqual([[2, 1, 3], [5, 4]])
+      })
+
+      it("forgets a drop that was waiting at sign-out", async () => {
+        const built = await dropping()
+        built.session.dropConversation(2, first)
+        await built.session.signOut()
+        built.replies[0]!.reject(new ApiError("offline", "Offline"))
+        await built.flush()
+        expect(built.session.getState().notice).toBeNull()
+      })
+
+      it("is never sent to a server that cannot save it", async () => {
+        const built = await dropping({ order, features: ["conversation-order"] })
+        built.session.dropConversation(2, first)
+        expect(built.asked).toEqual([])
+        expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      })
+    })
+  })
+
   it("expires temporary mutes and Do Not Disturb without clearing permanent mutes or unread messages", async () => {
     let now = 100
     const built = rig([], {}, () => now)
@@ -4624,6 +4919,17 @@ describe("old messages from soju", () => {
     expect(shown(built)).toEqual([10, 11, 500, 501])
   })
 
+  it.each([1, 2])("offers the older messages and drops a mention when both changed, with the messages at change %i", async (historyAdded) => {
+    const log = [message(500, { highlight: true }), message(501)]
+    const built = await started(log)
+    log.splice(0, 2, message(10), message(500), message(501))
+    built.emit({ type: "buffer", buffer: buffer(1, { newest: 501, historyVersion: 2, historyAdded, mentionsVersion: 1, mentionsExcluded: true, expiredThrough: 501 }) })
+    await built.flush()
+    const timeline = built.session.getState().timelines.get(1)!
+    expect(timeline).toMatchObject({ status: "ready", hasOlder: true })
+    expect(messagesOf(timeline).map((line) => [line.id, line.highlight])).toEqual([[500, false], [501, false]])
+  })
+
   it("starts over when it missed an expiry before the older messages", async () => {
     const built = await started([message(500), message(501)])
     built.log.shift()
@@ -4665,6 +4971,162 @@ describe("old messages from soju", () => {
     expect(built.session.getState().sojuJobs.get(1)?.state).toBe("failed")
     built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
     expect(built.session.getState().sojuJobs.size).toBe(0)
+  })
+})
+
+describe("mention choices", () => {
+  const lines = Array.from({ length: 6 }, (_, i) => message(i + 1, { highlight: i % 2 === 0 }))
+  const plain = (log: Message[]) => log.splice(0, log.length, ...log.map((line) => ({ ...line, highlight: false })))
+  const highlighted = (built: Pick<Rig, "session">) => messagesOf(built.session.getState().timelines.get(1)!).filter((line) => line.highlight).map((line) => line.id)
+  const excluded = buffer(1, { newest: 6, historyVersion: 1, mentionsVersion: 1, mentionsExcluded: true, expiredThrough: 6 })
+
+  it.each(["live", "snapshot"])("updates the loaded lines in place after a %s change", async (mode) => {
+    const built = await started([...lines])
+    const { session, emit, flush } = built
+    session.follow(1, false)
+    emit({ type: "message", message: message(7, { highlight: true }) })
+    built.log.push(message(7, { highlight: true }), message(8, { highlight: true, bookmarked: true }))
+    emit({ type: "message", message: message(8, { highlight: true }) })
+    const before = session.getState().timelines.get(1)!
+    expect(before.unseen).toEqual({ count: 2, mentions: 2 })
+    plain(built.log)
+    if (mode === "live") emit({ type: "buffer", buffer: excluded })
+    else emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [excluded, buffer(2)], head: 8, preferences: defaultPreferences } })
+    expect(session.getState().timelines.get(1)?.status).toBe("ready")
+    await flush()
+    const after = session.getState().timelines.get(1)!
+    expect(highlighted(built)).toEqual([])
+    expect(after).toMatchObject({ status: "ready", following: false, unseen: { count: 2, mentions: 0 } })
+    expect(after.load).toBe(before.load)
+    expect(after.chunks.map((chunk) => chunk.key)).toEqual(before.chunks.map((chunk) => chunk.key))
+  })
+
+  it("follows a server that stops and starts supporting the choice on the same history", async () => {
+    const built = await started([...lines])
+    const reconnect = async (room: Buffer) => {
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [room, buffer(2)], head: 6, preferences: defaultPreferences } })
+      await built.flush()
+    }
+    const { mentionsExcluded: _choice, mentionsVersion: _version, ...unsupported } = excluded
+    const flagged = [...built.log]
+    plain(built.log)
+    await reconnect(excluded)
+    expect(highlighted(built)).toEqual([])
+    built.log.splice(0, built.log.length, ...flagged)
+    await reconnect(unsupported)
+    expect(highlighted(built)).toEqual([1, 3, 5])
+    plain(built.log)
+    await reconnect(excluded)
+    expect(highlighted(built)).toEqual([])
+  })
+
+  it.each([0, 3])("refreshes only the loaded history with %i messages in a private chat", async (count) => {
+    const messages = lines.slice(0, count)
+    const chat = buffer(1, { kind: "query", name: "zeph", newest: count })
+    const asked: PageCursor[] = []
+    const built = await started(messages, { buffers: [chat] }, {
+      page: (_room, cursor) => {
+        asked.push(cursor)
+        return Promise.resolve({ messages, head: count, hasOlder: false, hasNewer: false })
+      },
+    })
+    asked.length = 0
+    built.emit({ type: "buffer", buffer: { ...chat, historyVersion: 1, mentionsVersion: 1, mentionsExcluded: true } })
+    await built.flush()
+    expect(asked).toEqual(count ? [{ after: 0 }] : [])
+  })
+
+  it("refreshes a page that was requested before the change", async () => {
+    const first = Promise.withResolvers<Page>()
+    let requests = 0
+    const answer = (highlight: boolean): Page => ({ messages: [message(1, { highlight })], head: 1, hasNewer: false, hasOlder: false })
+    const built = rig([], { page: () => ++requests === 1 ? first.promise : Promise.resolve(answer(false)) })
+    built.session.start()
+    await built.flush()
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1), buffer(2)], head: 1, preferences: defaultPreferences } })
+    built.emit({ type: "buffer", buffer: excluded })
+    first.resolve(answer(true))
+    await built.flush()
+    expect(shown(built)).toEqual([1])
+    expect(highlighted(built)).toEqual([])
+  })
+
+  it("reads every loaded line again and takes the newest of two quick changes", async () => {
+    const log = Array.from({ length: 900 }, (_, i) => message(i + 1, { highlight: true }))
+    const asked: PageCursor[] = []
+    const held: Array<() => void> = []
+    let choice = true
+    const built = await started([], { head: 900 }, {
+      page: (_room, cursor, limit) => {
+        asked.push(cursor)
+        const start = "before" in cursor ? Math.max(cursor.before - 1 - limit, 0) : "after" in cursor ? cursor.after : log.length - limit
+        const highlight = choice
+        const answer = { messages: log.slice(start, start + limit).map((line) => ({ ...line, highlight })), head: 900, hasOlder: start > 0, hasNewer: start + limit < log.length }
+        return "after" in cursor && held.length === 0 ? new Promise((resolve) => held.push(() => resolve(answer))) : Promise.resolve(answer)
+      },
+    })
+    for (let turn = 0; turn < 5; turn++) {
+      built.session.near(1, "older", true)
+      await built.flush()
+      built.session.near(1, "older", false)
+    }
+    const loaded = shown(built)
+    expect(loaded.length).toBeGreaterThan(400)
+    asked.length = 0
+    built.emit({ type: "buffer", buffer: excluded })
+    choice = false
+    built.emit({ type: "buffer", buffer: { ...excluded, historyVersion: 2, mentionsVersion: 2 } })
+    await built.flush()
+    held[0]?.()
+    for (let turn = 0; turn < 4; turn++) await built.flush()
+    expect(shown(built)).toEqual(loaded)
+    expect(highlighted(built)).toEqual([])
+    expect(asked[0]).toEqual({ after: loaded[0]! - 1 })
+  })
+
+  it("loads the room again when the lines cannot be read or some expired as well", async () => {
+    for (const [change, refuse] of [[excluded, true], [{ ...excluded, historyVersion: 2 }, false]] as const) {
+      let refused = refuse
+      const log = [...lines]
+      const built = await started(log, {}, {
+        page: (_room, cursor) => {
+          if (refused && "after" in cursor) {
+            refused = false
+            return Promise.reject(new ApiError("offline", "Gone."))
+          }
+          return Promise.resolve({ messages: log.filter((line) => line.buffer === 1), head: 6, hasNewer: false, hasOlder: false })
+        },
+      })
+      const before = built.session.getState().timelines.get(1)?.load
+      plain(log)
+      built.emit({ type: "buffer", buffer: change })
+      await built.flush()
+      expect(highlighted(built)).toEqual([])
+      expect(built.session.getState().timelines.get(1)?.load).not.toBe(before)
+    }
+  })
+
+  it("leaves newer lines alone when older ones expire after a change", async () => {
+    const built = await started([...lines], { buffers: [excluded, buffer(2)] })
+    const before = built.session.getState().timelines.get(1)
+    built.emit({ type: "buffer", buffer: { ...excluded, historyVersion: 2, removedThrough: 0 } })
+    await built.flush()
+    expect(built.session.getState().timelines.get(1)).toBe(before)
+  })
+
+  it("asks the server for the choice and says when it did not change", async () => {
+    const asked: unknown[] = []
+    const answers = [Promise.resolve(buffer(1)), Promise.reject(new ApiError("offline", "Gone."))]
+    const { session, flush } = await started([], {}, { excludeMentions: (...request) => { asked.push(request); return answers.shift()! } })
+    session.excludeMentions(1, true)
+    await flush()
+    expect(session.getState().notice).toBeNull()
+    session.excludeMentions(1, false)
+    session.excludeMentions(99, true)
+    await flush()
+    expect(asked).toEqual([[1, true], [1, false]])
+    expect(session.getState().notice).toBe("Mentions did not change. Check the connection and try again.")
   })
 })
 
@@ -5400,5 +5862,327 @@ describe("the version check of a native client", () => {
     await built.answer(olderServer)
     await Promise.all([...entering, waiting])
     expect(built.session.getState().auth).toBe("outdated")
+  })
+})
+
+describe("closing private chats together", () => {
+  const chat = (id: number, extra: Partial<Buffer> = {}) => buffer(id, { kind: "query", name: `nick${id}`, newest: 4, readUpTo: 4, historyVersion: 2, readVersion: 3, stateVersion: 5, ...extra })
+  const version = (id: number) => ({ id, newest: 4, historyVersion: 2, readUpTo: 4, readVersion: 3, unread: 0, mentions: 0, pinned: false, stateVersion: 5 })
+  type Answer = Awaited<ReturnType<SessionOptions["api"]["closeChats"]>>
+  const chats = [buffer(1), chat(2), chat(3), chat(4)]
+  const features = ["conversation-close"]
+  const all = { networks: [network], buffers: chats, head: 0, preferences: defaultPreferences, features }
+  const closed = (id: number, stateVersion = 6): StreamEvent => ({ type: "buffer", buffer: chat(id, { closed: true, stateVersion }) })
+  const again = (built: Rig, buffers: Buffer[], extra: Partial<Snapshot> = {}) => {
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { ...all, buffers, ...extra } })
+  }
+
+  async function managing(ids: readonly number[], buffers = chats) {
+    const asked: Array<{ ids: number[]; chats: readonly unknown[] } & Deferred<Answer>> = []
+    const built = await started([], { ...all, buffers }, {
+      closeChats: (sent) => new Promise((resolve, reject) => asked.push({ ids: sent.map(({ id }) => id), chats: sent, resolve, reject })),
+    })
+    built.session.manageChats()
+    built.session.chooseChats(ids, true)
+    const answer = (index: number, outcome: Answer[number]["outcome"] = "closed") => asked[index]!.resolve(asked[index]!.ids.map((id) => ({ id, outcome })))
+    return { built, session: built.session, asked, answer, closing: () => built.session.getState().closing }
+  }
+
+  it("sends each chat as it was when it was selected", async () => {
+    const { built, session, asked, answer, closing } = await managing([2, 3])
+    built.emit({ type: "message", message: message(9, { buffer: 2 }) })
+    session.chooseChats([2, 4], true)
+    expect(asked).toEqual([])
+    const done = session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2), version(3), version(4)])
+    expect(closing().stage).toBe("closing")
+    session.chooseChats([3], false)
+    void session.closeChats([])
+    expect(asked).toHaveLength(1)
+    asked[0]!.resolve([{ id: 2, outcome: "changed" }, { id: 3, outcome: "closed" }, { id: 4, outcome: "closed" }])
+    await done
+    expect(closing()).toEqual({ stage: "choosing", chosen: new Map(), result: { closed: 2, left: new Map([[2, "skipped"]]) } })
+    session.chooseChats([2], true)
+    expect(closing().result?.left.get(2)).toBe("skipped")
+    void session.closeChats([])
+    expect(closing().result).toBeNull()
+    answer(0)
+  })
+
+  it("selects only private chats that are open", async () => {
+    const { session, closing } = await managing([1, 2, 3, 9], [buffer(1), chat(2), chat(3, { closed: true })])
+    expect([...closing().chosen.keys()]).toEqual([2])
+    session.chooseChats([2], false)
+    expect(closing().chosen.size).toBe(0)
+  })
+
+  it("asks for nothing when the selection is only chats in use here", async () => {
+    const { built, session, asked, closing } = await managing([2, 3, 4], [...chats, chat(5), chat(6), chat(7)])
+    session.chooseChats([5, 6, 7], true)
+    session.open(2)
+    session.send(3, { text: "waiting", quote: "auto" })
+    session.send(4, { text: "refused", quote: "auto" })
+    built.sends[1]!.reject(new ApiError("rejected", "no"))
+    void session.attach(5, [{ name: "a.png", size: 3, file: null }], () => {})
+    await built.flush()
+    expect([2, 3, 4, 5, 6, 7].map(session.unfinished)).toEqual([null, "sending", "failed", "upload", null, null])
+    const command = session.command(6, "/whois wren")
+    expect(session.unfinished(6)).toBe("sending")
+    await session.closeChats([7])
+    expect(asked).toEqual([])
+    expect(closing().result).toEqual({ closed: 0, left: new Map([2, 3, 4, 5, 6, 7].map((id) => [id, "skipped"])) })
+    built.sends.at(-1)!.resolve({ status: "sent" } as never)
+    await command.catch(() => {})
+    expect(session.unfinished(6)).toBeNull()
+  })
+
+  it.each(["answered", "refused"] as const)("offers a chat again once its command is %s", async (ending) => {
+    const { built, session } = await managing([])
+    const shown: Array<ReturnType<typeof session.unfinished>> = []
+    const command = session.command(2, "/close").catch(() => {})
+    session.subscribe(() => shown.push(session.unfinished(2)))
+    expect(session.unfinished(2)).toBe("sending")
+    if (ending === "answered") built.sends[0]!.resolve({ status: "sent" } as never)
+    else built.sends[0]!.reject(new ApiError("timeout", "Lost"))
+    await command
+    expect(shown.at(-1)).toBeNull()
+  })
+
+  it("refuses new work in a chat until the close is settled", async () => {
+    const { built, session, asked, answer } = await managing([2, 3])
+    const done = session.closeChats([])
+    let released = 0
+    expect(session.send(2, { text: "hello", quote: "auto" })).toBe(false)
+    expect(session.getState().notice).toBe("This chat is closing. Try again in a moment.")
+    await expect(session.command(2, "/me waves")).rejects.toThrow("This chat is closing.")
+    await session.attach(2, [{ name: "a.png", size: 3, file: null, release: () => { released++ } }], () => {})
+    expect(released).toBe(1)
+    expect(session.getState().uploads.size).toBe(0)
+    expect(session.send(4, { text: "hello", quote: "auto" })).toBe(true)
+    expect(asked[0]!.ids).toEqual([2, 3])
+    built.emit(closed(2))
+    asked[0]!.resolve([{ id: 2, outcome: "closed" }, { id: 3, outcome: "changed" }])
+    await done
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(true)
+    built.emit({ type: "buffer", buffer: chat(2, { stateVersion: 7 }) })
+    expect(session.send(2, { text: "hello", quote: "auto" })).toBe(true)
+    answer(0)
+  })
+
+  it("holds a closed chat until its event arrives", async () => {
+    const { built, session, answer } = await managing([2])
+    const done = session.closeChats([])
+    answer(0)
+    await done
+    expect(session.send(2, { text: "early", quote: "auto" })).toBe(false)
+    built.emit(closed(2))
+    built.emit({ type: "buffer", buffer: chat(2, { stateVersion: 7 }) })
+    expect(session.send(2, { text: "later", quote: "auto" })).toBe(true)
+  })
+
+  it("splits a long selection and keeps the results of every part", async () => {
+    const many = Array.from({ length: 450 }, (_, index) => chat(index + 10))
+    const { session, asked, answer, built, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([])
+    answer(0)
+    await built.flush()
+    asked[1]!.reject(new ApiError("rejected", "no"))
+    await done
+    expect(asked.map(({ ids }) => ids.length)).toEqual([200, 200])
+    expect(closing().result).toEqual({ closed: 200, left: new Map(many.slice(200).map(({ id }) => [id, "failed"])) })
+    expect(closing().chosen.size).toBe(250)
+    void session.closeChats([])
+    expect(asked[2]!.ids).toEqual(asked[1]!.ids)
+  })
+
+  it.each(["answered", "refused"] as const)("keeps chats that were opened before their part was sent when the first part is %s", async (ending) => {
+    const many = Array.from({ length: 203 }, (_, index) => chat(index + 10))
+    const { built, session, asked, answer, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([])
+    for (const id of [10, 210, 211]) session.open(id)
+    const refused = ending === "refused"
+    if (refused) asked[0]!.reject(new ApiError("rejected", "no"))
+    else answer(0)
+    await built.flush()
+    expect(asked.slice(1).map(({ ids }) => ids)).toEqual(refused ? [] : [[212]])
+    if (!refused) answer(1)
+    await done
+    const { chosen, result } = closing()
+    expect(result?.closed).toBe(refused ? 0 : 201)
+    expect([210, 211, 212].map((id) => result?.left.get(id))).toEqual(["skipped", "skipped", refused ? "failed" : undefined])
+    expect([210, 211, 212].map((id) => chosen.has(id))).toEqual([false, false, refused])
+  })
+
+  it("lets a chat send as soon as opening it keeps it open", async () => {
+    const many = Array.from({ length: 201 }, (_, index) => chat(index + 10))
+    const { session } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    void session.closeChats([])
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(false)
+    session.open(10)
+    session.open(210)
+    expect(session.send(10, { text: "hello", quote: "auto" })).toBe(false)
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(true)
+  })
+
+  it.each(["offline", "timeout"] as const)("reads the list again after a lost answer (%s) before it reports", async (failure) => {
+    const { built, session, asked, closing } = await managing([2, 3, 4])
+    const done = session.closeChats([])
+    asked[0]!.reject(new ApiError(failure, "Lost"))
+    await built.flush()
+    expect(closing()).toMatchObject({ stage: "checking", result: null })
+    expect(built.probes.count).toBeGreaterThan(0)
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(false)
+    again(built, [buffer(1), chat(2, { closed: true, stateVersion: 6 }), chat(3), chat(4, { unread: 1, newest: 9 })])
+    await done
+    expect(asked).toHaveLength(1)
+    expect(closing()).toMatchObject({ stage: "choosing", result: { closed: 1, left: new Map([[3, "failed"], [4, "skipped"]]) } })
+    expect([...closing().chosen]).toEqual([[3, version(3)]])
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(true)
+  })
+
+  it.each(["closed and reopened", "pinned and unpinned"])("skips a chat that was %s while the answer was lost", async () => {
+    const { built, session, asked, closing } = await managing([2, 3])
+    const done = session.closeChats([])
+    asked[0]!.reject(new ApiError("offline", "Lost"))
+    await built.flush()
+    again(built, [buffer(1), chat(2, { stateVersion: 7 }), chat(3)])
+    await done
+    expect(closing()).toMatchObject({ result: { closed: 0, left: new Map([[2, "skipped"], [3, "failed"]]) } })
+    expect([...closing().chosen.keys()]).toEqual([3])
+  })
+
+  it("forgets the selection and a late answer after signing out", async () => {
+    const { built, session, answer, closing } = await managing([2, 3])
+    const done = session.closeChats([])
+    await session.signOut()
+    answer(0)
+    await done
+    await built.flush()
+    expect(closing()).toEqual({ stage: "choosing", chosen: new Map(), result: null })
+  })
+
+  it("follows the new state of a chat that was pinned and unpinned", async () => {
+    const { built, session, asked } = await managing([])
+    built.emit({ type: "conversationsOrdered", order: { pinned: [], channels: [], direct: [2, 3, 4], states: [{ id: 3, stateVersion: 8 }] } })
+    session.chooseChats([2, 3], true)
+    void session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2), { ...version(3), stateVersion: 8 }])
+  })
+
+  it("closes the chat that was open when the person selected it and goes to its network", async () => {
+    const home = buffer(5, { kind: "server", name: "North" })
+    const { built, session, asked, answer, closing } = await managing([], [buffer(1), home, chat(2), chat(3)])
+    session.open(2)
+    session.chooseChats([2, 3], true)
+    const done = session.closeChats([])
+    expect(asked[0]!.ids).toEqual([2, 3])
+    built.emit(closed(2))
+    built.emit(closed(3))
+    answer(0)
+    await done
+    expect(closing().result).toEqual({ closed: 2, left: new Map() })
+    expect(session.getState().active).toBe(5)
+  })
+
+  it("leaves a chat that opened after it was selected until the person selects it again", async () => {
+    const { session, asked, closing } = await managing([2])
+    session.open(2)
+    await session.closeChats([])
+    expect(asked).toEqual([])
+    expect(closing().result?.left).toEqual(new Map([[2, "skipped"]]))
+    session.chooseChats([2], true)
+    void session.closeChats([])
+    expect(asked[0]!.ids).toEqual([2])
+  })
+
+  it("takes exceptions as they were selected and keeps them out once they change", async () => {
+    const exceptions = [chat(2, { pinned: true, muted: true }), chat(3, { unread: 2, mentions: 1, readUpTo: 1 }), chat(4)]
+    const { built, session, asked, closing } = await managing([2, 3], [buffer(1), ...exceptions])
+    const [, unread] = closing().chosen.values()
+    built.emit({ type: "message", message: message(9, { buffer: 3 }) })
+    session.chooseChats([2, 3, 4], true)
+    expect(closing().chosen.get(3)).toBe(unread)
+    void session.closeChats([])
+    expect(asked[0]!.chats).toEqual([{ ...version(2), pinned: true }, { ...version(3), unread: 2, mentions: 1, readUpTo: 1 }, version(4)])
+  })
+
+  it("closes only the drafts that the person confirmed", async () => {
+    const { session, asked, answer, closing } = await managing([2, 3, 4])
+    const done = session.closeChats([2, 3], [2])
+    expect(asked[0]!.ids).toEqual([2, 4])
+    answer(0)
+    await done
+    expect(closing().result).toEqual({ closed: 2, left: new Map([[3, "skipped"]]) })
+  })
+
+  it("never selects a chat with unsent work", async () => {
+    const { built, session, closing } = await managing([])
+    session.send(2, { text: "waiting", quote: "auto" })
+    session.send(3, { text: "refused", quote: "auto" })
+    built.sends[1]!.reject(new ApiError("rejected", "no"))
+    void session.attach(4, [{ name: "a.png", size: 3, file: null }], () => {})
+    await built.flush()
+    session.chooseChats([2, 3, 4], true)
+    expect(closing().chosen.size).toBe(0)
+  })
+
+  it("never selects a chat with a failed upload that waits for an answer", async () => {
+    const { built, session, closing } = await managing([])
+    void session.attach(4, [{ name: "a.txt", size: 3, file: new File(["abc"], "a.txt") }], () => {})
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("malformed", "reply lost"))
+    await built.flush()
+    expect(session.getState().uploads.get(4)).toMatchObject({ failure: "unconfirmed" })
+    session.chooseChats([3, 4], true)
+    expect([...closing().chosen.keys()]).toEqual([3])
+  })
+
+  it("keeps a chat whose draft starts before its part is sent", async () => {
+    const many = Array.from({ length: 204 }, (_, index) => chat(index + 10))
+    const { built, session, asked, answer, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([212], [212])
+    for (const id of [10, 211, 212]) session.drafting(id)
+    answer(0)
+    await built.flush()
+    expect(asked[1]!.ids).toEqual([210, 212, 213])
+    answer(1)
+    await done
+    expect(closing().result).toEqual({ closed: 203, left: new Map([[211, "skipped"]]) })
+  })
+
+  it("takes the activity time from the newest message by number", async () => {
+    const built = await started([], { ...all, buffers: [buffer(1), chat(2, { newestAt: 9000 }), chat(3, { newest: 0 })] })
+    const at = () => built.session.getState().buffers.slice(1).map(({ newest, newestAt }) => [newest, newestAt])
+    built.emit({ type: "message", message: message(5, { buffer: 2, ts: 100 }) })
+    built.emit({ type: "message", message: message(6, { buffer: 3, ts: 100 }) })
+    built.emit({ type: "message", message: message(5, { buffer: 2, ts: 700 }) })
+    expect(at()).toEqual([[5, 100], [6, 100]])
+    built.emit({ type: "buffer", buffer: chat(2, { newest: 3, newestAt: 50, historyVersion: 3 }) })
+    built.emit({ type: "buffer", buffer: chat(3, { newest: 0, historyVersion: 3 }) })
+    expect(at()).toEqual([[3, 50], [0, undefined]])
+  })
+
+  it("compares chats without their activity time", async () => {
+    const { built, session, asked, closing } = await managing([2])
+    const done = session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2)])
+    asked[0]!.reject(new ApiError("offline", "Lost"))
+    await built.flush()
+    again(built, [buffer(1), chat(2, { newestAt: 1 })])
+    await done
+    expect(closing().result?.left).toEqual(new Map([[2, "failed"]]))
+  })
+
+  it("sends nothing to a server that cannot close chats together", async () => {
+    const built = await started([], { ...all, features: [] }, {
+      support: createApi({ exchange: () => Promise.reject(new Error("Unexpected request")) }).support,
+      closeChats: () => Promise.reject(new Error("An older server got the new request")),
+    })
+    built.session.manageChats()
+    built.session.chooseChats([2], true)
+    await built.session.closeChats([])
+    expect(built.session.getState().support["conversation-close"]).toBe(false)
+    expect(built.session.getState().closing.result).toBeNull()
   })
 })

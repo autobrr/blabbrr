@@ -64,6 +64,7 @@ impl Window {
         item: &blabbrr_core::Row,
         size: f32,
         device: media::Device,
+        font: Typeface,
     ) -> El {
         let mut content = col();
         if let Some(reply) = item.actions.as_ref().and_then(|a| a.context.as_ref()) {
@@ -114,7 +115,8 @@ impl Window {
                 &item.pieces,
                 &item.links,
                 item.inline_author(),
-                TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
+                font.style(size, 400.)
+                    .lh((size * layout::LINEHEIGHT).round()),
                 ink,
             )
             .w_full()
@@ -193,7 +195,7 @@ impl Window {
         true
     }
     pub(super) fn panel_shortcut(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.chat.auth != Auth::Open
+        if !self.chatting()
             || self.overlay.is_some()
             || self.viewer.is_some()
             || self.chat.autobrr.is_some()
@@ -201,9 +203,8 @@ impl Window {
         {
             return false;
         }
-        if self.chat.full_window
-            && tx.focused().is_none()
-            && !ev.mods.cmd
+        if tx.focused().is_none()
+            && (self.chat.full_window || ev.mods.cmd)
             && matches!(ev.key, Key::PageUp | Key::PageDown)
         {
             return self.key(ev, tx);
@@ -216,6 +217,19 @@ impl Window {
             && matches!(ev.key, Key::Up | Key::Down)
         {
             self.move_unread(ev.key == Key::Up, tx);
+            return true;
+        }
+        if (tx.text_focused() || tx.focused().is_none()) && self.conversation_key(ev, tx) {
+            return true;
+        }
+        if ev.key == Key::Escape
+            && ev.mods == rune::Mods::SHIFT
+            && self.travels()
+            && !self.arranging()
+        {
+            if !tx.key_repeat() {
+                self.chat.mark_all_read();
+            }
             return true;
         }
         let history = if cfg!(target_os = "macos") {
@@ -271,24 +285,7 @@ impl Window {
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             _ if self.screen != Screen::None => return false,
             Key::PageUp | Key::PageDown if ev.mods.cmd => {
-                let rooms: Vec<_> = self
-                    .chat
-                    .channels
-                    .iter()
-                    .filter(|c| !c.closed && c.kind != "server")
-                    .map(|c| c.id)
-                    .collect();
-                if let Some(i) = rooms
-                    .iter()
-                    .position(|room| Some(*room) == self.chat.active)
-                {
-                    let next = if ev.key == Key::PageUp {
-                        i + rooms.len() - 1
-                    } else {
-                        i + 1
-                    };
-                    self.open(rooms[next % rooms.len()], tx);
-                }
+                self.step_conversation(ev.key == Key::PageUp, tx)
             }
             Key::PageUp | Key::PageDown => {
                 let older = ev.key == Key::PageUp;

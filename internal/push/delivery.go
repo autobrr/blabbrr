@@ -27,6 +27,7 @@ const (
 type delivery struct {
 	device domain.PushDevice
 	note   Note
+	lines  lines
 }
 
 type deliveryKey struct {
@@ -68,13 +69,12 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 			return
 		case <-time.After(retryDelay):
 		}
-		if !current() || n.quiet() {
+		if !current() {
 			return
 		}
-		check, cancel := context.WithTimeout(ctx, n.options.Timeout)
-		defer cancel()
-		buffer, err := n.buffers.BufferMeta(check, job.note.Buffer)
-		if err == nil && !buffer.Closed && !buffer.Muted && !n.read(check, buffer, job.note.Message) && current() {
+		note, ok := n.prepare(ctx, job.lines)
+		if ok && current() {
+			job.note = note
 			n.send(ctx, job)
 		}
 	}

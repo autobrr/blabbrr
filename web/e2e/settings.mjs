@@ -55,8 +55,8 @@ const nav = await panel
     buttons.map((button) => ({ section: button.dataset.section, current: button.getAttribute("aria-current") === "true", summary: button.querySelector("small")?.textContent ?? "" })),
   )
 check(
-  JSON.stringify(nav.map((entry) => entry.section)) === JSON.stringify(["chat", "interface", "notifications", "networks", "uploads", "storage", "account"]),
-  "Settings lists Chat, Interface, Notifications, Networks, Uploads, Storage and Account, with the theme left in the sidebar",
+  JSON.stringify(nav.map((entry) => entry.section)) === JSON.stringify(["chat", "appearance", "interface", "notifications", "networks", "uploads", "storage", "account"]),
+  "Settings lists Chat, Appearance, Interface, Notifications, Networks, Uploads, Storage and Account",
   JSON.stringify(nav),
 )
 check(nav[0]?.current === true && (await panel.locator(".settings-section[data-section='chat']").count()) === 1, "on a wide screen the list and the first section show side by side")

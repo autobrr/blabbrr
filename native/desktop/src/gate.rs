@@ -1,6 +1,14 @@
 use super::*;
-use blabbrr_core::{BuildVersion, GateField, OutdatedPanel};
+use blabbrr_core::{AppearanceAnswer, AppearanceOffer, BuildVersion, GateField, OutdatedPanel};
 use settings::{body_text, feedback, settings_button};
+
+pub(super) fn offer_key(answer: AppearanceAnswer) -> &'static str {
+    match answer {
+        AppearanceAnswer::Keep => "appearance-keep",
+        AppearanceAnswer::Later => "appearance-later",
+        AppearanceAnswer::Decline => "appearance-decline",
+    }
+}
 
 impl Window {
     fn gate_field(
@@ -186,6 +194,41 @@ impl Window {
         card
     }
 
+    fn offer_card(&self, width: f32, offer: &AppearanceOffer) -> El {
+        let rem = self.rem();
+        let mut card = col()
+            .key("gate-card")
+            .label(&offer.title)
+            .gap(rem)
+            .w((layout::GATEWIDTH * rem).min((width - 2. * rem).max(0.)))
+            .child(chrome::brand(rem, blue()).key("gate-brand").w_full())
+            .child(
+                text(&offer.title)
+                    .key("gate-title")
+                    .role("heading")
+                    .w_full()
+                    .color(foreground())
+                    .font(TextStyle::new(1.25 * rem, 700.).lh(1.5 * rem))
+                    .wrap(),
+            )
+            .child(
+                body_text(&offer.hint, 0.875 * rem, 400., dim())
+                    .key("gate-hint")
+                    .wrap()
+                    .w_full(),
+            );
+        for action in &offer.actions {
+            let answer = action.answer;
+            let key = offer_key(answer);
+            card = card.child(
+                settings_button(key, &action.label, answer == AppearanceAnswer::Keep, rem)
+                    .w_full()
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.answer_appearance(answer, tx)),
+            );
+        }
+        card
+    }
+
     fn outdated_card(&self, card: El, panel: &OutdatedPanel) -> El {
         let rem = self.rem();
         let leaving = self.signing_out.is_some();
@@ -251,6 +294,15 @@ impl Window {
             return root;
         }
         let mut page = col().min_h(height).w_full().center();
+        if self.asking()
+            && let Some(offer) = &self.chat.appearance.offer
+        {
+            return root
+                .on_escape(|s: &mut Window, tx: &mut Tx| {
+                    s.answer_appearance(AppearanceAnswer::Later, tx)
+                })
+                .child(page.py(rem).child(self.offer_card(width, offer)));
+        }
         let server = self.form.get("server");
         if self.chat.auth == Auth::Server {
             return root.child(page.py(rem).child(self.gate_card(width)));
@@ -279,6 +331,7 @@ impl Window {
                 s.sign_in = SignIn::Idle;
                 s.session += 1;
                 s.chat = Chat::default();
+                s.leave_server();
                 s.form = Form::default();
                 s.form.set("server", server);
                 tx.focus("server", false);

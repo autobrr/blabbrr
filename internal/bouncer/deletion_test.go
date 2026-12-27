@@ -387,3 +387,24 @@ func TestDeletingChannelsLeftTogetherBeforeTheirJoinsAreAnsweredKeepsThemGone(t 
 		})
 	}
 }
+
+func TestAMessageOfADeletedChatIsNotSentAgain(t *testing.T) {
+	chat := startChat(t)
+	ctx := t.Context()
+	chat.server.Join("mira", "#lounge")
+	request := SendRequest{Buffer: chat.lounge, Text: "/msg mira only once", ClientTag: "retried"}
+	sent, err := chat.bouncer.Send(ctx, request)
+	if err != nil || len(sent.Messages) != 1 {
+		t.Fatal(sent, err)
+	}
+	if err := chat.bouncer.DeleteConversation(ctx, sent.Messages[0].Buffer); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := chat.bouncer.Send(ctx, request); !errors.Is(err, ErrInvalid) || len(sent.Messages) != 0 {
+		t.Fatal(sent, err)
+	}
+	request.ClientTag = "written again"
+	if sent, err := chat.bouncer.Send(ctx, request); err != nil || len(sent.Messages) != 1 {
+		t.Fatal(sent, err)
+	}
+}

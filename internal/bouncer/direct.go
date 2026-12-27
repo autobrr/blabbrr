@@ -259,8 +259,8 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		}
 		for _, room := range rooms {
 			running.buffers[domain.Fold(room.Name)] = room.ID
-			b.hub.Publish(domain.BufferChanged{Buffer: room})
 		}
+		b.publishRooms(ctx, rooms...)
 		b.wakeIcons()
 		trial.live = &networkSink{bouncer: b, ctx: run, id: saved.ID, generation: running.generation}
 		go trial.release()

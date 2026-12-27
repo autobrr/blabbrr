@@ -3,7 +3,7 @@ use super::*;
 fn panel(rt: &Runtime<Window>) -> blabbrr_core::storage::StoragePanel {
     let s = &rt.state;
     s.chat
-        .settings_panel(s.form.section(), true, 0, s.device_state(), 0)
+        .settings_panel(s.form.section(), true, 0, s.device_state(), 0, &json!({}))
         .and_then(|p| p.storage)
         .expect("Storage is open")
 }
