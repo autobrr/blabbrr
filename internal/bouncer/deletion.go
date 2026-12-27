@@ -76,7 +76,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			left.deleted, left.rejoined = true, false
 			running.leaving[domain.Fold(room.Name)] = left
 		}
-		b.publishRemoval(gone, saved)
+		b.publishRemoval(gone.Network, saved, id)
 		select {
 		case b.maintenanceWake <- struct{}{}:
 		default:

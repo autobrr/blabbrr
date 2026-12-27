@@ -82,6 +82,7 @@ type Upstream struct {
 	TLS      bool
 	Nick     string
 	State    string
+	Archive  *Archive
 }
 
 type Heard struct {
@@ -376,6 +377,38 @@ func (s *Server) Say(nick, target, text string) {
 
 func (s *Server) SayTagged(nick, target, text string, tags map[string]string) {
 	s.deliver(nick, "PRIVMSG", target, text, tags)
+}
+
+// Bare is a message without the host of its author, as the text logs of soju
+// keep it. Replayed sends it as history.
+type Bare struct {
+	Source, Command, Target, Text string
+	At                            time.Time
+	Replayed                      bool
+}
+
+func (s *Server) SayBare(said Bare) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tags := map[string]string{"time": said.At.UTC().Format("2006-01-02T15:04:05.000Z")}
+	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
+	if said.Replayed {
+		tags["batch"] = batch
+	}
+	message := ircmsg.MakeMessage(tags, said.Source, cmp.Or(said.Command, "PRIVMSG"), said.Target, said.Text)
+	line, err := message.Line()
+	if err != nil {
+		return
+	}
+	for c := range s.clients {
+		if said.Replayed {
+			s.taggedLocked(c, nil, "BATCH", "+"+batch, "chathistory", said.Target)
+		}
+		s.rawLocked(c, strings.TrimRight(line, "\r\n"))
+		if said.Replayed {
+			s.taggedLocked(c, nil, "BATCH", "-"+batch)
+		}
+	}
 }
 
 func (s *Server) Notice(nick, target, text string) {
@@ -732,6 +765,8 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		}
 	case "BOUNCER":
 		s.bouncerLocked(c, params)
+	case "CHATHISTORY":
+		s.chatHistoryLocked(c, params)
 	case "QUIT", "PONG", "BATCH", "TAGMSG":
 	default:
 		answers, scripted := s.options.FallbackReplies[message.Command]
@@ -797,6 +832,9 @@ func (s *Server) offeredLocked() []string {
 	}
 	if len(s.options.Upstreams) > 0 {
 		offered = append(offered, upstreamsCap)
+	}
+	if slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive != nil }) {
+		offered = append(offered, historyCap)
 	}
 	return slices.DeleteFunc(offered, func(name string) bool { return slices.Contains(s.options.Lacks, name) })
 }
@@ -940,6 +978,9 @@ func (s *Server) registerLocked(c *client) {
 	}
 	c.registered = true
 	s.numericLocked(c, "001", "Welcome to Simnet "+c.nick)
+	if len(s.options.Upstreams) > 0 {
+		s.sendLocked(c, "", "004", c.nick, serverName, "soju", "aiwroO", "OovaimnqpsrtklbeI")
+	}
 	for _, name := range s.options.Withdraws {
 		delete(c.caps, name)
 	}

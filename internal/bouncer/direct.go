@@ -153,6 +153,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := b.sojuJobEnded(run, d.Target); err != nil {
+			return nil, err
+		}
 		if strings.EqualFold(review.address, config.Address) {
 			return nil, fmt.Errorf("%w: enter the upstream address instead of the soju address", ErrInvalid)
 		}
@@ -225,6 +228,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		}
 		if old != nil && old.sendingOnce {
 			return zero, errSendingOnce
+		}
+		if err := b.sojuJobEnded(run, d.Target); err != nil {
+			return zero, err
 		}
 		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
 		if err != nil {

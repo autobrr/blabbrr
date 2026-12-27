@@ -103,6 +103,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     moderate: () => Promise.resolve({ confirmed: true }),
     moveSoju: (move) => Promise.resolve({ ...network, id: move.target || 100, nick: move.nick }),
     importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
+    bringOldMessages: (network) => Promise.resolve({ network, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 }),
     confirmRetention: () => Promise.reject(new Error("No retention preview")),
     confirmCleanup: () => Promise.reject(new Error("No cleanup preview")),
     saveLogging: () => Promise.reject(new Error("No logging choices")),
@@ -3245,7 +3246,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})
@@ -4888,6 +4889,88 @@ describe("retained history", () => {
     await built.flush()
     expect(shown(built)).toEqual([2])
     expect(requests).toBe(2)
+  })
+})
+
+describe("old messages from soju", () => {
+  const login = { address: "soju.example.invalid:6697", tls: true, username: "silt", password: "x" }
+  const job = { network: 1, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 } as const
+
+  it.each(["live", "snapshot"])("keeps the reader in place on a %s update and offers what was added above", async (mode) => {
+    const log = [message(500), message(501)]
+    const built = await started(log, {}, {
+      page: (_room, cursor) => {
+        const messages = "before" in cursor ? log.filter((line) => line.id < cursor.before) : log
+        return Promise.resolve({ messages, hasOlder: messages[0]?.id !== log[0]?.id, hasNewer: false, head: 501 })
+      },
+    })
+    const { session, emit, flush } = built
+    expect(session.getState().timelines.get(1)?.hasOlder).toBe(false)
+    const before = session.getState().timelines.get(1)!.chunks
+    log.unshift(message(10), message(11))
+    const changed = buffer(1, { newest: 501, historyVersion: 1, historyAdded: 1 })
+    if (mode === "live") emit({ type: "buffer", buffer: changed })
+    else emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [changed, buffer(2)], head: 501, preferences: defaultPreferences } })
+    await flush()
+    expect(session.getState().timelines.get(1)).toMatchObject({ status: "ready", hasOlder: true })
+    expect(session.getState().timelines.get(1)!.chunks).toBe(before)
+    session.pageOnce(1, "older")
+    await flush()
+    expect(shown(built)).toEqual([10, 11, 500, 501])
+  })
+
+  it.each([1, 2])("offers the older messages and drops a mention when both changed, with the messages at change %i", async (historyAdded) => {
+    const log = [message(500, { highlight: true }), message(501)]
+    const built = await started(log)
+    log.splice(0, 2, message(10), message(500), message(501))
+    built.emit({ type: "buffer", buffer: buffer(1, { newest: 501, historyVersion: 2, historyAdded, mentionsVersion: 1, mentionsExcluded: true, expiredThrough: 501 }) })
+    await built.flush()
+    const timeline = built.session.getState().timelines.get(1)!
+    expect(timeline).toMatchObject({ status: "ready", hasOlder: true })
+    expect(messagesOf(timeline).map((line) => [line.id, line.highlight])).toEqual([[500, false], [501, false]])
+  })
+
+  it("starts over when it missed an expiry before the older messages", async () => {
+    const built = await started([message(500), message(501)])
+    built.log.shift()
+    built.emit({ type: "buffer", buffer: buffer(1, { newest: 501, historyVersion: 2, historyAdded: 2, expiredThrough: 500 }) })
+    await built.flush()
+    expect(shown(built)).toEqual([501])
+  })
+
+  it("follows a job from the import to its end and tells when it failed", async () => {
+    const built = await started([])
+    const { session, emit } = built
+    await session.importSoju(login, ["Libera"], true)
+    expect(session.getState().sojuJobs.get(100)?.state).toBe("waiting")
+    emit({ type: "sojuJob", job: { ...job, network: 100, state: "fetching", chats: 3, chatsFetched: 1 } })
+    expect(session.getState()).toMatchObject({ notice: null })
+    emit({ type: "sojuJob", job: { ...job, network: 100, state: "failed", reason: "The connection to soju was lost." } })
+    expect(session.getState().notice).toContain("Libera")
+    await session.bringOldMessages(100)
+    expect(session.getState().sojuJobs.get(100)?.state).toBe("waiting")
+    emit({ type: "networkRemoved", network: 100 })
+    expect(session.getState().sojuJobs.size).toBe(0)
+  })
+
+  it("keeps the news that arrived before the answer to a request", async () => {
+    const answer = Promise.withResolvers<typeof job>()
+    const { session, emit } = await started([], {}, { bringOldMessages: () => answer.promise })
+    const asked = session.bringOldMessages(1)
+    emit({ type: "sojuJob", job: { ...job, state: "done", added: 7 } })
+    answer.resolve(job)
+    await asked
+    expect(session.getState().sojuJobs.get(1)).toMatchObject({ state: "done", added: 7 })
+  })
+
+  it("takes the jobs from each snapshot and asks for none without the choice", async () => {
+    const built = await started([])
+    await built.session.importSoju(login, ["Libera"])
+    expect(built.session.getState().sojuJobs.size).toBe(0)
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], sojuJobs: [{ ...job, state: "failed", reason: "No." }], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().sojuJobs.get(1)?.state).toBe("failed")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences } })
+    expect(built.session.getState().sojuJobs.size).toBe(0)
   })
 })
 

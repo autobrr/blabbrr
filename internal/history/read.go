@@ -89,7 +89,7 @@ var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.mut
 	%s,
 	%s,
 	%s,
-	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.expired_through,
+	b.topic, b.topic_style, b.topic_by, b.topic_at, b.previews,b.history_version,b.added_version,b.expired_through,
 	coalesce(b.mentions_excluded, b.kind = 'server'), b.mentions_version, b.mentions_through`,
 	unreadInBuffer, mentionsInBuffer, readMentionsInBuffer) + bufferFrom
 
@@ -368,7 +368,7 @@ func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
 	var kind, topicStyle, previews, readMentions string
 	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.StateVersion, &buffer.Newest, &buffer.NewestAt, &buffer.Unread, &buffer.Mentions, &readMentions,
-		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough,
+		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.HistoryAdded, &buffer.ExpiredThrough,
 		&buffer.MentionsExcluded, &buffer.MentionsVersion, &buffer.MentionsThrough)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Buffer{}, ErrNotFound
@@ -452,8 +452,10 @@ func (pending *pagePayloads) scan(rows *sql.Rows, index int) (domain.Message, er
 	message.Origin.Command = cmp.Or(message.Origin.Command, message.Kind.Command())
 	message.Role = domain.Role(role)
 	message.Self = flags&flagSelf != 0
+	message.Unconfirmed = flags&flagUnconfirmed != 0
 	message.Highlight = flags&flagHighlight != 0
 	message.Bookmarked = flags&flagBookmark != 0
+	message.AudienceUnknown = flags&flagAudienceUnknown != 0
 	if replyTo != 0 {
 		message.Reply = &domain.Reply{
 			To: replyTo, Unavailable: replyMissing, Nick: replyNick, Snippet: replySnippet, Certainty: domain.ReplyCertainty(replyKind),

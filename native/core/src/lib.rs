@@ -23,8 +23,8 @@ pub use presentation::{
     PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
     SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
     SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
-    ViewerCommand, ViewerNotices,
+    SojuProgress, SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls,
+    Unavailable, ViewerCommand, ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -277,6 +277,8 @@ pub struct PendingReply {
     pub to: u64,
     pub nick: String,
     pub snippet: String,
+    #[serde(default, rename = "audienceUnknown")]
+    pub audience_unknown: bool,
 }
 
 #[derive(Deserialize, Debug)]

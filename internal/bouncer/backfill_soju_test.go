@@ -2,15 +2,18 @@ package bouncer
 
 import (
 	"bufio"
-	"cmp"
+	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,158 +25,199 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
-	"github.com/s0up4200/blabbrr/internal/mentions"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 const (
-	sojuPage     = 1000
-	sojuStamp    = "2006-01-02T15:04:05.000Z"
-	sojuPatience = 30 * time.Second
+	sojuPage  = 1000
+	sojuWaits = 30 * time.Second
+	// soju lets ten messages through to the network at once and one every two seconds after that, and it just used most of them to sign in.
+	sojuCalms = 14 * time.Second
+	talkPace  = 20 * time.Millisecond
 )
 
 type spoken = backlogtest.SojuLine
+
+type sojuTrouble struct {
+	name         string
+	lose         string
+	stop         bool
+	mayShowTwice bool
+}
 
 func TestOldMessagesFromSojuEndUpBelowLiveChat(t *testing.T) {
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			for _, upstream := range []string{"with message IDs", "without message IDs"} {
-				t.Run(version+" "+store+" "+upstream, func(t *testing.T) {
-					t.Parallel()
-					var options simnet.Options
-					if upstream == "without message IDs" {
-						options.Lacks = []string{"message-tags", "labeled-response", "echo-message"}
-					}
-					bringOldMessagesFromSoju(t, version, store, options)
-				})
+				troubles := []sojuTrouble{{name: "undisturbed"}}
+				if (version == "v0.8.2") == (upstream == "without message IDs") {
+					troubles = append(troubles,
+						sojuTrouble{name: "blabbrr stops", stop: true, mayShowTwice: true},
+						sojuTrouble{name: "the live connection drops", lose: "live", mayShowTwice: true},
+						sojuTrouble{name: "the connection for old messages drops", lose: "history"},
+					)
+				}
+				for _, trouble := range troubles {
+					t.Run(strings.Join([]string{version, store, upstream, trouble.name}, " "), func(t *testing.T) {
+						t.Parallel()
+						var options simnet.Options
+						if upstream == "without message IDs" {
+							options.Lacks = []string{"message-tags", "labeled-response", "echo-message"}
+						}
+						bringOldMessagesFromSoju(t, version, store, options, trouble)
+					})
+				}
 			}
 		}
 	}
 }
 
-func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simnet.Options) {
-	ctx := t.Context()
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", upstream)
+func bringOldMessagesFromSoju(t *testing.T, version, store string, upstream simnet.Options, trouble sojuTrouble) {
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", upstream)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.Join("zeph", "#lounge")
 	server.Join("elm", "#lounge")
+	server.Join("zephyr", "#lounge")
 	unit := time.Millisecond
 	if store == "fs" {
 		unit = time.Second
 	}
 	began := time.Now().Add(-60 * 24 * time.Hour).UTC().Truncate(time.Second)
-	old := map[string][]spoken{
+	soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{Detached: []string{"#quiet"}, Chats: map[string][]spoken{
 		"#lounge": oldTalk("#lounge", "zeph", 2600, began, 1500*time.Second, unit),
 		"zephyr":  oldTalk("zephyr", "zephyr", 700, began.Add(time.Hour), 5000*time.Second, unit),
 		"#gone":   oldTalk("#gone", "oak", 300, began.Add(24*time.Hour), 9000*time.Second, unit),
 		"elm":     oldTalk("elm", "silt", 40, began.Add(time.Minute), 80000*time.Second, unit),
-	}
-	archive := openSojuArchive(t, backlogtest.StartSoju(t, version, store, server.Addr(), old))
-	talk := &liveTalk{server: server, archive: archive, said: make(map[string][]spoken)}
+		"#quiet":  oldTalk("#quiet", "fern", 30, began, 40000*time.Second, unit),
+		"#years":  talkWithSilences(began),
+	}})
+	wire := listenBetween(t, soju.Address)
+	follower := follow(t, soju.Address)
+	talk := &liveTalk{server: server, follower: follower}
 	stopTalking := talk.start(t)
 	talk.sayEverywhere("before blabbrr")
-	talk.say("silt", "elm", "before blabbrr")
 
-	saved, err := history.Open(ctx, filepath.Join(t.TempDir(), "chat.db"))
+	if !rest(t.Context(), sojuCalms) {
+		t.Fatal("the test ended")
+	}
+
+	path := filepath.Join(t.TempDir(), "chat.db")
+	reader := startReader(t, path)
+	imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: wire.address, Username: "silt", Password: "disposable"}, []string{"sim"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := saved.Close(context.WithoutCancel(ctx)); err != nil {
-			t.Error(err)
+	network := imported[0].ID
+	// After a lost connection, soju repeats only the chats in which blabbrr confirmed a live message. The confirmation is there after the second answer.
+	reader.hearsLive(t, network)
+	follower.send("PRIVMSG elm :blabbrr is here")
+	waitForLine(t, reader.chat, network, "elm", "blabbrr is here")
+	reader.hearsLive(t, network)
+	reader.hearsLive(t, network)
+	var sent atomic.Int64
+	quiet := func() (resume func()) { return func() {} }
+	if store == "fs" || len(upstream.Lacks) > 0 {
+		// soju can save a message that crosses one of your own in the other order, and then only message IDs in a database tell them apart.
+		quiet = func() func() {
+			talk.mu.Lock()
+			rest(t.Context(), 50*time.Millisecond)
+			return talk.mu.Unlock
 		}
-	})
-	chat := New(saved, hub.New(), zerolog.Nop(), Options{})
-	running, stop := context.WithCancel(ctx)
-	var run sync.WaitGroup
-	run.Go(func() {
-		if err := chat.Run(running); err != nil {
-			t.Error(err)
+	}
+	send := func(reader *sojuReader) (stop func()) {
+		ended := make(chan struct{})
+		var sending sync.WaitGroup
+		sending.Go(func() { reader.send(t, ended, network, &sent, quiet, trouble == sojuTrouble{name: "undisturbed"}) })
+		stop = sync.OnceFunc(func() { close(ended); sending.Wait() })
+		t.Cleanup(stop)
+		return stop
+	}
+	stopSending := send(reader)
+	for news, restarts := 0, 1; ; {
+		reader.news(t)
+		if reader.done() {
+			break
 		}
-	})
-	t.Cleanup(func() { stop(); run.Wait() })
-	network, err := chat.AddNetwork(ctx, domain.NetworkConfig{
-		Name: "sim", Address: archive.address, Nick: "silt", Account: "silt/sim@blabbrr",
-		Secrets:  domain.NetworkSecrets{AccountPassword: "disposable"},
-		Channels: []domain.ChannelConfig{{Name: "#lounge"}},
-	})
+		news++
+		if trouble.lose != "" && news%3 == 1 {
+			wire.drop(trouble.lose == "history")
+		}
+		if trouble.stop && news > restarts {
+			news, restarts = 0, restarts+1
+			talk.pause(t.Context(), func(last string) {
+				// A line that arrives just as blabbrr stops can be confirmed to soju without being saved, with or without the job.
+				waitForLine(t, reader.chat, network, "#lounge", last)
+				waitForLine(t, reader.chat, network, "zephyr", last)
+				reader.stop()
+			})
+			stopSending()
+			reader = startReader(t, path)
+			job, err := reader.chat.reader.SojuJob(t.Context(), network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reader.state = job.State; reader.done() {
+				break
+			}
+			stopSending = send(reader)
+		}
+	}
+	stopSending()
+	stopTalking()
+	rest(t.Context(), talkPace)
+	talk.sayEverywhere("the end")
+	follower.send("PRIVMSG elm :the end")
+	for _, name := range []string{"#lounge", "zephyr", "elm"} {
+		waitForLine(t, reader.chat, network, name, "the end")
+	}
+	if sent.Load() == 0 {
+		t.Error("nothing was sent from blabbrr during the import")
+	}
+
+	job, err := reader.chat.reader.SojuJob(t.Context(), network)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForLine(t, chat, network.ID, "#lounge", "")
-	talk.sayEverywhere("after blabbrr")
-	talk.say("silt", "elm", "after blabbrr")
-	waitForLine(t, chat, network.ID, "zephyr", "after blabbrr")
-	waitForLine(t, chat, network.ID, "elm", "after blabbrr")
-	markers := 0
-	catchUp := func() {
-		markers++
-		text := "marker " + strconv.Itoa(markers)
-		server.Say("marker", "silt", text)
-		waitForLine(t, chat, network.ID, "marker", text)
+	if job.State != domain.SojuDone || job.Partial || job.Present == 0 || job.Added+job.Present != job.Fetched {
+		t.Errorf("the job counted %+v", job)
 	}
-
-	rooms := make(map[string]domain.BufferID)
-	for _, name := range []string{"zephyr", "#gone", "#lounge", "elm"} {
-		kind := domain.BufferQuery
-		if strings.HasPrefix(name, "#") {
-			kind = domain.BufferChannel
-		}
-		rooms[name] = fetchRoom(t, chat, archive, network.ID, name, kind, catchUp)
-	}
-	talk.sayEverywhere("everything is fetched")
-	waitForLine(t, chat, network.ID, "zephyr", "everything is fetched")
-	waitForLine(t, chat, network.ID, "#lounge", "everything is fetched")
-	if err := saved.SettleBackfill(ctx, network.ID); err != nil {
-		t.Fatal(err)
-	}
-	for done := false; !done; {
-		step, err := perform(ctx, chat, func(ctx context.Context) (history.BackfillStep, error) {
-			return saved.PlaceBackfill(ctx, network.ID)
-		})
+	twice := 0
+	for name, closed := range map[string]bool{"#lounge": false, "zephyr": false, "#gone": true, "elm": false, "#quiet": true, "#years": true} {
+		room, err := reader.chat.reader.BufferNamed(t.Context(), network, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		done = step.Done
+		said := wholeRoom(t, reader.chat, room.ID)
+		twice += checkRoom(t, name, said, soju.Said(t, name))
+		checkOldMentions(t, name, said)
+		if room.Closed != closed {
+			t.Errorf("%s is closed: %v, want %v", name, room.Closed, closed)
+		}
 	}
-	stopTalking()
-	talk.sayEverywhere("the end")
-	waitForLine(t, chat, network.ID, "zephyr", "the end")
-	waitForLine(t, chat, network.ID, "#lounge", "the end")
+	if twice > 0 && !trouble.mayShowTwice {
+		t.Errorf("%d messages show twice", twice)
+	}
+	t.Logf("%d fetched, %d added, %d were here, %d sent, %d twice", job.Fetched, job.Added, job.Present, sent.Load(), twice)
+	follower.check(t, talk)
+}
 
-	state, err := chat.reader.Backfill(ctx, network.ID)
-	if err != nil {
-		t.Fatal(err)
+func talkWithSilences(began time.Time) []spoken {
+	midnight := began.Truncate(24 * time.Hour)
+	var talk []spoken
+	for i, at := range []time.Time{
+		midnight.AddDate(-2, 0, 0), midnight.AddDate(-2, 0, 0).Add(time.Hour), midnight.AddDate(-1, 0, 0), midnight.AddDate(-1, 0, 3),
+		midnight.AddDate(0, 0, -150), midnight.AddDate(0, 0, -150).Add(9 * time.Hour), midnight, midnight.Add(time.Second), midnight.AddDate(0, 0, 1),
+	} {
+		talk = append(talk, spoken{At: at, Nick: "oak", Text: "after a silence " + strconv.Itoa(i), Kind: domain.KindMessage})
 	}
-	if state.Skipped == 0 || state.Placed+state.Skipped != state.Staged {
-		t.Errorf("%d fetched, %d placed and %d already saved, want lines that arrived both ways", state.Staged, state.Placed, state.Skipped)
-	}
-	var everything []domain.Message
-	saidIn := make(map[string][]domain.Message)
-	for name, id := range rooms {
-		saidIn[name] = wholeRoom(t, chat, id)
-		everything = append(everything, saidIn[name]...)
-	}
-	slices.SortFunc(everything, func(a, b domain.Message) int { return cmp.Compare(a.ID, b.ID) })
-	placed := everything[:state.Placed]
-	if !slices.IsSortedFunc(placed, func(a, b domain.Message) int { return cmp.Compare(a.Time, b.Time) }) {
-		t.Error("the old lines of all conversations together are out of time order")
-	}
-	for name, id := range rooms {
-		checkRoom(t, name, saidIn[name], append(old[name], talk.said[name]...))
-		checkOldMentions(t, name, saidIn[name][:len(old[name])])
-		checkUnread(t, chat, id, saidIn[name], placed[len(placed)-1].ID)
-	}
+	return talk
 }
 
 func oldTalk(target, nick string, lines int, at time.Time, every, unit time.Duration) []spoken {
 	talk := make([]spoken, 0, lines)
 	for i := range lines {
-		if sojuSkips := at.Truncate(24 * time.Hour); at.Sub(sojuSkips) < time.Second {
-			at = sojuSkips.Add(time.Second)
-		}
 		line := spoken{At: at, Nick: nick, Text: fmt.Sprintf("%s old %d", target, i), Kind: domain.KindMessage}
 		switch i % 50 {
 		case 7:
@@ -194,47 +238,57 @@ func oldTalk(target, nick string, lines int, at time.Time, every, unit time.Dura
 	return talk
 }
 
-func checkRoom(t *testing.T, name string, got []domain.Message, want []spoken) {
+func checkRoom(t *testing.T, name string, got []domain.Message, want []spoken) (twice int) {
 	t.Helper()
-	saved := make([]string, 0, len(got))
+	count := make(map[string]int)
+	var saved, saidBySoju []string
 	for _, message := range got {
 		if message.Kind.Conversational() {
-			saved = append(saved, spoken{Nick: message.Nick, Text: message.Text, Kind: message.Kind}.String())
+			line := spoken{Nick: message.Nick, Text: message.Text, Kind: message.Kind}.String()
+			count[line]++
+			saved = append(saved, line)
 		}
 	}
-	for i := range max(len(saved), len(want)) {
-		if i >= len(saved) || i >= len(want) || saved[i] != want[i].String() {
-			t.Errorf("%s has %d lines, want %d. They part at line %d: got %q, want %q", name, len(saved), len(want), i, saved[min(i, len(saved)):min(i+4, len(saved))], want[min(i, len(want)):min(i+4, len(want))])
-			return
+	for _, line := range want {
+		count[line.String()]--
+		saidBySoju = append(saidBySoju, line.String())
+	}
+	for line, more := range count {
+		if more < 0 {
+			t.Errorf("%s lost %q %d times", name, line, -more)
+		}
+		if more > 0 {
+			t.Logf("%s shows %q %d times too often", name, line, more)
+			twice += more
 		}
 	}
+	mine := func(line string) bool {
+		return name != "elm" && strings.Contains(line, "silt: ") && !strings.Contains(line, "did you see")
+	}
+	saved, saidBySoju = slices.DeleteFunc(saved, mine), slices.DeleteFunc(saidBySoju, mine)
+	next := 0
+	for _, line := range saved {
+		if next < len(saidBySoju) && line == saidBySoju[next] {
+			next++
+		}
+	}
+	if next < len(saidBySoju) {
+		t.Errorf("%s has %d of %d messages in the order of soju. The next is %q", name, next, len(saidBySoju), saidBySoju[next])
+	}
+	return twice
 }
 
-func checkOldMentions(t *testing.T, name string, old []domain.Message) {
+func checkOldMentions(t *testing.T, name string, said []domain.Message) {
 	t.Helper()
-	for _, message := range old {
-		want := message.Nick != "silt" && (!strings.HasPrefix(name, "#") || strings.Contains(message.Text, "silt"))
+	for _, message := range said {
+		if !strings.Contains(message.Text, " old ") && !strings.Contains(message.Text, "did you see") {
+			continue
+		}
+		want := message.Nick != "silt" && (!strings.HasPrefix(name, "#") && message.Kind != domain.KindNotice || strings.Contains(message.Text, "silt:"))
 		if message.Highlight != want {
 			t.Errorf("%s: mention mark %v on the old line %q", name, message.Highlight, message.Text)
 			return
 		}
-	}
-}
-
-func checkUnread(t *testing.T, chat *Bouncer, id domain.BufferID, messages []domain.Message, newestPlaced domain.MessageID) {
-	t.Helper()
-	live := 0
-	for _, message := range messages {
-		if message.ID > newestPlaced && message.Kind.Conversational() && !message.Self {
-			live++
-		}
-	}
-	room, err := chat.reader.Buffer(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if room.Unread != min(live, 1000) {
-		t.Errorf("%s has %d unread lines, want the %d live ones", room.Name, room.Unread, live)
 	}
 }
 
@@ -255,19 +309,14 @@ func wholeRoom(t *testing.T, chat *Bouncer, id domain.BufferID) []domain.Message
 
 func waitForLine(t *testing.T, chat *Bouncer, network domain.NetworkID, name, text string) {
 	t.Helper()
-	var after domain.MessageID
-	expired := time.After(sojuPatience)
-	for tick := time.Tick(5 * time.Millisecond); ; {
-		arrived, _, err := chat.reader.Since(t.Context(), after, 100_000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(arrived) > 0 {
-			after = arrived[len(arrived)-1].ID
-			room, err := chat.reader.BufferNamed(t.Context(), network, name)
-			if err == nil && slices.ContainsFunc(arrived, func(m domain.Message) bool {
-				return m.Buffer == room.ID && m.Kind.Conversational() && (text == "" || m.Text == text)
-			}) {
+	expired := time.After(sojuWaits)
+	for tick := time.Tick(20 * time.Millisecond); ; {
+		if room, err := chat.reader.BufferNamed(t.Context(), network, name); err == nil {
+			page, err := chat.reader.Page(t.Context(), room.ID, history.Latest(), 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(page.Messages, func(m domain.Message) bool { return m.Text == text }) {
 				return
 			}
 		}
@@ -279,101 +328,220 @@ func waitForLine(t *testing.T, chat *Bouncer, network domain.NetworkID, name, te
 	}
 }
 
-func fetchRoom(t *testing.T, chat *Bouncer, archive *sojuArchive, network domain.NetworkID, name string, kind domain.BufferKind, catchUp func()) domain.BufferID {
+type sojuReader struct {
+	chat    *Bouncer
+	events  *hub.Subscription
+	running context.Context
+	stop    func()
+	state   domain.SojuState
+}
+
+func startReader(t *testing.T, path string) *sojuReader {
 	t.Helper()
-	ctx := t.Context()
-	room, err := perform(ctx, chat, func(ctx context.Context) (domain.Buffer, error) {
-		room, _, err := chat.store.EnsureBuffer(ctx, network, name, kind, false)
-		return room, err
-	})
+	ctx := context.WithoutCancel(t.Context())
+	store, err := history.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for {
-		state, err := chat.reader.Backfill(ctx, network)
-		if err != nil {
-			t.Fatal(err)
+	timing := ircconn.Timing{ReconnectDelay: 50 * time.Millisecond, InitialBackoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond}
+	reader := &sojuReader{chat: New(store, hub.New(), zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel), Options{Timing: timing})}
+	running, cancel := context.WithCancel(ctx)
+	reader.running = running
+	var run sync.WaitGroup
+	run.Go(func() {
+		if err := reader.chat.Run(running); err != nil {
+			t.Error(err)
 		}
-		place := state.Fetched[room.ID]
-		since, taken := readSojuPlace(t, place.Through)
-		fetched := archive.between(t, name, since)
-		page := history.BackfillPage{Buffer: room.ID, After: place, Through: place.Through}
-		newest, atNewest, skip := since, 0, taken
-		for _, raw := range fetched {
-			at := raw.at
-			if at.After(newest) {
-				newest, atNewest = at, 0
-			}
-			atNewest++
-			if at.Equal(since) && skip > 0 {
-				skip--
-				continue
-			}
-			line, ok := ircconn.ArchiveLine(raw.text, "silt")
-			if !ok {
-				t.Fatalf("soju answered with %q", raw.text)
-			}
-			_, pinged := mentions.Rule{}.Find(line.Text, "silt")
-			page.Lines = append(page.Lines, history.Draft{
-				Buffer: room.ID, Time: domain.UnixMilli(at.UnixMilli()), Kind: line.Kind, Nick: line.Nick, Text: line.Text,
-				Style: line.Style, Self: line.Self, MsgID: line.MsgID, Highlight: !line.Self && (kind == domain.BufferQuery || pinged),
-			})
+	})
+	reader.stop = sync.OnceFunc(func() {
+		cancel()
+		run.Wait()
+		reader.events.Close()
+		if err := store.Close(ctx); err != nil {
+			t.Error(err)
 		}
-		if len(page.Lines) > 0 {
-			page.Through = newest.Format(sojuStamp) + " " + strconv.Itoa(atNewest)
+	})
+	if _, reader.events, err = reader.chat.Watch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reader.stop)
+	return reader
+}
+
+func (r *sojuReader) done() bool { return r.state == domain.SojuDone }
+
+func (r *sojuReader) hearsLive(t *testing.T, network domain.NetworkID) {
+	t.Helper()
+	expired := time.After(sojuWaits)
+	for tick := time.Tick(20 * time.Millisecond); ; {
+		session, err := r.chat.sessionOf(network)
+		if err == nil {
+			err = session.CaughtUp(t.Context(), session.Generation())
 		}
-		catchUp()
-		if err := chat.store.StageBackfill(ctx, network, page); err != nil {
-			t.Fatal(err)
+		if err == nil {
+			return
 		}
-		if len(page.Lines) == 0 {
-			return room.ID
+		select {
+		case <-tick:
+		case <-expired:
+			t.Fatalf("the live connection never answered: %v", err)
 		}
 	}
 }
 
-func readSojuPlace(t *testing.T, place string) (time.Time, int) {
+func (r *sojuReader) news(t *testing.T) {
 	t.Helper()
-	if place == "" {
-		return time.Now().Add(-90 * 24 * time.Hour).UTC(), 0
+	for expired := time.After(2 * sojuWaits); ; {
+		select {
+		case event := <-r.events.Events():
+			switch event := event.(type) {
+			case domain.MessageAppended:
+				if strings.Contains(event.Message.Text, " old ") {
+					t.Errorf("an old message was announced as new: %q", event.Message.Text)
+				}
+			case domain.SojuJobChanged:
+				r.state = event.Job.State
+				if r.state == domain.SojuFailed || r.state == domain.SojuUnavailable {
+					t.Fatalf("the job ended as %+v", event.Job)
+				}
+				return
+			}
+		case <-r.events.Lagged():
+			t.Fatal("the test fell behind")
+		case <-expired:
+			t.Fatal("the job stopped telling how far it is")
+		}
 	}
-	stamp, count, _ := strings.Cut(place, " ")
-	at, err := time.Parse(sojuStamp, stamp)
+}
+
+func (r *sojuReader) send(t *testing.T, ended <-chan struct{}, network domain.NetworkID, sent *atomic.Int64, quiet func() (resume func()), undisturbed bool) {
+	for {
+		pace := 300 * time.Millisecond
+		if sent.Load() >= 3 {
+			pace = 4 * time.Second
+		}
+		select {
+		case <-time.After(pace):
+		case <-ended:
+			return
+		}
+		i := sent.Load()
+		name, text := "#lounge", "from blabbrr "+strconv.FormatInt(i, 10)
+		if i%3 == 1 {
+			name = "zephyr"
+		}
+		if i%4 == 3 {
+			text = "ok"
+		}
+		room, err := r.chat.reader.BufferNamed(r.running, network, name)
+		if err != nil {
+			continue
+		}
+		resume := quiet()
+		_, err = r.chat.Send(r.running, SendRequest{Buffer: room.ID, Text: text, ClientTag: rand.Text()})
+		resume()
+		if err == nil {
+			sent.Add(1)
+		} else if undisturbed {
+			t.Errorf("sending %q to %s failed: %v", text, name, err)
+		}
+	}
+}
+
+type sojuWire struct {
+	address string
+	mu      guard.Mutex
+	open    map[net.Conn]bool
+}
+
+func listenBetween(t *testing.T, soju string) *sojuWire {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	taken, err := strconv.Atoi(count)
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = listener.Close() })
+	wire := &sojuWire{address: listener.Addr().String(), open: make(map[net.Conn]bool)}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := (&net.Dialer{}).DialContext(context.WithoutCancel(t.Context()), "tcp", soju)
+			if err != nil {
+				_ = client.Close()
+				return
+			}
+			wire.mark(client, false)
+			go wire.copy(client, server)
+			go func() {
+				_, _ = io.Copy(client, server)
+				_ = client.Close()
+			}()
+		}
+	}()
+	return wire
+}
+
+func (w *sojuWire) mark(client net.Conn, history bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.open[client] = history
+}
+
+func (w *sojuWire) copy(client, server net.Conn) {
+	defer server.Close()
+	defer func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		delete(w.open, client)
+	}()
+	buffer := make([]byte, 32<<10)
+	for {
+		n, err := client.Read(buffer)
+		if bytes.Contains(buffer[:n], []byte("draft/chathistory")) {
+			w.mark(client, true)
+		}
+		if _, failed := server.Write(buffer[:n]); err != nil || failed != nil {
+			return
+		}
 	}
-	return at, taken
+}
+
+func (w *sojuWire) drop(history bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for client, forHistory := range w.open {
+		if forHistory == history {
+			_ = client.Close()
+		}
+	}
 }
 
 type liveTalk struct {
-	server  *simnet.Server
-	archive *sojuArchive
-	mu      guard.Mutex
-	said    map[string][]spoken
+	server   *simnet.Server
+	follower *sojuFollower
+	mu       guard.Mutex
+	said     []string
 }
 
 func (l *liveTalk) start(t *testing.T) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var talking sync.WaitGroup
 	talking.Go(func() {
-		tick := time.Tick(20 * time.Millisecond)
-		for i := 0; ; i++ {
-			select {
-			case <-tick:
-			case <-ctx.Done():
-				return
-			}
+		// soju may repeat two messages from the same millisecond in either order.
+		for i := 0; rest(ctx, talkPace); i++ {
 			text := "live " + strconv.Itoa(i)
 			if i%3 == 0 {
 				text = "ok"
 			}
 			l.say("zeph", "#lounge", text)
 			if i%4 == 0 {
-				l.say("zephyr", "zephyr", text)
+				l.say("zephyr", "silt", text)
+			}
+			if i == 0 || i == 60 || i%500 == 120 {
+				l.follower.send("PRIVMSG elm :" + text)
 			}
 		}
 	})
@@ -382,122 +550,171 @@ func (l *liveTalk) start(t *testing.T) (stop func()) {
 	return stop
 }
 
-func (l *liveTalk) sayEverywhere(text string) {
-	l.say("zeph", "#lounge", text)
-	l.say("zephyr", "zephyr", text)
-}
-
-func (l *liveTalk) say(nick, room, text string) {
+func (l *liveTalk) pause(ctx context.Context, during func(last string)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	switch room {
-	case "elm":
-		l.archive.send("PRIVMSG elm :" + text)
-	case "zephyr":
-		l.server.Say(nick, "silt", text)
-	default:
-		l.server.Say(nick, room, text)
-	}
-	l.said[room] = append(l.said[room], spoken{Nick: nick, Text: text, Kind: domain.KindMessage})
+	rest(ctx, talkPace)
+	last := "pause after " + strconv.Itoa(len(l.said))
+	l.sayLocked("zeph", "#lounge", last)
+	l.sayLocked("zephyr", "silt", last)
+	during(last)
 }
 
-type sojuArchive struct {
-	address string
-	conn    net.Conn
-	lines   *bufio.Reader
+func (l *liveTalk) sayEverywhere(text string) {
+	l.say("zeph", "#lounge", text)
+	l.say("zephyr", "silt", text)
 }
 
-type sojuReply struct {
-	tags    map[string]string
-	command string
-	params  []string
+func (l *liveTalk) say(nick, target, text string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sayLocked(nick, target, text)
 }
 
-func readSojuReply(raw string) sojuReply {
-	reply := sojuReply{tags: make(map[string]string)}
-	rest := raw
-	if strings.HasPrefix(rest, "@") {
-		tags, line, _ := strings.Cut(rest[1:], " ")
-		for tag := range strings.SplitSeq(tags, ";") {
-			name, value, _ := strings.Cut(tag, "=")
-			reply.tags[name] = value
-		}
-		rest = line
-	}
-	if strings.HasPrefix(rest, ":") {
-		_, rest, _ = strings.Cut(rest, " ")
-	}
-	rest, trailing, spoken := strings.Cut(rest, " :")
-	fields := strings.Fields(rest)
-	reply.command, reply.params = fields[0], fields[1:]
-	if spoken {
-		reply.params = append(reply.params, trailing)
-	}
-	return reply
+func (l *liveTalk) sayLocked(nick, target, text string) {
+	l.server.Say(nick, target, text)
+	l.said = append(l.said, nick+" "+text)
 }
 
-type archived struct {
-	at   time.Time
-	text string
+type sojuFollower struct {
+	conn  net.Conn
+	mu    guard.Mutex
+	heard []string
+	lost  error
 }
 
-func openSojuArchive(t *testing.T, address string) *sojuArchive {
+func follow(t *testing.T, address string) *sojuFollower {
 	t.Helper()
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	archive := &sojuArchive{address: address, conn: conn, lines: bufio.NewReader(conn)}
-	archive.send("CAP LS 302\r\nPASS disposable\r\nNICK silt\r\nUSER silt/sim@archive 0 * :silt\r\nCAP REQ :batch server-time message-tags draft/chathistory\r\nCAP END")
+	follower := &sojuFollower{conn: conn}
+	follower.send("PASS disposable\r\nNICK silt\r\nUSER silt/sim@phone 0 * :silt")
+	joined := make(chan struct{})
+	seen := sync.OnceFunc(func() { close(joined) })
+	go func() {
+		for lines := bufio.NewReader(conn); ; {
+			raw, err := lines.ReadString('\n')
+			if err != nil {
+				follower.mu.Lock()
+				follower.lost = err
+				follower.mu.Unlock()
+				return
+			}
+			source, sentence, _ := strings.Cut(strings.TrimRight(raw, "\r\n"), " ")
+			command, rest, _ := strings.Cut(sentence, " ")
+			target, text, _ := strings.Cut(rest, " ")
+			switch {
+			case source == "PING":
+				follower.send("PONG " + sentence)
+			case command == "JOIN" && strings.TrimPrefix(target, ":") == "#lounge":
+				seen()
+			case command == "PRIVMSG":
+				nick, _, _ := strings.Cut(strings.TrimPrefix(source, ":"), "!")
+				follower.mu.Lock()
+				follower.heard = append(follower.heard, nick+" "+strings.TrimPrefix(text, ":"))
+				follower.mu.Unlock()
+			}
+		}
+	}()
+	select {
+	case <-joined:
+	case <-time.After(sojuWaits):
+		t.Fatal("the other client never joined")
+	}
+	return follower
+}
+
+func (f *sojuFollower) send(line string) { _, _ = f.conn.Write([]byte(line + "\r\n")) }
+
+func (f *sojuFollower) check(t *testing.T, talk *liveTalk) {
+	t.Helper()
+	deadline := time.After(sojuWaits)
 	for {
-		if _, message := archive.next(t); message.command == "JOIN" && message.params[0] == "#lounge" {
-			return archive
+		f.mu.Lock()
+		lost := f.lost
+		heard := slices.DeleteFunc(slices.Clone(f.heard), func(line string) bool { return !strings.HasPrefix(line, "zeph") })
+		f.mu.Unlock()
+		if lost != nil {
+			t.Fatalf("the other client was disconnected: %v", lost)
+		}
+		if len(heard) >= len(talk.said) {
+			slices.Sort(heard)
+			slices.Sort(talk.said)
+			if !slices.Equal(heard, talk.said) {
+				t.Error("the other client heard something else than what was said")
+			}
+			return
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-deadline:
+			t.Fatalf("the other client heard %d of %d messages", len(heard), len(talk.said))
 		}
 	}
 }
 
-func (a *sojuArchive) send(line string) { _, _ = a.conn.Write([]byte(line + "\r\n")) }
-
-func (a *sojuArchive) next(t *testing.T) (string, sojuReply) {
-	t.Helper()
-	if err := a.conn.SetReadDeadline(time.Now().Add(sojuPatience)); err != nil {
-		t.Fatal(err)
+func TestMoreThanAThousandChatsComeFromSoju(t *testing.T) {
+	t.Parallel()
+	chats := make(map[string][]spoken)
+	began := time.Now().Add(-60 * 24 * time.Hour).UTC().Truncate(time.Second)
+	for i := range 1150 {
+		name := fmt.Sprintf("friend%d", i)
+		chats[name] = oldTalk(name, name, 3, began.Add(time.Duration(i/3)*time.Hour), time.Minute, time.Second)
 	}
-	raw, err := a.lines.ReadString('\n')
+	job, reader, network := importFrom(t, "v0.11.1", "db", backlogtest.SojuTalk{Chats: chats})
+	if job.State != domain.SojuDone || job.Partial || job.Chats < len(chats) || job.Added != 3*int64(len(chats)) {
+		t.Fatalf("the job counted %+v", job)
+	}
+	buffers, err := reader.chat.reader.Buffers(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw = strings.TrimRight(raw, "\r\n")
-	message := readSojuReply(raw)
-	switch {
-	case message.command == "PING":
-		a.send("PONG :" + message.params[0])
-	case message.command == "FAIL", message.command == "ERROR", message.command == "CAP" && message.params[1] == "NAK":
-		t.Fatalf("soju refused: %s", raw)
+	for _, buffer := range buffers {
+		if want, private := chats[buffer.Name]; private {
+			checkRoom(t, buffer.Name, wholeRoom(t, reader.chat, buffer.ID), want)
+			delete(chats, buffer.Name)
+		}
 	}
-	return raw, message
+	if len(chats) > 0 || buffers[0].Network != network {
+		t.Errorf("%d chats are missing", len(chats))
+	}
 }
 
-func (a *sojuArchive) between(t *testing.T, target string, since time.Time) []archived {
-	t.Helper()
-	a.send(fmt.Sprintf("CHATHISTORY BETWEEN %s timestamp=%s timestamp=%s %d", target,
-		since.Add(-time.Millisecond).Format(sojuStamp), time.Now().Add(24*time.Hour).UTC().Format(sojuStamp), sojuPage))
-	var batch string
-	var fetched []archived
-	for {
-		raw, message := a.next(t)
-		switch {
-		case message.command == "BATCH" && message.params[0] == "-"+batch:
-			return fetched
-		case message.command == "BATCH" && len(message.params) > 1 && message.params[1] == "chathistory":
-			batch = message.params[0][1:]
-		case batch != "" && message.tags["batch"] == batch:
-			at, err := time.Parse(sojuStamp, message.tags["time"])
-			if err != nil {
-				t.Fatal(err)
+func TestASojuThatKeepsNothingSaysSo(t *testing.T) {
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			job, _, _ := importFrom(t, version, "memory", backlogtest.SojuTalk{})
+			if job.State != domain.SojuUnavailable || job.Reason == "" {
+				t.Errorf("the job ended as %+v", job)
 			}
-			fetched = append(fetched, archived{at: at, text: raw})
+		})
+	}
+}
+
+func importFrom(t *testing.T, version, store string, talk backlogtest.SojuTalk) (domain.SojuJob, *sojuReader, domain.NetworkID) {
+	t.Helper()
+	server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	soju := backlogtest.StartSoju(t, version, store, server.Addr(), talk)
+	reader := startReader(t, filepath.Join(t.TempDir(), "chat.db"))
+	imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: soju.Address, Username: "silt", Password: "disposable"}, []string{"sim"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for expired := time.After(2 * sojuWaits); ; {
+		select {
+		case event := <-reader.events.Events():
+			if changed, ok := event.(domain.SojuJobChanged); ok && !changed.Job.Active() {
+				return changed.Job, reader, imported[0].ID
+			}
+		case <-expired:
+			t.Fatal("the job never ended")
 		}
 	}
 }

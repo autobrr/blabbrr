@@ -20,12 +20,15 @@ const (
 	flagConversational
 	flagBookmark
 	flagMentionRead
+	flagUnconfirmed
 )
 
 const (
 	replySnippetRunes   = 160
 	quotedReplyLookback = 200
 )
+
+const flagAudienceUnknown = 1 << 9
 
 type ReplyTarget struct {
 	ID          domain.MessageID
@@ -37,23 +40,26 @@ type ReplyTarget struct {
 }
 
 type Draft struct {
-	Buffer    domain.BufferID
-	Time      domain.UnixMilli
-	Kind      domain.MessageKind
-	Nick      string
-	Text      string
-	Style     []domain.Span
-	Role      domain.Role
-	Self      bool
-	Highlight bool
-	MsgID     string
-	ClientTag string
-	Reply     ReplyTarget
-	Speaker   string
-	Cut       int
+	Buffer      domain.BufferID
+	Time        domain.UnixMilli
+	Kind        domain.MessageKind
+	Nick        string
+	Text        string
+	Style       []domain.Span
+	Role        domain.Role
+	Self        bool
+	Unconfirmed bool
+	Highlight   bool
+	MsgID       string
+	ClientTag   string
+	Reply       ReplyTarget
+	Speaker     string
+	Cut         int
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
+
+	AudienceUnknown bool
 }
 
 func (d Draft) origin() domain.Origin {
@@ -179,7 +185,7 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 	return buffer, changed > 0, err
 }
 
-const closeQuery = `UPDATE buffers SET closed = 1,
+const closeQuery = `UPDATE buffers SET closed = 1, imported = 0,
 	read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
 	WHERE id = ? AND kind = 'query'`
 
@@ -209,7 +215,7 @@ func (s *Store) LeaveChannels(ctx context.Context, network domain.Network, names
 	var closed []domain.Buffer
 	for _, name := range names {
 		var id domain.BufferID
-		err := tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1
+		err := tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1, imported = 0
 			WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -230,7 +236,7 @@ func (s *Store) LeaveChannels(ctx context.Context, network domain.Network, names
 }
 
 func (s *Store) SetBufferClosed(ctx context.Context, id domain.BufferID, closed bool) (domain.Buffer, error) {
-	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ? WHERE id = ?`, closed, id); err != nil {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = ?, imported = 0 WHERE id = ?`, closed, id); err != nil {
 		return domain.Buffer{}, fmt.Errorf("mark buffer %d closed=%v: %w", id, closed, err)
 	}
 	return loadBuffer(ctx, s.writer, id)
@@ -441,6 +447,8 @@ func (a *appender) add(ctx context.Context, draft Draft) (domain.Message, error)
 		Role:      draft.Role,
 		MsgID:     draft.MsgID,
 		Origin:    draft.origin(),
+
+		AudienceUnknown: draft.AudienceUnknown,
 	}.Relayed(speaker, cut), nil
 }
 
@@ -656,6 +664,9 @@ func draftFlags(draft Draft) int {
 	if draft.Self {
 		flags |= flagSelf
 	}
+	if draft.Unconfirmed {
+		flags |= flagUnconfirmed
+	}
 	if draft.Highlight {
 		flags |= flagHighlight
 	}
@@ -664,6 +675,9 @@ func draftFlags(draft Draft) int {
 		if strings.Contains(draft.Text, "https://") || strings.Contains(draft.Text, "http://") {
 			flags |= flagLink
 		}
+	}
+	if draft.AudienceUnknown {
+		flags |= flagAudienceUnknown
 	}
 	return flags
 }

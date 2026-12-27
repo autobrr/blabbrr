@@ -266,6 +266,7 @@ pub enum ComposerBody {
         placeholder: String,
         hint: String,
         reply: Option<Box<ReplyBar>>,
+        blocked: Option<String>,
         attach: Option<AttachControl>,
     },
 }
@@ -313,24 +314,32 @@ pub struct QuoteChoice {
 pub(super) struct CachedComposer {
     text: String,
     prefix: Option<String>,
+    reply: Option<PendingReply>,
     panel: ComposerPanel,
 }
 
 impl Chat {
-    pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
+    pub fn composer(
+        &self,
+        text: &str,
+        reply: Option<(&PendingReply, &str)>,
+    ) -> Option<ComposerPanel> {
+        let (reply, prefix) = reply.unzip();
         let mut cache = self.composer_cache.borrow_mut();
         if let Some(prior) = cache.as_ref()
             && prior.text == text
             && prior.prefix.as_deref() == prefix
+            && prior.reply.as_ref() == reply
         {
             return Some(prior.panel.clone());
         }
         let panel = self.query::<Option<ComposerPanel>>(
-            json!({"kind":"composer","text":text,"prefix":prefix}),
+            json!({"kind":"composer","text":text,"prefix":prefix,"reply":reply}),
         )?;
         *cache = Some(CachedComposer {
             text: text.into(),
             prefix: prefix.map(String::from),
+            reply: reply.cloned(),
             panel: panel.clone(),
         });
         Some(panel)
@@ -501,7 +510,29 @@ pub enum SojuBody {
         rows: Vec<SojuRow>,
         names: Vec<String>,
         another: String,
+        history: Option<SojuHistory>,
     },
+    Progress {
+        list: String,
+        rows: Vec<SojuProgress>,
+        another: String,
+        starts: bool,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct SojuHistory {
+    pub label: String,
+    pub hint: String,
+}
+
+#[derive(Deserialize)]
+pub struct SojuProgress {
+    pub network: u64,
+    pub name: String,
+    pub detail: String,
+    pub note: String,
+    pub retry: String,
 }
 
 #[derive(Deserialize)]
@@ -516,6 +547,8 @@ pub struct SojuRow {
     pub id: Option<String>,
     #[serde(rename = "move")]
     pub move_label: String,
+    pub network: Option<u64>,
+    pub get: String,
     pub name: String,
     pub host: String,
     pub checked: bool,
@@ -585,6 +618,10 @@ impl Chat {
 
     pub fn direct_panel(&self, draft: &DirectDraft, working: bool) -> Option<DirectPanel> {
         self.query(json!({"kind":"directMove","draft":draft,"working":working}))
+    }
+
+    pub fn soju_progress(&self) -> Option<SojuPanel> {
+        self.query(json!({"kind":"sojuProgress"}))
     }
 
     pub fn soju_panel(

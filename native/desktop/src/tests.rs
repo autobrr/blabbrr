@@ -1811,7 +1811,18 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
             assert_eq!(i, items(&expected["fields"]).len());
             "discover"
         }
-        SojuBody::Picker { rows, list, .. } => {
+        SojuBody::Progress { .. } => panic!("the progress has its own comparison"),
+        SojuBody::Picker {
+            rows,
+            list,
+            history,
+            ..
+        } => {
+            let history = history.unwrap();
+            assert_eq!(json!([history.label, history.hint]), expected["history"]);
+            let choice = find("history");
+            assert_eq!(choice.role, "checkbox");
+            assert!(rt.state.form.on("history"));
             assert_eq!(find("soju-list").label.as_deref(), Some(list.as_str()));
             assert_eq!(rows.len(), items(&expected["rows"]).len());
             for (row, want) in rows.iter().zip(items(&expected["rows"])) {
@@ -3310,7 +3321,10 @@ fn compare_composer(rt: &mut Runtime<Window>, expected: &Value) {
         .chat
         .composer(
             &rt.state.draft.text,
-            rt.state.reply.as_ref().map(|_| rt.state.prefix.as_str()),
+            rt.state
+                .reply
+                .as_ref()
+                .map(|target| (target, rt.state.prefix.as_str())),
         )
         .unwrap();
     let blabbrr_core::ComposerBody::Write { placeholder, .. } = panel.body else {
@@ -4929,6 +4943,8 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
         assert_eq!(button.disabled, web[step]["disabled"]);
     }
     click(rt, "soju-Lantern");
+    click(rt, "history");
+    assert!(!rt.state.form.on("history"));
     click(rt, "import");
     settled(rt);
     assert_eq!(rt.state.screen, Screen::None);
@@ -4951,9 +4967,51 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
             .iter()
             .any(|e| e.label.as_deref() == Some("Import 1 network"))
     );
+    bring_old_messages(rt);
+    discover_soju(rt);
     click(rt, "another-login");
     assert!(rt.find("password").is_some());
     click(rt, "close");
+}
+
+fn bring_old_messages(rt: &mut Runtime<Window>) {
+    let lantern = |s: &Window| {
+        s.chat
+            .networks
+            .iter()
+            .find(|n| n.name == "Lantern")
+            .unwrap()
+            .id
+    };
+    let network = lantern(&rt.state);
+    let detail = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(&*format!("job-detail-{network}")))
+            .and_then(|e| e.text)
+    };
+    assert!(
+        !rt.state
+            .chat
+            .channels
+            .iter()
+            .any(|b| b.network == network && b.name == "wren")
+    );
+    click(rt, &format!("old-messages-{network}"));
+    settled(rt);
+    assert!(detail(rt).is_some());
+    click(rt, "close-progress");
+    assert_eq!(rt.state.screen, Screen::None);
+    wait_for(rt, |s| {
+        s.chat
+            .channels
+            .iter()
+            .any(|b| b.network == network && b.name == "wren" && !b.closed && b.unread == 0)
+            && matches!(
+                s.chat.soju_progress().map(|panel| panel.body),
+                Some(blabbrr_core::SojuBody::Progress { starts: false, .. })
+            )
+    });
 }
 
 fn inspect_preview_menu(rt: &mut Runtime<Window>, id: u64, expected: &Value) {
@@ -9941,6 +9999,77 @@ fn reply_styles() {
             .iter()
             .any(|e| e.key.as_deref() == Some("reply-plan") && e.text.as_deref() == Some(""))
     );
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs supplies a message with an unknown audience"]
+fn blocked_replies() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
+    let node = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    replace_input(&mut rt, "composer", "a new message");
+    let (x, y) = rt.find("body-83").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    click(&mut rt, "fast-reply-83");
+    assert_focused(&rt, "composer");
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    click(&mut rt, "room-4");
+    assert!(node(&rt, "reply-bar").is_none());
+    click(&mut rt, "room-3");
+    for view in at_widths(&web["views"], &[1280, 320]) {
+        let width = view["width"].as_f64().unwrap() as f32;
+        rt.set_viewport((width, 800.), 1.);
+        rt.frame(0.016);
+        rt.settle_all();
+        rt.frame(0.016);
+        let blocked = node(&rt, "reply-blocked").unwrap();
+        assert_eq!(blocked.text.as_deref(), web["reason"].as_str());
+        assert_eq!(blocked.role, "alert");
+        assert!(blocked.rect[0] >= 0. && blocked.rect[0] + blocked.rect[2] <= width);
+        for (key, height) in [("reply-blocked", "blocked"), ("reply-bar", "bar")] {
+            let actual = node(&rt, key).unwrap().rect[3];
+            let expected = view[height].as_f64().unwrap() as f32;
+            assert!(
+                (actual - expected).abs() <= 2.,
+                "{key} height at {width}, Rune {actual}, Chromium {expected}"
+            );
+        }
+        assert!(node(&rt, "quote-options").is_none());
+        assert!(node(&rt, "send").unwrap().disabled);
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.016);
+    click(&mut rt, "composer");
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(node(&rt, "reply-bar").is_none());
+    assert_eq!(rt.state.draft.text, "a new message");
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("msg-85").is_some());
+    for (key, id) in [
+        (Key::Up, 84),
+        (Key::Up, 83),
+        (Key::Up, 82),
+        (Key::Down, 83),
+        (Key::Down, 84),
+    ] {
+        choose_reply(&mut rt, key);
+        assert_eq!(rt.state.reply.as_ref().map(|r| r.to), Some(id));
+        assert_eq!(node(&rt, "reply-blocked").is_some(), id == 83);
+        replace_input(&mut rt, "composer", "an ordinary reply");
+        assert_eq!(node(&rt, "send").unwrap().disabled, id == 83);
+        clear_composer(&mut rt);
+    }
+    replace_input(&mut rt, "composer", "an ordinary reply");
+    rt.key(Key::Enter.into());
+    wait_until(&mut rt, |rt| rt.find("msg-86").is_some());
 }
 
 #[test]

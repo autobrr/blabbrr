@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/s0up4200/blabbrr/internal/replies"
 )
 
+const audienceUnknown = "You can’t reply because soju didn’t save who could read this message. You can still write a new message."
+
 var (
 	ErrInvalid     = errors.New("bouncer: invalid request")
 	ErrConflict    = errors.New("bouncer: another device saved first")
@@ -29,6 +32,8 @@ var (
 	ErrStopped     = errors.New("bouncer: stopped")
 	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
 	ErrRefused     = errors.New("bouncer: the server refused the message")
+
+	ErrAudienceUnknown = fmt.Errorf("%w: %s", ErrInvalid, audienceUnknown)
 )
 
 const (
@@ -70,6 +75,7 @@ type Snapshot struct {
 	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
+	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
 
 	Order domain.ConversationsOrdered `json:"order"`
 }
@@ -78,6 +84,7 @@ type Options struct {
 	Autobrr         bool
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
+	SojuPatience    time.Duration
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
@@ -108,6 +115,7 @@ type Bouncer struct {
 	rule            atomic.Pointer[mentions.Rule]
 	prefs           atomic.Pointer[domain.Preferences]
 	iconWake        chan struct{}
+	sojuWake        chan struct{}
 
 	mu         guard.RWMutex
 	networks   map[domain.NetworkID]*network
@@ -155,6 +163,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 		stopped:         make(chan struct{}),
 		ready:           make(chan struct{}),
 		iconWake:        make(chan struct{}, 1),
+		sojuWake:        make(chan struct{}, 1),
 		networks:        make(map[domain.NetworkID]*network),
 		sites:           make(map[string]domain.SiteIcon),
 		relays:          make(map[relayKey]relayVerdict),
@@ -196,6 +205,9 @@ func (b *Bouncer) Run(ctx context.Context) error {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
 	}
+	var importing sync.WaitGroup
+	defer importing.Wait()
+	importing.Go(func() { b.runSojuJobs(ctx) })
 	return b.process(ctx)
 }
 
@@ -278,12 +290,16 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	jobs, err := b.reader.SojuJobs(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	saved, err := b.reader.Arrangement(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	saved.Place(buffers)
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), Order: saved.Order}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, Order: saved.Order}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -409,6 +425,9 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 	message, err := b.reader.Message(ctx, target)
 	if err != nil {
 		return ReplyPlan{}, err
+	}
+	if message.AudienceUnknown {
+		return ReplyPlan{}, ErrAudienceUnknown
 	}
 	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
 	if err != nil {
@@ -814,6 +833,13 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	buffer, changed, err := b.store.EnsureBuffer(ctx, running.id, name, kind, false)
 	if err != nil {
 		return 0, "", "", err
+	}
+	if kind == domain.BufferChannel && buffer.Closed {
+		buffer, err = b.store.ShowImported(ctx, buffer.ID)
+		if err != nil {
+			return 0, "", "", err
+		}
+		changed = changed || !buffer.Closed
 	}
 	if kind == domain.BufferQuery && buffer.Closed {
 		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)

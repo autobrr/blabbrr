@@ -99,12 +99,19 @@ func (b *Bouncer) publishRooms(ctx context.Context, rooms ...domain.Buffer) {
 	b.hub.Publish(events...)
 }
 
-func (b *Bouncer) publishRemoval(gone domain.Buffer, saved *history.Arrangement) {
-	events := []domain.Event{domain.BufferRemoved{ID: gone.ID, Network: gone.Network}}
+func (b *Bouncer) publishRemoval(network domain.NetworkID, saved *history.Arrangement, gone ...domain.BufferID) {
+	if len(gone) == 0 {
+		return
+	}
+	events := make([]domain.Event, 0, len(gone))
+	for _, id := range gone {
+		events = append(events, domain.BufferRemoved{ID: id, Network: network})
+	}
 	if saved != nil {
 		for _, group := range saved.Groups {
-			if at := slices.Index(group.Buffers, gone.ID); at >= 0 && len(group.Buffers) > 1 {
-				group.Buffers = slices.Delete(group.Buffers, at, at+1)
+			before := len(group.Buffers)
+			group.Buffers = slices.DeleteFunc(group.Buffers, func(id domain.BufferID) bool { return slices.Contains(gone, id) })
+			if len(group.Buffers) > 0 && len(group.Buffers) < before {
 				events = append(events, group)
 			}
 		}

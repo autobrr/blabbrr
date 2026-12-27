@@ -2,12 +2,14 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
@@ -192,7 +194,8 @@ type Speech struct {
 	ClientTag string
 	// ReplyTo is the msgid of the message this one answers, from the
 	// client's +draft/reply tag, or "".
-	ReplyTo string
+	ReplyTo   string
+	ReplyLine domain.MessageID
 }
 
 // Say sends what a downstream IRC client typed to the network as it is, with
@@ -210,12 +213,33 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	if err := b.mayAnswer(ctx, id, speech); err != nil {
+		return nil, err
+	}
 	kept := func(text string) string { return text }
 	if !domain.IsChannelName(speech.Target) {
 		kept = withoutSecrets
 	}
 	options := ircconn.SayOptions{Notice: speech.Notice, Action: speech.Action && !speech.Notice, ReplyMsgID: speech.ReplyTo}
 	return b.say(ctx, id, speech.Target, speech.Text, options, speech.ClientTag, 0, kept)
+}
+
+func (b *Bouncer) mayAnswer(ctx context.Context, network domain.NetworkID, speech Speech) error {
+	if speech.ReplyLine == 0 {
+		return nil
+	}
+	message, err := b.reader.Message(ctx, speech.ReplyLine)
+	if errors.Is(err, history.ErrNotFound) {
+		return nil
+	}
+	if err != nil || !message.AudienceUnknown {
+		return err
+	}
+	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
+	if err != nil || buffer.Network != network {
+		return err
+	}
+	return ErrAudienceUnknown
 }
 
 // Join joins a channel for a downstream IRC client and keeps it joined.

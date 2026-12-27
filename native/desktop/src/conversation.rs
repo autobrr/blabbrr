@@ -152,10 +152,13 @@ impl Window {
             self.quote = mode;
         }
         self.prefix.clear();
-        self.ticket += 1;
-        self.plan_id = Some(self.ticket);
-        self.chat
-            .request(self.ticket, Call::Reply(target.to, self.quote));
+        self.plan_id = None;
+        if !target.audience_unknown {
+            self.ticket += 1;
+            self.plan_id = Some(self.ticket);
+            self.chat
+                .request(self.ticket, Call::Reply(target.to, self.quote));
+        }
         tx.focus("composer", false);
     }
     pub fn edit_pending(&mut self, p: &blabbrr_core::Pending, tx: &mut Tx) {

@@ -387,7 +387,14 @@ fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
     choices
 }
 
-fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem: f32) -> El {
+fn reply_bar(
+    s: &Window,
+    bar: &ReplyBar,
+    target: &PendingReply,
+    blocked: Option<&str>,
+    wide: bool,
+    rem: f32,
+) -> El {
     let text = row()
         .w_full()
         .gap(0.35 * rem)
@@ -419,11 +426,17 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .min_w(0.)
         .grow(1.)
         .child(text)
-        .child(
-            plan.key("reply-plan")
+        .child(match blocked {
+            Some(reason) => settings::body_text(reason, 0.8125 * rem, 400., foreground())
+                .key("reply-blocked")
+                .role("alert")
+                .w_full()
+                .wrap(),
+            None => plan
+                .key("reply-plan")
                 .h(0.75 * rem * layout::LINEHEIGHT)
                 .truncate(),
-        );
+        });
     let close = chrome::button("cancel-reply", &bar.cancel, &chrome::CLOSE)
         .help(&bar.cancel_hint)
         .size(2.5 * rem, 2.5 * rem)
@@ -438,7 +451,7 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .gap(0.6 * rem)
         .child(rune::icon(&chrome::ARROW, 15.).color(blue()))
         .child(main);
-    if wide {
+    if wide && blocked.is_none() {
         top = top.child(options(s, bar, rem));
     }
     let mut panel = col()
@@ -451,7 +464,7 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .radius(radius_xl(rem))
         .fill(primary().alpha(layout::WASHALPHA))
         .child(top.child(close));
-    if !wide {
+    if !wide && blocked.is_none() {
         panel = panel.child(
             row()
                 .w_full()
@@ -472,10 +485,10 @@ fn refusal(reason: &str, rem: f32) -> El {
 }
 
 pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
-    let Some(panel_data) = s
-        .chat
-        .composer(&s.draft.text, s.reply.as_ref().map(|_| s.prefix.as_str()))
-    else {
+    let Some(panel_data) = s.chat.composer(
+        &s.draft.text,
+        s.reply.as_ref().map(|target| (target, s.prefix.as_str())),
+    ) else {
         return col();
     };
     let rem = s.rem();
@@ -491,6 +504,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         placeholder,
         hint,
         reply,
+        blocked,
         attach,
     } = panel_data.body
     else {
@@ -629,7 +643,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     let mut body = footer(col());
     let wide = width - 2. * layout::GUTTER >= layout::REPLYWIDE;
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
-        body = body.child(reply_bar(s, &bar, target, wide, rem));
+        body = body.child(reply_bar(s, &bar, target, blocked.as_deref(), wide, rem));
     }
     let mut compose = row().key("compose-row").w_full().items_end().gap(rem * 0.5);
     if let Some(control) = &attach {

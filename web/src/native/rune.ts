@@ -134,6 +134,8 @@ import {
   directMove,
   sojuLogin,
   sojuPicker,
+  sojuProgress,
+  startsWithProgress,
   startOfDay,
   withoutSite,
   withSite,
@@ -434,7 +436,14 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       },
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
-      importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      importSoju: async (login, names, history) => {
+        const count = await session.submitForm(session.importSoju(login, names, history || undefined))
+        return history ? { progress: true } : { note: importedNetworks(count) }
+      },
+      bringOldMessages: async (network) => {
+        await session.submitForm(session.bringOldMessages(network))
+        return { progress: true }
+      },
       pushKey: async () => {
         await refuseOutdated()
         return api.pushKey()
@@ -816,7 +825,7 @@ export type QueryInput =
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; prefix: string | null }
+  | { kind: "composer"; text: string; prefix: string | null; reply?: PendingReply | null }
   | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
@@ -854,6 +863,7 @@ export type QueryInput =
   | { kind: "directMove"; draft: directMove.Draft; working: boolean }
   | { kind: "directStep"; draft: directMove.Draft; stage: string }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
+  | { kind: "sojuProgress" }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
@@ -980,9 +990,13 @@ export function answer(request: QueryInput) {
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
   if (request.kind === "directMove") return directMove.panel(request.draft, request.working, edition.wording)
   if (request.kind === "soju") {
-    return request.networks === null
-      ? sojuLogin(request.working, edition.wording)
-      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording)
+    if (request.networks === null) return sojuLogin(request.working, edition.wording)
+    const { support, sojuJobs } = session.getState()
+    return sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording, support["soju-history"] ? sojuJobs : null)
+  }
+  if (request.kind === "sojuProgress") {
+    const { networks, sojuJobs } = session.getState()
+    return { ...sojuProgress(sojuJobs, networks, edition.wording), starts: startsWithProgress(sojuJobs) }
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)
@@ -1081,10 +1095,10 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode }, request.reply)
     return {
       ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
-      reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },
+      reply: request.prefix === null ? null : { ...replyBar(request.reply), plan: replyExplanation(request.prefix) },
     }
   }
   if (request.kind === "people" || request.kind === "moderation") {
