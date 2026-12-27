@@ -24,7 +24,7 @@ export type ThemeController = {
 }
 
 export type AppearanceSource = {
-  readonly getState: () => { readonly owner: number; readonly choices: AppearanceChoices }
+  readonly getState: () => { readonly owner: number; readonly choices: AppearanceChoices; readonly own: AppearanceChoices }
   readonly subscribe: (listener: () => void) => () => void
   readonly choose: (change: AppearanceChoices) => void
   readonly painted: (paint: unknown) => void
@@ -147,7 +147,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     const next = source.getState()
     if (next === kept) return
     const replaced = next.owner !== kept.owner
-    if (replaced || next.choices.theme !== kept.choices.theme) pendingChoice = null
+    if (replaced || (next.own.theme !== undefined && next.own.theme !== kept.own.theme)) pendingChoice = null
     if (replaced) previewing = null
     kept = next
     choice = themeChoice(catalog, next.choices)

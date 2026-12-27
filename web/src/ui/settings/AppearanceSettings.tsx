@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useRef } from "react"
 
-import { appearance, appearanceOffer, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
+import { appearance, appearanceOffer, appearanceShare, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
 
 import { useSession, useSessionState } from "../kit"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
@@ -16,7 +16,27 @@ export function AppearanceSettings({ onThemes }: { readonly onThemes: () => void
       <ThemeSettings onThemes={onThemes} />
       <TextSettings />
       <FontSettings />
+      <ShareSettings />
     </>
+  )
+}
+
+function ShareSettings() {
+  const session = useSession()
+  const panel = appearanceShare(useSessionState((state) => state.appearance.sharing))
+  const headingId = useId()
+  const hintId = useId()
+  if (!panel) return null
+  return (
+    <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId} data-appearance-share={panel.state}>
+      <h3 id={headingId}>{panel.title}</h3>
+      <p id={hintId} className="settings-hint">{panel.hint}</p>
+      <p className="settings-hint" role="status" data-share-status="" hidden={panel.status === null}>{panel.status}</p>
+      <p className="form-error" role="alert" data-shown={panel.problem === null ? undefined : ""}>{panel.problem}</p>
+      {panel.action !== null && (
+        <Button type="button" variant="outline" aria-disabled={panel.busy} onClick={session.shareAppearance}>{panel.action}</Button>
+      )}
+    </div>
   )
 }
 

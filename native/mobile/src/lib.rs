@@ -1050,6 +1050,83 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_shares_its_appearance_and_another_phone_follows_it() {
+        let shared = Arc::new(Mutex::new(None::<&'static str>));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (saved, requests) = (shared.clone(), asked.clone());
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => {
+                ("200 OK", r#"{"username":"fox","userId":"f1"}"#)
+            }
+            _ if line.starts_with("GET /api/version ") => (
+                "200 OK",
+                r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["user-identity","shared-appearance"]}"#,
+            ),
+            _ if line.starts_with("GET /api/events") => {
+                let preferences = saved.lock().unwrap().unwrap_or(r#"{"revision":1}"#);
+                let snapshot = format!(
+                    r#"{{"head":0,"networks":[],"buffers":[],"preferences":{preferences}}}"#
+                );
+                let frame = format!("event: snapshot\ndata: {snapshot}\n\n");
+                ("200 OK", Box::leak(frame.into_boxed_str()))
+            }
+            _ if line.starts_with("PATCH /api/preferences ") => {
+                let body: Value = serde_json::from_slice(body).unwrap();
+                let choices = &body["shareAppearance"]["choices"];
+                let answer = json!({"revision":2,"appearance":choices}).to_string();
+                requests.lock().unwrap().push(body.clone());
+                let answer: &'static str = Box::leak(answer.into_boxed_str());
+                *saved.lock().unwrap() = Some(answer);
+                ("200 OK", answer)
+            }
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let worn = |update: &Value| update["view"]["appearance"].clone();
+        let sharing = |update: &Value| worn(update)["share"]["state"].clone();
+        let phone = |name: &str| {
+            let folder = tempdir(name);
+            let host = Recorder::default();
+            let build = Build::stamped("1.5.0", "1.2.0");
+            let client = Client::start_build(host.clone(), folder.clone(), build);
+            client.send(json!({
+                "op":"connect","server":server,"remember":false,"appearance":{},
+            }));
+            (host, client, folder)
+        };
+
+        let (host, client, folder) = phone("sharing");
+        let update = host.wait("update", |update| sharing(update) == "ready");
+        let share = &worn(&update)["share"];
+        assert!(share["title"].is_string() && share["hint"].is_string());
+        assert!(share["action"].is_string());
+        assert_eq!(share["busy"], false);
+        client.send(json!({"op":"chooseAppearance","change":{"theme":"nord","font":"inter"}}));
+        client.send(json!({"op":"shareAppearance"}));
+        let update = host.wait("update", |update| sharing(update) == "saved");
+        assert!(worn(&update)["share"]["status"].is_string());
+        assert_eq!(worn(&update)["share"]["action"], Value::Null);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [json!({"shareAppearance":{"userId":"f1","choices":{"theme":"nord","font":"inter"}}})]
+        );
+        drop(client);
+        std::fs::remove_dir_all(folder).unwrap();
+
+        let (host, client, folder) = phone("following");
+        let update = host.wait("update", |update| sharing(update) == "shared");
+        assert_eq!(
+            [&worn(&update)["theme"], &worn(&update)["font"]],
+            ["nord", "inter"]
+        );
+        client.send(json!({"op":"chooseAppearance","change":{"theme":"dracula"}}));
+        let update = host.wait("update", |update| worn(update)["theme"] == "dracula");
+        assert_eq!(worn(&update)["font"], "inter");
+        drop(client);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_phone_finds_the_owner_of_a_previous_appearance_by_server_address() {
         let server = identified_server();
         for (index, (address, offered)) in [
@@ -1414,6 +1491,117 @@ mod tests {
             });
             assert_eq!(*asked.lock().unwrap(), [(path.to_owned(), body)]);
         }
+    }
+
+    #[test]
+    fn the_phone_drags_between_the_lists_on_screen() {
+        let current = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-pins"]}"#;
+        let before = listed_with_pins(&[11, 21, 12], &[13], &[14]);
+        let wide = json!({"networks":[]});
+        let tabs = json!({"overview":true,"networks":[]});
+        for (hidden, id, list, index, offered, place, body, after) in [
+            (
+                &wide,
+                12,
+                "pinned",
+                0,
+                json!([{"list":"pinned","rooms":[11,21,12]},{"list":"network:1","rooms":[13]}]),
+                "1 of 3 in Pinned",
+                json!({"from":"pinned","to":"pinned","view":"mixed","before":11}),
+                listed_with_pins(&[12, 11, 21], &[13], &[14]),
+            ),
+            (
+                &tabs,
+                12,
+                "pinned",
+                0,
+                json!([{"list":"pinned","rooms":[11,12]},{"list":"network:1","rooms":[13]}]),
+                "1 of 2 in Pinned",
+                json!({"from":"pinned","to":"pinned","view":"channels","before":11}),
+                listed_with_pins(&[12, 21, 11], &[13], &[14]),
+            ),
+            (
+                &tabs,
+                21,
+                "direct",
+                1,
+                json!([{"list":"pinned","rooms":[21]},{"list":"direct","rooms":[14]}]),
+                "2 of 2 in Direct messages",
+                json!({"from":"pinned","to":"direct","view":"direct","after":14}),
+                listed_with_pins(&[11, 12], &[13], &[14, 21]),
+            ),
+            (
+                &tabs,
+                14,
+                "pinned",
+                1,
+                json!([{"list":"pinned","rooms":[21]},{"list":"direct","rooms":[14]}]),
+                "2 of 2 in Pinned",
+                json!({"from":"direct","to":"pinned","view":"direct","after":21}),
+                listed_with_pins(&[11, 21, 14, 12], &[13], &[]),
+            ),
+        ] {
+            let (host, client, asked) =
+                phone_with_pins(current, move |moved| if moved { after } else { before });
+            let first = host.wait("update", |update| {
+                pinned(update).len() == 3 && update["sidebar"]["arrange"].is_object()
+            });
+            for label in ["edit", "done", "empty", "unpin"] {
+                let text = &first["sidebar"]["arrange"][label];
+                assert!(text.as_str().is_some_and(|text| !text.is_empty()));
+            }
+            let lifted = client.ask(json!({"kind":"conversationDrag","id":id,"collapsed":hidden}));
+            assert_eq!(lifted["targets"], offered);
+            let ask = |list: &str, index: usize| {
+                client.ask(json!({"kind":"conversationDrop","id":id,"collapsed":hidden,"list":list,"index":index}))
+            };
+            let (elsewhere, owner) = if id == 21 {
+                ("network:1", "South")
+            } else {
+                ("network:2", "North")
+            };
+            let refused = ask(elsewhere, 0);
+            assert!(refused["refusal"].as_str().unwrap().contains(owner));
+            assert_eq!(refused["move"], Value::Null);
+            let drop = ask(list, index);
+            assert_eq!(drop["move"], body);
+            for said in ["over", "dropped"] {
+                assert!(drop[said].as_str().unwrap().contains(place), "{drop}");
+            }
+            assert!(asked.lock().unwrap().is_empty(), "a preview saved the move");
+
+            client.send(json!({"op":"dropConversation","room":id,"move":drop["move"]}));
+            let path = format!("/api/buffers/{id}/place");
+            let until = Instant::now() + Duration::from_secs(20);
+            while asked.lock().unwrap().is_empty() {
+                assert!(Instant::now() < until, "the drop was never sent");
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(*asked.lock().unwrap(), [(path, body)]);
+        }
+    }
+
+    #[test]
+    fn the_phone_offers_no_drag_on_an_older_server() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,
+            |_| listed_with_pins(&[11, 21, 12], &[13], &[14]),
+        );
+        let first = host.wait("update", |update| {
+            pinned(update).len() == 3
+                && update["view"]["support"]["conversation-order"] == json!(true)
+        });
+        assert_eq!(first["sidebar"]["arrange"], Value::Null);
+        let hidden = json!({"networks":[]});
+        let lifted = client.ask(json!({"kind":"conversationDrag","id":12,"collapsed":hidden}));
+        assert_eq!(lifted, Value::Null);
+        let drop = client.ask(
+            json!({"kind":"conversationDrop","id":12,"collapsed":hidden,"list":"pinned","index":0}),
+        );
+        assert_eq!(drop, Value::Null);
+        let menu = client.ask(json!({"kind":"roomMenu","id":12}));
+        assert_eq!(step(&menu, "up").as_deref(), Some("Move up"));
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     #[test]

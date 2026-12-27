@@ -217,6 +217,14 @@ export const defaultPreferences = {
   neverPreview: [],
 } as const
 
+const sharedAppearance = z.object({
+  theme: z.string().optional().catch(undefined),
+  mode: z.string().optional().catch(undefined),
+  font: z.string().optional().catch(undefined),
+  size: z.string().optional().catch(undefined),
+  variations: z.record(z.string(), z.string()).optional().catch(undefined),
+})
+
 export const preferences = z.object({
   doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
@@ -234,6 +242,7 @@ export const preferences = z.object({
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
   gifPlayback: known(["automatic", "hover-or-tap"], defaultPreferences.gifPlayback),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
+  appearance: sharedAppearance.optional().catch(undefined),
 })
 
 export const linkPreview = z.object({
@@ -520,7 +529,8 @@ export type StatusMode = Preferences["statusMessages"]
 export type NetworkClick = Preferences["networkClick"]
 export type LinkPreview = z.infer<typeof linkPreview>
 export type PreviewChoice = Exclude<Buffer["previews"], "unknown">
-export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
+export type SharedAppearance = z.infer<typeof sharedAppearance>
+export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision" | "appearance">]?: Preferences[Key] }
 export type Page = z.infer<typeof page>
 export type PageCursor = { latest: true } | { around: MessageId; unread?: boolean } | { before: MessageId } | { after: MessageId }
 export type SearchQuery = z.infer<typeof searchQuery>

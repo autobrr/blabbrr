@@ -53,6 +53,7 @@ export const layout = {
   lineHeight: 1.45,
   message: 0.9375,
   dragSlackPx: 4,
+  dropLineOverhangPx: 7,
   followSlackPx: 48,
   themeWidth: 24,
   themeHeight: 72,

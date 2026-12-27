@@ -11,19 +11,20 @@ mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, BuildVersion, ChannelPanel,
     ChatNetworks, ChatSelection, ChatView, Choice, ClosePrompt, Collapsed, CommandItem,
-    ComposerBody, ComposerPanel, Control, ConversationForm, DeletionPrompt, Destination,
-    DestinationPanel, DeviceState, DirectChat, DirectChats, DirectControl, DirectDraft,
-    DirectPanel, Edit, EmojiAction, EmojiEdit, EmojiPicker, GateField, GatePanel, GateProblem,
-    GifInput, GifState, ImageViewer, MemberContent, MemberRow, MentionAction, MentionCursor,
-    MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle,
-    ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkCommandRow, NetworkDraft,
-    NetworkEditor, NetworkField, NetworkForm, NetworkSection, NickAction, NickCommand,
-    OutdatedPanel, OutdatedSide, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People,
-    PingAction, PingHit, Placed, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar,
-    RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel,
-    SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment,
-    Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow, TextSetting, ThemeMode,
-    TrackerPicker, Trackers, TransferControls, Unavailable, ViewerCommand, ViewerNotices,
+    ComposerBody, ComposerPanel, Control, ConversationDrag, ConversationDrop, ConversationForm,
+    DeletionPrompt, Destination, DestinationPanel, DeviceState, DirectChat, DirectChats,
+    DirectControl, DirectDraft, DirectPanel, DropTarget, Edit, EmojiAction, EmojiEdit, EmojiPicker,
+    GateField, GatePanel, GateProblem, GifInput, GifState, ImageViewer, MemberContent, MemberRow,
+    MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList,
+    ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand,
+    NetworkCommandRow, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkSection,
+    NickAction, NickCommand, OutdatedPanel, OutdatedSide, Palette, PaletteGlyph, Pane,
+    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
+    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
+    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
+    SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
+    ViewerCommand, ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -427,6 +428,29 @@ pub struct WornAppearance {
     pub font: String,
     pub size: String,
     pub offer: Option<AppearanceOffer>,
+    pub share: Option<AppearanceShare>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceShare {
+    pub state: AppearanceSharing,
+    pub title: String,
+    pub hint: String,
+    pub action: Option<String>,
+    pub busy: bool,
+    pub status: Option<String>,
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceSharing {
+    Ready,
+    Pending,
+    Failed,
+    Saved,
+    Conflict,
+    Shared,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -977,6 +1001,9 @@ impl Chat {
     pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<Value>) {
         self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
     }
+    pub fn drop_conversation(&mut self, room: u64, change: &Value) {
+        self.apply(json!({"op":"dropConversation","room":room,"move":change}));
+    }
     pub fn manage_chats(&mut self) {
         self.apply(json!({"op":"manageChats"}));
     }
@@ -1079,6 +1106,9 @@ impl Chat {
     }
     pub fn answer_appearance(&mut self, answer: AppearanceAnswer) {
         self.apply(json!({"op":"answerAppearance","answer":answer}));
+    }
+    pub fn share_appearance(&mut self) {
+        self.apply(json!({"op":"shareAppearance"}));
     }
     pub fn take_appearance_record(&mut self) -> Option<Value> {
         self.appearance_record.take()

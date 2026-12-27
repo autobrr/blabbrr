@@ -8,10 +8,10 @@ function rig({ stored }: { stored?: string } = {}) {
   const values = new Map(stored === undefined ? [] : [[chatFontKey, stored]])
   const loads: Array<{ family: string; settle: (loaded: boolean) => Promise<void> }> = []
   const watchers = new Set<() => void>()
-  let state = { owner: 1, choices: { font: stored } }
+  let state = { owner: 1, choices: { font: stored }, own: { font: stored } }
   const publish = (font: string, owner = state.owner) => {
     values.set(chatFontKey, font)
-    state = { owner, choices: { font } }
+    state = { owner, choices: { font }, own: { font } }
     for (const watcher of watchers) watcher()
   }
   document.documentElement.style.removeProperty("--chat-font")

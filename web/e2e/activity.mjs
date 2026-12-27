@@ -12,10 +12,12 @@ import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
 import { dismissPanel, kept, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, wear, withMessageActions } from "./browser.mjs"
 import { identityServer, previousAppearance } from "./appearance-offer.mjs"
+import { sharedAppearance, sharingServer } from "./appearance-sharing.mjs"
 import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
+import { draggedRooms, draggedStream } from "./dragged-rooms.mjs"
 import { measureNotice } from "./notices.mjs"
 import { passwordServer, refusedPasswords } from "./passwords.mjs"
 import { measureGifs } from "./preview-cards.mjs"
@@ -5848,6 +5850,7 @@ try {
   await signOutOffline()
   await run("passwords::refused_over_http", url => refusedPasswords(url, advance), passwordServer)
   await run("appearance_offer::returning_users", url => previousAppearance(url, advance), () => identityServer(snapshot))
+  await run("appearance_sharing::one_look_for_every_device", url => sharedAppearance(url, advance), () => sharingServer(snapshot))
   await run("passwordless_account", url => closedGate(url, "Sign-in is unavailable."), () => lockedOut("none"))
   await run("newer::sign_in", url => closedGate(url, "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr."), () => lockedOut("passkey"))
   await run("newer::chat", newerServer, newerStream, newerLines)
@@ -5857,6 +5860,7 @@ try {
   await run("sidebar_read_network", readNetwork, networkStream)
   await run("sidebar::mixed_pins", mixedPins, pinnedStream)
   await run("sidebar::list_orders", listOrders, listStream)
+  await run("sidebar::dragged_rooms", async url => draggedRooms(await openHistory(url, ".composer"), () => advance(url)), () => draggedStream(north, controlledStream))
   await run("sidebar::manage_chats", manageChats, chatStream)
   await run("sidebar::filter_chats", filterChats, filterStream)
   const phaseNetworks = {

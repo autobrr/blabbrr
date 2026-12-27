@@ -27,3 +27,13 @@ export function isFollowing(choices: AppearanceChoices): boolean {
 export function mergedChoices(base: AppearanceChoices, change: AppearanceChoices): AppearanceChoices {
   return choicesIn({ ...base, ...change, variations: { ...base.variations, ...change.variations } })
 }
+
+export function remainingChoices(choices: AppearanceChoices, published: AppearanceChoices): AppearanceChoices {
+  const texts = (["theme", "mode", "font", "size"] as const).filter((name) => choices[name] !== published[name])
+  const variations = Object.entries(choices.variations ?? {}).filter(([theme, accent]) => published.variations?.[theme] !== accent)
+  return choicesIn({ ...Object.fromEntries(texts.map((name) => [name, choices[name]])), variations: Object.fromEntries(variations) })
+}
+
+export function sameChoices(left: AppearanceChoices, right: AppearanceChoices): boolean {
+  return isFollowing(remainingChoices(left, right)) && isFollowing(remainingChoices(right, left))
+}

@@ -1,4 +1,4 @@
-import { choicesIn, fieldsOf, isFollowing, mergedChoices, type AppearanceChoices } from "./choices"
+import { choicesIn, fieldsOf, isFollowing, mergedChoices, remainingChoices, sameChoices, type AppearanceChoices } from "./choices"
 
 export type AppearanceStore = {
   readonly read: (key: string) => unknown
@@ -15,9 +15,15 @@ export type AppearanceAccount = {
 
 export type AppearanceAnswer = "keep" | "later" | "decline"
 
+export type AppearanceSharing = "ready" | "pending" | "failed" | "saved" | "conflict" | "shared"
+
+export type AppearanceShare = { readonly owner: number; readonly userId: string; readonly choices: AppearanceChoices; readonly repeated: boolean }
+
 export type AppearanceState = {
   readonly owner: number
   readonly choices: AppearanceChoices
+  readonly own: AppearanceChoices
+  readonly sharing: AppearanceSharing | null
   readonly offer: { readonly gate: boolean } | null
 }
 
@@ -26,6 +32,7 @@ type Resume = {
   readonly id: string | null
   readonly username: string
   readonly choices: AppearanceChoices
+  readonly defaults?: AppearanceChoices
   readonly paint?: unknown
 }
 
@@ -33,6 +40,7 @@ type Profile = {
   readonly choices: AppearanceChoices
   readonly held: AppearanceChoices
   readonly deferred: boolean
+  readonly sent?: readonly AppearanceChoices[]
 }
 
 type Holder = { readonly tag: string; readonly username: string; readonly id: string | null; readonly claim: string | null }
@@ -48,7 +56,8 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
 
 function profileIn(value: unknown): Profile {
   const fields = fieldsOf(value)
-  return { choices: choicesIn(fields.choices), held: choicesIn(fields.held), deferred: fields.deferred === true }
+  const sent = Array.isArray(fields.sent) ? fields.sent.map(choicesIn) : []
+  return { choices: choicesIn(fields.choices), held: choicesIn(fields.held), deferred: fields.deferred === true, ...(sent.length ? { sent } : {}) }
 }
 
 export function documentStore(document: Record<string, unknown>, save: (document: Record<string, unknown>) => void = () => undefined): AppearanceStore {
@@ -81,20 +90,24 @@ export function createAppearance(
 ) {
   const resumeKey = `resume:${site}`
   const profileKey = (id: string) => `user:${site}#${id}`
+  const publishedKey = (id: string) => `published:${site}#${id}`
   const localProfile = (username: string) => localKey(site, username)
 
-  let state: AppearanceState = { owner: 0, choices: nothing, offer: null }
+  const signedOut = { choices: nothing, own: nothing, sharing: null, offer: null }
+  let state: AppearanceState = { owner: 0, ...signedOut }
   let tag: string | null = null
   let holder: Holder | null = null
   let noticed: string | null = null
   let settledHere = false
+  let known: AppearanceChoices | null | undefined
+  let attempt: Exclude<AppearanceSharing, "ready" | "shared"> | null = null
 
   const readResume = (): Resume | null => {
     const fields = fieldsOf(store.read(resumeKey))
     if (typeof fields.tag !== "string" || typeof fields.username !== "string") return null
     return {
       tag: fields.tag, username: fields.username, id: typeof fields.id === "string" ? fields.id : null,
-      choices: choicesIn(fields.choices), paint: fields.paint,
+      choices: choicesIn(fields.choices), paint: fields.paint, ...("defaults" in fields ? { defaults: choicesIn(fields.defaults) } : {}),
     }
   }
 
@@ -120,9 +133,22 @@ export function createAppearance(
     return [local.held, account.id === null && account.claim === null ? nothing : local.choices].reduce(mergedChoices, legacyFor(account))
   }
 
-  const view = (account: Holder, gating: boolean): AppearanceState => {
-    const { choices, deferred } = readProfile(homeOf(account))
-    return { owner: state.owner, choices, offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !deferred } }
+  const sharing = (account: Holder) => {
+    if (known === undefined || account.id === null) return null
+    return attempt ?? (known === null ? "ready" : "shared")
+  }
+
+  const localChoices = (account: Holder, choices: AppearanceChoices, defaults?: AppearanceChoices) => {
+    if (defaults || account.id === null) return choices
+    const published = choicesIn(store.read(publishedKey(account.id)))
+    return isFollowing(published) ? choices : mergedChoices(published, choices)
+  }
+
+  const view = (account: Holder, gating: boolean, defaults: AppearanceChoices | undefined): AppearanceState => {
+    const profile = readProfile(homeOf(account))
+    const own = localChoices(account, profile.choices, defaults)
+    const choices = mergedChoices(defaults ?? nothing, own)
+    return { owner: state.owner, choices, own, sharing: sharing(account), offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !profile.deferred } }
   }
 
   const show = (next: AppearanceState) => {
@@ -136,7 +162,9 @@ export function createAppearance(
     tag = null
     holder = null
     settledHere = false
-    state = { owner: state.owner + 1, choices: nothing, offer: null }
+    known = undefined
+    attempt = null
+    state = { owner: state.owner + 1, ...signedOut }
   }
 
   const holds = () => {
@@ -156,8 +184,8 @@ export function createAppearance(
   }
 
   const commit = (account: Holder, gating: boolean) => {
-    const next = view(account, gating)
     const saved = readResume()
+    const next = view(account, gating, saved?.defaults)
     if (saved && !same(saved.choices, next.choices)) store.write(resumeKey, { ...saved, choices: next.choices })
     show(next)
   }
@@ -176,6 +204,30 @@ export function createAppearance(
     if (saved && saved.id !== account.id) store.write(resumeKey, { ...saved, id: account.id })
   }
 
+  const learn = (defaults: AppearanceChoices | null) => {
+    known = defaults
+    const saved = readResume()
+    if (!saved) return
+    const { defaults: before, ...rest } = saved
+    if (before && defaults ? sameChoices(before, defaults) : !before && !defaults) return
+    store.write(resumeKey, defaults ? { ...rest, defaults } : rest)
+  }
+
+  const conclude = (account: Holder, published: AppearanceChoices | null) => {
+    const { sent: _, ...profile } = readProfile(homeOf(account))
+    if (published && account.id !== null) store.write(publishedKey(account.id), isFollowing(published) ? null : published)
+    writeProfile(homeOf(account), published ? { ...profile, choices: remainingChoices(profile.choices, published) } : profile)
+    attempt = attempt && (published ? "saved" : "conflict")
+  }
+
+  const reconcile = (account: Holder, defaults: AppearanceChoices) => {
+    const { sent } = readProfile(homeOf(account))
+    if (sent) conclude(account, sent.some((earlier) => sameChoices(earlier, defaults)) ? defaults : null)
+    else if (attempt === "failed") attempt = null
+  }
+
+  const answers = ({ owner }: AppearanceShare) => owner === state.owner && holds()
+
   const settle = (answer: AppearanceAnswer) => {
     if (!holds() || !holder) return
     const account = holder
@@ -187,7 +239,7 @@ export function createAppearance(
       if (answer === "later") {
         writeProfile(home, { ...profile, deferred: true })
       } else {
-        if (saveProfile(home, { ...emptyProfile, choices: answer === "keep" ? mergedChoices(profile.choices, waiting) : profile.choices })) {
+        if (saveProfile(home, { ...profile, held: nothing, deferred: false, choices: answer === "keep" ? mergedChoices(profile.choices, waiting) : profile.choices })) {
           if (next.id !== null) writeProfile(localProfile(account.username), emptyProfile)
           if (!isFollowing(legacyFor(account))) store.write(legacyKey, retired)
         } else settledHere = true
@@ -207,7 +259,7 @@ export function createAppearance(
         return
       }
       tag = saved.tag
-      state = { owner: state.owner, choices: saved.choices, offer: null }
+      state = { ...state, ...signedOut, choices: saved.choices }
     },
     held: () => holder !== null,
     follow() {
@@ -232,8 +284,12 @@ export function createAppearance(
         }
       }
       holder = { tag, username, id, claim: null }
-      state = view(holder, gating)
-      const next: Resume = { tag, username, id, choices: state.choices, paint: continued ? saved.paint : undefined }
+      const defaults = continued || (saved !== null && saved.id !== null && saved.id === userId) ? saved.defaults : undefined
+      state = view(holder, gating, defaults)
+      const next: Resume = {
+        tag, username, id, choices: state.choices, paint: continued ? saved.paint : undefined,
+        ...(defaults ? { defaults } : {}),
+      }
       if (!same(next, saved)) store.write(resumeKey, next)
       return state
     },
@@ -252,6 +308,49 @@ export function createAppearance(
       release()
       state = { ...state, offer: null }
       return state
+    },
+    heard(defaults: AppearanceChoices | null | undefined) {
+      if (!holds() || !holder) return
+      if (defaults === undefined) known = undefined
+      else {
+        const mayBeInFlight = attempt === "pending" || (attempt === null && known !== undefined)
+        learn(defaults)
+        if (defaults === null) {
+          if (attempt === "saved" || attempt === "conflict") attempt = null
+        } else if (!mayBeInFlight) reconcile(holder, defaults)
+      }
+      commit(holder, state.offer?.gate ?? false)
+    },
+    share(): AppearanceShare | null {
+      if (!holds() || !holder || holder.id === null || known !== null || attempt === "pending" || attempt === "conflict") return null
+      const home = homeOf(holder)
+      const profile = readProfile(home)
+      const choices = localChoices(holder, profile.choices)
+      const sent = profile.sent ?? []
+      const repeated = sent.some((earlier) => sameChoices(earlier, choices))
+      if (!repeated) writeProfile(home, { ...profile, choices, sent: [...sent, choices] })
+      attempt = "pending"
+      commit(holder, state.offer?.gate ?? false)
+      return { owner: state.owner, userId: holder.id, choices, repeated }
+    },
+    refused({ userId, choices, repeated }: AppearanceShare) {
+      if (repeated) return
+      const { sent = [], ...profile } = readProfile(profileKey(userId))
+      const others = sent.filter((earlier) => !sameChoices(earlier, choices))
+      writeProfile(profileKey(userId), others.length ? { ...profile, sent: others } : profile)
+    },
+    shared(share: AppearanceShare) {
+      if (!answers(share) || !holder) return
+      if (!known) learn(share.choices)
+      conclude(holder, share.choices)
+      attempt = "saved"
+      commit(holder, state.offer?.gate ?? false)
+    },
+    notShared(share: AppearanceShare, taken: boolean) {
+      if (!answers(share) || !holder || attempt !== "pending") return
+      attempt = taken ? "conflict" : "failed"
+      if (known) reconcile(holder, known)
+      commit(holder, state.offer?.gate ?? false)
     },
     choose(change: AppearanceChoices) {
       if (!holds() || !holder) return

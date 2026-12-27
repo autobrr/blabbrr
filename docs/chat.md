@@ -25,13 +25,19 @@ If a new message arrives while you’re choosing, its chat stays open and unread
 
 ## Arrange channels and private chats
 
-Open a conversation’s menu and choose **Move up** or **Move down**. Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
+Drag a channel or private chat to its new place. Release it to save the move, or press **Escape** to cancel. You can also open the conversation’s menu and choose **Move up** or **Move down**.
+
+On a touch screen, choose **Edit sidebar**, drag a conversation by its handle and choose **Done** when you finish.
+
+Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
 
 Once you move a conversation, new ones go to the bottom of that list. Incoming messages leave each conversation in place. The server saves the order for all your devices.
 
 To go back to alphabetical order, choose **Sort channels alphabetically** from a network’s menu or **Sort alphabetically** from the menu beside **Direct messages**. Choose **Sort** to confirm. Only that list changes. New conversations in it will appear in alphabetical order too.
 
 ## Arrange your pins
+
+Drag a conversation into **Pinned** to choose its place. Drag it back to its usual list to unpin it and choose where it goes. If you rearrange pins on the **Channels** tab, pinned private chats keep their places. On the **DMs** tab, pinned channels keep theirs.
 
 Choose **Pin conversation** from a channel or private chat’s menu. A new pin goes to the top. If you’ve pinned that conversation before, it returns to its place in **Pinned**.
 
@@ -59,7 +65,17 @@ If you customized blabbrr before updating, you may see **Keep previous appearanc
 - **Not now** opens chat and leaves the choice in **Settings → Appearance**. Pressing **Escape** does the same.
 - **Don’t keep** dismisses the offer for good. You can still change your appearance in Settings.
 
-Your choices stay in this browser or app. If the server updates while chat is open, look in **Settings → Appearance**. Older servers can’t confirm which account owns the settings, so blabbrr asks again when you sign back in or the server updates.
+Your choices stay in this browser or app unless you share them. If the server updates while chat is open, look in **Settings → Appearance**. Older servers can’t confirm which account owns the settings, so blabbrr asks again when you sign back in or the server updates.
+
+## Share your appearance across devices
+
+On the device that looks the way you want, open **Settings → Appearance** and choose **Share this device’s appearance**. You need an updated app and server. Share once for each account.
+
+Your saved theme, color mode, accents, chat font and text size become the defaults for your other devices. With **System**, each device uses its own light or dark mode. Previews stay on the device where you try them.
+
+Each device keeps the settings you’ve already changed there. For example, if you chose a larger text size on your laptop, it keeps that size when it picks up the shared theme. Later changes apply only to that device.
+
+If two devices share at the same time, the server uses the first set of defaults it receives. The other device keeps its own choices.
 
 ## Choose a chat font
 

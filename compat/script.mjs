@@ -185,10 +185,10 @@ export async function play({ root, irc, version }) {
     onShow: () => () => {},
     onNetworkChange: (listener) => { wake = listener; return () => {} },
   }
-  const start = () => {
+  const start = (looks = appearance) => {
     const api = watched(createApi({ root, fetch: wire.fetch }), { online: wire.online, failures: unreadable, calls })
     const session = createSession({
-      api, build, appearance,
+      api, build, appearance: looks,
       uploadDevice: { site: root + "/", approval: () => false },
       openStream: (handlers) => openStream({ ...handlers, onNotification: (alert) => alerts.push(alert) }, platform),
     })
@@ -482,6 +482,47 @@ export async function play({ root, irc, version }) {
     assert.equal(state().preferencesProblem, null)
     await api.changePreferences({ emoticons: !emoticons })
     await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
+
+    if (state().support["shared-appearance"]) {
+      const [userId] = ids
+      const shared = () => state().savedPreferences.appearance
+      const other = { theme: "nord", variations: { "a-later-theme": "a-later-accent" } }
+      const sharedBy = async (choices, holder = userId) => (await wire.unrecorded(root + "/api/preferences", {
+        method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "blabbrr-script" }, body: JSON.stringify({ shareAppearance: { userId: holder, choices } }), signal: AbortSignal.timeout(stepLimitMs),
+      })).status
+      await until(() => state().appearance.sharing === "ready", "the choice to share an appearance")
+      assert.equal(shared(), undefined, "The server had an appearance before anyone shared one")
+      assert.equal(await sharedBy(other, "someone-else"), 403, "The server took an appearance for another user")
+      session.chooseAppearance({ variations: { "a-later-theme": "a-later-accent" } })
+      const choices = { font: "inter", variations: { "a-later-theme": "a-later-accent" } }
+      session.shareAppearance()
+      await until(() => state().appearance.sharing === "saved", "the shared appearance")
+      assert.deepEqual(shared(), choices)
+      assert.equal(await sharedBy(other), 409, "A second device replaced the shared appearance")
+      assert.deepEqual((await api.preferences()).appearance, choices)
+      await api.changePreferences({ emoticons })
+      await until(() => state().savedPreferences.emoticons === emoticons, "a preference saved without the appearance")
+      assert.deepEqual(shared(), choices, "An older request dropped the shared appearance")
+      await api.changePreferences({ emoticons: !emoticons })
+      await until(() => state().savedPreferences.emoticons === !emoticons, "the preference to return")
+      await settled()
+      session.stop()
+      ;({ api, session } = start(documentStore({})))
+      await live()
+      await until(() => state().appearance.sharing === "shared", "the shared appearance on a new device")
+      assert.deepEqual(state().appearance.choices, choices, "A new device did not follow the shared appearance")
+      session.chooseAppearance({ theme: "dracula" })
+      assert.deepEqual(state().appearance.choices, { ...choices, theme: "dracula" })
+      assert.deepEqual((await api.preferences()).appearance, choices, "A local choice changed the shared appearance")
+      await settled()
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert.deepEqual(state().appearance.choices, choices, "The first device lost the shared appearance")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after sharing")
+      await members()
+    }
 
     await chat("back in a minute")
     wire.connect(false)
