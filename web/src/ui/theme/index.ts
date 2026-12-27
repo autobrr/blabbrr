@@ -1,7 +1,7 @@
 export { paintStored } from "./boot"
 export { catalog } from "@/core/presentation"
 export { createChatFontController } from "./chatFont"
-export { SchemeChoice, Swatch, ThemeDetails } from "./choices"
+export { SchemeChoice, SchemeRestriction, Swatch, ThemeDetails } from "./choices"
 export { fontLoader } from "./fontLoader"
 export { ThemeProvider, useChatFont, useThemeController, useThemeState } from "./context"
 export { createThemeController, type AppearanceSource, type ThemeController } from "./controller"

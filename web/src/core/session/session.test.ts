@@ -113,6 +113,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     saveMentionWords: (words) => Promise.resolve([...words]),
     preferences: () => Promise.reject(new Error("Unexpected preference read")),
     shareAppearance: () => Promise.reject(new Error("Unexpected shared appearance")),
+    changeAppearance: () => Promise.reject(new Error("Unexpected appearance edit")),
     changePreferences: (change) => new Promise<Preferences>((resolve, reject) => settings.push({ change, resolve, reject })),
     upload: (file, onCancel, _hosting, external) => new Promise<Uploaded>((resolve, reject) => {
       const transfer = { file, destination: external?.destination.version.id, resolve, reject, aborted: false }
@@ -3244,7 +3245,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})

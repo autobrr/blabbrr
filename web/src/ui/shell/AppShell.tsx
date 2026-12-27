@@ -1,7 +1,7 @@
 import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { autobrrDialog, closePrivateChat, composerPanel, conversationTarget, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, sidebarFor, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
+import { autobrrDialog, catalog, closePrivateChat, composerPanel, conversationTarget, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, sidebarFor, unreadTarget, panelKeys, quickScope, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
@@ -157,6 +157,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const switchingDirect = useRef(false)
   const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
+  const appearance = useSessionState((state) => state.appearance)
+  const support = useSessionState((state) => state.support)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
   const content = useSessionState(stageContent)
   const banner = useSessionState(stageBanner)
@@ -629,7 +631,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       <ResetOrder open={panel?.kind === "reset"} channelsOf={panel?.kind === "reset" ? panel.channelsOf : null} onClose={close} />
       <ManageChats open={panel?.kind === "chats"} drafts={drafts} onClose={close} />
       <DeleteConversation room={panel?.kind === "delete" ? panel.buffer : null} onClose={close} />
-      <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
+      <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} scopeOf={(theme) => quickScope(catalog, { appearance, support }, theme)} onClose={close} />
       <Settings
         open={panel?.kind === "settings" && !autobrr}
         section={panel?.kind === "settings" ? panel.section : null}

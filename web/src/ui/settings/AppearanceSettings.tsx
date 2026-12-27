@@ -1,29 +1,66 @@
 import { ChevronRight } from "lucide-react"
-import { useEffect, useId, useLayoutEffect, useRef } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react"
 
-import { appearance, appearanceOffer, appearanceShare, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
+import { appearance, appearanceHeadings, appearanceOffer, appearanceScopes, appearanceShare, catalog, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont, type SettingScope } from "@/core/presentation"
 
 import { useSession, useSessionState } from "../kit"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
-import { SchemeChoice, Swatch, ThemeDetails, useChatFont, useThemeState } from "../theme"
+import { SchemeChoice, SchemeRestriction, Swatch, ThemeDetails, useChatFont, useThemeState } from "../theme"
 import { FontPreview } from "../timeline"
+import { SettingHeading } from "./SettingHeading"
 import { TextSettings } from "./TextSettings"
 
 export function AppearanceSettings({ onThemes }: { readonly onThemes: () => void }) {
+  const appearance = useSessionState((state) => state.appearance)
+  const support = useSessionState((state) => state.support)
+  const scopes = appearanceScopes(catalog, { appearance, support })
   return (
     <>
       <PreviousAppearance />
-      <ThemeSettings onThemes={onThemes} />
-      <TextSettings />
-      <FontSettings />
+      <ThemeSettings onThemes={onThemes} scopes={scopes} />
+      <TextSettings scope={scopes && <ScopeChoice name="size" scope={scopes.size} />} />
+      <FontSettings scope={scopes && <ScopeChoice name="font" scope={scopes.font} />} />
       <ShareSettings />
     </>
   )
 }
 
+function ScopeChoice({ name, scope: { setting, label, scope, choices } }: { readonly name: string; readonly scope: SettingScope }) {
+  const session = useSession()
+  return (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      spacing={2}
+      className="-mx-1 -my-1 w-auto flex-wrap gap-y-0 pointer-coarse:-my-2.5"
+      aria-label={label}
+      data-scope={name}
+      value={scope}
+      onValueChange={(id) => {
+        const chosen = choices.find((choice) => choice.id === id)
+        if (chosen) session.scopeAppearance(setting, chosen.id)
+      }}
+    >
+      {choices.map((choice) => (
+        <ToggleGroupItem
+          key={choice.id}
+          value={choice.id}
+          className="group/scope px-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-11"
+          data-scope-choice={choice.id}
+        >
+          <span aria-hidden className="size-3.5 shrink-0 rounded-full border border-current group-data-[state=on]/scope:border-4" />
+          <span>{choice.label}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+}
+
 function ShareSettings() {
   const session = useSession()
-  const panel = appearanceShare(useSessionState((state) => state.appearance.sharing))
+  const appearance = useSessionState((state) => state.appearance)
+  const support = useSessionState((state) => state.support)
+  const panel = appearanceShare({ appearance, support })
   const headingId = useId()
   const hintId = useId()
   if (!panel) return null
@@ -58,27 +95,55 @@ function PreviousAppearance() {
   )
 }
 
-function ThemeSettings({ onThemes }: { readonly onThemes: () => void }) {
-  const { chosen, scheme } = useThemeState()
+function ThemeSettings({ onThemes, scopes }: { readonly onThemes: () => void; readonly scopes: ReturnType<typeof appearanceScopes> }) {
+  const { chosen, shown, scheme } = useThemeState()
+  const theme = (
+    <Button type="button" variant="outline" className="h-auto w-full justify-start gap-3 px-3 py-2" aria-haspopup="dialog" data-theme-button="" onClick={onThemes}>
+      <Swatch theme={chosen} scheme={scheme} />
+      <span className="grid min-w-0 flex-1 text-start">
+        <span className="truncate font-medium">{chosen.name}</span>
+        <span className="truncate text-xs font-normal text-muted-foreground">{toolLabels.themes}</span>
+      </span>
+      <ChevronRight aria-hidden />
+    </Button>
+  )
+  const mode = <SchemeChoice className={(scopes ? "[&>button]:h-9 " : "") + "@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1"} />
+  if (!scopes) {
+    return (
+      <ThemeSetting title={appearance.theme} scope={null}>
+        {theme}
+        {mode}
+        {(chosen.variations.length > 0 || chosen.scheme !== "both") && <ThemeDetails />}
+      </ThemeSetting>
+    )
+  }
+  return (
+    <>
+      <ThemeSetting title={appearance.theme} scope={<ScopeChoice name="theme" scope={scopes.theme} />}>{theme}</ThemeSetting>
+      <ThemeSetting title={appearanceHeadings.mode} scope={<ScopeChoice name="mode" scope={scopes.mode} />}>
+        {mode}
+        <SchemeRestriction />
+      </ThemeSetting>
+      {scopes.accent && shown.id === chosen.id && (
+        <ThemeSetting title={appearanceHeadings.accent} scope={<ScopeChoice name="accent" scope={scopes.accent} />}>
+          <ThemeDetails>{null}</ThemeDetails>
+        </ThemeSetting>
+      )}
+    </>
+  )
+}
+
+function ThemeSetting({ title, scope, children }: { readonly title: string; readonly scope: ReactNode; readonly children: ReactNode }) {
   const headingId = useId()
   return (
     <div className="setting @container" role="group" aria-labelledby={headingId}>
-      <h3 id={headingId}>{appearance.theme}</h3>
-      <Button type="button" variant="outline" className="h-auto w-full justify-start gap-3 px-3 py-2" aria-haspopup="dialog" data-theme-button="" onClick={onThemes}>
-        <Swatch theme={chosen} scheme={scheme} />
-        <span className="grid min-w-0 flex-1 text-start">
-          <span className="truncate font-medium">{chosen.name}</span>
-          <span className="truncate text-xs font-normal text-muted-foreground">{toolLabels.themes}</span>
-        </span>
-        <ChevronRight aria-hidden />
-      </Button>
-      <SchemeChoice className="@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1" />
-      {(chosen.variations.length > 0 || chosen.scheme !== "both") && <ThemeDetails />}
+      <SettingHeading id={headingId} title={title} scope={scope} />
+      {children}
     </div>
   )
 }
 
-function FontSettings() {
+function FontSettings({ scope }: { readonly scope: ReactNode }) {
   const { saved, trial, controller } = useChatFont()
   const panel = chatFontPanel(saved, trial)
   const headingId = useId()
@@ -99,8 +164,7 @@ function FontSettings() {
 
   return (
     <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
-      <h3 id={headingId}>{chatFontLabels.title}</h3>
-      <p id={hintId} className="settings-hint">{chatFontLabels.hint}</p>
+      <SettingHeading id={headingId} title={chatFontLabels.title} hint={{ id: hintId, text: chatFontLabels.hint }} scope={scope} />
       <ToggleGroup
         ref={choices}
         type="single"

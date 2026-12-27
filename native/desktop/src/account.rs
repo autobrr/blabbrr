@@ -217,6 +217,8 @@ impl Window {
         }
         if before.0 != next.0 {
             self.form.picker.preview = None;
+        }
+        if before.0 != next.0 || self.form.font_trial.as_deref() == next.1["chatFont"].as_str() {
             self.form.font_trial = None;
         }
         if before.1 != next.1 {

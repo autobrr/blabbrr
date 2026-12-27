@@ -2,6 +2,7 @@ package prefs
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,7 +30,10 @@ const maxHiddenSites = 500
 const maxAccents = 500
 const maxChoiceBytes = 100
 
-var ErrAppearanceShared = errors.New("your devices already share an appearance")
+var (
+	ErrAppearanceShared   = errors.New("your devices already share an appearance")
+	ErrAppearanceUnshared = errors.New("your devices do not share an appearance yet")
+)
 
 func Default() domain.Preferences {
 	return domain.Preferences{
@@ -242,6 +246,19 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 		shared.Variations = maps.Clone(shared.Variations)
 		next.Appearance = &shared
 	}
+	if edit := change.ChangeAppearance; edit != nil {
+		if next.Appearance == nil {
+			return current, ErrAppearanceUnshared
+		}
+		if err := checkAppearance(edit.Choices); err != nil {
+			return current, err
+		}
+		merged := mergeAppearance(*next.Appearance, edit.Choices)
+		if err := checkAccents(merged); err != nil {
+			return current, err
+		}
+		next.Appearance = &merged
+	}
 	if same(next, current) {
 		return current, nil
 	}
@@ -255,8 +272,8 @@ func checkAppearance(choices domain.Appearance) error {
 			return fmt.Errorf("%q is not an appearance choice", choice)
 		}
 	}
-	if len(choices.Variations) > maxAccents {
-		return fmt.Errorf("blabbrr shares the accents of at most %d themes, not %d", maxAccents, len(choices.Variations))
+	if err := checkAccents(choices); err != nil {
+		return err
 	}
 	for theme, accent := range choices.Variations {
 		if !plausibleChoice(theme) || !plausibleChoice(accent) {
@@ -264,6 +281,26 @@ func checkAppearance(choices domain.Appearance) error {
 		}
 	}
 	return nil
+}
+
+func checkAccents(choices domain.Appearance) error {
+	if len(choices.Variations) > maxAccents {
+		return fmt.Errorf("blabbrr shares the accents of at most %d themes, not %d", maxAccents, len(choices.Variations))
+	}
+	return nil
+}
+
+func mergeAppearance(shared, edit domain.Appearance) domain.Appearance {
+	merged := domain.Appearance{
+		Theme: cmp.Or(edit.Theme, shared.Theme), Mode: cmp.Or(edit.Mode, shared.Mode),
+		Font: cmp.Or(edit.Font, shared.Font), Size: cmp.Or(edit.Size, shared.Size),
+		Variations: maps.Clone(shared.Variations),
+	}
+	if merged.Variations == nil && len(edit.Variations) > 0 {
+		merged.Variations = make(map[string]string, len(edit.Variations))
+	}
+	maps.Copy(merged.Variations, edit.Variations)
+	return merged
 }
 
 func plausibleChoice(choice string) bool {

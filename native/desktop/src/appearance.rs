@@ -141,6 +141,15 @@ impl Window {
             .child(picker.modes(panel, rem, false))
             .child(el().h(0.75 * rem))
             .child(picker.details(panel, rem))
+            .children(panel.scope.as_ref().map(|scope| {
+                text(scope.clone())
+                    .color(dim())
+                    .key("quick-scope")
+                    .w_full()
+                    .pt(0.5 * rem)
+                    .font(font.style(0.75 * rem, 400.).lh(rem))
+                    .wrap()
+            }))
             .border_sides(BOTTOM_DIVIDER, edge());
         let search = group()
             .key("appearance-search")
@@ -239,7 +248,24 @@ impl Picker {
         row
     }
 
+    pub(super) fn restriction(&self, panel: &Appearance, rem: f32) -> Option<El> {
+        let text = panel.modes.restriction.as_ref()?;
+        Some(
+            self.font
+                .label(text, 0.75 * rem, 400., dim())
+                .key("scheme-restriction"),
+        )
+    }
+
     pub(super) fn details(&self, panel: &Appearance, rem: f32) -> El {
+        let mut details = self.accents(panel, rem);
+        if let Some(restriction) = self.restriction(panel, rem) {
+            details = details.child(spacer()).child(restriction);
+        }
+        details
+    }
+
+    pub(super) fn accents(&self, panel: &Appearance, rem: f32) -> El {
         let mut details = group()
             .key("appearance-details")
             .clip_rounded(0.)
@@ -296,11 +322,6 @@ impl Picker {
         }
         if !variations.is_empty() {
             details = details.child(accents);
-        }
-        if let Some(text) = &panel.modes.restriction {
-            details = details
-                .child(spacer())
-                .child(self.font.label(text, 0.75 * rem, 400., dim()));
         }
         details
     }

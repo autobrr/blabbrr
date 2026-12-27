@@ -1,4 +1,4 @@
-import { choicesIn, fieldsOf, isFollowing, mergedChoices, remainingChoices, sameChoices, type AppearanceChoices } from "./choices"
+import { choiceFor, choiceOf, choicesIn, fieldsOf, filteredChoices, isFollowing, mergedChoices, remainingChoices, sameChoices, type AppearanceChoices, type AppearanceSetting } from "./choices"
 
 export type AppearanceStore = {
   readonly read: (key: string) => unknown
@@ -15,7 +15,11 @@ export type AppearanceAccount = {
 
 export type AppearanceAnswer = "keep" | "later" | "decline"
 
-export type AppearanceSharing = "ready" | "pending" | "failed" | "saved" | "conflict" | "shared"
+export type AppearanceSharing = "ready" | "pending" | "failed" | "saved" | "conflict" | "shared" | "saving" | "unsaved"
+
+export type AppearanceScope = "device" | "shared"
+
+export type AppearanceEdit = { readonly owner: number; readonly userId: string; readonly choices: AppearanceChoices }
 
 export type AppearanceShare = { readonly owner: number; readonly userId: string; readonly choices: AppearanceChoices; readonly repeated: boolean }
 
@@ -84,7 +88,7 @@ export function holding(document: Record<string, unknown>, owner: { readonly ser
 }
 
 export function createAppearance(
-  { site, store }: { readonly site: string; readonly store: AppearanceStore },
+  { site, store, shown }: { readonly site: string; readonly store: AppearanceStore; readonly shown: (choices: AppearanceChoices) => AppearanceChoices },
   changed: (state: AppearanceState) => void,
   lost: () => void,
 ) {
@@ -100,7 +104,11 @@ export function createAppearance(
   let noticed: string | null = null
   let settledHere = false
   let known: AppearanceChoices | null | undefined
-  let attempt: Exclude<AppearanceSharing, "ready" | "shared"> | null = null
+  let attempt: Extract<AppearanceSharing, "pending" | "failed" | "saved" | "conflict"> | null = null
+  let editable = false
+  let sending: AppearanceEdit | null = null
+  let queued = nothing
+  let unsaved = nothing
 
   const readResume = (): Resume | null => {
     const fields = fieldsOf(store.read(resumeKey))
@@ -135,8 +143,12 @@ export function createAppearance(
 
   const sharing = (account: Holder) => {
     if (known === undefined || account.id === null) return null
-    return attempt ?? (known === null ? "ready" : "shared")
+    if (attempt || known === null) return attempt ?? "ready"
+    if (sending) return "saving"
+    return editable && !isFollowing(unsaved) ? "unsaved" : "shared"
   }
+
+  const editing = () => holder !== null && holder.id !== null && editable && !!known && attempt !== "pending"
 
   const localChoices = (account: Holder, choices: AppearanceChoices, defaults?: AppearanceChoices) => {
     if (defaults || account.id === null) return choices
@@ -144,11 +156,17 @@ export function createAppearance(
     return isFollowing(published) ? choices : mergedChoices(published, choices)
   }
 
-  const view = (account: Holder, gating: boolean, defaults: AppearanceChoices | undefined): AppearanceState => {
+  const view = (account: Holder, gating: boolean, defaults: AppearanceChoices | undefined): { readonly next: AppearanceState; readonly saved: AppearanceChoices } => {
     const profile = readProfile(homeOf(account))
     const own = localChoices(account, profile.choices, defaults)
-    const choices = mergedChoices(defaults ?? nothing, own)
-    return { owner: state.owner, choices, own, sharing: sharing(account), offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !profile.deferred } }
+    const pending = defaults ? mergedChoices(sending?.choices ?? nothing, queued) : nothing
+    return {
+      saved: mergedChoices(defaults ?? nothing, own),
+      next: {
+        owner: state.owner, choices: [pending, own].reduce(mergedChoices, defaults ?? nothing), own, sharing: sharing(account),
+        offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !profile.deferred },
+      },
+    }
   }
 
   const show = (next: AppearanceState) => {
@@ -164,6 +182,10 @@ export function createAppearance(
     settledHere = false
     known = undefined
     attempt = null
+    editable = false
+    sending = null
+    queued = nothing
+    unsaved = nothing
     state = { owner: state.owner + 1, ...signedOut }
   }
 
@@ -183,10 +205,18 @@ export function createAppearance(
     return false
   }
 
+  const dropLocal = (account: Holder) => {
+    const { choices } = readProfile(homeOf(account))
+    const follows = (setting: AppearanceSetting) => choiceFor(choices, setting) === undefined
+    queued = filteredChoices(queued, follows)
+    unsaved = filteredChoices(unsaved, follows)
+  }
+
   const commit = (account: Holder, gating: boolean) => {
-    const saved = readResume()
-    const next = view(account, gating, saved?.defaults)
-    if (saved && !same(saved.choices, next.choices)) store.write(resumeKey, { ...saved, choices: next.choices })
+    dropLocal(account)
+    const resume = readResume()
+    const { next, saved } = view(account, gating, resume?.defaults)
+    if (resume && !same(resume.choices, saved)) store.write(resumeKey, { ...resume, choices: saved })
     show(next)
   }
 
@@ -213,9 +243,14 @@ export function createAppearance(
     store.write(resumeKey, defaults ? { ...rest, defaults } : rest)
   }
 
+  const keepCopy = (id: string, defaults: AppearanceChoices) => {
+    const key = publishedKey(id)
+    if (!sameChoices(choicesIn(store.read(key)), defaults)) store.write(key, isFollowing(defaults) ? null : defaults)
+  }
+
   const conclude = (account: Holder, published: AppearanceChoices | null) => {
     const { sent: _, ...profile } = readProfile(homeOf(account))
-    if (published && account.id !== null) store.write(publishedKey(account.id), isFollowing(published) ? null : published)
+    if (published && account.id !== null) keepCopy(account.id, known ?? published)
     writeProfile(homeOf(account), published ? { ...profile, choices: remainingChoices(profile.choices, published) } : profile)
     attempt = attempt && (published ? "saved" : "conflict")
   }
@@ -226,7 +261,20 @@ export function createAppearance(
     else if (attempt === "failed") attempt = null
   }
 
-  const answers = ({ owner }: AppearanceShare) => owner === state.owner && holds()
+  const answers = ({ owner }: { readonly owner: number }) => owner === state.owner && holds()
+
+  const keepHere = (account: Holder, choices: AppearanceChoices) => {
+    const profile = readProfile(homeOf(account))
+    writeProfile(homeOf(account), { ...profile, choices: mergedChoices(choices, profile.choices) })
+  }
+
+  const nextEdit = (account: Holder) => {
+    dropLocal(account)
+    if (sending || account.id === null || isFollowing(queued)) return null
+    sending = { owner: state.owner, userId: account.id, choices: queued }
+    queued = nothing
+    return sending
+  }
 
   const settle = (answer: AppearanceAnswer) => {
     if (!holds() || !holder) return
@@ -285,9 +333,10 @@ export function createAppearance(
       }
       holder = { tag, username, id, claim: null }
       const defaults = continued || (saved !== null && saved.id !== null && saved.id === userId) ? saved.defaults : undefined
-      state = view(holder, gating, defaults)
+      const entered = view(holder, gating, defaults)
+      state = entered.next
       const next: Resume = {
-        tag, username, id, choices: state.choices, paint: continued ? saved.paint : undefined,
+        tag, username, id, choices: entered.saved, paint: continued ? saved.paint : undefined,
         ...(defaults ? { defaults } : {}),
       }
       if (!same(next, saved)) store.write(resumeKey, next)
@@ -309,13 +358,18 @@ export function createAppearance(
       state = { ...state, offer: null }
       return state
     },
-    heard(defaults: AppearanceChoices | null | undefined) {
+    heard(defaults: AppearanceChoices | null | undefined, edits = false) {
       if (!holds() || !holder) return
+      editable = edits
       if (defaults === undefined) known = undefined
       else {
         const mayBeInFlight = attempt === "pending" || (attempt === null && known !== undefined)
         learn(defaults)
+        unsaved = defaults ? remainingChoices(unsaved, defaults) : nothing
+        if (defaults && holder.id !== null && store.read(publishedKey(holder.id)) !== null) keepCopy(holder.id, defaults)
         if (defaults === null) {
+          keepHere(holder, queued)
+          queued = nothing
           if (attempt === "saved" || attempt === "conflict") attempt = null
         } else if (!mayBeInFlight) reconcile(holder, defaults)
       }
@@ -352,11 +406,48 @@ export function createAppearance(
       if (known) reconcile(holder, known)
       commit(holder, state.offer?.gate ?? false)
     },
-    choose(change: AppearanceChoices) {
-      if (!holds() || !holder) return
+    choose(change: AppearanceChoices): AppearanceEdit | null {
+      if (!holds() || !holder) return null
       const home = homeOf(holder)
       const profile = readProfile(home)
-      writeProfile(home, { ...profile, choices: mergedChoices(profile.choices, change) })
+      const follows = (setting: AppearanceSetting) => editing() && choiceFor(profile.choices, setting) === undefined
+      writeProfile(home, { ...profile, choices: mergedChoices(profile.choices, filteredChoices(change, (setting) => !follows(setting))) })
+      const seen = shown(state.choices)
+      const edits = filteredChoices(change, (setting, value) => follows(setting) && choiceFor(seen, setting) !== value)
+      if (!isFollowing(edits)) {
+        attempt = null
+        unsaved = nothing
+        queued = mergedChoices(queued, edits)
+      }
+      const next = nextEdit(holder)
+      commit(holder, state.offer?.gate ?? false)
+      return next
+    },
+    edited(edit: AppearanceEdit, answer: AppearanceChoices | null): { readonly kept: boolean; readonly next: AppearanceEdit | null } | null {
+      if (!answers(edit) || !holder || edit !== sending) return null
+      sending = null
+      const asked = editing() ? edit.choices : mergedChoices(edit.choices, queued)
+      if (!editing()) queued = nothing
+      const newer = mergedChoices(queued, readProfile(homeOf(holder)).choices)
+      const missing = filteredChoices(remainingChoices(asked, answer ?? known ?? nothing), (setting) => choiceFor(newer, setting) === undefined)
+      const kept = isFollowing(missing)
+      const latest = known ?? answer
+      if (kept && latest) keepCopy(edit.userId, latest)
+      else if (known === null) keepHere(holder, missing)
+      else unsaved = mergedChoices(unsaved, missing)
+      const next = nextEdit(holder)
+      commit(holder, state.offer?.gate ?? false)
+      return { kept, next }
+    },
+    scope(setting: AppearanceSetting, scope: AppearanceScope) {
+      if (!holds() || !holder || !editing()) return
+      const home = homeOf(holder)
+      const profile = readProfile(home)
+      const own = choiceFor(profile.choices, setting)
+      const value = own ?? choiceFor(state.choices, setting) ?? choiceFor(shown(state.choices), setting)
+      if (value === undefined || (own === undefined) === (scope === "shared")) return
+      const change = choiceOf(setting, value)
+      writeProfile(home, { ...profile, choices: scope === "device" ? mergedChoices(profile.choices, change) : remainingChoices(profile.choices, change) })
       commit(holder, state.offer?.gate ?? false)
     },
     async answer(answer: AppearanceAnswer) {

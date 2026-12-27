@@ -96,7 +96,7 @@ const sizes = textSizes.map((size) => {
   if (!scale) throw new Error("Set the " + size + " text scale in web/src/app/styles.css")
   return 16 * Number(scale) / 100
 })
-const { appearance, appearanceKeys } = await import("../src/core/presentation/appearance.ts")
+const { appearance, appearanceHeadings, appearanceKeys } = await import("../src/core/presentation/appearance.ts")
 const { chatFonts, chatFontLabels } = await import("../src/core/presentation/chatFont.ts")
 const { searchTips, searchKeys } = await import("../src/core/presentation/search.ts")
 const panelGap = css.match(/--panel-gap: clamp\(([\d.]+)rem, ([\d.]+)dvh, ([\d.]+)rem\)/)
@@ -192,6 +192,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub struct Panel {pub width:f32, pub height:Option<f32>, pub drawer:bool}",
   ...frames,
   ...Object.entries(appearance).map(([key, text]) => "pub const THEME_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
+  ...Object.entries(appearanceHeadings).map(([key, text]) => "pub const HEADING_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(chatFontLabels).map(([key, text]) => "pub const FONT_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const CHAT_FONTS:&[(&str,Option<&str>)]=&[" + chatFonts.map(({ id, family }) => "(" + JSON.stringify(id) + "," + (family === null ? "None" : "Some(" + JSON.stringify(nativeFonts(fontNames(family))) + ")") + ")").join(",") + "];",
   ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys]].map(([name, hints]) =>

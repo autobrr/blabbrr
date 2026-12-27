@@ -2,6 +2,7 @@ package prefs_test
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -316,7 +317,7 @@ func TestUnreadBadges(t *testing.T) {
 }
 
 func sharing(choices domain.Appearance) domain.PreferencesChange {
-	return domain.PreferencesChange{ShareAppearance: &domain.AppearanceShare{UserID: "a1", Choices: choices}}
+	return domain.PreferencesChange{ShareAppearance: &domain.AppearanceWrite{UserID: "a1", Choices: choices}}
 }
 
 func TestAnAppearanceIsSharedOnceAndSurvivesOlderChanges(t *testing.T) {
@@ -346,6 +347,81 @@ func TestAnAppearanceIsSharedOnceAndSurvivesOlderChanges(t *testing.T) {
 				t.Fatalf("%s: repeating a change moved the revision to %d (%v)", name, same.Revision, err)
 			}
 		}
+	}
+}
+
+func editing(choices domain.Appearance) domain.PreferencesChange {
+	return domain.PreferencesChange{ChangeAppearance: &domain.AppearanceWrite{UserID: "a1", Choices: choices}}
+}
+
+func TestAnEditOfASharedAppearanceKeepsWhatItLeavesOut(t *testing.T) {
+	if got, err := prefs.Apply(prefs.Default(), editing(domain.Appearance{Theme: "nord"})); !errors.Is(err, prefs.ErrAppearanceUnshared) || differs(got, prefs.Default()) {
+		t.Fatalf("an edit before the first publication gave %+v (%v)", got, err)
+	}
+	untouched, err := prefs.Apply(prefs.Default(), sharing(domain.Appearance{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := prefs.Apply(untouched, editing(domain.Appearance{Variations: map[string]string{"nord": "frost"}}))
+	if want := (domain.Appearance{Variations: map[string]string{"nord": "frost"}}); err != nil || !reflect.DeepEqual(*first.Appearance, want) {
+		t.Errorf("the first accent gave %+v (%v)", first.Appearance, err)
+	}
+	look := domain.Appearance{Theme: "from-a-newer-client", Mode: "sepia", Font: "inter", Size: "large", Variations: map[string]string{"nord": "frost", "wave": "green"}}
+	for name, test := range map[string]struct {
+		edit domain.Appearance
+		want func(*domain.Appearance)
+	}{
+		"theme":           {domain.Appearance{Theme: "nord"}, func(a *domain.Appearance) { a.Theme = "nord" }},
+		"mode":            {domain.Appearance{Mode: "dark"}, func(a *domain.Appearance) { a.Mode = "dark" }},
+		"font":            {domain.Appearance{Font: "theme"}, func(a *domain.Appearance) { a.Font = "theme" }},
+		"size":            {domain.Appearance{Size: "huge"}, func(a *domain.Appearance) { a.Size = "huge" }},
+		"accent":          {domain.Appearance{Variations: map[string]string{"nord": "aurora"}}, func(a *domain.Appearance) { a.Variations["nord"] = "aurora" }},
+		"another accent":  {domain.Appearance{Variations: map[string]string{"later": "teal"}}, func(a *domain.Appearance) { a.Variations["later"] = "teal" }},
+		"theme and mode":  {domain.Appearance{Theme: "nord", Mode: "light"}, func(a *domain.Appearance) { a.Theme, a.Mode = "nord", "light" }},
+		"nothing at all":  {domain.Appearance{}, func(*domain.Appearance) {}},
+		"the same choice": {domain.Appearance{Size: "large"}, func(*domain.Appearance) {}},
+	} {
+		shared, err := prefs.Apply(prefs.Default(), sharing(look))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := look
+		want.Variations = maps.Clone(look.Variations)
+		test.want(&want)
+		revision := shared.Revision
+		if !reflect.DeepEqual(want, look) {
+			revision++
+		}
+		got, err := prefs.Apply(shared, editing(test.edit))
+		if err != nil || got.Revision != revision || !reflect.DeepEqual(*got.Appearance, want) {
+			t.Errorf("%s: got %+v at %d (%v), want %+v at %d", name, got.Appearance, got.Revision, err, want, revision)
+		}
+		if !reflect.DeepEqual(*shared.Appearance, look) {
+			t.Errorf("%s: the edit changed the saved appearance in place to %+v", name, shared.Appearance)
+		}
+	}
+}
+
+func TestAnEditThatDoesNotFitIsRefusedWhole(t *testing.T) {
+	full := make(map[string]string)
+	for i := range 500 {
+		full[strconv.Itoa(i)] = "red"
+	}
+	shared, err := prefs.Apply(prefs.Default(), sharing(domain.Appearance{Variations: full}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]domain.Appearance{
+		"a long theme":     {Theme: strings.Repeat("a", 101), Size: "large"},
+		"an empty accent":  {Theme: "nord", Variations: map[string]string{"1": ""}},
+		"one accent extra": {Theme: "nord", Variations: map[string]string{"nord": "frost"}},
+	} {
+		if got, err := prefs.Apply(shared, editing(edit)); err == nil || differs(got, shared) {
+			t.Errorf("%s was accepted: %+v", name, got.Appearance)
+		}
+	}
+	if got, err := prefs.Apply(shared, editing(domain.Appearance{Variations: map[string]string{"1": "blue"}})); err != nil || got.Appearance.Variations["1"] != "blue" {
+		t.Errorf("a full list refused a change of one accent: %v", err)
 	}
 }
 

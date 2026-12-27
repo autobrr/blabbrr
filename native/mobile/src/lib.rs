@@ -1127,6 +1127,100 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_keeps_one_setting_and_changes_the_rest_for_every_device() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let requests = asked.clone();
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => {
+                ("200 OK", r#"{"username":"fox","userId":"f1"}"#)
+            }
+            _ if line.starts_with("GET /api/version ") => (
+                "200 OK",
+                r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["user-identity","shared-appearance","shared-appearance-edits"]}"#,
+            ),
+            _ if line.starts_with("GET /api/events") => (
+                "200 OK",
+                concat!(
+                    "event: snapshot\ndata: ",
+                    r#"{"head":0,"networks":[],"buffers":[],"preferences":{"revision":2,"appearance":{"theme":"catppuccin","size":"small"}}}"#,
+                    "\n\n"
+                ),
+            ),
+            _ if line.starts_with("PATCH /api/preferences ") => {
+                requests
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_slice::<Value>(body).unwrap());
+                (
+                    "200 OK",
+                    r#"{"revision":3,"appearance":{"theme":"dracula","size":"small"}}"#,
+                )
+            }
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let worn = |update: &Value| update["view"]["appearance"].clone();
+        let folder = tempdir("scopes");
+        let host = Recorder::default();
+        let client = Client::start_build(
+            host.clone(),
+            folder.clone(),
+            Build::stamped("1.5.0", "1.2.0"),
+        );
+        client.send(json!({"op":"connect","server":server,"remember":false,"appearance":{}}));
+        let update = host.wait("update", |update| {
+            worn(update)["scopes"]["size"]["scope"] == "shared"
+        });
+        let size = &worn(&update)["scopes"]["size"];
+        assert_eq!(size["setting"], "size");
+        assert!(size["label"].is_string());
+        assert_eq!(size["choices"][0]["id"], "device");
+        assert!(size["choices"][0]["label"].is_string());
+
+        let accent = &worn(&update)["scopes"]["accent"]["setting"];
+        assert_eq!(*accent, json!({"accent":"catppuccin"}));
+        client.send(json!({"op":"scopeAppearance","setting":accent,"scope":"device"}));
+        client
+            .send(json!({"op":"chooseAppearance","change":{"variations":{"catppuccin":"peach"}}}));
+        let update = host.wait("update", |update| {
+            worn(update)["variations"]["catppuccin"] == "peach"
+        });
+        assert_eq!(worn(&update)["scopes"]["accent"]["scope"], "device");
+        let picker = client.ask(json!({
+            "kind":"appearance","choice":worn(&update),"preview":null,"dark":true
+        }));
+        assert_eq!(picker["variation"], "peach");
+        assert_eq!(
+            picker["scope"],
+            "Only changes to your theme and color mode apply across devices."
+        );
+
+        client.send(json!({"op":"scopeAppearance","setting":"size","scope":"device"}));
+        client.send(json!({"op":"chooseAppearance","change":{"size":"larger"}}));
+        let update = host.wait("update", |update| worn(update)["size"] == "larger");
+        assert_eq!(worn(&update)["scopes"]["size"]["scope"], "device");
+        assert!(asked.lock().unwrap().is_empty());
+        client.send(json!({"op":"chooseAppearance","change":{"theme":"dracula"}}));
+        host.wait("update", |update| {
+            worn(update)["share"]["state"] == "saving"
+        });
+        let update = host.wait("update", |update| {
+            worn(update)["theme"] == "dracula" && worn(update)["share"]["state"] == "shared"
+        });
+        assert_eq!(worn(&update)["size"], "larger");
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [json!({"changeAppearance":{"userId":"f1","choices":{"theme":"dracula"}}})]
+        );
+        host.0.lock().unwrap().clear();
+        client.send(json!({"op":"scopeAppearance","setting":"size","scope":"shared"}));
+        let update = host.wait("update", |update| worn(update)["size"] == "small");
+        assert_eq!(worn(&update)["scopes"]["size"]["scope"], "shared");
+        drop(client);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_phone_finds_the_owner_of_a_previous_appearance_by_server_address() {
         let server = identified_server();
         for (index, (address, offered)) in [

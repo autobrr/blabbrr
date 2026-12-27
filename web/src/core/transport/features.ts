@@ -9,6 +9,7 @@ export const featureNeeds = {
   "user-identity": [],
   "conversation-close": ["closeChats"],
   "shared-appearance": ["shareAppearance", "preferences"],
+  "shared-appearance-edits": ["changeAppearance"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

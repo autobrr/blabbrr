@@ -1,5 +1,6 @@
 use super::*;
 use crate::appearance::Picker;
+use blabbrr_core::{AppearanceScope, SettingScope};
 
 impl Window {
     pub(super) fn shown_look(&self) -> Value {
@@ -60,20 +61,88 @@ impl Window {
         })))
     }
 
-    pub(super) fn theme_setting(&self, small: bool) -> El {
+    pub(super) fn scoped(
+        &self,
+        id: &str,
+        title: &str,
+        hint: Option<&str>,
+        scope: Option<(&str, &SettingScope)>,
+        room: f32,
+    ) -> El {
+        let rem = self.rem();
+        let heading = super::heading(&format!("setting-title-{id}"), title, rem);
+        let divided = id != "0" || self.chat.appearance.offer.is_some();
+        let group = framed(&format!("setting-{id}"), divided, title, rem);
+        let explained = |group: El| match hint {
+            None => group,
+            Some(hint) => described(group, &format!("setting-hint-{id}"), hint, rem),
+        };
+        let Some((name, scope)) = scope else {
+            return explained(group.child(heading));
+        };
+        let choice = self.scope_choice(name, scope);
+        if room < 30. * rem {
+            return explained(group.child(heading)).child(choice);
+        }
+        explained(
+            group.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(0.75 * rem)
+                    .child(heading.w(0.).grow(1.))
+                    .child(choice),
+            ),
+        )
+    }
+
+    fn scope_choice(&self, name: &str, scope: &SettingScope) -> El {
+        let rem = self.rem();
+        let unit = layout::SPACING * rem;
+        let mut choices = chrome::radios(&format!("scope-{name}"), &scope.label)
+            .flex_wrap()
+            .gaps(0., 2. * unit)
+            .mx(-unit)
+            .my(-unit);
+        for choice in &scope.choices {
+            let id = choice.id;
+            let setting = scope.setting.clone();
+            let place = match id {
+                AppearanceScope::Device => "device",
+                AppearanceScope::Shared => "shared",
+            };
+            choices = choices.child(
+                chrome::plain_radio(
+                    &format!("scope-{name}-{place}"),
+                    &choice.label,
+                    id == scope.scope,
+                    rem,
+                )
+                .on_press(move |s: &mut Window| {
+                    s.chat.scope_appearance(&setting, id);
+                    s.follow_appearance();
+                    s.version += 1;
+                }),
+            );
+        }
+        choices
+    }
+
+    pub(super) fn theme_settings(&self, room: f32) -> Vec<El> {
         let rem = self.rem();
         let theme = selected(&self.look);
         let name = string(&theme["name"]);
         let picker = Picker::default();
-        let mut group = titled(
-            "setting-0",
-            "setting-title-0",
-            self.chat.appearance.offer.is_some(),
+        let scopes = self.chat.appearance.scopes.as_ref();
+        let mut group = self.scoped(
+            "0",
             layout::THEME_THEME,
-            rem,
+            None,
+            scopes.map(|s| ("theme", &s.theme)),
+            room,
         );
         let Some(panel) = self.chat.appearance(&self.look, None, theme::system_dark()) else {
-            return group;
+            return vec![group];
         };
         let words = col()
             .min_w(0.)
@@ -108,14 +177,38 @@ impl Window {
                 .child(rune::icon(&chrome::RIGHT, rem).color(dim()))
                 .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
         );
-        group = group.child(picker.modes(&panel, rem, small));
-        if panel.variation.is_some() || panel.modes.locked {
-            group = group.child(picker.details(&panel, rem));
-        }
-        group
+        let modes = picker.modes(&panel, rem, room < 25. * rem);
+        let Some(scopes) = scopes else {
+            group = group.child(modes);
+            if panel.variation.is_some() || panel.modes.locked {
+                group = group.child(picker.details(&panel, rem));
+            }
+            return vec![group];
+        };
+        let mode = self
+            .scoped(
+                "mode",
+                layout::HEADING_MODE,
+                None,
+                Some(("mode", &scopes.mode)),
+                room,
+            )
+            .child(modes.h(9. * layout::SPACING * rem))
+            .children(picker.restriction(&panel, rem));
+        let accent = scopes.accent.as_ref().map(|scope| {
+            self.scoped(
+                "accent",
+                layout::HEADING_ACCENT,
+                None,
+                Some(("accent", scope)),
+                room,
+            )
+            .child(picker.accents(&panel, rem))
+        });
+        [group, mode].into_iter().chain(accent).collect()
     }
 
-    pub(super) fn font_setting(&self, small: bool) -> Option<El> {
+    pub(super) fn font_setting(&self, small: bool, room: f32) -> Option<El> {
         let rem = self.rem();
         let panel = self.chat.chat_font(
             self.chat_font_id(),
@@ -143,8 +236,10 @@ impl Window {
                         )
                         .px(0.125 * rem)
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            tx.scroll_into_view("font-keep");
-                            s.form.font_trial = Some(id.clone());
+                            s.form.font_trial = (id != s.chat_font_id()).then(|| id.clone());
+                            if s.form.font_trial.is_some() {
+                                tx.scroll_into_view("font-keep");
+                            }
                             s.version += 1;
                         }),
                 );
@@ -197,11 +292,14 @@ impl Window {
             .gap(0.5 * rem)
             .child(action(cancel))
             .child(action(keep));
-        Some(
-            setting(2, layout::FONT_TITLE, layout::FONT_HINT, rem)
-                .child(choices)
-                .child(preview)
-                .child(actions),
-        )
+        let scopes = self.chat.appearance.scopes.as_ref();
+        let group = self.scoped(
+            "2",
+            layout::FONT_TITLE,
+            Some(layout::FONT_HINT),
+            scopes.map(|s| ("font", &s.font)),
+            room,
+        );
+        Some(group.child(choices).child(preview).child(actions))
     }
 }

@@ -14,7 +14,7 @@ function initial(): State {
       readUpTo: 0, newest: 1, unread: 1, mentions: 0, topic: { text: `News for room ${i}` },
     })),
     link: "live", active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
-    support: { "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true, "conversation-pins": true, "user-identity": true, "conversation-close": false, "shared-appearance": true },
+    support: { "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true, "conversation-pins": true, "user-identity": true, "conversation-close": false, "shared-appearance": true, "shared-appearance-edits": true },
   }
 }
 

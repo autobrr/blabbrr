@@ -429,6 +429,47 @@ pub struct WornAppearance {
     pub size: String,
     pub offer: Option<AppearanceOffer>,
     pub share: Option<AppearanceShare>,
+    pub scopes: Option<AppearanceScopes>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceScopes {
+    pub theme: SettingScope,
+    pub mode: SettingScope,
+    pub accent: Option<SettingScope>,
+    pub size: SettingScope,
+    pub font: SettingScope,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct SettingScope {
+    pub setting: AppearanceSetting,
+    pub label: String,
+    pub scope: AppearanceScope,
+    pub choices: Vec<ScopeChoice>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct ScopeChoice {
+    pub id: AppearanceScope,
+    pub label: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceSetting {
+    Theme,
+    Mode,
+    Font,
+    Size,
+    Accent(String),
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceScope {
+    Device,
+    Shared,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -451,6 +492,8 @@ pub enum AppearanceSharing {
     Saved,
     Conflict,
     Shared,
+    Saving,
+    Unsaved,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -1109,6 +1152,9 @@ impl Chat {
     }
     pub fn share_appearance(&mut self) {
         self.apply(json!({"op":"shareAppearance"}));
+    }
+    pub fn scope_appearance(&mut self, setting: &AppearanceSetting, scope: AppearanceScope) {
+        self.apply(json!({"op":"scopeAppearance","setting":setting,"scope":scope}));
     }
     pub fn take_appearance_record(&mut self) -> Option<Value> {
         self.appearance_record.take()

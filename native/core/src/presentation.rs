@@ -374,6 +374,7 @@ pub struct Appearance {
     pub swatch: String,
     pub variation: Option<String>,
     pub modes: ThemeModes,
+    pub scope: Option<String>,
 }
 
 impl Chat {

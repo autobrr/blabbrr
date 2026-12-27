@@ -1,19 +1,19 @@
-import { useId } from "react"
+import { useId, type ReactNode } from "react"
 
 import { textLabels, textSetting, textSizeFor, textSizes } from "@/core/presentation"
 import { useSession } from "../kit"
 import { ToggleGroup, ToggleGroupItem } from "../primitives"
+import { SettingHeading } from "./SettingHeading"
 import { useTextSize } from "./text"
 
-export function TextSettings() {
+export function TextSettings({ scope }: { readonly scope: ReactNode }) {
   const session = useSession()
   const size = useTextSize()
   const headingId = useId()
   const hintId = useId()
   return (
     <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
-      <h3 id={headingId}>{textSetting.title}</h3>
-      <p id={hintId} className="settings-hint">{textSetting.hint}</p>
+      <SettingHeading id={headingId} title={textSetting.title} hint={{ id: hintId, text: textSetting.hint }} scope={scope} />
       <ToggleGroup
         type="single"
         variant="outline"

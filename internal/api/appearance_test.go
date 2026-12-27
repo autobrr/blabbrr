@@ -84,3 +84,51 @@ func TestASharedAppearanceReachesOpenAndNewStreams(t *testing.T) {
 		t.Errorf("the next snapshot is %s", snapshot.data)
 	}
 }
+
+func TestASharedAppearanceIsEditedOnlyByItsUser(t *testing.T) {
+	users := startTwoUsers(t)
+	const path = "api/preferences"
+	share := func(user string) string {
+		return `{"shareAppearance":{"userId":"` + user + `","choices":{"theme":"tomorrow","font":"inter","variations":{"nord":"frost"}}}}`
+	}
+	edit := func(user, choices string) string {
+		return `{"changeAppearance":{"userId":"` + user + `","choices":` + choices + `}}`
+	}
+	saved := func(reply string) domain.Preferences {
+		t.Helper()
+		var preferences domain.Preferences
+		if err := json.Unmarshal([]byte(reply), &preferences); err != nil {
+			t.Fatal(err)
+		}
+		return preferences
+	}
+	users.ada.expect("an edit before sharing", http.MethodPatch, path, edit(users.adaID, `{"size":"large"}`), http.StatusConflict)
+	users.ada.expect("ada shares", http.MethodPatch, path, share(users.adaID), http.StatusOK)
+	users.bryn.expect("bryn shares", http.MethodPatch, path, share(users.brynID), http.StatusOK)
+	watching := streamWith(t, &http.Client{Jar: users.ada.client.Jar}, users.server.URL+"/api/events")
+	watching.next(t, "snapshot")
+
+	newBrowser(t, users.server, "/").expect("a stranger edits", http.MethodPatch, path, edit(users.adaID, `{"size":"large"}`), http.StatusUnauthorized)
+	for _, user := range []string{users.brynID, "", "gone"} {
+		refused := users.ada.expect("editing for "+user, http.MethodPatch, path, strings.Replace(edit(user, `{"size":"large"}`), "{", `{"emoticons":false,`, 1), http.StatusForbidden)
+		if strings.Contains(refused, users.adaID) || strings.Contains(refused, users.brynID) {
+			t.Errorf("the refusal names a user: %s", refused)
+		}
+	}
+	users.ada.expect("an impossible edit", http.MethodPatch, path, edit(users.adaID, `{"size":"`+strings.Repeat("a", 101)+`"}`), http.StatusBadRequest)
+	if got := saved(users.ada.expect("reading", http.MethodGet, path, "", http.StatusOK)); got.Revision != 1 || !got.Emoticons {
+		t.Fatalf("a refused edit saved %+v", got)
+	}
+
+	reply := users.ada.expect("ada edits", http.MethodPatch, path, edit(users.adaID, `{"size":"large","spacing":"wide","variations":{"wave":"green"}}`), http.StatusOK)
+	want := &domain.Appearance{Theme: "tomorrow", Font: "inter", Size: "large", Variations: map[string]string{"nord": "frost", "wave": "green"}}
+	if got := saved(reply); got.Revision != 2 || !reflect.DeepEqual(got.Appearance, want) {
+		t.Errorf("the edit answered %+v at %d, want %+v", got.Appearance, got.Revision, want)
+	}
+	if got := saved(watching.next(t, "preferences").data); !reflect.DeepEqual(got.Appearance, want) {
+		t.Errorf("open streams heard %+v, want %+v", got.Appearance, want)
+	}
+	if got := saved(users.bryn.expect("bryn reads", http.MethodGet, path, "", http.StatusOK)); got.Revision != 1 || got.Appearance.Size != "" {
+		t.Errorf("the edit reached another user: %+v", got.Appearance)
+	}
+}

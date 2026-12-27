@@ -56,6 +56,8 @@ A phone now keeps getting alerts when nobody mentions you in the first 24 hours 
 
 Choose [**Share this device’s appearance**](chat.md#share-your-appearance-across-devices) in **Settings → Appearance** to give your other devices the same theme, color mode, accents, chat font and text size. Each device keeps any settings you’ve already changed there.
 
+For larger text on your laptop, set **Text size** to **This device only** before changing it. You can still share your theme and chat font. Choose [**Use shared default**](chat.md#keep-one-setting-on-this-device) to follow the shared text size again.
+
 ### Keep your appearance on a shared computer
 
 On an updated server, the web and desktop apps remember your colors and text settings separately for each account. If you’ve customized blabbrr, [choose whether to keep those settings](chat.md#keep-your-appearance-after-an-update) the next time chat opens.
