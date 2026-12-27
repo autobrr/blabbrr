@@ -83,6 +83,12 @@ func TestRealSojuReplaysAreNotAnsweredWithAnyLogin(t *testing.T) {
 					reader = startReader(t, path)
 					everyoneHears("missed private")
 					for i, network := range networks {
+						// The catch-up brings one chat after the other, so the private chat can be complete before the room.
+						if _, _, soju := sojuBinding(logins[i]); soju {
+							reader.catchesUp(t, network)
+						}
+					}
+					for i, network := range networks {
 						room := said(network, "#lounge")
 						if got := textsOf(room); !slices.Equal(got, want) {
 							t.Fatalf("with %s the room reads %q, want %q", logins[i].Name, got, want)
