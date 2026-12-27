@@ -333,6 +333,32 @@ func (c *catchUp) release(entry heldEntry, chat string) {
 	})
 }
 
+// saveSent saves your own messages to a chat that still wait for their place,
+// so they can be deleted with it.
+func (c *catchUp) saveSent(chat string) (sent bool, err error) {
+	if c == nil || c.hold == nil {
+		return false, nil
+	}
+	var own, stay []heldEntry
+	for _, each := range c.hold.entries {
+		if each.run != nil && domain.Fold(each.line.Target) == domain.Fold(chat) {
+			own = append(own, each)
+		} else {
+			stay = append(stay, each)
+		}
+	}
+	c.hold.entries = stay
+	for _, each := range own {
+		each.line.Settled = func(kept bool) {
+			if !kept {
+				err = errUnsaved
+			}
+		}
+		c.hand(each)
+	}
+	return len(own) > 0, err
+}
+
 // drop forgets a held line that stays in soju.
 func (c *catchUp) drop(entry heldEntry) {
 	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool { return each.number == entry.number })

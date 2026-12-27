@@ -239,12 +239,17 @@ func (a *Archive) targets(from, to time.Time, limit int) []Archived {
 }
 
 func (a *Archive) turn(lines []Archived) {
-	for start, end := 0, 0; a.Turned > 0 && start < len(lines); start = end {
-		for end = start; end < len(lines) && lines[end].At.Equal(lines[start].At); end++ {
+	if a.Turned == 0 {
+		return
+	}
+	for len(lines) > 0 {
+		end := slices.IndexFunc(lines, func(l Archived) bool { return !l.At.Equal(lines[0].At) })
+		if end < 0 {
+			end = len(lines)
 		}
-		moment := lines[start:end]
-		by := a.Turned % len(moment)
-		copy(moment, slices.Concat(moment[by:], moment[:by]))
+		by := a.Turned % end
+		copy(lines, slices.Concat(lines[by:end], lines[:by]))
+		lines = lines[end:]
 	}
 }
 

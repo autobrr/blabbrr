@@ -104,19 +104,12 @@ func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config doma
 		b.leaveSoju(ctx, running.id)
 		return nil
 	}
-	c := &catchUp{bouncer: b, network: running.id, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
-	source := sourceOf(config)
-	mark, err := b.reader.SojuMark(ctx, running.id)
-	switch {
-	case errors.Is(err, history.ErrNotFound), err == nil && mark.Source != "" && mark.Source != source:
-		c.mark.Source = source
-	case err != nil:
-		c.log.Error().Err(err).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
+	mark, marked, err := b.store.EnterSoju(ctx, running.id, sourceOf(config))
+	if err != nil {
+		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
 		return nil
-	default:
-		c.mark, c.marked, c.newest = mark, true, mark.At
-		c.mark.Source = source
 	}
+	c := &catchUp{bouncer: b, network: running.id, mark: mark, marked: marked, newest: mark.At, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
 	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	running.catchUp = c
 	b.catchUps.Go(c.run)
@@ -331,6 +324,13 @@ func (c *catchUp) hides(target string, hidden history.HiddenMessage) {
 	c.write()
 }
 
+func (c *catchUp) looksAt() history.SojuMark {
+	if c == nil {
+		return history.SojuMark{}
+	}
+	return c.mark
+}
+
 func (c *catchUp) arrived(chat string) domain.UnixMilli {
 	if c == nil {
 		return 0
@@ -470,6 +470,7 @@ func (c *catchUp) stop() {
 		return
 	}
 	c.close()
+	c.bouncer.intake.flush()
 	if c.current && !c.broken {
 		c.write()
 	}
