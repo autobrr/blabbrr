@@ -16,6 +16,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/hub"
@@ -604,6 +605,55 @@ func TestAMessageThatCouldNotBeSavedIsFetched(t *testing.T) {
 	s.reads(t, "#lounge", "one", "refused")
 }
 
+func (s *awaySoju) refuses(t *testing.T, text string) {
+	t.Helper()
+	backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN new.text='`+text+`' BEGIN SELECT RAISE(ABORT,'no room'); END`)
+}
+
+func TestAChatWaitsForItsMessageThatCouldNotBeSaved(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.refuses(t, "refused")
+		s.server.HoldArchive()
+		s.server.Say("zeph", "#lounge", "refused")
+		holds(t, "the failed save", func() bool { caught, _ := s.state(t); return !caught })
+		backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+		s.server.Say("zeph", "#lounge", "later")
+		s.server.Say("wren", "silt", "another chat")
+		s.reads(t, "wren", "another chat")
+		if _, held := s.state(t); held != 1 {
+			t.Errorf("%d messages are held", held)
+		}
+		s.server.ReleaseArchive()
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "refused", "later")
+	})
+}
+
+func TestAChatGoesOnWhenItsMessageCanNeverBeSaved(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.refuses(t, "refused")
+	began := time.Now()
+	s.server.Say("zeph", "#lounge", "refused")
+	holds(t, "the failed save", func() bool { caught, _ := s.state(t); return !caught })
+	s.server.Say("zeph", "#lounge", "one")
+	s.reads(t, "#lounge", "one")
+	if waited := time.Since(began); waited > holdLimit+holdLimit/2 {
+		t.Errorf("a live message waited %s", waited)
+	}
+	began = time.Now()
+	s.server.Say("zeph", "#lounge", "refused")
+	s.server.Say("zeph", "#lounge", "two")
+	s.reads(t, "#lounge", "one", "two")
+	if waited := time.Since(began); waited > holdLimit/2 {
+		t.Errorf("a live message waited %s after the hold", waited)
+	}
+}
+
 func TestManyLostConnectionsAskSojuOneAtATime(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)
@@ -989,6 +1039,33 @@ func TestLiveChatNeverWaitsForALookThatIsStillFarAway(t *testing.T) {
 	}
 }
 
+func TestLiveChatWaitsForAMissedMessageAfterEveryReconnect(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	for range 3 {
+		s.server.DropConnections()
+		s.signsIn(t)
+		s.catchesUp(t)
+	}
+	s.server.Say("zeph", "#lounge", "ok")
+	s.reads(t, "#lounge", "ok")
+	at := time.UnixMilli(int64(s.room(t, "#lounge")[0].Time)).Truncate(time.Second)
+	s.server.HoldArchive()
+	s.server.DropConnections()
+	s.signsIn(t)
+	for _, text := range []string{"ok", "later"} {
+		s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text})
+		again := loungeLine(text, at)
+		again.Repeated = true
+		s.do(t, func(*catchUp) { s.receives(again) })
+	}
+	rest(t.Context(), 2*siftWait)
+	s.server.ReleaseArchive()
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "ok", "ok", "later")
+}
+
 func TestWhatSojuRepeatsIsComparedHoweverItIsLetGo(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)
@@ -1037,6 +1114,7 @@ func TestAFailedSaveEndsWhatLiveMessagesProve(t *testing.T) {
 		"your own":      func(_ *catchUp, line *ircconn.Line) { s.b.sent(s.id, line, true) },
 	} {
 		s.do(t, func(c *catchUp) {
+			c.earliest.Store(time.Now().Add(time.Hour).UnixMilli())
 			first, ok := loungeLine(name, at), loungeLine("ok "+name, at)
 			s.receives(first)
 			s.b.intake.flush()

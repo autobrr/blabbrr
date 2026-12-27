@@ -246,7 +246,7 @@ func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistor
 		c.log.Error().Err(err).Msg("could not read the newest message")
 	}
 	c.head, c.mixed = head, false
-	if !hasHistory || !c.marked || c.closed || c.hold == nil && time.UnixMilli(c.earliest.Load()).After(time.Now().Add(catchUpSoon)) {
+	if !hasHistory || !c.marked || c.closed || c.hold == nil && !c.soon() {
 		c.giveUp()
 	} else {
 		c.startHold()
@@ -254,6 +254,11 @@ func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistor
 	if hasHistory {
 		c.start()
 	}
+}
+
+// soon reports whether the next look at soju is close enough to wait for.
+func (c *catchUp) soon() bool {
+	return !time.UnixMilli(c.earliest.Load()).After(time.Now().Add(catchUpSoon))
 }
 
 // compares reports whether this sign-in fetches everything since the mark.
@@ -302,6 +307,7 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	case !kept:
 		c.mixed = true
 		c.lost(line)
+		c.holdAfter(line)
 		c.again()
 		return
 	case !line.Kind.Conversational() || line.Unconfirmed || line.Refused:
@@ -524,6 +530,9 @@ func (c *catchUp) run() {
 			}
 			c.problem.Store(&err)
 			ended, wait = time.Now(), min(max(2*wait, catchUpFirst), catchUpLast)
+			if err == nil {
+				wait = min(wait, catchUpSoon)
+			}
 			c.earliest.Store(ended.Add(wait).UnixMilli())
 			if err == nil {
 				break
