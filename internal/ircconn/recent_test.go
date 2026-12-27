@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,7 +16,21 @@ import (
 )
 
 func upstreamWith(archive *simnet.Archive) simnet.Options {
-	return simnet.Options{Upstreams: []simnet.Upstream{{Name: "sim", Nick: "silt", State: "connected", Archive: archive}}}
+	rooms := []string{"No channel configured."}
+	for name := range archive.Chats {
+		if !domain.IsChannelName(name) {
+			continue
+		}
+		status := " [joined]"
+		if slices.Contains(archive.Detached, name) {
+			status = " [joined, detached]"
+		}
+		rooms = append(rooms, name+status)
+	}
+	if len(rooms) > 1 {
+		rooms = rooms[1:]
+	}
+	return simnet.Options{Upstreams: []simnet.Upstream{{Name: "sim", Nick: "silt", State: "connected", Archive: archive, Channels: rooms}}}
 }
 
 func TestTheEdgeCountsWhatSojuHadFromTheLastMoment(t *testing.T) {
@@ -150,5 +166,96 @@ func TestAPageOfDetachedChannelsHidesNoNewerChat(t *testing.T) {
 	edge, err := openOldChatsOn(t, upstreamWith(archive)).Edge(t.Context())
 	if err != nil || edge.At != domain.UnixMilli(at.UnixMilli()) {
 		t.Errorf("the edge is %+v, %v, want %d", edge, err, at.UnixMilli())
+	}
+}
+
+// everyChat reads the whole list and fails when it takes more pages than that.
+func everyChat(t *testing.T, list *ircconn.ChatList, pages int, before func(page int)) []string {
+	t.Helper()
+	var names []string
+	for page := range pages {
+		if before != nil {
+			before(page)
+		}
+		chats, err := list.More(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, chat := range chats {
+			names = append(names, chat.Name)
+		}
+		if list.Last {
+			slices.Sort(names)
+			return names
+		}
+	}
+	t.Fatalf("the list goes on after %d pages with %d chats", pages, len(names))
+	return nil
+}
+
+func TestDetachedChannelsEndNoListEarly(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	for _, detached := range []int{950, 1000} {
+		t.Run(strconv.Itoa(detached), func(t *testing.T) {
+			archive := &simnet.Archive{Chats: make(map[string][]simnet.Archived)}
+			for i := range detached {
+				name := fmt.Sprint("#away", i)
+				archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i-2000) * time.Second), Nick: "zeph", Text: "old"}}
+				archive.Detached = append(archive.Detached, name)
+			}
+			var want []string
+			for i := range 100 {
+				name := fmt.Sprint("friend", i)
+				archive.Chats[name] = []simnet.Archived{{At: at.Add(time.Duration(i) * time.Second), Nick: name, Text: "new"}}
+				want = append(want, name)
+			}
+			slices.Sort(want)
+			list := openOldChatsOn(t, upstreamWith(archive)).ChatsSince(domain.UnixMilli(at.Add(-2 * time.Hour).UnixMilli()))
+			got := everyChat(t, list, 5, nil)
+			if list.Crowded {
+				t.Error("the list is called crowded")
+			}
+			// A page with nothing but detached channels names no time to go on from.
+			if detached == 1000 {
+				want = nil
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("it lists %d chats, want %d", len(got), len(want))
+			}
+		})
+	}
+}
+
+func TestAListEndsWhileItsChatsKeepChanging(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	archive := &simnet.Archive{Live: true, Chats: map[string][]simnet.Archived{"#busy": {{At: at, Nick: "zeph", Text: "first"}}}}
+	for i := range 999 {
+		name := fmt.Sprint("#away", i)
+		archive.Chats[name] = []simnet.Archived{{At: at.Add(-time.Hour), Nick: "zeph", Text: "old"}}
+		archive.Detached = append(archive.Detached, name)
+	}
+	options := upstreamWith(archive)
+	server, chats := oldChatsAndServer(t, options)
+	got := everyChat(t, chats.ChatsSince(domain.UnixMilli(at.UnixMilli())), 5, func(page int) {
+		server.Keep("#busy", simnet.Archived{At: at.Add(time.Duration(page+1) * time.Second), Nick: "zeph", Text: "more"})
+	})
+	if !slices.Equal(got, []string{"#busy"}) {
+		t.Errorf("it lists %q", got)
+	}
+}
+
+func TestAListKnowsWhenSojuCannotNameEveryChat(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, tied := range []int{999, 1100} {
+		archive := &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{"later": {{At: at.Add(time.Minute), Nick: "later", Text: "new"}}}}
+		for i := range tied {
+			name := fmt.Sprint("friend", i)
+			archive.Chats[name] = []simnet.Archived{{At: at, Nick: name, Text: "restored"}}
+		}
+		list := openOldChatsOn(t, upstreamWith(archive)).ChatsSince(domain.UnixMilli(at.UnixMilli()))
+		got := everyChat(t, list, 5, nil)
+		if crowded := tied > 1000; list.Crowded != crowded || len(got) != min(tied, 1000)+1 {
+			t.Errorf("%d chats from one time: it lists %d and is crowded: %v", tied, len(got), list.Crowded)
+		}
 	}
 }

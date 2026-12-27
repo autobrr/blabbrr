@@ -155,8 +155,6 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 		return domain.SojuFailed, "This network no longer connects through soju.", true
 	case errors.Is(err, errSojuDisabled):
 		return domain.SojuFailed, "This network is disconnected. Connect it and try again.", true
-	case errors.Is(err, history.ErrNothingReserved):
-		return domain.SojuFailed, "Old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server.", true
 	case errors.Is(err, history.ErrTooManyMessages):
 		return domain.SojuFailed, "soju has more old messages than blabbrr can add to one network.", true
 	case errors.Is(err, ircconn.ErrHistoryFailed) && w.chat != "":

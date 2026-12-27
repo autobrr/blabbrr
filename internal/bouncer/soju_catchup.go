@@ -105,13 +105,12 @@ type missedPage struct {
 func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
 	running.catchUp.stop()
 	running.catchUp = nil
-	username, name, soju := sojuBinding(config)
-	if !soju {
+	if _, _, soju := sojuBinding(config); !soju {
 		b.leaveSoju(ctx, running.id)
 		return nil
 	}
 	c := &catchUp{bouncer: b, network: running.id, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
-	source := sojuAccount(username, name)
+	source := sourceOf(config)
 	mark, err := b.reader.SojuMark(ctx, running.id)
 	switch {
 	case errors.Is(err, history.ErrNotFound), err == nil && mark.Source != "" && mark.Source != source:
@@ -584,9 +583,8 @@ type cut struct {
 func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUpPlan) error {
 	var blocked map[string]bool
 	var waiting []*missedChat
-	named := make(map[string]bool)
-	listed, whole := false, true
-	for since := plan.listed; !listed || len(waiting) > 0; {
+	list, whole := old.ChatsSince(plan.listed), true
+	for begun := false; !list.Last || len(waiting) > 0; begun = true {
 		cut, err := step(ctx, c, plan, func(ctx context.Context) (cut, error) { return c.cut(ctx) })
 		if err != nil {
 			return err
@@ -603,16 +601,17 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 				return err
 			})
 		}
-		var more ircconn.RecentPage
-		if !listed {
-			if since == plan.listed {
+		var more []ircconn.OldChat
+		listing := !list.Last
+		if listing {
+			if !begun {
 				asking.Go(func() (err error) {
 					blocked, err = old.Blocked(asked)
 					return err
 				})
 			}
 			asking.Go(func() (err error) {
-				more, err = old.Recent(asked, since)
+				more, err = list.More(asked)
 				return err
 			})
 		}
@@ -634,26 +633,23 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 				waiting = slices.DeleteFunc(waiting, func(each *missedChat) bool { return each == chat })
 			}
 		}
-		if !listed {
-			whole = whole && !slices.ContainsFunc(more.Chats, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
-			since, listed = more.Next, more.Last
-			for _, chat := range more.Chats {
-				if named[chat.Name] {
-					continue
+		if listing {
+			whole = whole && !slices.ContainsFunc(more, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
+			for _, chat := range more {
+				if whole || chat.Latest >= plan.since {
+					waiting = append(waiting, &missedChat{name: chat.Name, through: plan.start, seen: plan.seen[chat.Name]})
 				}
-				named[chat.Name] = true
-				if !whole && chat.Latest < plan.since {
-					continue
-				}
-				waiting = append(waiting, &missedChat{name: chat.Name, through: plan.start, seen: plan.seen[chat.Name]})
 			}
 		}
 		if _, err := step(ctx, c, plan, func(context.Context) (struct{}, error) {
-			c.narrow(waiting, listed)
+			c.narrow(waiting, list.Last)
 			return struct{}{}, nil
 		}); err != nil {
 			return err
 		}
+	}
+	if list.Crowded {
+		c.log.Warn().Msg("more than 1,000 chats have the same time in soju, so it can leave some of them out of the list. This can happen after soju's text logs are restored without their modification times")
 	}
 	return nil
 }

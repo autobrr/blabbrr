@@ -410,6 +410,7 @@ type SojuJob struct {
 	Present      int64     `json:"present"`
 	Partial      bool      `json:"partial,omitzero"`
 	Listed       bool      `json:"-"`
+	OnlyOffline  bool      `json:"-"`
 }
 
 func (j SojuJob) Active() bool {
