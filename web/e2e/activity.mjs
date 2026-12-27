@@ -12,6 +12,7 @@ import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
 import { dismissPanel, kept, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, wear, withMessageActions } from "./browser.mjs"
 import { identityServer, previousAppearance } from "./appearance-offer.mjs"
+import { sharedAppearance, sharingServer } from "./appearance-sharing.mjs"
 import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
@@ -5466,6 +5467,7 @@ try {
   await signOutOffline()
   await run("passwords::refused_over_http", url => refusedPasswords(url, advance), passwordServer)
   await run("appearance_offer::returning_users", url => previousAppearance(url, advance), () => identityServer(snapshot))
+  await run("appearance_sharing::one_look_for_every_device", url => sharedAppearance(url, advance), () => sharingServer(snapshot))
   await run("passwordless_account", url => closedGate(url, "Sign-in is unavailable."), () => lockedOut("none"))
   await run("newer::sign_in", url => closedGate(url, "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr."), () => lockedOut("passkey"))
   await run("newer::chat", newerServer, newerStream, newerLines)

@@ -1013,7 +1013,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
-	case errors.Is(err, history.ErrStaleAutobrr), errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
+	case errors.Is(err, history.ErrStaleAutobrr), errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused), errors.Is(err, bouncer.ErrConflict):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
@@ -1036,7 +1036,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	respondError(w, status, publicMessage(err))
 }
 
-var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrConflict, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
 
 func publicMessage(err error) string {
 	message := err.Error()

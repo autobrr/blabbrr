@@ -5,8 +5,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -23,6 +26,10 @@ var unreadBadges = []domain.UnreadBadges{domain.BadgesAll, domain.BadgesMentions
 var gifPlayback = []domain.GIFPlayback{domain.GIFAutomatic, domain.GIFHoverOrTap}
 
 const maxHiddenSites = 500
+const maxAccents = 500
+const maxChoiceBytes = 100
+
+var ErrAppearanceShared = errors.New("your devices already share an appearance")
 
 func Default() domain.Preferences {
 	return domain.Preferences{
@@ -52,6 +59,7 @@ func Decode(document []byte) domain.Preferences {
 		LinkPreviews      bool             `json:"linkPreviews"`
 		GIFPlayback       any              `json:"gifPlayback"`
 		NeverPreview      []string         `json:"neverPreview"`
+		Appearance        any              `json:"appearance"`
 	}
 	if len(document) == 0 || json.Unmarshal(document, &loose) != nil {
 		return decoded
@@ -102,11 +110,34 @@ func Decode(document []byte) domain.Preferences {
 	for _, site := range loose.NeverPreview {
 		decoded.NeverPreview = hide(decoded.NeverPreview, site)
 	}
+	decoded.Appearance = storedAppearance(loose.Appearance)
 	return decoded
 }
 
+func storedAppearance(stored any) *domain.Appearance {
+	fields, ok := stored.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var appearance domain.Appearance
+	appearance.Theme, _ = fields["theme"].(string)
+	appearance.Mode, _ = fields["mode"].(string)
+	appearance.Font, _ = fields["font"].(string)
+	appearance.Size, _ = fields["size"].(string)
+	accents, _ := fields["variations"].(map[string]any)
+	for theme, stored := range accents {
+		if accent, ok := stored.(string); ok {
+			if appearance.Variations == nil {
+				appearance.Variations = make(map[string]string, len(accents))
+			}
+			appearance.Variations[theme] = accent
+		}
+	}
+	return &appearance
+}
+
 func Encode(preferences domain.Preferences) ([]byte, error) {
-	return json.Marshal(preferences)
+	return json.Marshal(preferences, json.Deterministic(true))
 }
 
 func validPause(until domain.UnixMilli) bool {
@@ -200,11 +231,43 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 		}
 		next.NeverPreview = sites
 	}
+	if share := change.ShareAppearance; share != nil {
+		if current.Appearance != nil {
+			return current, ErrAppearanceShared
+		}
+		if err := checkAppearance(share.Choices); err != nil {
+			return current, err
+		}
+		shared := share.Choices
+		shared.Variations = maps.Clone(shared.Variations)
+		next.Appearance = &shared
+	}
 	if same(next, current) {
 		return current, nil
 	}
 	next.Revision = current.Revision + 1
 	return next, nil
+}
+
+func checkAppearance(choices domain.Appearance) error {
+	for _, choice := range []string{choices.Theme, choices.Mode, choices.Font, choices.Size} {
+		if choice != "" && !plausibleChoice(choice) {
+			return fmt.Errorf("%q is not an appearance choice", choice)
+		}
+	}
+	if len(choices.Variations) > maxAccents {
+		return fmt.Errorf("blabbrr shares the accents of at most %d themes, not %d", maxAccents, len(choices.Variations))
+	}
+	for theme, accent := range choices.Variations {
+		if !plausibleChoice(theme) || !plausibleChoice(accent) {
+			return fmt.Errorf("%q with accent %q is not an appearance choice", theme, accent)
+		}
+	}
+	return nil
+}
+
+func plausibleChoice(choice string) bool {
+	return choice != "" && len(choice) <= maxChoiceBytes && utf8.ValidString(choice) && !strings.ContainsFunc(choice, unicode.IsControl)
 }
 
 func hide(sites []string, site string) []string {

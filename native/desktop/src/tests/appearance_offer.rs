@@ -34,7 +34,7 @@ pub(super) fn open(settings: Value, server: &str, keyring: &Arc<Keyring>) -> Run
     rt
 }
 
-fn sign_in(rt: &mut Runtime<Window>, username: &str) {
+pub(super) fn sign_in(rt: &mut Runtime<Window>, username: &str) {
     wait_for(rt, |s| s.chat.auth == Auth::Locked);
     assert_eq!(rt.state.look["theme"], "blabbrr", "The gate keeps defaults");
     replace_input(rt, "username", username);
@@ -44,7 +44,7 @@ fn sign_in(rt: &mut Runtime<Window>, username: &str) {
     rt.frame(0.016);
 }
 
-fn sign_out(rt: &mut Runtime<Window>) {
+pub(super) fn sign_out(rt: &mut Runtime<Window>) {
     click(rt, "settings");
     click(rt, "section-Account");
     edit_click(rt, "logout");

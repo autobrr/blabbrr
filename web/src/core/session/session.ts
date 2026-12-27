@@ -183,6 +183,8 @@ export type SessionOptions = {
     | "saveDestination" | "removeDestination" | "setUploadDefault"
     | "saveMentionWords"
     | "changePreferences"
+    | "preferences"
+    | "shareAppearance"
     | "upload"
   >
   readonly uploadDevice: {
@@ -216,6 +218,7 @@ export type Session = {
   readonly start: (justSignedIn?: boolean) => void
   readonly chooseAppearance: (change: AppearanceChoices) => void
   readonly answerAppearance: (answer: AppearanceAnswer) => Promise<void>
+  readonly shareAppearance: () => void
   readonly paintedAppearance: (paint: unknown) => void
   readonly forgetAppearance: () => void
   readonly recheck: () => void
@@ -294,13 +297,13 @@ export type Session = {
 }
 
 const initial: SessionState = {
-  appearance: { owner: 0, choices: {}, offer: null },
+  appearance: { owner: 0, choices: {}, own: {}, sharing: null, offer: null },
   autobrr: null,
   operatorPrompt: null,
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "shared-appearance": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -611,8 +614,42 @@ export function createSession(options: SessionOptions): Session {
     if (next !== Infinity) quietTimer = later(refreshQuiet, Math.min(next - instant, 86_400_000))
   }
 
+  const followDefaults = () => {
+    if (state.auth === "open") looks.heard(state.synced && state.support["shared-appearance"] ? book.saved.appearance ?? null : undefined)
+  }
+
+  const shareAppearance = () => {
+    const share = looks.share()
+    if (!share) return
+    const connection = stream
+    const refused = requestFailure()
+    api.shareAppearance(share.userId, share.choices).then((saved) => {
+      if (!saved.appearance) {
+        looks.notShared(share, false)
+        return
+      }
+      looks.shared(share)
+      if (connection === stream) settle({ book: heard(book, saved), send: null })
+    }, async (error: unknown) => {
+      if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) looks.refused(share)
+      const status = error instanceof ApiError ? error.status : 0
+      if (connection === stream) {
+        if (refused(error)) return
+        if (status === 409) {
+          const winner = await api.preferences().catch(() => null)
+          if (winner && connection === stream) settle({ book: heard(book, winner), send: null })
+        } else if (status === 403) {
+          accountProbe = undefined
+          await checkSession()
+        }
+      }
+      looks.notShared(share, status === 409)
+    })
+  }
+
   const settle = (step: Step) => {
     book = step.book
+    followDefaults()
     patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
     refreshQuiet()
     const change = step.send
@@ -1251,6 +1288,7 @@ export function createSession(options: SessionOptions): Session {
           savedPreferences: book.saved,
         })
         if (!options.build) confirmUser()
+        followDefaults()
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
         if (gone.size > 0) drop(gone, current?.network ?? 0)
         catchUp()
@@ -1365,6 +1403,7 @@ export function createSession(options: SessionOptions): Session {
         if (account.userId) userId = account.userId
         if (looks.held()) confirmUser()
         else patch({ appearance: enterAppearance(account, state.appearance.offer?.gate ?? false) })
+        followDefaults()
         patch({
           access: accessFor(account), method: account.method ?? "password",
           localHosting: state.link === "live" ? hostingFor(account) : checkingHosting,
@@ -1443,6 +1482,7 @@ export function createSession(options: SessionOptions): Session {
     comparisonDue = false
     patch({ support: api.support(listed) })
     confirmUser()
+    followDefaults()
     passed()
   }
 
@@ -1788,6 +1828,7 @@ export function createSession(options: SessionOptions): Session {
     compared,
     chooseAppearance: (change) => looks.choose(change),
     answerAppearance: (answer) => looks.answer(answer),
+    shareAppearance,
     paintedAppearance: (paint) => looks.painted(paint),
     forgetAppearance: () => patch({ appearance: looks.leave() }),
     stop() {

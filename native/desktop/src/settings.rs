@@ -203,7 +203,8 @@ impl Window {
                     .children(self.previous_appearance().map(|group| group.px(inset)))
                     .child(self.theme_setting(compact).px(inset))
                     .child(self.size_setting(&panel.text_setting).px(inset))
-                    .children(self.font_setting(small).map(|group| group.px(inset)));
+                    .children(self.font_setting(small).map(|group| group.px(inset)))
+                    .children(self.share_setting().map(|group| group.px(inset)));
             }
             Section::Interface => {
                 body = self.preference_controls(body, section, panel);

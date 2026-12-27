@@ -47,7 +47,17 @@ If you customized blabbrr before updating, you may see **Keep previous appearanc
 - **Not now** opens chat and leaves the choice in **Settings → Appearance**. Pressing **Escape** does the same.
 - **Don’t keep** dismisses the offer for good. You can still change your appearance in Settings.
 
-Your choices stay in this browser or app. If the server updates while chat is open, look in **Settings → Appearance**. Older servers can’t confirm which account owns the settings, so blabbrr asks again when you sign back in or the server updates.
+Your choices stay in this browser or app unless you share them. If the server updates while chat is open, look in **Settings → Appearance**. Older servers can’t confirm which account owns the settings, so blabbrr asks again when you sign back in or the server updates.
+
+## Share your appearance across devices
+
+On the device that looks the way you want, open **Settings → Appearance** and choose **Share this device’s appearance**. You need an updated app and server. Share once for each account.
+
+Your saved theme, color mode, accents, chat font and text size become the defaults for your other devices. With **System**, each device uses its own light or dark mode. Previews stay on the device where you try them.
+
+Each device keeps the settings you’ve already changed there. For example, if you chose a larger text size on your laptop, it keeps that size when it picks up the shared theme. Later changes apply only to that device.
+
+If two devices share at the same time, the server uses the first set of defaults it receives. The other device keeps its own choices.
 
 ## Choose a chat font
 

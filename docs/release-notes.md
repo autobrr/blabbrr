@@ -50,6 +50,10 @@ In a wide chat, a small icon now marks a name that comes through a relay, so “
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
 
+### Use the same appearance on your other devices
+
+Choose [**Share this device’s appearance**](chat.md#share-your-appearance-across-devices) in **Settings → Appearance** to give your other devices the same theme, color mode, accents, chat font and text size. Each device keeps any settings you’ve already changed there.
+
 ### Keep your appearance on a shared computer
 
 On an updated server, the web and desktop apps remember your colors and text settings separately for each account. If you’ve customized blabbrr, [choose whether to keep those settings](chat.md#keep-your-appearance-after-an-update) the next time chat opens.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -89,4 +91,48 @@ func restart(t *testing.T, started chat) *Bouncer {
 		<-stopped
 	})
 	return reopened
+}
+
+func TestOnlyOneDeviceSharesItsAppearanceFirst(t *testing.T) {
+	started := startChat(t)
+	ctx := t.Context()
+	const devices = 8
+	type result struct {
+		theme string
+		saved domain.Preferences
+		err   error
+	}
+	var results [devices]result
+	var sharing sync.WaitGroup
+	start := make(chan struct{})
+	for device := range devices {
+		sharing.Go(func() {
+			theme := "theme-" + strconv.Itoa(device)
+			<-start
+			saved, err := started.bouncer.ChangePreferences(ctx, domain.PreferencesChange{
+				ShareAppearance: &domain.AppearanceShare{UserID: "a1", Choices: domain.Appearance{Theme: theme}},
+			})
+			results[device] = result{theme, saved, err}
+		})
+	}
+	close(start)
+	sharing.Wait()
+	var winners []result
+	for _, got := range results {
+		if got.err == nil {
+			winners = append(winners, got)
+		} else if !errors.Is(got.err, ErrConflict) {
+			t.Errorf("%s was refused with %v", got.theme, got.err)
+		}
+	}
+	if len(winners) != 1 || winners[0].saved.Appearance.Theme != winners[0].theme || winners[0].saved.Revision != 1 {
+		t.Fatalf("want exactly one winner that got its own appearance back, got %+v", winners)
+	}
+	hidden := domain.StatusHidden
+	if _, err := started.bouncer.ChangePreferences(ctx, domain.PreferencesChange{StatusMessages: &hidden}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restart(t, started).Preferences(ctx); err != nil || got.Appearance == nil || got.Appearance.Theme != winners[0].theme {
+		t.Errorf("after an older change and a restart the appearance is %+v (%v)", got.Appearance, err)
+	}
 }

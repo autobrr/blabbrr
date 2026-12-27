@@ -545,6 +545,19 @@ const (
 	ImagePNG  ImageFormat = "png"
 )
 
+type Appearance struct {
+	Theme      string            `json:"theme,omitzero"`
+	Mode       string            `json:"mode,omitzero"`
+	Font       string            `json:"font,omitzero"`
+	Size       string            `json:"size,omitzero"`
+	Variations map[string]string `json:"variations,omitempty"`
+}
+
+type AppearanceShare struct {
+	UserID  string     `json:"userId"`
+	Choices Appearance `json:"choices"`
+}
+
 type Preferences struct {
 	ImageMode         ImageMode    `json:"imageMode"`
 	ImageFormat       ImageFormat  `json:"imageFormat"`
@@ -562,6 +575,7 @@ type Preferences struct {
 	LinkPreviews      bool         `json:"linkPreviews"`
 	GIFPlayback       GIFPlayback  `json:"gifPlayback"`
 	NeverPreview      []string     `json:"neverPreview"`
+	Appearance        *Appearance  `json:"appearance,omitzero"`
 }
 
 func (p Preferences) Quiet(now UnixMilli) bool {
@@ -584,6 +598,8 @@ type PreferencesChange struct {
 	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
 	GIFPlayback       *GIFPlayback  `json:"gifPlayback,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
+
+	ShareAppearance *AppearanceShare `json:"shareAppearance,omitzero"`
 }
 
 type PreviewChoice string

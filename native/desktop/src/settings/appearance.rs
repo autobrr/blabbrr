@@ -24,8 +24,40 @@ impl Window {
                 });
             actions = actions.child(button.w(0.).grow(1.));
         }
-        let group = titled("setting-3", "setting-title-3", false, &offer.title, rem);
-        Some(described(group, "setting-hint-3", &offer.hint, rem).child(actions))
+        let group = titled(
+            "setting-offer",
+            "setting-title-offer",
+            false,
+            &offer.title,
+            rem,
+        );
+        Some(described(group, "setting-hint-offer", &offer.hint, rem).child(actions))
+    }
+
+    pub(super) fn share_setting(&self) -> Option<El> {
+        let rem = self.rem();
+        let share = self.chat.appearance.share.as_ref()?;
+        let mut group = setting(3, &share.title, &share.hint, rem);
+        if let Some(status) = &share.status {
+            group = group.child(
+                body_text(status, 0.875 * rem, 400., dim())
+                    .key("share-status")
+                    .role("status")
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        if let Some(problem) = &share.problem {
+            group = group.child(super::feedback("share-problem", problem, rem));
+        }
+        Some(group.children(share.action.as_ref().map(|action| {
+            settings_button("share-appearance", action, false, rem)
+                .w_full()
+                .aria_disabled(share.busy)
+                .on_press(|s: &mut Window, tx: &mut Tx| {
+                    s.receive(Event::Input(json!({"op":"shareAppearance"}).into()), tx);
+                })
+        })))
     }
 
     pub(super) fn theme_setting(&self, small: bool) -> El {

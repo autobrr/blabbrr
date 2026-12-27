@@ -78,9 +78,10 @@ function rig(options: { stored?: Record<string, string>; dark?: boolean; catalog
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }
   const watchers = new Set<() => void>()
-  let state = { owner: 1, choices: JSON.parse(values.get(choiceKey) ?? "{}") as AppearanceChoices }
-  const publish = (choices: AppearanceChoices, owner = state.owner) => {
-    state = { owner, choices }
+  const stored = JSON.parse(values.get(choiceKey) ?? "{}") as AppearanceChoices
+  let state = { owner: 1, choices: stored, own: stored }
+  const publish = (choices: AppearanceChoices, owner = state.owner, own = choices) => {
+    state = { owner, choices, own }
     for (const watcher of watchers) watcher()
   }
   const elsewhere = ({ key, newValue }: StorageEvent) => {
@@ -356,6 +357,45 @@ describe("the controller", () => {
     expect(facts(doc).theme).toBe("ink")
     expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, loading: null })
     expect(values.has(choiceKey)).toBe(false)
+  })
+
+  test("a shared theme from another device leaves a choice that is still loading here alone", async () => {
+    const { doc, controller, values, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    publish({ theme: "ink" }, 1, {})
+    await answer("ink", "load")
+    expect(facts(doc).theme).toBe("ink")
+    expect(controller.getState().loading).toBe("both")
+    publish({ theme: "ink" }, 1, {})
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("both")
+    expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme: "both" })
+  })
+
+  test("a shared theme that does not load keeps the last working one", async () => {
+    const { doc, controller, values, answer, publish } = rig({ stored: { [choiceKey]: JSON.stringify({ mode: "dark" }) } })
+    controller.start()
+    const before = facts(doc)
+    publish({ theme: "both", mode: "dark" }, 1, { mode: "dark" })
+    await answer("both", "error")
+    expect(facts(doc)).toMatchObject({ theme: before.theme, scheme: before.scheme })
+    expect(controller.getState()).toMatchObject({ failed: "both", loading: null })
+    expect(JSON.parse(values.get(paintKey) ?? "")).toMatchObject({ theme: "home" })
+    expect(JSON.parse(values.get(choiceKey) ?? "")).toEqual({ mode: "dark" })
+  })
+
+  test("a shared theme and mode show under a preview once it is cancelled", async () => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.preview("both")
+    await answer("both", "load")
+    publish({ theme: "ink", mode: "light" }, 1, {})
+    expect(facts(doc).theme).toBe("both")
+    controller.preview(null)
+    await answer("ink", "load")
+    expect(facts(doc)).toMatchObject({ theme: "ink", scheme: "dark" })
+    expect(controller.getState().choice.mode).toBe("light")
   })
 
   test("a choice made in another tab shows here, until the controller is stopped", async () => {
