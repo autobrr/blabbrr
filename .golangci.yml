@@ -422,7 +422,7 @@ linters:
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database
-      - path: ^internal/backlog/(source|postgres|backlogtest/snapshot)\.go$
+      - path: ^internal/backlog/(source|postgres|backlogtest/snapshot)\.go$|^internal/history/historytest/upgrade\.go$
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database

@@ -302,6 +302,9 @@ func (c *catchUp) write() {
 	if c.mark.Floor < old {
 		c.mark.Chats.Seen, c.mark.Chats.First = nil, nil
 	}
+	if c.mark.Chats.Doubt < old {
+		c.mark.Chats.Doubt = 0
+	}
 	maps.DeleteFunc(c.mark.Chats.Gone, func(_ string, until domain.UnixMilli) bool { return until < old })
 	maps.DeleteFunc(c.mark.Chats.Hidden, func(chat string, all []history.HiddenMessage) bool {
 		c.mark.Chats.Hidden[chat] = slices.DeleteFunc(all, func(each history.HiddenMessage) bool { return each.At < old })
@@ -416,6 +419,28 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 		}
 	}
 	return false
+}
+
+// doubts reports whether a message can be one that was removed before blabbrr
+// noted from which chat. soju sends what blabbrr never got on its own.
+func (c *catchUp) doubts(running *network, chat string, line ircconn.Line, files bool) (bool, error) {
+	at := domain.UnixMilli(line.Time.UnixMilli())
+	if at > c.mark.Chats.Doubt {
+		return false, nil
+	}
+	rooms := []domain.BufferID{running.buffers[domain.Fold(domain.ServerBufferName)]}
+	if line.Kind != domain.KindNotice || domain.IsChannelName(chat) {
+		var err error
+		if rooms, err = c.roomsOf(running, chat, files); err != nil {
+			return false, err
+		}
+	}
+	for _, room := range rooms {
+		if kept, err := c.bouncer.reader.KeptSince(c.ctx, room, at); kept || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // hidesRepeat reports whether something that soju sent again stays out. It can
@@ -706,6 +731,23 @@ func (c *catchUp) narrow(waiting []*missedChat, listed bool) {
 	c.finishChats(func(chat string) bool { return !c.hold.covers(chat) })
 }
 
+func (c *catchUp) roomsOf(running *network, chat string, files bool) ([]domain.BufferID, error) {
+	var rooms []domain.BufferID
+	room, err := c.bouncer.reader.BufferNamed(c.ctx, c.network, chat)
+	switch {
+	case err == nil:
+		rooms = append(rooms, room.ID)
+	case !errors.Is(err, history.ErrNotFound):
+		return nil, err
+	}
+	for name, id := range running.buffers {
+		if sameChat(files, name, chat) && !slices.Contains(rooms, id) {
+			rooms = append(rooms, id)
+		}
+	}
+	return rooms, nil
+}
+
 func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*history.Copies, error) {
 	b := c.bouncer
 	running, err := b.running(c.network)
@@ -716,17 +758,8 @@ func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*histor
 	if !domain.IsChannelName(chat) {
 		search.Person = chat
 	}
-	room, err := b.reader.BufferNamed(c.ctx, c.network, chat)
-	switch {
-	case err == nil:
-		search.Rooms = append(search.Rooms, room.ID)
-	case !errors.Is(err, history.ErrNotFound):
+	if search.Rooms, err = c.roomsOf(running, chat, whole); err != nil {
 		return nil, err
-	}
-	for name, id := range running.buffers {
-		if sameChat(whole, name, chat) && !slices.Contains(search.Rooms, id) {
-			search.Rooms = append(search.Rooms, id)
-		}
 	}
 	for i, line := range lines {
 		at := domain.UnixMilli(line.Time.UnixMilli())
@@ -889,7 +922,7 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 // stay where they are then, and while there is a hold, the missed ones stay in
 // soju.
 func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) bool {
-	b, added, flushed := c.bouncer, 0, 0
+	b, added, flushed, doubted := c.bouncer, 0, 0, 0
 	saved := func() bool {
 		if added > flushed {
 			b.intake.flush()
@@ -917,6 +950,15 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		if c.leavesOut(name, line, page.blocked, page.whole) {
 			continue
 		}
+		doubt, err := c.doubts(running, name, line, page.whole)
+		if err != nil {
+			c.log.Error().Err(err).Msg("could not tell whether a missed message was deleted before the upgrade")
+			return false
+		}
+		if doubt {
+			doubted++
+			continue
+		}
 		line.Target = name
 		line, shown := running.session.Missed(line)
 		if !shown {
@@ -932,6 +974,9 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 	}
 	if !saved() {
 		return false
+	}
+	if doubted > 0 {
+		c.log.Info().Int("messages", doubted).Msg("left messages in soju that could have been deleted here before the upgrade")
 	}
 	if added > 0 {
 		c.log.Info().Str("chat", name).Int("messages", added).Msg("added messages that were missed")

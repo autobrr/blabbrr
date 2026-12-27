@@ -42,6 +42,10 @@ type MarkedChats struct {
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
+	// Doubt is set by an upgrade when messages were removed here before
+	// blabbrr noted from which chat. A message up to then can be one of them,
+	// unless its chat still has an older one.
+	Doubt domain.UnixMilli `json:"doubt,omitzero"`
 	// Short has the chats that soju could not hand out completely, with the time
 	// from which it was asked. The empty name stands for chats it did not list.
 	Short map[string]domain.UnixMilli `json:"short,omitempty"`
@@ -111,6 +115,19 @@ func sojuMark(ctx context.Context, db queryer, network domain.NetworkID) (SojuMa
 		return SojuMark{}, fmt.Errorf("read how far network %d is caught up: %w", network, err)
 	}
 	return mark, nil
+}
+
+// KeptSince reports whether a conversation certainly still has every message
+// it got from a time on. Only the history limit removes any from the server
+// conversation.
+func (r *Reader) KeptSince(ctx context.Context, room domain.BufferID, at domain.UnixMilli) (bool, error) {
+	var kept bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers b WHERE b.id=?1 AND (b.kind=?3 AND b.expired_through=0
+ OR EXISTS (SELECT 1 FROM message_log WHERE buffer_id=?1 AND ts<?2 AND id>b.expired_through ORDER BY ts DESC LIMIT 1)))`, room, at, string(domain.BufferServer)).Scan(&kept)
+	if err != nil {
+		return false, fmt.Errorf("look for older messages in conversation %d: %w", room, err)
+	}
+	return kept, nil
 }
 
 func (s *Store) SaveSojuMark(ctx context.Context, network domain.NetworkID, mark SojuMark) error {
