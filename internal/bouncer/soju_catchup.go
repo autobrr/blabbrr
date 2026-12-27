@@ -837,7 +837,9 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		if !sure {
 			return false, nil
 		}
-		c.place(running, name, steps, page)
+		if !c.place(running, name, steps, page) {
+			return false, errUnsaved
+		}
 	}
 	c.read.Add(int64(len(page.Lines)))
 	last := page.Last || page.Through == chat.through
@@ -916,8 +918,17 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 	return known, found
 }
 
-func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) {
-	b, added := c.bouncer, 0
+// place reports false when a message could not be saved. The held ones after it
+// stay where they are then.
+func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) bool {
+	b, added, flushed := c.bouncer, 0, 0
+	saved := func() bool {
+		if added > flushed {
+			b.intake.flush()
+			flushed = added
+		}
+		return page.quiet != nil || !c.broken
+	}
 	for _, next := range steps {
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
 		if next.answers != 0 {
@@ -928,6 +939,9 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 			c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		}
 		if next.held != nil {
+			if !saved() {
+				return false
+			}
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked) {
 				c.drop(*next.held)
 			} else {
@@ -952,9 +966,13 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
 		added++
 	}
+	if !saved() {
+		return false
+	}
 	if added > 0 {
 		c.log.Info().Str("chat", name).Int("messages", added).Msg("added messages that were missed")
 	}
+	return true
 }
 
 func (c *catchUp) confirm(id domain.MessageID, line ircconn.Line) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -629,6 +630,57 @@ func TestAChatWaitsForItsMessageThatCouldNotBeSaved(t *testing.T) {
 		s.server.ReleaseArchive()
 		s.catchesUp(t)
 		s.reads(t, "#lounge", "refused", "later")
+	})
+}
+
+func TestAChatWaitsWhileItsMessageIsRefusedAgain(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.refuses(t, "refused")
+	s.server.Say("zeph", "#lounge", "refused")
+	holds(t, "the failed save", func() bool { caught, _ := s.state(t); return !caught })
+	s.server.Say("zeph", "#lounge", "later")
+	holds(t, "a second look", func() bool { return s.b.ingestStats.failures.Load() > 2 })
+	if said := textsOf(s.room(t, "#lounge")); len(said) > 0 {
+		t.Errorf("%q did not wait", said)
+	}
+	backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+	s.reads(t, "#lounge", "refused", "later")
+}
+
+func TestMessagesSavedTogetherWaitForTheOneThatWasRefused(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.refuses(t, "refused")
+	s.server.HoldArchive()
+	at := time.Now()
+	settled := make(map[string]int)
+	s.do(t, func(c *catchUp) {
+		for i, text := range []string{"before", "refused", "later", "elsewhere"} {
+			line := loungeLine(text, at.Add(time.Duration(i)*time.Millisecond))
+			line.MsgID = text
+			if text == "elsewhere" {
+				line.Target, line.Nick = "wren", "wren"
+			} else {
+				s.server.Keep("#lounge", simnet.Archived{At: line.Time, Nick: "zeph", Text: text, MsgID: text})
+			}
+			line.Settled = func(bool) { settled[text]++ }
+			c.follow(&line)
+			s.receives(line)
+		}
+		s.b.intake.flush()
+	})
+	s.reads(t, "wren", "elsewhere")
+	s.reads(t, "#lounge", "before")
+	backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+	s.server.ReleaseArchive()
+	s.reads(t, "#lounge", "before", "refused", "later")
+	s.do(t, func(*catchUp) {
+		if want := map[string]int{"before": 1, "refused": 1, "later": 1, "elsewhere": 1}; !maps.Equal(settled, want) {
+			t.Errorf("the messages were settled %v times", settled)
+		}
 	})
 }
 
