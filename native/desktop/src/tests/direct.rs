@@ -289,8 +289,8 @@ fn switch_from_soju() {
             .keys()
             .any(|key| key.starts_with("soju-"))
     );
-    progress(rt, "1 network moved. 1 needs attention.");
-    progress(rt, "Done, 472 messages added");
+    progress(rt, "1 network moved. 1 network didn’t move.");
+    progress(rt, "Added 472 old messages");
     assert_eq!(rt.state.chat.session_notice, None);
     stages(rt, &web["progress"]);
     click(rt, "close-progress");

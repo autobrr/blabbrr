@@ -134,7 +134,8 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
       {hint && <small id={id + key}>{hint}</small>}
     </div>
   )
-  const control = (field: sojuSetup.Control) => {
+  const control = (field: sojuSetup.Control) => field.nested ? <div key={field.key} className="soju-nested">{shownControl(field)}</div> : shownControl(field)
+  const shownControl = (field: sojuSetup.Control) => {
     switch (field.kind) {
       case "hint": return <p className="setup-hint direct-hint text-pretty" key={field.key}>{field.text}</p>
       case "certificate": return <p className="setup-hint" key={field.key}><CertificateNotice text={field.text} /></p>
@@ -146,18 +147,19 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
   return (
     <SheetForm noValidate onSubmit={submit} error={work.kind === "refused" && !refused ? null : error}
       actions={<Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
-      {panel.hint && <p className="setup-hint">{panel.hint}</p>}
+      {panel.hint && <p className="setup-hint" data-failed={panel.failed ? "" : undefined}>{panel.hint}</p>}
       {ways && (
-        <div className="form-field">
+        <>
           <ToggleGroup type="single" variant="outline" className="w-full" data-field={ways.key} aria-label={ways.label} aria-describedby={id + "way"} disabled={working}
             value={ways.choices.find((choice) => choice.checked)?.value ?? ""} onValueChange={(value) => { if (value) set(ways.key, value) }}>
             {ways.choices.map((choice) => <ToggleGroupItem key={choice.value} value={choice.value} className="min-w-0 flex-1 px-1.5">{choice.label}</ToggleGroupItem>)}
           </ToggleGroup>
-          <small id={id + "way"} className="direct-hint">{ways.hint}</small>
-        </div>
+          <p id={id + "way"} className="setup-hint">{ways.hint}</p>
+        </>
       )}
       {history && check(history.key, history.label, history.checked, history.hint)}
       {panel.historyNote && <p className="setup-hint">{panel.historyNote}</p>}
+      {panel.passwordHint && <p className="setup-hint">{panel.passwordHint}</p>}
       {panel.rows.length > 0 && (
         <ul className="soju-list" aria-label={panel.list}>
           {panel.rows.map((row) => (
@@ -225,7 +227,7 @@ function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressPr
           <li key={row.network} className="soju-choice">
             <div className="soju-progress">
               <span className="soju-name">{row.name}</span>
-              <span className="soju-detail" data-failed={row.failed ? "" : undefined}>{row.detail}</span>
+              <span className="soju-detail" data-failed={row.trouble ? "" : undefined}>{row.detail}</span>
               {row.notes.map((note) => <span key={note} className="soju-detail">{note}</span>)}
             </div>
             {row.retry && (

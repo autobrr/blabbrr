@@ -492,6 +492,8 @@ pub struct SojuPanel {
     pub title: String,
     pub back: String,
     pub hint: String,
+    #[serde(default)]
+    pub failed: bool,
     pub action: String,
     pub disabled: bool,
     #[serde(flatten)]
@@ -524,6 +526,7 @@ pub struct SojuPicker {
     pub ways: Option<SojuWays>,
     pub history: Option<SojuCheck>,
     pub history_note: String,
+    pub password_hint: String,
     pub issue: Option<SojuIssue>,
 }
 
@@ -567,11 +570,19 @@ pub enum SojuControl {
 }
 
 #[derive(Deserialize)]
+pub struct SojuItem {
+    #[serde(default)]
+    pub nested: bool,
+    #[serde(flatten)]
+    pub control: SojuControl,
+}
+
+#[derive(Deserialize)]
 pub struct SojuSection {
     pub key: String,
     pub label: String,
     pub open: bool,
-    pub controls: Vec<SojuControl>,
+    pub controls: Vec<SojuItem>,
 }
 
 #[derive(Deserialize)]
@@ -586,7 +597,7 @@ pub struct SojuProgress {
     pub name: String,
     pub detail: String,
     pub notes: Vec<String>,
-    pub failed: bool,
+    pub trouble: bool,
     pub retry: String,
     pub moves: bool,
     pub get: String,
@@ -612,7 +623,7 @@ pub struct SojuRow {
     pub note: String,
     pub get: String,
     pub review: Option<SojuReview>,
-    pub controls: Vec<SojuControl>,
+    pub controls: Vec<SojuItem>,
     pub sections: Vec<SojuSection>,
 }
 

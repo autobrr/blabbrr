@@ -176,7 +176,7 @@ it("shows that the old messages arrived after the move that failed for them", as
   await press("Import from soju")
   const text = panel()?.querySelector(".soju-choice")?.textContent
   expect(text).toContain("The old messages arrived. Try the move again.")
-  expect(text).toContain("Done, 1,200 messages added")
+  expect(text).toContain("Added 1,200 old messages")
   expect(text).not.toContain("did not all arrive")
 })
 

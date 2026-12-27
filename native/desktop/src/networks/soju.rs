@@ -1,7 +1,7 @@
 use super::*;
 use blabbrr_core::{
-    SojuBody, SojuCheck, SojuControl, SojuDraft, SojuField, SojuPanel, SojuPicker, SojuProgress,
-    SojuRow, SojuSection, SojuWays,
+    SojuBody, SojuCheck, SojuControl, SojuDraft, SojuField, SojuItem, SojuPanel, SojuPicker,
+    SojuProgress, SojuRow, SojuSection, SojuWays,
 };
 use settings::{body_text, settings_button};
 use setup::{disclosure, explanation};
@@ -197,7 +197,8 @@ impl Window {
             );
         }
         if !panel.hint.is_empty() {
-            body = body.child(note("soju-hint", &panel.hint, rem));
+            let ink = if panel.failed { danger_ink() } else { dim() };
+            body = body.child(note("soju-hint", &panel.hint, ink, rem));
         }
         let busy = self.form.busy.is_some();
         let key = match panel.body {
@@ -224,16 +225,21 @@ impl Window {
                     ways,
                     history,
                     history_note,
+                    password_hint,
                     ..
                 } = *picker;
                 if let Some(ways) = ways {
-                    body = body.child(soju_ways(ways, busy, rem));
+                    let hint = note(&format!("hint-{}", ways.key), &ways.hint, dim(), rem);
+                    body = body.child(soju_ways(ways, busy, rem)).child(hint);
                 }
                 if let Some(history) = history {
                     body = body.child(self.soju_check(history, busy));
                 }
                 if !history_note.is_empty() {
-                    body = body.child(note("soju-history-note", &history_note, rem));
+                    body = body.child(note("soju-history-note", &history_note, dim(), rem));
+                }
+                if !password_hint.is_empty() {
+                    body = body.child(note("soju-password-hint", &password_hint, dim(), rem));
                 }
                 if !rows.is_empty() {
                     let rows = rows.into_iter().map(|row| self.soju_row(row, small, busy));
@@ -282,20 +288,29 @@ impl Window {
                 s.set_soju(&target, if checked { "" } else { "yes" })
             }));
         if !hint.is_empty() {
-            choice = choice.child(explanation(&hint, 0.7 * rem).key(format!("hint-{key}")));
+            let hint = explanation(&hint, 0.7 * rem).key(format!("hint-{key}"));
+            choice = choice.child(under_check(hint, rem));
+        }
+        if key.ends_with("-trust") {
+            choice = choice.pb(0.5 * rem);
         }
         choice
     }
 
-    fn soju_control(&self, control: SojuControl, small: bool, busy: bool) -> El {
+    fn soju_control(&self, item: SojuItem, small: bool, busy: bool) -> El {
         let rem = self.rem();
-        match control {
+        let control = match item.control {
             SojuControl::Input(input) => self.setup_input(input, small, busy),
             SojuControl::Check(check) => self.soju_check(check, busy),
-            SojuControl::Hint { key, text } => note(&key, &text, rem),
+            SojuControl::Hint { key, text } => note(&key, &text, dim(), rem),
             SojuControl::Certificate { key, text } => {
                 certificate_notice(&text, rem, 0.875 * rem, dim()).key(key)
             }
+        };
+        if item.nested {
+            under_check(control, rem)
+        } else {
+            control
         }
     }
 
@@ -437,8 +452,12 @@ impl Window {
     }
 }
 
-fn note(key: &str, value: &str, rem: f32) -> El {
-    body_text(value, 0.875 * rem, 400., dim())
+fn under_check(child: El, rem: f32) -> El {
+    col().w_full().pl(1.5 * rem).child(child)
+}
+
+fn note(key: &str, value: &str, ink: Color, rem: f32) -> El {
+    body_text(value, 0.875 * rem, 400., ink)
         .key(key.to_owned())
         .w_full()
         .wrap()
@@ -498,11 +517,7 @@ fn soju_ways(ways: SojuWays, busy: bool, rem: f32) -> El {
                 .on_press(move |s: &mut Window| s.set_soju(&target, &way.value)),
         );
     }
-    col()
-        .w_full()
-        .gap(0.25 * rem)
-        .child(options)
-        .child(explanation(&hint, 0.7 * rem).key(format!("hint-{key}")))
+    options
 }
 
 fn old_messages_link(id: u64, label: &str, name: &str, busy: bool, rem: f32) -> El {
@@ -516,7 +531,7 @@ fn old_messages_link(id: u64, label: &str, name: &str, busy: bool, rem: f32) -> 
 
 fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
     let id = job.network;
-    let ink = if job.failed { danger_ink() } else { dim() };
+    let ink = if job.trouble { danger_ink() } else { dim() };
     let mut row = col()
         .key(format!("job-{id}"))
         .w_full()

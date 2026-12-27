@@ -520,7 +520,7 @@ fn old_messages_that_arrive_after_a_failed_move_replace_its_reason() {
     settled(rt);
     click(rt, "soju");
     let old = "The network did not move because its old messages did not all arrive. Disconnected";
-    let mut hears = |rt: &mut Runtime<Window>, event: &str, data: Value, note: &str, text: &str| {
+    let hears = |rt: &mut Runtime<Window>, event: &str, data: Value, note: &str, text: &str| {
         server.change(|account| {
             write!(
                 account.streams.last_mut().unwrap(),
@@ -550,7 +550,7 @@ fn old_messages_that_arrive_after_a_failed_move_replace_its_reason() {
         "job-note-2-0",
         "The old messages arrived. Try the move again.",
     );
-    assert_eq!(shown(rt, "job-note-2-1"), "Done, 1,200 messages added");
+    assert_eq!(shown(rt, "job-note-2-1"), "Added 1,200 old messages");
     assert_eq!(shown(rt, "job-detail-2"), "Still using soju");
     assert!(rt.find("old-messages-2").is_none());
     let elements = rt.elements();

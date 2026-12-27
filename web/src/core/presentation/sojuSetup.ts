@@ -21,9 +21,9 @@ export type MoveChoice = {
 export type SojuChoice = MoveChoice & { soju: string }
 type Attempt = Pick<MoveChoice, "address" | "tls" | "nick" | "username" | "realname" | "account" | "oldMessages"> & { readonly pins?: readonly string[] | undefined; readonly channels: readonly string[] }
 
-export type Control = Input
+export type Control = (Input
   | { kind: "check"; key: string; label: string; checked: boolean; hint: string }
-  | { kind: "hint" | "certificate"; key: string; text: string }
+  | { kind: "hint" | "certificate"; key: string; text: string }) & { nested?: true }
 
 export type Section = { key: string; label: string; open: boolean; controls: Control[] }
 
@@ -106,14 +106,22 @@ function statusText(draft: Draft, offer: Offer, { moves }: Status) {
   return draft.source !== "retry" && offer.state !== "connected" ? "soju is not connected to it right now" : ""
 }
 
-function detailText(draft: Draft, offer: Offer) {
+const accountInDetails = (offer: Offer) => offer.login === "none" || (offer.login !== "certificate" && Boolean(offer.account))
+
+function accountText(draft: Draft, offer: Offer, row: number, edited: boolean) {
+  if (edited && (!accountInDetails(offer) || on(draft.fields, keyOf(row, connection)))) return ""
+  const name = edited ? typed(draft.fields, keyOf(row, "account")) : offer.account
+  return name ? `IRC account ${name}` : ""
+}
+
+function detailText(draft: Draft, offer: Offer, row: number, edited: boolean) {
   if (draft.source === "older") return offer.address
   const count = offer.channels.filter((room) => room.state === "joined" || room.state === "disconnected").length
   return [
     offer.address,
     offer.complete && (count === 1 ? "1 channel" : `${count} channels`),
     offer.tls ? "TLS" : "No TLS",
-    offer.login === "password" && "Account",
+    accountText(draft, offer, row, edited),
   ].filter(Boolean).join(" · ")
 }
 
@@ -134,12 +142,14 @@ function wanting(draft: Draft, row: number, room: Room) {
   return ""
 }
 
+const accountInput = (offer: Offer, row: number) => input(keyOf(row, "account"), "IRC account", offer.login === "certificate")
+const passwordInput = (offer: Offer, row: number) => input(keyOf(row, "password"), "IRC password", offer.login === "certificate", true)
+
 function credentials(offer: Offer, row: number): Control[] {
-  const certificate = offer.login === "certificate"
   return [
-    ...(certificate ? [hint(keyOf(row, "certificate-login"), "This network uses a client certificate. Enter an IRC account and password to move it, or keep using soju.")] : []),
-    input(keyOf(row, "account"), "IRC account", certificate),
-    { ...input(keyOf(row, "password"), "IRC password", certificate, true), hint: "Use the password for this IRC network. Your soju password is only for signing in to soju." },
+    ...(offer.login === "certificate" ? [hint(keyOf(row, "certificate-login"), "This network uses a client certificate. Enter an IRC account and password to move it, or keep using soju.")] : []),
+    ...(accountInDetails(offer) ? [] : [accountInput(offer, row)]),
+    passwordInput(offer, row),
   ]
 }
 
@@ -152,7 +162,8 @@ function connectionControls({ offers, fields }: Draft, row: number): Control[] {
     input(keyOf(row, "nick"), "Nick", true),
     { ...input(keyOf(row, "username"), "IRC username", false), hint: "Leave blank to use your nick." },
     input(keyOf(row, "realname"), "Real name", false),
-    ...(offer?.login === "none" ? credentials(offer, row) : []),
+    ...(offer && accountInDetails(offer) ? [accountInput(offer, row)] : []),
+    ...(offer?.login === "none" ? [passwordInput(offer, row)] : []),
     input(keyOf(row, "server-password"), "Server password", false, true),
     ...(tls || typed(fields, keyOf(row, pinField.key)) ? [{ ...input(keyOf(row, pinField.key), pinField.label, false, false, pinField.placeholder), hint: pinField.hint }] : []),
   ]
@@ -162,6 +173,8 @@ function roomLabel(room: Room) {
   const state = { joined: "", disconnected: "Disconnected", parted: "Parted", history: "Only in blabbrr", unknown: "Unknown" }[room.state]
   return [room.name, state, room.detached && "Detached", room.hidden && "Hidden"].filter(Boolean).join(" · ")
 }
+
+const accessText = (room: Room) => [room.inviteOnly && "Invite only", room.key === "known" && "soju has the key"].filter(Boolean).join(" · ")
 
 function channelControls(draft: Draft, row: number, examples: string | undefined): Control[] {
   const { fields, offers } = draft
@@ -175,28 +188,29 @@ function channelControls(draft: Draft, row: number, examples: string | undefined
   const optional: string[] = []
   for (const room of offer.channels) {
     const joined = joins(draft, row, room)
-    controls.push(check(keyOf(row, "join-" + room.name), roomLabel(room), joined, joined && room.key === "known" ? "soju has the key" : ""))
+    controls.push(check(keyOf(row, "join-" + room.name), roomLabel(room), joined, joined ? accessText(room) : ""))
     if (!joined) continue
     const consent = keyOf(row, "without-" + room.name)
     const need = wanting(draft, row, room)
-    if (room.key === "unknown") controls.push(input(keyOf(row, "key-" + room.name), `Channel key for ${room.name}`, false, true))
+    if (room.key === "unknown") controls.push({ ...input(keyOf(row, "key-" + room.name), `Channel key for ${room.name}`, false, true), nested: true })
     else if (room.key === "none" && !room.checked) optional.push(room.name)
-    if (need || on(fields, consent)) controls.push(check(consent, `Move even if I can’t join ${room.name}`, on(fields, consent), need))
+    if (need || on(fields, consent)) controls.push({ ...check(consent, `Move even if I can’t join ${room.name}`, on(fields, consent)), nested: true })
   }
   controls.push({ ...input(keyOf(row, extra), "Other channels", false, false, "#help, #chat"), hint: "Separate channel names with commas or spaces." })
   optional.push(...extras(draft, row))
   if (optional.length > 0) {
     controls.push(check(keyOf(row, keys), "Enter channel keys", more))
-    if (more) for (const name of new Set(optional)) controls.push(input(keyOf(row, "key-" + name), `Channel key for ${name}`, false, true))
+    if (more) for (const name of new Set(optional)) controls.push({ ...input(keyOf(row, "key-" + name), `Channel key for ${name}`, false, true), nested: true })
   }
   if (examples && offer.templates.length > 0 && typed(fields, keyOf(row, "address")) === offer.address) {
     controls.push(hint(keyOf(row, "templates"), examples + "\n" + offer.templates.join("\n")))
   }
+  const invited = offer.channels.some((room) => room.inviteOnly && joins(draft, row, room))
   let shown = 1
   for (let index = 0; index < maxInvites; index++) if (typed(fields, inviteKey(row, index))) shown = Math.min(index + 2, maxInvites)
   for (let index = 0; index < shown; index++) {
-    controls.push({ ...input(inviteKey(row, index), index === 0 ? "Invite command" : `Invite command ${index + 1}`, false, true, "Bot message"),
-      hint: index === 0 ? "Optional. blabbrr sends each command after signing in, including on reconnect." : undefined })
+    controls.push({ ...input(inviteKey(row, index), index === 0 ? "Invite command" : `Invite command ${index + 1}`, false, true, "ChanServ INVITE #help"),
+      hint: index === 0 ? (invited ? "" : "Optional. ") + inviteHint : undefined })
   }
   return controls
 }
@@ -227,11 +241,12 @@ function issueOf(draft: Draft, row: number): Issue | null {
   const account = value("account")
   const password = fields[keyOf(row, "password")] ?? ""
   const section = offer.login === "none" ? keyOf(row, connection) : ""
+  const accountSection = accountInDetails(offer) ? keyOf(row, connection) : ""
   if (offer.login === "certificate" && !(account && password)) {
     return { field: keyOf(row, account ? "password" : "account"), section, reason: "Enter an IRC account and password to move it, or keep using soju." }
   }
   if (account && !password) return { field: keyOf(row, "password"), section, reason: "Enter the IRC password, or clear the IRC account." }
-  if (!account && password) return { field: keyOf(row, "account"), section, reason: "Enter the IRC account, or clear the IRC password." }
+  if (!account && password) return { field: keyOf(row, "account"), section: accountSection, reason: "Enter the IRC account, or clear the IRC password." }
   for (const room of offer.channels) {
     const reason = wanting(draft, row, room)
     if (reason && !on(fields, keyOf(row, "without-" + room.name))) {
@@ -251,7 +266,10 @@ function issueOf(draft: Draft, row: number): Issue | null {
 
 const wayLabels = { keep: "Keep using soju", move: "Move to blabbrr" }
 const keepHint = "blabbrr connects through soju. You can move these networks later."
-const moveHint = "blabbrr pauses each network in soju. Other devices using soju will see it offline. Your soju account and messages stay there.\nblabbrr will connect to IRC directly, one network at a time."
+const moveHint = "blabbrr pauses each network in soju and connects to IRC directly. Other devices using soju will see it offline. Your soju account and messages stay there."
+const passwordHint = "Use each network’s IRC password. Your soju password only signs you in to soju."
+const inviteHint = "Enter the bot’s nick and message. blabbrr sends this after each sign-in."
+const historyHere = "blabbrr already has the old messages."
 const memoryHint = "Old messages aren’t available. This soju server keeps them only in memory."
 const offlineHint = "A server admin can add old messages with blabbrr import-soju while blabbrr is stopped."
 
@@ -260,8 +278,12 @@ function historyChoice(draft: Draft, status: Status, picked: readonly number[]) 
   if (!status.bringsHistory) return { history: null, historyNote: "" }
   const fresh = offers.filter((offer) => !offer.direct && offer.through === undefined)
   if (fresh.length > 0 && fresh.every((offer) => offer.history === "memory")) return { history: null, historyNote: memoryHint }
-  const relevant = picked.some((row) => offers[row]?.history === "available" || draft.source === "older")
-  if (!relevant && picked.length > 0) return { history: null, historyNote: "" }
+  const done = picked.flatMap((row) => {
+    const job = status.jobs.get(offers[row]?.network ?? 0)
+    return job?.state === "done" ? [{ row, whole: !job.partial }] : []
+  })
+  const relevant = picked.some((row) => (offers[row]?.history === "available" && !done.some((each) => each.row === row)) || draft.source === "older")
+  if (!relevant && picked.length > 0) return { history: null, historyNote: done.length > 0 && done.every((each) => each.whole) ? historyHere : "" }
   if (!fresh.some((offer) => moving(draft) || !added(offer))) return { history: null, historyNote: "" }
   const checked = on(fields, history)
   const catchUp = !checked && moving(draft) ? "A few recent messages may still appear as blabbrr catches up." : ""
@@ -289,7 +311,7 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
     return {
       key: keyOf(row, pick), name: offer.name, network: offer.network, checked,
       selectable: selectable(draft, offer, status), choice: source !== "retry",
-      detail: detailText(draft, offer), status: statusText(draft, offer, status),
+      detail: detailText(draft, offer, row, details), status: statusText(draft, offer, status),
       note: status.bringsHistory && added(offer) && !offer.direct && offer.history === "offline" && (lacksHistory(offer.network) || status.jobs.get(offer.network)?.state === "unavailable") ? offlineHint : "",
       get: status.bringsHistory && !move && offer.network !== 0 && offer.history === "available" && lacksHistory(offer.network) ? oldMessages.get : "",
       review: source === "older" && !offer.direct && offer.soju ? { id: offer.soju, label: "Move to direct IRC" } : null,
@@ -310,7 +332,9 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
       key: way, label: "Connection", hint: move ? moveHint : keepHint,
       choices: [{ value: "keep", label: wayLabels.keep, checked: !move }, { value: "move", label: wayLabels.move, checked: move }],
     },
+    failed: reason !== "",
     ...historyChoice(draft, status, picked),
+    passwordHint: move && picked.some((row) => offers[row]?.login !== "none" || on(fields, keyOf(row, connection))) ? passwordHint : "",
     list: "Networks in soju", rows, another: source === "retry" ? "" : "Use another soju login",
     action: picked.length > 0 ? `${verb} ${countNetworks(picked.length)}` : `${verb} networks`,
     disabled: working || picked.length === 0, issue: issue ?? null,

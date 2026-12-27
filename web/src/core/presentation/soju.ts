@@ -51,7 +51,6 @@ export const moveLabels: Record<SojuMove["state"], string> = {
 }
 
 const thousands = (count: number) => String(count).replace(/\B(?=(?:\d{3})+$)/g, ",")
-const messages = (count: number) => `${thousands(count)} ${count === 1 ? "message" : "messages"}`
 
 function progressOf({ state, reason, chats, chatsFetched, fetched, added, present }: SojuJob) {
   switch (state) {
@@ -62,7 +61,7 @@ function progressOf({ state, reason, chats, chatsFetched, fetched, added, presen
     case "adding":
       return `Adding messages, ${thousands(added + present)} of ${thousands(fetched)}`
     case "done":
-      return added === 0 ? "Done, no older messages to add" : `Done, ${messages(added)} added`
+      return added === 0 ? "No older messages to add" : `Added ${thousands(added)} old ${added === 1 ? "message" : "messages"}`
     case "failed":
     case "unavailable":
       return reason ?? ""
@@ -92,11 +91,17 @@ function moveReason({ state, reason = "", paused, refusedResume }: SojuMove, job
     : "The move stopped while blabbrr was getting old messages."
 }
 
+function joinReasons({ channels }: SojuMove) {
+  const reasons = new Set(channels.map((room) => room.reason))
+  if (reasons.size === 1) return [...reasons].filter((reason) => reason !== undefined)
+  return channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : [])
+}
+
 function progressRow(network: NetworkId, name: string, job: SojuJob | undefined, move: SojuMove | undefined) {
   const partial = job?.state === "done" && job.partial ? "Some messages could not be fetched." : ""
   if (!move) {
     const failed = job?.state === "failed"
-    return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, retry: failed ? "Try again" : "", moves: false, get: "" }
+    return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, trouble: failed, retry: failed ? "Try again" : "", moves: false, get: "" }
   }
   const moving = sojuMoveActive(move)
   const failed = move.state === "failed"
@@ -108,20 +113,24 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   const bothFailed = failed && job?.state === "failed"
   return {
     network, name, detail: fetching ? history : moveDetail(move),
-    notes: [reason, ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), moving || said ? "" : history, partial].filter(Boolean),
-    active: moving || (failed && running), failed, moves: true,
+    notes: [reason, ...joinReasons(move), moving || said ? "" : history, partial].filter(Boolean),
+    active: moving || (failed && running), failed, trouble: failed || (move.state === "moved" && move.channels.length > 0), moves: true,
     retry: bothFailed ? "Retry move" : failed ? "Try again" : "",
     get: bothFailed ? oldMessages.get : "",
   }
 }
 
 function summary(rows: readonly ReturnType<typeof progressRow>[], moves: SojuMoves) {
-  const moved = rows.filter((row) => moves.get(row.network)?.state === "moved").length
-  const failed = rows.filter((row) => row.failed).length
-  const attention = moved > 0 ? `${failed}` : countNetworks(failed)
+  const states = rows.flatMap((row) => moves.get(row.network)?.state ?? [])
+  if (states.length > 0 && states.every((state) => state === "waiting")) return `Preparing to move ${countNetworks(states.length)}.`
+  const count = (state: SojuMove["state"]) => states.filter((each) => each === state).length
+  const moved = count("moved")
+  const stayed = count("failed")
+  const lacking = rows.filter((row) => row.failed && !row.moves).length
   return [
     moved > 0 && `${countNetworks(moved)} moved.`,
-    failed > 0 && `${attention} ${failed === 1 ? "needs" : "need"} attention.`,
+    stayed > 0 && `${countNetworks(stayed)} didn’t move.`,
+    lacking > 0 && `Couldn’t get old messages for ${countNetworks(lacking)}.`,
   ].filter(Boolean).join(" ")
 }
 

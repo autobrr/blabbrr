@@ -77,11 +77,36 @@ describe("the choice of networks", () => {
     expect(view(draft).rows.map((entry) => entry.checked)).toEqual([true, false])
   })
 
-  it("tells the server, the channels, TLS and an account without naming the account", () => {
-    expect(row(initial([offer({ login: "password", account: "secret-account" })])).detail).toBe("irc.harbor.test:6697 · 1 channel · TLS · Account")
+  it("tells the server, the channels, TLS and the IRC account", () => {
+    expect(row(initial([offer({ login: "password", account: "silt" })])).detail).toBe("irc.harbor.test:6697 · 1 channel · TLS · IRC account silt")
     expect(row(initial([offer({ tls: false, channels: [room("#a"), room("#b"), room("#gone", { state: "parted", join: false })] })])).detail).toBe("irc.harbor.test:6697 · 2 channels · No TLS")
     expect(row(initial([offer({ complete: false, channels: [] })])).detail).toBe("irc.harbor.test:6697 · TLS")
-    expect(JSON.stringify(view(initial([offer({ login: "password", account: "secret-account" })])))).not.toContain("secret-account")
+  })
+
+  it("names the account in one place, beside its password until the details open", () => {
+    const draft = moving(offer({ login: "password", account: "silt" }))
+    expect(row(draft).detail).toContain("IRC account silt")
+    expect(row(draft).controls.map((entry) => entry.key)).toEqual(["soju-0-password"])
+    draft.fields["soju-0-connection"] = "yes"
+    expect(row(draft).detail).not.toContain("silt")
+    draft.fields["soju-0-account"] = "willow"
+    draft.fields["soju-0-connection"] = ""
+    expect(row(draft).detail).toContain("IRC account willow")
+    const unnamed = moving(offer({ login: "password" }))
+    expect(row(unnamed).controls.map((entry) => entry.key)).toEqual(["soju-0-account", "soju-0-password"])
+    unnamed.fields["soju-0-account"] = "willow"
+    expect(row(unnamed).detail).not.toContain("willow")
+  })
+
+  it("explains the IRC passwords once, and only while a password can be typed", () => {
+    const draft = initial([offer({ login: "password", account: "silt" }), offer({ soju: "2", login: "password" }), offer({ soju: "3" })])
+    expect(view(draft).passwordHint).toBe("")
+    draft.fields["soju-way"] = "move"
+    expect(view(draft).passwordHint).toContain("Use each network’s IRC password.")
+    draft.fields["soju-0-pick"] = draft.fields["soju-1-pick"] = ""
+    expect(view(draft).passwordHint).toBe("")
+    draft.fields["soju-2-connection"] = "yes"
+    expect(view(draft).passwordHint).not.toBe("")
   })
 
   it("explains an account without networks", () => {
@@ -99,6 +124,16 @@ describe("old messages", () => {
     expect(view(draft).history?.hint).toBe("")
     draft.fields["soju-way"] = "move"
     expect(view(draft).history?.hint).toContain("may still appear")
+  })
+
+  it("does not offer to bring them again where they already arrived", () => {
+    const again = tryAgain(offer({ network: 5 }), undefined, undefined)
+    const after = (change: Partial<SojuJob>) => view(again, status({ jobs: new Map([[5, { ...job, ...change }]]) }))
+    expect(after({ state: "done" })).toMatchObject({ history: null, historyNote: "blabbrr already has the old messages." })
+    expect(after({ state: "failed" }).history).toMatchObject({ checked: true })
+    expect(after({ state: "unknown" }).history).not.toBeNull()
+    const both = moving(offer({ network: 5 }), offer({ soju: "2" }))
+    expect(view(both, status({ jobs: new Map([[5, { ...job, state: "done" }]]) })).history).toMatchObject({ checked: true })
   })
 
   it("offers them only for a network that can still get them, and import-soju only for one that needs it", () => {
@@ -144,10 +179,12 @@ describe("what a move still needs", () => {
     const locked = offer({ channels: [room("#open"), room("#invited", { inviteOnly: true }), room("#locked", { key: "unknown" }), room("#sealed", { key: "known" })] })
     const draft = moving(locked)
     expect(row(draft).sections[1]?.open).toBe(true)
-    expect(control(draft, "without-#invited")).toMatchObject({ label: "Move even if I can’t join #invited", checked: false })
+    expect(control(draft, "without-#invited")).toMatchObject({ label: "Move even if I can’t join #invited", checked: false, hint: "", nested: true })
+    expect(control(draft, "join-#invited")).toMatchObject({ hint: "Invite only" })
+    expect(control(draft, "invite-0")).toMatchObject({ placeholder: "ChanServ INVITE #help", hint: "Enter the bot’s nick and message. blabbrr sends this after each sign-in." })
     expect(control(draft, "join-#sealed")).toMatchObject({ hint: "soju has the key" })
     expect(control(draft, "key-#sealed")).toBeUndefined()
-    expect(control(draft, "key-#locked")).toMatchObject({ kind: "input", secret: true })
+    expect(control(draft, "key-#locked")).toMatchObject({ kind: "input", secret: true, nested: true })
     expect(view(draft).issue).toMatchObject({ field: "soju-0-without-#invited", section: "soju-0-channels" })
     draft.fields["soju-0-invite-0"] = "Bot enter sesame"
     expect(control(draft, "without-#invited")).toBeUndefined()
@@ -161,6 +198,7 @@ describe("what a move still needs", () => {
     expect(moved(draft)[0]?.channels[2]).toMatchObject({ key: "anchor" })
     draft.fields["soju-0-join-#locked"] = draft.fields["soju-0-join-#invited"] = ""
     expect(moved(draft)[0]?.channels.map((entry) => entry.name)).toEqual(["#open", "#sealed"])
+    expect(control(draft, "invite-0")).toMatchObject({ hint: expect.stringContaining("Optional. ") as string })
   })
 
   it("keeps a key that is hidden again out of the request", () => {
@@ -199,7 +237,7 @@ describe("trying again", () => {
     const now = status({ moves: moveOf({ reason: "The certificate is not trusted.", untrusted: pin }) })
     const draft = tryAgain(plan, now.moves.get(5), attempt)
     const shown = view(draft, now)
-    expect(shown).toMatchObject({ action: "Move 1 network", ways: null, another: "", back: "Back", hint: "The certificate is not trusted." })
+    expect(shown).toMatchObject({ action: "Move 1 network", ways: null, another: "", back: "Back", hint: "The certificate is not trusted.", failed: true })
     expect(shown.rows).toMatchObject([{ choice: false, checked: true, name: "Harbor" }])
     expect(shown.history?.checked).toBe(false)
     expect(shown.issue).toMatchObject({ field: "soju-0-password" })

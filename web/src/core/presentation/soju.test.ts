@@ -28,7 +28,7 @@ it("tells how far each network is and offers a retry only after a failure", () =
   expect(rows.map((row) => row.name)).toEqual(["Harbor", "Lantern", "Meadow", "Shore", "Reef"])
   expect(rows[0]?.detail).toContain("42 of 1,200")
   expect(rows[1]?.detail).toContain("12,000 of 45,000")
-  expect(rows[2]?.detail).toContain("1 message ")
+  expect(rows[2]?.detail).toBe("Added 1 old message")
   expect(rows[2]?.notes).toHaveLength(1)
   expect(rows[3]?.detail).toBe("The connection to soju was lost.")
   expect(rows.map((row) => row.retry !== "")).toEqual([false, false, false, true, false])
@@ -46,19 +46,22 @@ it("follows five moves where the third fails, and counts what really happened", 
   expect(rows.map((row) => row.detail)).toEqual([
     "Connected directly in blabbrr", "Moved. Couldn’t join #dock, #pier.", "Still using soju", "Getting chats, 2 of 3", "Waiting for its turn",
   ])
-  expect(rows[0]?.notes).toEqual(["Done, 12 messages added"])
+  expect(rows[0]?.notes).toEqual(["Added 12 old messages"])
   expect(rows[1]?.notes).toContain("#dock: You need an invite.")
   expect(rows[2]).toMatchObject({ failed: true, moves: true, retry: "Retry move", get: "Get old messages", notes: ["The IRC password was not accepted.", "Stopped."] })
   expect(rows.map((row) => row.retry !== "")).toEqual([false, false, true, false, false])
-  expect(summary).toBe("2 networks moved. 1 needs attention.")
+  expect(summary).toBe("2 networks moved. 1 network didn’t move.")
   expect(hint).toContain("You can close this")
   const finished = (...states: SojuMove["state"][]) => sojuProgress(new Map(), movesOf(...states.map((state) => ({ state }))), networks, trackerWording).summary
-  expect(finished("moved", "moved", "failed", "moved", "moved")).toBe("4 networks moved. 1 needs attention.")
+  expect(finished("moved", "moved", "failed", "moved", "moved")).toBe("4 networks moved. 1 network didn’t move.")
   expect(finished("moved")).toBe("1 network moved.")
-  expect(finished("failed", "failed")).toBe("2 networks need attention.")
-  expect(finished("waiting")).toBe("")
+  expect(finished("failed", "failed")).toBe("2 networks didn’t move.")
+  expect(finished("waiting")).toBe("Preparing to move 1 network.")
+  expect(finished("waiting", "waiting", "waiting", "waiting", "waiting")).toBe("Preparing to move 5 networks.")
+  expect(finished("waiting", "checking")).toBe("")
+  expect(finished("waiting", "unknown")).toBe("")
   expect(finished("unknown")).toBe("")
-  expect(finished("moved", "unknown", "failed")).toBe("1 network moved. 1 needs attention.")
+  expect(finished("moved", "unknown", "failed")).toBe("1 network moved. 1 network didn’t move.")
 })
 
 describe("old messages of a network whose move failed", () => {
@@ -73,11 +76,11 @@ describe("old messages of a network whose move failed", () => {
   it("shows how far they are and what arrived, and keeps the failed move and its retry", () => {
     for (const [job, note] of [[{ state: "waiting" }, "Waiting for its turn"], [{ state: "fetching", chats: 3, chatsFetched: 1 }, "Getting chats, 2 of 3"], [{ state: "adding", fetched: 9_020, added: 20 }, "Adding messages, 20 of 9,020"]] as const) {
       const row = shown(job)
-      expect(row).toMatchObject({ detail: "Still using soju", notes: [refused, note], failed: true, retry: "Try again", moves: true, get: "", summary: "1 network needs attention." })
+      expect(row).toMatchObject({ detail: "Still using soju", notes: [refused, note], failed: true, retry: "Try again", moves: true, get: "", summary: "1 network didn’t move." })
       expect(row.hint).toContain("You can close this")
     }
     const done = shown({ state: "done", added: 9_020, partial: true })
-    expect(done).toMatchObject({ detail: "Still using soju", notes: [refused, "Done, 9,020 messages added", "Some messages could not be fetched."], retry: "Try again", get: "" })
+    expect(done).toMatchObject({ detail: "Still using soju", notes: [refused, "Added 9,020 old messages", "Some messages could not be fetched."], retry: "Try again", get: "" })
     expect(done.hint).toContain("Search")
   })
 
@@ -98,16 +101,16 @@ describe("old messages of a network whose move failed", () => {
     const stopped = "The move stopped while blabbrr was getting old messages."
     const arrived = "The old messages arrived. Try the move again."
     for (const [job, notes] of [
-      [{ state: "done", added: 1_200 }, [arrived, "Done, 1,200 messages added"]],
-      [{ state: "done", present: 40 }, [arrived, "Done, no older messages to add"]],
-      [{ state: "done", added: 1_200, partial: true }, [stopped, "Done, 1,200 messages added", "Some messages could not be fetched."]],
+      [{ state: "done", added: 1_200 }, [arrived, "Added 1,200 old messages"]],
+      [{ state: "done", present: 40 }, [arrived, "No older messages to add"]],
+      [{ state: "done", added: 1_200, partial: true }, [stopped, "Added 1,200 old messages", "Some messages could not be fetched."]],
       [{ state: "fetching", chats: 3, chatsFetched: 1 }, [stopped, "Getting chats, 2 of 3"]],
       [{ state: "unavailable", reason: "soju has none saved." }, [stopped, "soju has none saved."]],
       [{ state: "failed", reason: "This network is disconnected." }, [old, "This network is disconnected."]],
     ] as const) expect(shown(job, { reason: old })).toMatchObject({ detail: "Still using soju", notes, failed: true, moves: true })
     expect(shown({ state: "done", added: 1_200 }, { reason: old })).toMatchObject({ retry: "Try again", get: "" })
     for (const side of [{ paused: true }, { paused: true, refusedResume: true }]) {
-      expect(shown({ state: "done", added: 1_200 }, { reason: old, ...side }).notes).toEqual([old, "Done, 1,200 messages added"])
+      expect(shown({ state: "done", added: 1_200 }, { reason: old, ...side }).notes).toEqual([old, "Added 1,200 old messages"])
     }
   })
 
@@ -116,6 +119,22 @@ describe("old messages of a network whose move failed", () => {
       expect(shown({ state: "failed", reason: "Stopped." }, { state, reason: "" })).toMatchObject({ retry: "", get: "" })
     }
   })
+})
+
+it("counts old messages that failed apart from the moves", () => {
+  const summary = (jobs: SojuJobs, moves: SojuMoves) => sojuProgress(jobs, moves, networks, trackerWording).summary
+  expect(summary(jobsOf({ state: "failed" }), new Map())).toBe("Couldn’t get old messages for 1 network.")
+  expect(summary(jobsOf({}, { state: "failed" }, { state: "failed" }), movesOf({ state: "moved" }))).toBe("1 network moved. Couldn’t get old messages for 2 networks.")
+  expect(summary(jobsOf({ state: "failed" }), movesOf({ state: "failed" }))).toBe("1 network didn’t move.")
+  expect(summary(jobsOf({ state: "unknown" }), new Map())).toBe("")
+})
+
+it("gives one reason for channels that share it, and marks the network without offering a retry", () => {
+  const shown = (...channels: SojuMove["channels"]) => sojuProgress(new Map(), movesOf({ state: "moved", channels }), networks, trackerWording).rows[0]
+  expect(shown({ name: "#attic", reason: "You need an invite." })).toMatchObject({ detail: "Moved. Couldn’t join #attic.", notes: ["You need an invite."], trouble: true, failed: false, retry: "" })
+  expect(shown({ name: "#attic", reason: "You need an invite." }, { name: "#dock", reason: "You need an invite." })?.notes).toEqual(["You need an invite."])
+  expect(shown({ name: "#attic", reason: "You need an invite." }, { name: "#dock", reason: "You are banned." })?.notes).toEqual(["#attic: You need an invite.", "#dock: You are banned."])
+  expect(shown()).toMatchObject({ detail: "Connected directly in blabbrr", trouble: false })
 })
 
 it("tells which side a failed network is on", () => {

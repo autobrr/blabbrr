@@ -168,6 +168,8 @@ async function view(step) {
         box((rows.has(el) ? "check-" : "mark-") + key, el)
         return [key, el.getAttribute("aria-checked") === "true", el.disabled]
       })
+      const described = node.querySelectorAll("[role=checkbox][data-field][aria-describedby], [role=radiogroup][data-field], [role=group][data-field][aria-describedby]")
+      for (const el of described) box("hint-" + el.dataset.field, document.getElementById(el.getAttribute("aria-describedby")))
       for (const el of node.querySelectorAll("input[data-field], [role=group][data-field]")) box(el.dataset.field, el)
       const overflow = [node, ...node.querySelectorAll(".sheet-fields, .form-check, .setup-hint, button, summary, small, .soju-choice")].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent)
       return {
@@ -264,8 +266,8 @@ try {
   assert.deepEqual(sent.networks.map(network => [network.network, network.channels.map(channel => channel.name)]), [[0, ["#dock"]], [0, ["#beacon", "#berth"]]])
   assert(!JSON.stringify(answer).includes("correct horse"))
   const [harbor, lantern] = answer.moves.map(move => move.network)
-  await dialog.getByText("1 network moved. 1 needs attention.").waitFor({ timeout: 30_000 })
-  await dialog.getByText("Done, 472 messages added").waitFor({ timeout: 30_000 })
+  await dialog.getByText("1 network moved. 1 network didn’t move.").waitFor({ timeout: 30_000 })
+  await dialog.getByText("Added 472 old messages").waitFor({ timeout: 30_000 })
   await view("progress")
   await page.keyboard.press("Escape")
   await dialog.waitFor({ state: "detached" })
