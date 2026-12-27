@@ -133,6 +133,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 				flush()
 				running.live.membership(op.line)
 			}
+			if op.direct == "" && op.line.Self && op.line.Kind == domain.KindJoin {
+				b.backInSoju(incoming, running)
+			}
 			forgotten := running.forgets(op.line)
 			var draft history.Draft
 			var err error

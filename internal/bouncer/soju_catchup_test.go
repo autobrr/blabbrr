@@ -1039,7 +1039,7 @@ func TestAnImportNamesTheChatThatSojuCannotRead(t *testing.T) {
 	if asking := job(domain.SojuFetching); asking.Chats != 0 {
 		t.Errorf("while it waits, the import knows of %d chats", asking.Chats)
 	}
-	if failed := job(domain.SojuFailed); !strings.Contains(failed.Reason, "could not read the missed messages from #quiet") {
+	if failed := job(domain.SojuFailed); !strings.Contains(failed.Reason, "could not read the missed messages from #quiet, so blabbrr is still catching up. Check soju’s server logs and try again.") {
 		t.Errorf("the import ended with %q", failed.Reason)
 	}
 	unreadable.Store(false)
@@ -1101,7 +1101,7 @@ func TestAnImportIntoANewNetworkNamesTheChatThatSojuCannotRead(t *testing.T) {
 	s.server.Keep("#quiet", simnet.Archived{At: time.Now().Add(-time.Minute), Nick: "zeph", Text: "old"})
 	s.start(t)
 	s.signsIn(t)
-	if err := s.b.awaitCatchUp(t.Context(), s.id, s.registration(t)); !errors.Is(err, errCatchingUp) || !strings.Contains((&sojuImport{}).because(err), "could not read the missed messages from #quiet") {
+	if err := s.b.awaitCatchUp(t.Context(), s.id, s.registration(t)); !errors.Is(err, errCatchingUp) || !strings.Contains((&sojuImport{}).because(err), "could not read the missed messages from #quiet, so blabbrr is still catching up. Check soju’s server logs and try again.") {
 		t.Errorf("the import ended with %v", err)
 	}
 	unreadable.Store(false)

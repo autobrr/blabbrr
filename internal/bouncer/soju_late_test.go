@@ -457,12 +457,12 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 		trouble func(*awayMove)
 		reason  string
 	}{
-		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."},
+		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."},
 		"soju cannot read one chat": {func(m *awayMove) {
 			m.server.Say("zeph", "#lounge", "before")
 			m.reads(t, "#lounge", "before")
 			unreadable.Store(true)
-		}, "could not read the newest messages from #lounge"},
+		}, "soju could not read the newest messages from #lounge, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."},
 		"the connection breaks": {func(*awayMove) { breaks.Store(true) }, "keeps breaking"},
 	} {
 		t.Run(name, func(t *testing.T) {

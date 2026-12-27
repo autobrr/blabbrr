@@ -463,6 +463,30 @@ func TestASecondAttemptKnowsThatSojuHasTheNetworkOnAgain(t *testing.T) {
 	}
 }
 
+func TestAFailedMoveNoticesThatSojuHasTheNetworkOnAgain(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{RefusesResume: "maximum number of networks reached"}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	failed := l.reaches(t, domain.MoveFailed)
+	if !failed.RefusedResume {
+		t.Fatalf("the move ended as %+v", failed)
+	}
+	l.soju.Resume("sim")
+	l.soju.DropConnections()
+	back := l.reaches(t, domain.MoveFailed)
+	cause, _, _ := strings.Cut(failed.Reason, " soju did not turn the network on again")
+	if back.Paused || back.RefusedResume || cause == "" || back.Reason != cause {
+		t.Errorf("the move still says %+v, want only %q", back, cause)
+	}
+	if move, err := l.bouncer.reader.SojuMove(t.Context(), l.network); err != nil || move.Paused || move.Owed || move.Reason != cause {
+		t.Errorf("saved %+v: %v", move, err)
+	}
+	missed := "Messages from the last few minutes may be missing here."
+	if left := withoutRefusedResume(failed.Reason + " " + missed); left != cause+" "+missed {
+		t.Errorf("the reason became %q", left)
+	}
+}
+
 func TestANetworkThatFailsTwiceDoesNotWaitForTheOthersToComeBack(t *testing.T) {
 	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, quickMoves(time.Second), "second", "third", "fourth")
 	l.irc.Hold("silt")

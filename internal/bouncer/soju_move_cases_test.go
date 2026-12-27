@@ -49,6 +49,11 @@ func (m *movingRig) move(t *testing.T, acts ...during) domain.SojuMove {
 	if _, err := m.reader.chat.StartMove(t.Context(), m.request); err != nil {
 		t.Fatal(err)
 	}
+	return m.ends(t, acts...)
+}
+
+func (m *movingRig) ends(t *testing.T, acts ...during) domain.SojuMove {
+	t.Helper()
 	m.states = nil
 	for expired := time.After(6 * sojuWaits); ; {
 		select {
@@ -245,6 +250,9 @@ func moveCases() []moveCase {
 			m.reason(t, move, "soju did not turn the network on again")
 			m.reason(t, move, "network update sim -enabled true")
 			m.checkSide(t, move, false, true)
+			m.follower.send("PRIVMSG BouncerServ :network delete net2")
+			m.follower.send("PRIVMSG BouncerServ :network update sim -enabled true")
+			m.checkSide(t, m.ends(t), false, false)
 		}},
 		{name: "a network that was paused already", run: func(t *testing.T, m *movingRig, stopTalking func()) {
 			m.follower.send("PRIVMSG BouncerServ :network update -enabled false")

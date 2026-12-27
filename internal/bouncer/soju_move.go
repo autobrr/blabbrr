@@ -390,7 +390,7 @@ func (w *sojuMove) explain(err error) string {
 	case errors.Is(err, ircconn.ErrHistoryFailed) && isChat:
 		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check soju’s server logs and try again.", unread.Chat)
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."
+		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."
 	case errors.Is(err, errDetachedUnknown):
 		return "soju did not say which channels are detached, so blabbrr could not check that their messages are here. Check the channel list in soju and try again."
 	}
@@ -979,7 +979,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 		err := control.Resume(ctx)
 		if refused, ok := errors.AsType[ircconn.ServiceRefusedError](err); ok {
 			missed, err := w.fetchMissed(ctx)
-			return true, strings.TrimSpace(fmt.Sprintf("soju did not turn the network on again: %s. Send network update %s -enabled true to BouncerServ. %s", trimStop(string(refused)), w.sojuName(), missed)), err
+			return true, strings.TrimSpace(fmt.Sprintf(resumeRefused+"%s. Send network update %s"+resumeAdvice+" %s", trimStop(string(refused)), w.sojuName(), missed)), err
 		}
 		if err != nil {
 			return false, "", err
@@ -1003,6 +1003,38 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	}
 	missed, err := w.fetchMissed(ctx)
 	return false, strings.TrimSpace(note + " " + missed), err
+}
+
+const (
+	resumeRefused = "soju did not turn the network on again: "
+	resumeAdvice  = " -enabled true to BouncerServ."
+)
+
+// backInSoju notes that soju has the network on again after a move that left it
+// paused. A join of our own shows that, because soju sends none before it is
+// connected to the network.
+func (b *Bouncer) backInSoju(ctx context.Context, running *network) {
+	if _, _, soju := sojuBinding(b.configOf(running)); !soju {
+		return
+	}
+	move, err := b.reader.SojuMove(ctx, running.id)
+	stale := func(move *history.MoveRecord) bool { return move.State == domain.MoveFailed && move.Paused }
+	if err == nil && stale(&move) {
+		err = b.newSojuMove(move).save(ctx, nil, func(move *history.MoveRecord) {
+			if stale(move) {
+				move.Reason, move.Paused, move.Owed = withoutRefusedResume(move.Reason), false, false
+			}
+		})
+	}
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not note that soju has the network on again")
+	}
+}
+
+func withoutRefusedResume(reason string) string {
+	cause, refusal, _ := strings.Cut(reason, resumeRefused)
+	_, missed, _ := strings.Cut(refusal, resumeAdvice)
+	return strings.TrimSpace(strings.TrimSpace(cause) + missed)
 }
 
 // fetchMissed brings what soju stored and did not send live since the pause.
