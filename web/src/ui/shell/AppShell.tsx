@@ -31,7 +31,7 @@ type Panel =
   | { readonly kind: "conversation"; readonly privateChat: boolean }
   | { readonly kind: "palette" }
   | { readonly kind: "shortcuts" }
-  | { readonly kind: "appearance" }
+  | { readonly kind: "appearance"; readonly from?: SettingsSection }
   | { readonly kind: "settings"; readonly section: SettingsSection | null }
   | { readonly kind: "edit"; readonly from?: SettingsSection }
   | { readonly kind: "remove"; readonly from?: SettingsSection }
@@ -617,6 +617,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         section={panel?.kind === "settings" ? panel.section : null}
         onClose={close}
         onJump={jump}
+        onThemes={() => setPanel({ kind: "appearance", from: "appearance" })}
         onQuiet={() => setPanel({ kind: "quiet", room: null, from: "notifications" })}
         onAddNetwork={() => setPanel({ kind: "setup", from: "networks" })}
         onEditNetwork={(id) => {

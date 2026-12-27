@@ -64,6 +64,7 @@ impl Window {
         item: &blabbrr_core::Row,
         size: f32,
         device: media::Device,
+        font: Typeface,
     ) -> El {
         let mut content = col();
         if let Some(reply) = item.actions.as_ref().and_then(|a| a.context.as_ref()) {
@@ -114,7 +115,8 @@ impl Window {
                 &item.pieces,
                 &item.links,
                 item.inline_author(),
-                TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()),
+                font.style(size, 400.)
+                    .lh((size * layout::LINEHEIGHT).round()),
                 ink,
             )
             .w_full()

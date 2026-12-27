@@ -567,7 +567,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             contrast_text(primary())
         }))
         .on_press(Window::submit);
-    let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
+    let editor = text_input(&s.draft, theme::chat_font().style(rem, 400.).lh(1.4 * rem))
         .key("composer")
         .on_key_preview(Window::composer_key)
         .label(label)

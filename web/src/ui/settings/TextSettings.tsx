@@ -25,7 +25,7 @@ export function TextSettings() {
         }}
       >
         {textSizes.map((choice) => (
-          <ToggleGroupItem key={choice} value={choice} className="flex-1" data-size={choice}>
+          <ToggleGroupItem key={choice} value={choice} className="flex-1 max-[25rem]:px-1" data-size={choice}>
             {textLabels[choice]}
           </ToggleGroupItem>
         ))}

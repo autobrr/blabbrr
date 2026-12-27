@@ -36,6 +36,10 @@ In a wide chat, a small icon now marks a name that comes through a relay, so “
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
 
+### Choose a font for chat
+
+You can now [preview a chat font](chat.md#choose-a-chat-font) in **Settings → Appearance** and keep it when you switch themes. Your sidebar and menus keep the theme’s font. **Text size** moved here from **Interface**.
+
 ### One text font for the themes
 
 Themes now share Meridian’s text font: the system font on Apple devices and Inter on most others, with Recursive kept for the blabbrr name. CS Office, Napster, Perpetuity, Phosphor, Spreadsheet, Spreadsheet Classic and The Matrix keep their own fonts, and code text looks the same as before.
