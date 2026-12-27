@@ -115,3 +115,95 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestRealSojuKeepsADeletedChannelOutOfTheOneInItsFile(t *testing.T) {
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		for _, store := range []string{"db", "fs"} {
+			for name, last := range map[string]string{"deleted last": "#a-b", "with a later line in the other": "#a/b"} {
+				t.Run(version+" "+store+" "+name, func(t *testing.T) {
+					t.Parallel()
+					server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, channel := range []string{"#lounge", "#a/b", "#a-b"} {
+						server.Join("wren", channel)
+					}
+					soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{})
+					wire := listenBetween(t, soju.Address)
+					path := filepath.Join(t.TempDir(), "chat.db")
+					reader := startReader(t, path)
+					imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: wire.address, Username: "silt", Password: "disposable"}, []string{"sim"}, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					network := imported[0].ID
+					reader.catchesUp(t, network)
+					rooms := make(map[string]domain.BufferID)
+					for _, channel := range []string{"#a/b", "#a-b"} {
+						if err := reader.chat.Join(t.Context(), network, channel, ""); err != nil {
+							t.Fatal(err)
+						}
+						holds(t, channel, func() bool { return slices.Contains(server.Members(channel), "silt") })
+						server.Say("wren", channel, "hello "+channel)
+						waitForLine(t, reader.chat, network, channel, "hello "+channel)
+						room, err := reader.chat.reader.BufferNamed(t.Context(), network, channel)
+						if err != nil {
+							t.Fatal(err)
+						}
+						rooms[channel] = room.ID
+					}
+					rest(t.Context(), 1100*time.Millisecond)
+					want := []string{"hello #a/b"}
+					server.Say("wren", last, "silt: later")
+					waitForLine(t, reader.chat, network, last, "silt: later")
+					if last == "#a/b" {
+						want = append(want, "silt: later")
+					}
+					if err := reader.chat.DeleteConversation(t.Context(), rooms["#a-b"]); err != nil {
+						t.Fatal(err)
+					}
+					before := reader.bufferOf(t, rooms["#a/b"])
+					for round := range 3 {
+						if round == 1 {
+							wire.drop(false)
+						} else {
+							reader.stop()
+							reader = startReader(t, path)
+						}
+						reader.catchesUp(t, network)
+						rest(t.Context(), siftWait+100*time.Millisecond)
+						if after := reader.bufferOf(t, rooms["#a/b"]); after.Unread != before.Unread || after.Mentions != before.Mentions {
+							t.Errorf("#a/b went from %d unread and %d mentions to %d and %d", before.Unread, before.Mentions, after.Unread, after.Mentions)
+						}
+					}
+					server.Say("wren", "#a/b", "still here")
+					waitForLine(t, reader.chat, network, "#a/b", "still here")
+					reader.stop()
+					rest(t.Context(), 1100*time.Millisecond)
+					server.Say("wren", "#a/b", "missed")
+					reader = startReader(t, path)
+					waitForLine(t, reader.chat, network, "#a/b", "missed")
+					reader.catchesUp(t, network)
+					messages := slices.DeleteFunc(wholeRoom(t, reader.chat, rooms["#a/b"]), func(m domain.Message) bool { return !m.Kind.Conversational() })
+					if got := textsOf(messages); !slices.Equal(got, append(want, "still here", "missed")) {
+						t.Errorf("#a/b reads %q", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+func (r *sojuReader) bufferOf(t *testing.T, id domain.BufferID) domain.Buffer {
+	t.Helper()
+	buffers, err := r.chat.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(buffers, func(buffer domain.Buffer) bool { return buffer.ID == id })
+	if at < 0 {
+		t.Fatalf("conversation %d is gone", id)
+	}
+	return buffers[at]
+}
