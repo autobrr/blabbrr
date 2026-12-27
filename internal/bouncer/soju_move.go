@@ -371,7 +371,7 @@ func (w *sojuMove) giveUp(ctx context.Context, cause error) error {
 
 func (w *sojuMove) explain(err error) string {
 	known, ok := errors.AsType[*moveError](err)
-	unread, isChat := errors.AsType[*unreadError](err)
+	unread, isChat := errors.AsType[*ircconn.UnreadError](err)
 	switch {
 	case ok:
 		return known.reason
@@ -388,9 +388,9 @@ func (w *sojuMove) explain(err error) string {
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return "This network is not connected to soju right now. Try again once it connects."
 	case errors.Is(err, ircconn.ErrHistoryFailed) && isChat:
-		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check soju’s server logs and try again.", unread.name)
+		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check soju’s server logs and try again.", unread.Chat)
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return "soju could not read its newest messages, so blabbrr could not check that all of them are here."
+		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."
 	case errors.Is(err, errDetachedUnknown):
 		return "soju did not say which channels are detached, so blabbrr could not check that their messages are here. Check the channel list in soju and try again."
 	}

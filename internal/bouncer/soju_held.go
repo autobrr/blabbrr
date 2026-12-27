@@ -1,7 +1,9 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +27,7 @@ type intake struct {
 }
 
 // hold keeps what arrives after a sign-in until what was missed before it is
-// in place. It ends on its own after holdLimit.
+// in place. It ends on its own after holdLimit, or Options.SojuHold.
 type hold struct {
 	entries []heldEntry
 	next    int
@@ -179,7 +181,7 @@ func (c *catchUp) startHold() {
 		return
 	}
 	held := &hold{ended: make(chan struct{})}
-	held.timer = time.AfterFunc(holdLimit, func() {
+	held.timer = time.AfterFunc(cmp.Or(c.bouncer.options.SojuHold, holdLimit), func() {
 		_ = c.bouncer.queue(c.ctx, operation{finish: true, run: func(context.Context) {
 			if c.hold == held {
 				c.log.Debug().Int("lines", len(held.entries)).Msg("live chat goes on before the missed messages")
@@ -298,7 +300,8 @@ func (c *catchUp) sift() {
 	c.bouncer.intake.flush()
 }
 
-// saves tells which of the repeats have a copy that is saved.
+// saves tells which of the repeats have a copy that is saved, or one among the
+// repeats under another name of the same text log.
 func (c *catchUp) saves(repeats []heldEntry) []bool {
 	here := make([]bool, len(repeats))
 	chats := make(map[string][]int)
@@ -306,7 +309,9 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 		folded := domain.Fold(entry.chat)
 		chats[folded] = append(chats[folded], i)
 	}
-	for chat, places := range chats {
+	taken := make(map[logged]int)
+	for _, chat := range slices.SortedFunc(maps.Keys(chats), byFileName) {
+		places := chats[chat]
 		lines := make([]ircconn.Line, 0, len(places))
 		for _, i := range places {
 			lines = append(lines, *repeats[i].line)
@@ -316,23 +321,61 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 			continue
 		}
 		copies, files, err := c.exactCopies(chat, lines)
+		name := chat
+		if err == nil {
+			name, err = c.bouncer.nameOf(c.ctx, running, ircconn.OldPage{Name: chat, Lines: lines})
+		}
 		if err != nil {
 			c.log.Error().Err(err).Str("chat", chat).Msg("could not compare what soju repeated, so some of it can show twice")
 			continue
 		}
-		name := c.bouncer.nameOf(running, ircconn.OldPage{Name: chat, Lines: lines})
+		again := make(map[logged]int)
 		for n, i := range places {
 			known, found := take(copies, lines[n])
 			if found && known.Unconfirmed {
 				c.confirm(known.ID, lines[n])
 			}
 			here[i] = found || c.hidesRepeat(chat, lines[n], nil, files)
-			if files {
-				belongsTo(repeats[i].line, name)
+			if !files || !domain.IsChannelName(chat) {
+				continue
 			}
+			belongsTo(repeats[i].line, name)
+			if !here[i] {
+				line := loggedAs(chat, lines[n])
+				again[line]++
+				here[i] = again[line] <= taken[line]
+			}
+		}
+		for line, count := range again {
+			taken[line] = max(taken[line], count)
 		}
 	}
 	return here
+}
+
+// logged is a line of a text log. soju repeats it once under each name that it
+// ever sent the log under.
+type logged struct {
+	file, nick, text string
+	at               domain.UnixMilli
+	kind             domain.MessageKind
+}
+
+func loggedAs(chat string, line ircconn.Line) logged {
+	draft := said(line)
+	return logged{file: ircconn.FileName(chat), nick: domain.Fold(draft.Nick), text: draft.Text, at: draft.Time, kind: draft.Kind}
+}
+
+// byFileName puts the names first that soju gives its text logs, because it
+// hands out old messages under those.
+func byFileName(a, b string) int {
+	if own := ircconn.FileName(a) == a; own != (ircconn.FileName(b) == b) {
+		if own {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
 }
 
 // belongsTo moves what soju repeated to the channel that it is from. soju

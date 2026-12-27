@@ -12,6 +12,8 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -130,6 +132,24 @@ func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 			if read < 900 {
 				t.Errorf("clients heard of %d messages while the move fetched them", read)
 			}
+		})
+	}
+}
+
+func TestADetachedChannelKeepsItsNameNextToTheOneInItsFile(t *testing.T) {
+	for attached, detached := range map[string]string{"#a/b": "#a-b", "#a-b": "#a/b"} {
+		t.Run(detached[1:], func(t *testing.T) {
+			inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+				archive.Detached = []string{detached}
+				m := startAway(t, archive, waitLimit, attached)
+				m.server.Say("fern", detached, "older")
+				m.server.ShiftClock(5 * time.Minute)
+				m.server.Say("zeph", attached, "hello")
+				m.reads(t, attached, "hello")
+				m.moves(t)
+				m.reads(t, attached, "hello")
+				m.reads(t, detached, "older")
+			})
 		})
 	}
 }
@@ -437,7 +457,7 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 		trouble func(*awayMove)
 		reason  string
 	}{
-		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "could not read its newest messages"},
+		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."},
 		"soju cannot read one chat": {func(m *awayMove) {
 			m.server.Say("zeph", "#lounge", "before")
 			m.reads(t, "#lounge", "before")
@@ -619,10 +639,9 @@ func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
 				m := startAway(t, &simnet.Archive{TextLogs: !crowd.ids}, waitLimit, "#quiet")
 				m.server.Detach("#quiet")
 				var once sync.Once
-				var at time.Time
 				m.signsIn = func() {
 					once.Do(func() {
-						at = time.Now().Truncate(time.Second)
+						at := time.Now().Truncate(time.Second)
 						for i := range crowd.said {
 							said := simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
 							if crowd.ids {
@@ -643,12 +662,21 @@ func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
 					t.Errorf("%s has %d messages, want %d with both ends", chat, len(texts), crowd.kept)
 				}
 				if !crowd.moves {
-					// Until that second is over, soju can still get more messages in it.
-					rest(t.Context(), time.Until(at.Add(time.Second)))
 					m.deletes(t, chat)
 					m.moves(t)
 				}
 			})
+		}
+	}
+}
+
+func TestAGapEndsWithTheMessagesThatWereDeleted(t *testing.T) {
+	c := &catchUp{mark: history.SojuMark{Chats: history.MarkedChats{Deleted: map[string]domain.UnixMilli{"#quiet": 10_500}}}}
+	for at, deleted := range map[domain.UnixMilli]bool{10_000: true, 10_500: true, 10_501: false, 11_000: false} {
+		page := ircconn.OldPage{Name: "#quiet", Lines: []ircconn.Line{{Kind: domain.KindMessage, Target: "#quiet", Nick: "zeph", Text: "hi", Time: time.UnixMilli(int64(at))}}}
+		c.deletedOld("#quiet", &page)
+		if gone, all := len(page.Lines) == 0, c.deletedAll("#quiet", at); gone != deleted || all != deleted {
+			t.Errorf("at %d the message is deleted: %v, and the gap: %v", at, gone, all)
 		}
 	}
 }
