@@ -99,13 +99,12 @@ type missedPage struct {
 func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
 	running.catchUp.stop()
 	running.catchUp = nil
-	username, name, soju := sojuBinding(config)
-	if !soju {
+	if _, _, soju := sojuBinding(config); !soju {
 		b.leaveSoju(ctx, running.id)
 		return nil
 	}
 	c := &catchUp{bouncer: b, network: running.id, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
-	source := sojuAccount(username, name)
+	source := sourceOf(config)
 	mark, err := b.reader.SojuMark(ctx, running.id)
 	switch {
 	case errors.Is(err, history.ErrNotFound), err == nil && mark.Source != "" && mark.Source != source:

@@ -1173,3 +1173,96 @@ func TestARepeatWithoutItsHostIsStillIgnored(t *testing.T) {
 	s.server.Say("zeph", "#lounge", "hello")
 	s.reads(t, "#lounge", "hello")
 }
+
+func TestAnotherSojuWithTheSameLoginStartsAnew(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.server.Say("zeph", "#lounge", "first soju")
+		s.reads(t, "#lounge", "first soju")
+		s.stop()
+		s.start(t)
+		s.catchesUp(t)
+
+		other := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: archive.TextLogs}, nil)
+		rest(t.Context(), 1100*time.Millisecond)
+		for _, text := range []string{"old one", "old two"} {
+			other.server.Say("wren", "#lounge", text)
+			other.server.Say("oak", "silt", text)
+		}
+		rest(t.Context(), 1100*time.Millisecond)
+		s.server = other.server
+		s.edit(t, other.network.Address, nil)
+		s.catchesUp(t)
+		s.server.Say("wren", "#lounge", "second soju")
+		s.reads(t, "#lounge", "first soju", "second soju")
+		if got := textsOf(s.room(t, "oak")); len(got) > 0 {
+			t.Errorf("a chat from before shows %q", got)
+		}
+
+		s.stop()
+		rest(t.Context(), 1100*time.Millisecond)
+		s.server.Say("oak", "silt", "missed")
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "oak", "missed")
+	})
+}
+
+func TestAnUpgradedMarkBelongsToTheSojuThatItMeetsFirst(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.server.Say("zeph", "#lounge", "before")
+		s.reads(t, "#lounge", "before")
+		s.stop()
+		store, err := history.Open(t.Context(), s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mark, err := store.Reader().SojuMark(t.Context(), s.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveSojuMark(t.Context(), s.id, history.SojuMark{At: mark.At, Floor: mark.Floor, Saved: mark.Saved}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		rest(t.Context(), 1100*time.Millisecond)
+		s.server.Say("oak", "silt", "missed")
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "oak", "missed")
+		if mark, err := s.b.reader.SojuMark(t.Context(), s.id); err != nil || mark.Source == "" {
+			t.Errorf("the mark names no soju: %+v, %v", mark, err)
+		}
+	})
+}
+
+func TestANewPasswordForTheSameSojuKeepsItsMark(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.server.Say("zeph", "#lounge", "before")
+		s.reads(t, "#lounge", "before")
+		s.edit(t, s.network.Address, new("wrong"))
+		holds(t, "soju to refuse the login", func() bool { return !slices.Contains(s.server.Members("#lounge"), "silt") })
+		rest(t.Context(), 1100*time.Millisecond)
+		s.server.Say("oak", "silt", "missed")
+		s.edit(t, s.network.Address, new("hunter2"))
+		s.catchesUp(t)
+		s.reads(t, "oak", "missed")
+	})
+}
+
+func (s *awaySoju) edit(t *testing.T, address string, password *string) {
+	t.Helper()
+	if _, err := s.b.EditNetwork(t.Context(), s.id, NetworkEdit{Name: "sim", Address: address, Nick: "silt", Account: s.network.Account, AccountPassword: password}); err != nil {
+		t.Fatal(err)
+	}
+}
