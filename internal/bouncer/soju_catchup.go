@@ -30,6 +30,16 @@ const (
 
 var errUnsaved = errors.New("bouncer: a message could not be saved")
 
+// unreadError names a chat whose missed messages did not come from soju.
+type unreadError struct {
+	name string
+	err  error
+}
+
+func (u *unreadError) Error() string { return u.name + ": " + u.err.Error() }
+
+func (u *unreadError) Unwrap() error { return u.err }
+
 // catchUp brings in what soju stored while blabbrr was away. Everything
 // except for the worker's own steps runs on the bouncer queue.
 type catchUp struct {
@@ -40,6 +50,8 @@ type catchUp struct {
 	cancel   context.CancelFunc
 	wake     chan struct{}
 	earliest atomic.Int64
+	// problem is why the last attempt failed.
+	problem atomic.Pointer[error]
 
 	mark    history.SojuMark
 	marked  bool
@@ -134,12 +146,13 @@ func (b *Bouncer) eachCatchUp(do func(*catchUp)) {
 // awaitCatchUp waits until what was missed before a sign-in is saved, so old
 // messages are compared with all of it.
 func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, registration uint64) error {
+	var c *catchUp
 	done, err := perform(ctx, b, func(context.Context) (<-chan struct{}, error) {
 		running, err := b.running(network)
 		if err != nil {
 			return nil, err
 		}
-		c := running.catchUp
+		c = running.catchUp
 		if c == nil || c.registration == registration && !c.history {
 			return nil, nil
 		}
@@ -157,6 +170,9 @@ func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, re
 	case <-done:
 		return nil
 	case <-timer.C:
+		if problem := c.problem.Load(); problem != nil {
+			return errors.Join(errCatchingUp, *problem)
+		}
 		return errCatchingUp
 	case <-ctx.Done():
 		return context.Cause(ctx)
@@ -534,6 +550,7 @@ func (c *catchUp) run() {
 			if !needed && err == nil {
 				break
 			}
+			c.problem.Store(&err)
 			ended, wait = time.Now(), min(max(2*wait, catchUpFirst), catchUpLast)
 			if err == nil {
 				wait = min(wait, catchUpSoon)
@@ -670,7 +687,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 			asking.Go(func() (err error) {
 				pages[i], err = old.Page(asked, chat.name, chat.through)
 				if err != nil {
-					err = fmt.Errorf("%s: %w", chat.name, err)
+					err = &unreadError{chat.name, err}
 				}
 				return err
 			})

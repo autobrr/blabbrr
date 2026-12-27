@@ -988,6 +988,57 @@ func TestAnImportThatWaitedTooLongSaysWhatForAndGoesOnLater(t *testing.T) {
 	s.reads(t, "#lounge", "old")
 }
 
+func TestAnImportNamesTheChatThatSojuCannotRead(t *testing.T) {
+	var unreadable atomic.Bool
+	archive := &simnet.Archive{Live: true, TextLogs: true, Refuses: func(request []string) string {
+		if unreadable.Load() && slices.Contains(request, "#quiet") {
+			return "Failed to retrieve messages"
+		}
+		return ""
+	}}
+	s := sojuThatKeeps(t, archive, func(config *domain.NetworkConfig) {
+		config.Channels = append(config.Channels, domain.ChannelConfig{Name: "#quiet"})
+	})
+	s.patience = time.Second
+	s.server.Join("zeph", "#quiet")
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#quiet", "first")
+	s.reads(t, "#quiet", "first")
+	s.stop()
+	s.server.Say("zeph", "#quiet", "missed")
+	unreadable.Store(true)
+	s.start(t)
+	s.signsIn(t)
+	if _, err := s.b.BringOldMessages(t.Context(), s.id); err != nil {
+		t.Fatal(err)
+	}
+	job := func(state domain.SojuState) (job domain.SojuJob) {
+		t.Helper()
+		holds(t, "the import to be "+string(state), func() (is bool) {
+			var err error
+			if job, err = s.b.reader.SojuJob(t.Context(), s.id); err != nil {
+				t.Fatal(err)
+			}
+			return job.State == state
+		})
+		return job
+	}
+	if asking := job(domain.SojuFetching); asking.Chats != 0 {
+		t.Errorf("while it waits, the import knows of %d chats", asking.Chats)
+	}
+	if failed := job(domain.SojuFailed); !strings.Contains(failed.Reason, "could not read the missed messages from #quiet") {
+		t.Errorf("the import ended with %q", failed.Reason)
+	}
+	unreadable.Store(false)
+	s.catchesUp(t)
+	if _, err := s.b.BringOldMessages(t.Context(), s.id); err != nil {
+		t.Fatal(err)
+	}
+	job(domain.SojuDone)
+	s.reads(t, "#quiet", "first", "missed")
+}
+
 func TestOlderMessagesFromTheSecondOfTheFirstLiveOneStayOut(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
 	s.server.HoldArchive()
