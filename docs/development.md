@@ -14,6 +14,7 @@ The demo uses a local IRC simulator with 250,000 messages. You do not need an IR
 | `make parity-timing` | Check pane gestures, phone and desktop scrolling, viewport changes and chat latency in Chromium |
 | `make rune-check` | Test the desktop and web clients without opening a window |
 | `node .github/check-docs.mjs` | Check local documentation links and section headings offline |
+| `node .github/agent-docs.mjs` | Check the size limits of `AGENTS.md` and `docs/agents/` |
 | `make precommit` | Run linters and Go, web and Rust tests without starting the simulator |
 | `make parity` | Run the full local client checks before a release |
 | `make parity-macos` | Run the macOS checks with Chromium, WebKit and Rune |
