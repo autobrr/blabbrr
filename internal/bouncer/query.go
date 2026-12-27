@@ -47,6 +47,7 @@ func (b *Bouncer) close(ctx context.Context, running *network, room domain.Buffe
 		return err
 	}
 	delete(running.buffers, domain.Fold(room.Name))
-	b.hub.Publish(domain.BufferChanged{Buffer: closed}, domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadVersion: closed.ReadVersion, ReadUpTo: closed.ReadUpTo}})
+	b.publishRoom(ctx, closed)
+	b.hub.Publish(domain.ReadChanged{State: domain.ReadState{Buffer: room.ID, ReadVersion: closed.ReadVersion, ReadUpTo: closed.ReadUpTo}})
 	return nil
 }

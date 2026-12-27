@@ -22,6 +22,7 @@ import { SortableItem, SortableList, type Grip } from "../sortable"
 import { PhoneOverview, type OverviewSearch } from "./PhoneOverview"
 import { useSidebar } from "./context"
 import { readCollapsed, sectionFolds, useFolds, useMutedOpen } from "./folds"
+import { useRowFocus } from "./rowFocus"
 import { swipeToReveal } from "./swipe"
 
 type Props = {
@@ -322,6 +323,7 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
 
 const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, inTabs, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
+  const row = useRowFocus(buffer.id)
   const { groups, mute, preview } = roomMenu(buffer, network, { linkPreviews }, { up, down, mentionControls })
   const shift = (step: "up" | "down") => {
     const move = roomMoves(session.getState(), buffer.id, readCollapsed(inTabs))[step]
@@ -357,6 +359,7 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
       <ActionMenu actions={actions}>
         <div className="tuck room-row">
           <button
+            ref={row}
             type="button"
             className="room"
             aria-current={active ? "page" : undefined}

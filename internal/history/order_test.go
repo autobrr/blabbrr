@@ -1,9 +1,11 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,7 +73,8 @@ func (a *arranged) reopen(t *testing.T) {
 func (a *arranged) downgrade(t *testing.T) {
 	t.Helper()
 	a.execute(t, `ALTER TABLE buffers DROP COLUMN ordinary_rank; ALTER TABLE buffers DROP COLUMN pinned_rank;
-		DELETE FROM migrations WHERE script = '042_mixed_pins.sql'`)
+		ALTER TABLE buffers DROP COLUMN ordinary_unknown;
+		DELETE FROM migrations WHERE script IN ('042_mixed_pins.sql', '043_remembered_positions.sql')`)
 }
 
 func (a *arranged) names(ids []domain.BufferID) string {
@@ -88,11 +91,11 @@ func (a *arranged) names(ids []domain.BufferID) string {
 
 func (a *arranged) order(t *testing.T) domain.ConversationsOrdered {
 	t.Helper()
-	order, err := a.reader.ConversationOrder(t.Context())
+	saved, err := a.reader.Arrangement(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return order
+	return saved.Order
 }
 
 func (a *arranged) shows(t *testing.T, when, pinned, channels, direct string) {
@@ -592,4 +595,393 @@ func TestMovesFromManyDevicesLoseNoConversation(t *testing.T) {
 	if pinned := a.order(t).Pinned; len(pinned) != len(names) {
 		t.Fatalf("%d pins are left of %d", len(pinned), len(names))
 	}
+}
+
+func (a *arranged) change(t *testing.T, name string, change domain.ConversationMove) []string {
+	t.Helper()
+	if !change.Valid() {
+		t.Fatalf("%+v is refused before it reaches the list", change)
+	}
+	before := a.older(t)
+	saved, err := a.store.MoveConversation(t.Context(), a.rooms[name], change)
+	if err != nil {
+		t.Fatalf("move %s with %+v: %v", name, change, err)
+	}
+	if got := a.order(t); fmt.Sprint(got) != fmt.Sprint(saved.Order) {
+		t.Fatalf("the answer lists %+v, the database %+v", saved.Order, got)
+	}
+	if got, want := before.hear(saved.Groups), a.older(t); got.sequence() != want.sequence() {
+		t.Fatalf("after moving %s, an older client shows\n%s, want\n%s", name, got.sequence(), want.sequence())
+	}
+	return a.groups(saved)
+}
+
+func (a *arranged) restore(t *testing.T, name string, pinned bool) []string {
+	t.Helper()
+	from, to := domain.ListPinned, domain.ListDirect
+	if _, room, _ := strings.Cut(name, "/"); domain.IsChannelName(room) {
+		to = domain.ListChannels
+	}
+	if pinned {
+		from, to = to, from
+	}
+	return a.change(t, name, domain.ConversationMove{From: from, To: to, Restore: true})
+}
+
+type olderClient []domain.Buffer
+
+func (a *arranged) older(t *testing.T) olderClient {
+	t.Helper()
+	rooms, err := a.reader.Buffers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.reader.Arrangement(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Place(rooms)
+	return rooms
+}
+
+func (o olderClient) hear(groups []domain.BuffersOrdered) olderClient {
+	rooms := slices.Clone(o)
+	for _, group := range groups {
+		for index := range rooms {
+			if place := slices.Index(group.Buffers, rooms[index].ID); place >= 0 {
+				rooms[index].Pinned, rooms[index].Position = group.Pinned, place+1
+			}
+		}
+	}
+	return rooms
+}
+
+func (o olderClient) sequence() string {
+	rooms := slices.Clone(o)
+	last := func(room domain.Buffer) int { return cmp.Or(room.Position, math.MaxInt) }
+	slices.SortFunc(rooms, func(left, right domain.Buffer) int {
+		return cmp.Or(cmp.Compare(left.Network, right.Network), cmp.Compare(left.Kind, right.Kind), cmp.Compare(last(left), last(right)),
+			cmp.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name)))
+	})
+	lists := map[bool][]string{}
+	for _, room := range rooms {
+		lists[room.Pinned] = append(lists[room.Pinned], fmt.Sprintf("%d/%s", room.Network, room.Name))
+	}
+	return fmt.Sprint(lists)
+}
+
+func (a *arranged) close(t *testing.T, name string, closed bool) {
+	t.Helper()
+	if _, err := a.store.SetBufferClosed(t.Context(), a.rooms[name], closed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPinningUpdatesBothListsOnOlderClients(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/lin", "one/sky", "two/zoe")
+	a.restore(t, "one/lin", true)
+	want := []string{"false one/sky", "true one/amy one/lin"}
+	if got := a.legacy(t, "one/amy", true, "one/amy", "one/lin"); !slices.Equal(got, want) {
+		t.Errorf("pin from an older client sent %q, want %q", got, want)
+	}
+	if got := a.restore(t, "one/amy", false); !slices.Equal(got, []string{"false one/amy one/sky", "true one/lin"}) {
+		t.Errorf("unpin sent %q", got)
+	}
+	if got := a.restore(t, "one/amy", true); !slices.Equal(got, want) {
+		t.Errorf("pin from a newer client sent %q, want %q", got, want)
+	}
+}
+
+func TestATemporaryPinReturnsToBothOfItsPlaces(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "two/elena", "one/zoe", "one/lin", "one/#trails", "one/#a")
+	a.pin(t, "one/lin", "one/#trails")
+	const channels = "one/#a"
+	a.restore(t, "two/elena", true)
+	a.shows(t, "after a first pin", "two/elena one/lin one/#trails", channels, "one/amy one/bo one/zoe")
+	a.change(t, "two/elena", domain.ConversationMove{From: domain.ListPinned, To: domain.ListPinned, View: domain.ViewMixed, After: a.rooms["one/lin"]})
+	for range 3 {
+		a.restore(t, "two/elena", false)
+		a.shows(t, "after an unpin", "one/lin one/#trails", channels, "one/amy one/bo two/elena one/zoe")
+		a.reopen(t)
+		a.restore(t, "two/elena", true)
+		a.shows(t, "after pinning again", "one/lin two/elena one/#trails", channels, "one/amy one/bo one/zoe")
+	}
+	a.restore(t, "two/elena", false)
+	a.add(t, "two/bryn")
+	a.shows(t, "after a new chat", "one/lin one/#trails", channels, "one/amy one/bo two/bryn two/elena one/zoe")
+	a.positions(t, "after a new chat", map[string]int{"two/elena": 0, "one/amy": 0, "one/lin": 1, "one/#trails": 1})
+}
+
+func TestAnUnpinReturnsAmongTheSurvivorsOfAManualList(t *testing.T) {
+	a := openArranged(t, "one/#a", "one/#b", "one/#c", "one/#d", "one/#e", "two/#x")
+	a.move(t, "one/#e", domain.ListChannels, "one/#a")
+	a.restore(t, "one/#b", true)
+	a.close(t, "one/#a", true)
+	a.move(t, "one/#d", domain.ListChannels, "one/#c")
+	a.add(t, "one/#new")
+	a.reopen(t)
+	a.restore(t, "one/#b", false)
+	a.shows(t, "after an unpin", "", "one/#e one/#a one/#b one/#d one/#c one/#new two/#x", "")
+	a.close(t, "one/#a", false)
+	a.shows(t, "after reopening a neighbor", "", "one/#e one/#a one/#b one/#d one/#c one/#new two/#x", "")
+}
+
+func TestAPinKeepsItsAutomaticPlaceWhileTheListIsArranged(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "one/cat", "two/dee")
+	a.restore(t, "one/bo", true)
+	a.move(t, "two/dee", domain.ListDirect, "one/amy")
+	a.restore(t, "one/bo", false)
+	a.shows(t, "after an unpin", "", "", "two/dee one/bo one/amy one/cat")
+
+	a.add(t, "one/eve")
+	a.add(t, "one/fay")
+	a.restore(t, "one/eve", true)
+	a.move(t, "one/fay", domain.ListDirect, "one/cat")
+	a.add(t, "one/abe")
+	a.restore(t, "one/eve", false)
+	a.shows(t, "after a new chat was pinned for a while", "", "", "two/dee one/bo one/amy one/fay one/eve one/cat one/abe")
+}
+
+func TestAPinFromBeforeTheUpgradeGoesLastInAManualList(t *testing.T) {
+	a := openArranged(t, "one/#c", "one/#a", "one/#b", "one/#pin", "one/#aaa", "one/abe", "one/aya", "two/bea")
+	for name, saved := range map[string]string{
+		"one/#c": "position = 1", "one/#a": "position = 2", "one/#pin": "pinned = 1, position = 1", "one/#aaa": "pinned = 1, position = 2", "one/abe": "pinned = 1",
+	} {
+		a.execute(t, `UPDATE buffers SET `+saved+` WHERE id = ?`, a.rooms[name])
+	}
+	a.downgrade(t)
+	a.reopen(t)
+	const pins = "one/#pin one/#aaa one/abe"
+	a.shows(t, "after the upgrade", pins, "one/#c one/#a one/#b", "one/aya two/bea")
+
+	a.move(t, "one/#b", domain.ListChannels, "one/#a")
+	a.add(t, "one/#new")
+	a.restore(t, "one/#aaa", false)
+	a.shows(t, "after the first return", "one/#pin one/abe", "one/#c one/#b one/#a one/#new one/#aaa", "one/aya two/bea")
+	a.add(t, "one/#later")
+	a.move(t, "one/#new", domain.ListChannels, "one/#c")
+	a.reopen(t)
+	a.restore(t, "one/#pin", false)
+	a.shows(t, "after the second return", "one/abe", "one/#new one/#c one/#b one/#a one/#aaa one/#later one/#pin", "one/aya two/bea")
+
+	a.move(t, "two/bea", domain.ListDirect, "one/aya")
+	a.restore(t, "one/abe", false)
+	a.shows(t, "after a list became manual", "", "one/#new one/#c one/#b one/#a one/#aaa one/#later one/#pin", "two/bea one/aya one/abe")
+	a.restore(t, "one/#pin", true)
+	a.restore(t, "one/#pin", false)
+	a.shows(t, "after a repeated pin", "", "one/#new one/#c one/#b one/#a one/#aaa one/#later one/#pin", "two/bea one/aya one/abe")
+}
+
+func TestAPinFromBeforeTheUpgradeSortsIntoAnAutomaticList(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "one/cat", "one/dee")
+	a.execute(t, `UPDATE buffers SET pinned = 1 WHERE id IN (?, ?)`, a.rooms["one/bo"], a.rooms["one/dee"])
+	a.downgrade(t)
+	a.reopen(t)
+	a.restore(t, "one/bo", false)
+	a.shows(t, "after the return", "one/dee", "", "one/amy one/bo one/cat")
+	a.reset(t, domain.ConversationReset{List: domain.ListDirect})
+	a.move(t, "one/cat", domain.ListDirect, "one/amy")
+	a.restore(t, "one/dee", false)
+	a.shows(t, "after a reset gave the other pin a place", "", "", "one/cat one/amy one/bo one/dee")
+}
+
+func TestAClosedConversationRemembersBothPlaces(t *testing.T) {
+	a := openArranged(t, "one/#a", "one/amy", "one/bo", "two/cat", "two/#x")
+	a.move(t, "two/cat", domain.ListDirect, "one/bo")
+	a.pin(t, "one/#a", "two/cat", "two/#x")
+	for _, name := range []string{"two/cat", "two/#x"} {
+		a.close(t, name, true)
+	}
+	a.restore(t, "one/#a", false)
+	a.reopen(t)
+	a.close(t, "two/cat", false)
+	if room := a.room(t, "two/cat"); !room.Pinned {
+		t.Fatalf("the pin came back as %+v", room)
+	}
+	a.restore(t, "one/#a", true)
+	a.shows(t, "after reopening", "one/#a two/cat two/#x", "", "one/amy one/bo")
+	a.restore(t, "two/cat", false)
+	a.close(t, "two/cat", true)
+	a.close(t, "one/amy", true)
+	a.close(t, "two/cat", false)
+	a.restore(t, "two/cat", true)
+	a.shows(t, "after closing an ordinary chat", "one/#a two/cat two/#x", "", "one/amy one/bo")
+	a.restore(t, "two/cat", false)
+	a.shows(t, "after the last unpin", "one/#a two/#x", "", "one/amy two/cat one/bo")
+}
+
+func TestAPlacedPinKeepsHiddenPeersInOrder(t *testing.T) {
+	for name, each := range map[string]struct {
+		room  string
+		place func(*arranged) domain.ConversationMove
+		pins  string
+	}{
+		"below a neighbor": {"two/new", func(a *arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewMixed, After: a.rooms["one/#c1"]}
+		}, "one/#c1 two/new one/d1 one/#gone two/#c2 two/d2"},
+		"above a neighbor in the channels tab": {"one/#new", func(a *arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewChannels, Before: a.rooms["two/#c2"]}
+		}, "one/#c1 one/d1 one/#gone one/#new two/#c2 two/d2"},
+		"first in the DMs tab": {"two/new", func(*arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewDirect, Edge: domain.EdgeStart}
+		}, "one/#c1 two/new one/d1 one/#gone two/#c2 two/d2"},
+		"last in the channels tab": {"one/#new", func(*arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewChannels, Edge: domain.EdgeEnd}
+		}, "one/#c1 one/d1 one/#gone two/#c2 one/#new two/d2"},
+		"last among the rows that a filter shows": {"two/new", func(a *arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewMixed, Edge: domain.EdgeEnd, Visible: a.list("one/#c1", "one/d1")}
+		}, "one/#c1 one/d1 two/new one/#gone two/#c2 two/d2"},
+		"in an empty view above hidden pins": {"two/new", func(*arranged) domain.ConversationMove {
+			return domain.ConversationMove{View: domain.ViewMixed, Edge: domain.EdgeEnd, Visible: []domain.BufferID{}}
+		}, "two/new one/#c1 one/d1 one/#gone two/#c2 two/d2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := openArranged(t, "one/#c1", "one/d1", "one/#gone", "two/#c2", "two/d2", "one/#new", "two/new")
+			a.pin(t, "one/#c1", "one/d1", "one/#gone", "two/#c2", "two/d2")
+			a.close(t, "one/#gone", true)
+			move := each.place(a)
+			move.From, move.To = domain.ListChannels, domain.ListPinned
+			if each.room == "two/new" {
+				move.From = domain.ListDirect
+			}
+			a.change(t, each.room, move)
+			if got := a.names(a.order(t).Pinned); got != each.pins {
+				t.Fatalf("the pins are\n%s, want\n%s", got, each.pins)
+			}
+		})
+	}
+}
+
+func TestAFirstPinInAnEmptyTabGoesFirstOfAllPins(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "one/#a", "one/#b")
+	a.pin(t, "one/amy", "one/bo")
+	a.change(t, "one/#b", domain.ConversationMove{From: domain.ListChannels, To: domain.ListPinned, View: domain.ViewChannels, Edge: domain.EdgeEnd})
+	a.shows(t, "after a pin in the Channels tab", "one/#b one/amy one/bo", "one/#a", "")
+}
+
+func TestAnExplicitPlaceReplacesTheRememberedOne(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "one/cat", "two/dee", "two/#x", "two/#y", "two/#z")
+	a.pin(t, "one/amy", "one/bo", "one/cat")
+	a.restore(t, "one/cat", false)
+	a.change(t, "one/cat", domain.ConversationMove{From: domain.ListDirect, To: domain.ListPinned, View: domain.ViewMixed, Before: a.rooms["one/amy"]})
+	a.restore(t, "one/cat", false)
+	a.restore(t, "one/cat", true)
+	a.shows(t, "after placing a pin", "one/cat one/amy one/bo", "two/#x two/#y two/#z", "two/dee")
+
+	a.change(t, "one/amy", domain.ConversationMove{From: domain.ListPinned, To: domain.ListDirect, View: domain.ViewDirect, After: a.rooms["two/dee"]})
+	a.restore(t, "one/amy", true)
+	a.restore(t, "one/amy", false)
+	a.add(t, "one/abe")
+	a.shows(t, "after placing an unpin", "one/cat one/bo", "two/#x two/#y two/#z", "two/dee one/amy one/abe")
+
+	a.restore(t, "two/#z", true)
+	a.change(t, "two/#z", domain.ConversationMove{From: domain.ListPinned, To: domain.ListChannels, View: domain.ViewNetwork, Network: a.networks["two"], Visible: a.list("two/#y"), Edge: domain.EdgeStart})
+	a.shows(t, "after placing a channel under a filter", "one/cat one/bo", "two/#x two/#z two/#y", "two/dee one/amy one/abe")
+}
+
+func TestAStaleOrForeignPinChangesNothing(t *testing.T) {
+	a := openArranged(t, "one/#a", "one/#b", "one/amy", "one/bo", "two/#x", "two/pat", "two/#gone")
+	a.pin(t, "one/#a", "one/amy", "two/#gone")
+	a.close(t, "two/#gone", true)
+	before := a.order(t)
+	pin := func(from domain.ConversationList, change func(*domain.ConversationMove)) domain.ConversationMove {
+		move := domain.ConversationMove{From: from, To: domain.ListPinned, View: domain.ViewMixed}
+		change(&move)
+		return move
+	}
+	for name, stale := range map[string]struct {
+		room string
+		move domain.ConversationMove
+	}{
+		"a pin made elsewhere":       {"one/amy", domain.ConversationMove{From: domain.ListDirect, To: domain.ListPinned, Restore: true}},
+		"an unpin made elsewhere":    {"one/bo", domain.ConversationMove{From: domain.ListPinned, To: domain.ListDirect, Restore: true}},
+		"the wrong source":           {"one/bo", domain.ConversationMove{From: domain.ListChannels, To: domain.ListPinned, Restore: true}},
+		"the wrong destination":      {"one/amy", domain.ConversationMove{From: domain.ListPinned, To: domain.ListChannels, Restore: true}},
+		"a closed conversation":      {"two/#gone", domain.ConversationMove{From: domain.ListPinned, To: domain.ListChannels, Restore: true}},
+		"a conversation that left":   {"nowhere", domain.ConversationMove{From: domain.ListDirect, To: domain.ListPinned, Restore: true}},
+		"another network's channels": {"one/#a", domain.ConversationMove{From: domain.ListPinned, To: domain.ListChannels, View: domain.ViewNetwork, Network: a.networks["two"], Before: a.rooms["two/#x"]}},
+		"a neighbor that left":       {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.After = 9999 })},
+		"an unpinned neighbor":       {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.After = a.rooms["one/#b"] })},
+		"a closed neighbor":          {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.After = a.rooms["two/#gone"] })},
+		"itself as the neighbor":     {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.After = a.rooms["one/bo"] })},
+		"a neighbor outside the tab": {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.View, m.After = domain.ViewDirect, a.rooms["one/#a"] })},
+		"a tab that hides it":        {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) { m.View, m.Edge = domain.ViewChannels, domain.EdgeStart })},
+		"a hidden neighbor": {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) {
+			m.After, m.Visible = a.rooms["one/amy"], a.list("one/#a")
+		})},
+		"a repeated row": {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) {
+			m.After, m.Visible = a.rooms["one/amy"], a.list("one/#a", "one/amy", "one/#a")
+		})},
+		"a foreign row": {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) {
+			m.After, m.Visible = a.rooms["one/amy"], a.list("one/amy", "two/pat")
+		})},
+		"its own row": {"one/bo", pin(domain.ListDirect, func(m *domain.ConversationMove) {
+			m.After, m.Visible = a.rooms["one/amy"], a.list("one/amy", "one/bo")
+		})},
+	} {
+		if !stale.move.Valid() {
+			t.Fatalf("%s is refused before it reaches the list", name)
+		}
+		if _, err := a.store.MoveConversation(t.Context(), a.rooms[stale.room], stale.move); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s ended with %v", name, err)
+		}
+		if after := a.order(t); fmt.Sprint(after) != fmt.Sprint(before) {
+			t.Fatalf("%s left %+v, want %+v", name, after, before)
+		}
+	}
+	for name, move := range map[string]domain.ConversationMove{
+		"a remembered place in one list":    {From: domain.ListDirect, To: domain.ListDirect, Restore: true},
+		"a remembered place and a neighbor": {From: domain.ListDirect, To: domain.ListPinned, Restore: true, Before: 1},
+		"a remembered place in a view":      {From: domain.ListDirect, To: domain.ListPinned, Restore: true, View: domain.ViewMixed},
+		"a remembered place and a filter":   {From: domain.ListDirect, To: domain.ListPinned, Restore: true, Visible: []domain.BufferID{}},
+		"a remembered place without a list": {Restore: true},
+		"an unknown source":                 {From: "recent", To: domain.ListPinned, Restore: true},
+		"an unknown destination":            {From: domain.ListPinned, To: "recent", Restore: true},
+		"channels to direct messages":       {From: domain.ListChannels, To: domain.ListDirect, View: domain.ViewDirect, Before: 1},
+		"a pin without a place":             {From: domain.ListDirect, To: domain.ListPinned, View: domain.ViewMixed},
+		"a pin without a view":              {From: domain.ListDirect, To: domain.ListPinned, Before: 1},
+		"an unpin into mixed channels":      {From: domain.ListPinned, To: domain.ListChannels, View: domain.ViewChannels, Before: 1},
+	} {
+		if move.Valid() {
+			t.Errorf("%s is valid", name)
+		}
+	}
+}
+
+func TestOlderPinsKeepWhatTheyDoNotPlace(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo", "one/cat", "two/dee", "one/#a")
+	a.pin(t, "one/#a", "two/dee")
+	a.move(t, "one/cat", domain.ListDirect, "one/amy")
+	a.legacy(t, "one/amy", true, "one/amy")
+	a.shows(t, "after an older pin", "one/amy one/#a two/dee", "", "one/cat one/bo")
+	a.restore(t, "one/amy", false)
+	a.shows(t, "after a newer unpin", "one/#a two/dee", "", "one/cat one/amy one/bo")
+	a.legacy(t, "two/dee", false, "two/dee")
+	a.shows(t, "after an older unpin", "one/#a", "", "two/dee one/cat one/amy one/bo")
+	a.restore(t, "two/dee", true)
+	a.restore(t, "one/amy", true)
+	a.shows(t, "after newer pins", "one/amy one/#a two/dee", "", "one/cat one/bo")
+}
+
+func TestSortingNewArrivalsUpdatesOlderClients(t *testing.T) {
+	a := openArranged(t, "one/amy", "one/bo")
+	a.change(t, "one/bo", domain.ConversationMove{From: domain.ListDirect, To: domain.ListDirect, View: domain.ViewDirect, Edge: domain.EdgeStart})
+	a.add(t, "two/zed")
+	a.add(t, "two/abe")
+	a.shows(t, "after two arrivals", "", "", "one/bo one/amy two/zed two/abe")
+	before := a.older(t)
+	if got, want := before.sequence(), "map[false:[1/bo 1/amy 2/zed 2/abe]]"; got != want {
+		t.Errorf("an older client shows %s, want %s", got, want)
+	}
+	saved, err := a.store.ResetConversations(t.Context(), domain.ConversationReset{List: domain.ListDirect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := a.groups(saved), []string{"false one/amy one/bo", "false two/abe two/zed"}; !slices.Equal(got, want) {
+		t.Errorf("the reset sent %q, want %q", got, want)
+	}
+	if got, want := before.hear(saved.Groups).sequence(), a.older(t).sequence(); got != want {
+		t.Errorf("after the reset an older client shows %s, want %s", got, want)
+	}
+	a.positions(t, "after the reset", map[string]int{"one/amy": 0, "one/bo": 0, "two/abe": 0, "two/zed": 0})
 }

@@ -21,9 +21,13 @@ To go back to alphabetical order, choose **Sort channels alphabetically** from a
 
 ## Arrange your pins
 
+Choose **Pin conversation** from a channel or private chat’s menu. A new pin goes to the top. If you’ve pinned that conversation before, it returns to its place in **Pinned**.
+
 Open a conversation’s menu in **Pinned** and choose **Move up** or **Move down**. You can put a private chat between channels from different networks. Moving a network leaves your pins in place. A muted pin stays visible and quiet.
 
-The server saves the order for all your devices. An older app may still group pins by network.
+Choose **Unpin conversation** to return it to its place in the channel list or **Direct messages**. If that list sorts by name, it goes back in alphabetical order. If you arranged the list yourself and the server has no saved place for an old pin, it goes to the bottom.
+
+Closing a private chat keeps its place and pin for when you reopen it. The server saves the order for all your devices. An older app may group pins by network or put a returning conversation first.
 
 ## Choose what appears in Mentions
 

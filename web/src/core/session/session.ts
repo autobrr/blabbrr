@@ -166,6 +166,7 @@ export type SessionOptions = {
     | "muteNetwork"
     | "orderBuffers"
     | "moveConversation"
+    | "pinConversation"
     | "resetConversations"
     | "orderNetworks"
     | "addNetwork"
@@ -299,7 +300,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "user-identity": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -553,9 +554,24 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const restorePlace = (room: BufferId, pinned: boolean, ordinary: "channels" | "direct") => {
+    const connection = stream
+    const refused = requestFailure()
+    const change = pinned ? { from: ordinary, to: "pinned" } as const : { from: "pinned", to: ordinary } as const
+    api.pinConversation(room, { ...change, restore: true }).catch((error: unknown) => {
+      if (connection !== stream || refused(error)) return
+      const stale = error instanceof ApiError && error.failure === "rejected"
+      patch({ notice: stale ? `The list changed. Try ${pinned ? "pinning" : "unpinning"} the conversation again.` : `Could not ${pinned ? "pin" : "unpin"} that conversation. Check your connection and try again.` })
+    })
+  }
+
   const orderBuffer: Session["orderBuffer"] = (room, pinned, over) => {
     const current = bufferOf(room)
     if (!current || current.closed || current.kind === "server" || over === room) return
+    if (over === undefined && state.support["conversation-pins"]) {
+      if (!!current.pinned !== pinned) restorePlace(room, pinned, current.kind === "query" ? "direct" : "channels")
+      return
+    }
     const group = state.buffers.filter((entry) =>
       !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
     ).map((entry) => entry.id)

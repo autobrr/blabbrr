@@ -56,6 +56,17 @@ impl Window {
         }
     }
 
+    pub(super) fn pinned(&self, id: u64) -> Option<bool> {
+        let room = self.chat.channels.iter().find(|room| room.id == id);
+        room.filter(|room| !room.closed).map(|room| room.pinned)
+    }
+
+    pub(super) fn focused_row(&self, tx: &Tx) -> Option<(u64, bool)> {
+        let key = tx.focused().filter(|_| tx.focus_visible())?;
+        let id = key.strip_prefix("room-")?.parse().ok()?;
+        Some((id, self.pinned(id)?))
+    }
+
     pub fn preview(&mut self, room: u64, url: &str, tx: &mut Tx) {
         self.show(Screen::Preview(room), tx);
         self.form.set("url", url);

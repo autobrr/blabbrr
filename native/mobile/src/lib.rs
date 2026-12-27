@@ -1273,7 +1273,11 @@ mod tests {
     }
 
     fn listed(channels: [u64; 2], direct: [u64; 2]) -> &'static str {
-        let room = |id: u64, network: u64, kind: &str, name: &str| json!({"id":id,"network":network,"kind":kind,"name":name,"pinned":id == 11,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        listed_with_pins(&[11], &channels, &direct)
+    }
+
+    fn listed_with_pins(pins: &[u64], channels: &[u64], direct: &[u64]) -> &'static str {
+        let room = |id: u64, network: u64, kind: &str, name: &str| json!({"id":id,"network":network,"kind":kind,"name":name,"pinned":pins.contains(&id),"readUpTo":0,"newest":0,"unread":0,"mentions":0});
         let network = |id: u64, name: &str| json!({"id":id,"name":name,"nick":"fox","phase":"ready","revision":1});
         let snapshot = json!({
             "head": 0,
@@ -1282,7 +1286,7 @@ mod tests {
                 room(11, 1, "channel", "#lounge"), room(12, 1, "channel", "#help"), room(13, 1, "channel", "#den"),
                 room(21, 2, "query", "wren"), room(14, 1, "query", "ash"),
             ],
-            "order": {"pinned":[11],"channels":channels,"direct":direct},
+            "order": {"pinned":pins,"channels":channels,"direct":direct},
         });
         Box::leak(format!("event: snapshot\ndata: {snapshot}\n\n").into_boxed_str())
     }
@@ -1344,6 +1348,65 @@ mod tests {
                 *asked.lock().unwrap(),
                 [("/api/conversations/reset".to_owned(), body)]
             );
+        }
+    }
+
+    #[test]
+    fn the_phone_pins_to_the_place_that_the_server_remembers() {
+        let current = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-pins"]}"#;
+        let older = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#;
+        let before = listed([12, 13], [21, 14]);
+        let with_wren = listed_with_pins(&[11, 21], &[12, 13], &[14]);
+        let without_pins = listed_with_pins(&[], &[12, 11, 13], &[21, 14]);
+        for (version, id, pin, label, after, shown, path, body) in [
+            (
+                current,
+                21,
+                true,
+                "Pin conversation",
+                with_wren,
+                json!([[0, 4], 2]),
+                "/api/buffers/21/place",
+                json!({"from":"direct","to":"pinned","restore":true}),
+            ),
+            (
+                current,
+                11,
+                false,
+                "Unpin conversation",
+                without_pins,
+                json!([[], 3]),
+                "/api/buffers/11/place",
+                json!({"from":"pinned","to":"channels","restore":true}),
+            ),
+            (
+                older,
+                21,
+                true,
+                "Pin conversation",
+                with_wren,
+                json!([[0, 4], 2]),
+                "/api/buffers/21/order",
+                json!({"buffers":[21],"pinned":true}),
+            ),
+        ] {
+            let (host, client, asked) =
+                phone_with_pins(version, move |moved| if moved { after } else { before });
+            let supported = version == current;
+            host.wait("update", |update| pinned(update) == ["#lounge"]);
+            host.wait("update", |update| {
+                update["view"]["support"]["conversation-pins"] == json!(supported)
+            });
+            let menu = client.ask(json!({"kind":"roomMenu","id":id}));
+            let command = if pin { "pin" } else { "unpin" };
+            assert_eq!(step(&menu, command).as_deref(), Some(label));
+            client.send(json!({"op":"orderBuffer","room":id,"pinned":pin,"over":null}));
+            host.wait("update", |update| {
+                let sidebar = &update["sidebar"];
+                let rooms = sidebar["following"][0]["rooms"].as_array();
+                json!([sidebar["pinned"], rooms.map(Vec::len)]) == shown
+            });
+            assert_eq!(*asked.lock().unwrap(), [(path.to_owned(), body)]);
         }
     }
 

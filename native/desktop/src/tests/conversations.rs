@@ -269,7 +269,8 @@ fn everyday_chat() {
     let june = rt.state.chat.active.unwrap();
     for (action, pinned, first) in [
         ("Pin", true, june),
-        ("Unpin", false, june),
+        ("Unpin", false, query),
+        ("Up", false, june),
         ("Down", false, query),
         ("Up", false, june),
     ] {

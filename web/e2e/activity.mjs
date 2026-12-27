@@ -3356,14 +3356,19 @@ const pinMoves = [
   { name: "lark", label: "Move up", id: 7, sent: { from: "pinned", to: "pinned", view: "mixed", before: 5 }, pinned: [3, 6, 7, 5] },
   { name: "wren", label: "Move down", keys: true, id: 6, sent: { from: "pinned", to: "pinned", view: "mixed", after: 7 }, pinned: [3, 7, 6, 5] },
   { name: "oak", label: "Move up", id: 9, sent: { from: "direct", to: "direct", view: "direct", visible: [8, 9], before: 8 }, direct: [9, 10, 8] },
-  { name: "#help", label: "Move up", id: 5, sent: { from: "pinned", to: "pinned", view: "mixed", before: 6 } },
+  { name: "#help", label: "Move up", id: 5, sent: { from: "pinned", to: "pinned", view: "mixed", before: 6 }, notice: "The list changed. Try moving the conversation again." },
+  { name: "wren", label: "Unpin conversation", keys: true, id: 6, sent: { from: "pinned", to: "direct", restore: true }, pinned: [3, 7, 5], direct: [9, 6, 10, 8] },
+  { name: "wren", label: "Pin conversation", keys: true, id: 6, sent: { from: "direct", to: "pinned", restore: true }, pinned: [3, 7, 6, 5], direct: [9, 10, 8] },
+  { name: "lark", label: "Unpin conversation", id: 7, sent: { from: "pinned", to: "direct", restore: true }, notice: "The list changed. Try unpinning the conversation again." },
+  { name: "oak", label: "Pin conversation", id: 9, sent: { from: "direct", to: "pinned", restore: true }, notice: "The list changed. Try pinning the conversation again." },
 ]
 
 function pinnedStream() {
   const networks = ["North", "South", "East"].map((name, i) => ({ ...north.networks[0], id: i + 1, name, muted: name === "East" }))
   const room = (id, network, name, extra) => ({ ...north.buffers[0], id, network, name, kind: name.startsWith("#") ? "channel" : "query", ...(id > 3 && { newest: 0, readUpTo: 0 }), ...extra })
+  const features = ["mention-controls", "conversation-order", "conversation-pins"]
   const initial = {
-    ...snapshot, networks, preferences: { revision: 1, gatherMuted: true },
+    ...snapshot, networks, features, preferences: { revision: 1, gatherMuted: true },
     buffers: [
       room(3, 1, "#test", { pinned: true, position: 1 }), room(5, 1, "#help", { pinned: true, position: 2 }),
       room(6, 2, "wren", { pinned: true, position: 1 }), room(7, 3, "lark", { pinned: true, position: 1, newest: 4, unread: 4, mentions: 4 }),
@@ -3380,7 +3385,7 @@ function pinnedStream() {
   let order = initial.order
   const respond = (path, res) => {
     if (path === "/api/version") {
-      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls", "conversation-order"] }))
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
       return true
     }
     if (res.req.method !== "PUT") return stream(path, res)
@@ -3398,7 +3403,7 @@ function pinnedStream() {
       res.end()
       order = { ...order, ...(pinned && { pinned }), ...(direct && { direct }) }
       stream.emit("conversations-ordered", order)
-      stream.emit("buffers-ordered", { buffers: id === 5 ? [5, 3] : [id], pinned: !!pinned })
+      stream.emit("buffers-ordered", { buffers: id === 5 ? [5, 3] : [id], pinned: sent.to === "pinned" })
     })
     return true
   }
@@ -3422,7 +3427,7 @@ async function mixedPins(url) {
     const composer = page.locator(".composer textarea")
     await composer.fill("kept while moving")
     const steps = []
-    for (const { name, label, keys, pinned, direct } of pinMoves) {
+    for (const { name, label, keys, pinned, direct, notice } of pinMoves) {
       const room = row(name)
       if (keys) {
         await room.focus()
@@ -3435,10 +3440,10 @@ async function mixedPins(url) {
       else await item.click()
       await entries.first().waitFor({ state: "detached" })
       if (pinned) await reaches("pinned", pinned.map(id => nameOf[id]))
-      else if (direct) await reaches("direct", direct.flatMap(id => nameOf[id] ?? []))
-      else await page.getByText("The list changed. Try moving the conversation again.").waitFor()
+      if (direct) await reaches("direct", direct.flatMap(id => nameOf[id] ?? []))
+      if (notice) await page.getByText(notice).waitFor()
       if (keys) await room.and(page.locator(":focus")).waitFor({ timeout: 3000 })
-      steps.push({ name, menu, ...await shown() })
+      steps.push({ name, menu, notice, ...await shown() })
     }
     await page.locator(".muted-head").click()
     const quiet = page.locator(".sidebar .network", { hasText: "East" }).locator(".room-name")

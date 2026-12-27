@@ -5,6 +5,7 @@ export const featureNeeds = {
   "mention-controls": ["excludeMentions"],
   "conversation-order": ["moveConversation"],
   "conversation-reset": ["resetConversations"],
+  "conversation-pins": ["pinConversation"],
   "user-identity": [],
 } as const satisfies Needs
 

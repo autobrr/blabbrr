@@ -30,6 +30,8 @@ When you [move a channel or private chat](chat.md#arrange-channels-and-private-c
 
 You can now [arrange pinned channels and private chats](chat.md#arrange-your-pins) together across networks. Muted pins stay in **Pinned**.
 
+Pin a chat for the day and it goes back to its place when you unpin it. Pin it again and it returns to its spot among your pins. Closing a private chat also keeps its pin and position.
+
 When you update the server, a few names may change places if your devices sorted them differently. Updated apps follow the same order.
 
 If you roll back, [restore the backup you took before upgrading](upgrading.md#restart-and-check-the-clients). If you run the older server on the upgraded database, moves you make there can disappear the next time you upgrade.

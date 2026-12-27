@@ -354,6 +354,30 @@ export async function play({ root, irc, version }) {
       await until(() => !pinned().pinned, "an unpinned conversation")
     }
 
+    if (state().support["conversation-pins"]) {
+      const pins = () => state().buffers.filter((buffer) => buffer.pinned && !buffer.closed).sort((left, right) => left.place - right.place).map((buffer) => buffer.name)
+      const shows = (wanted, step) => until(() => pins().join() === wanted.map((pinned) => pinned().name).join(), step)
+      await shows([], "no pins")
+      await api.pinConversation(conversation().id, { from: "direct", to: "pinned", view: "mixed", visible: [], edge: "end" })
+      await shows([conversation], "a pin placed in an empty view")
+      await api.pinConversation(room().id, { from: "channels", to: "pinned", view: "mixed", after: conversation().id })
+      await shows([conversation, room], "a pin placed below another")
+      session.orderBuffer(conversation().id, false)
+      await shows([room], "an unpinned private chat")
+      session.orderBuffer(conversation().id, true)
+      await shows([conversation, room], "a private chat to return to its place among the pins")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      await shows([conversation, room], "the remembered pins after a reconnect")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the pins")
+      await members()
+      await api.pinConversation(conversation().id, { from: "pinned", to: "direct", view: "direct", edge: "start" })
+      await api.pinConversation(room().id, { from: "pinned", to: "channels", restore: true })
+      await shows([], "the unpinned conversations of another device")
+    }
+
     if (state().support["conversation-order"]) {
       const listed = (kind) => state().buffers.filter((buffer) => buffer.kind === kind && !buffer.closed && !buffer.pinned)
         .sort((left, right) => left.place - right.place).map((buffer) => buffer.name)

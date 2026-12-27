@@ -652,7 +652,7 @@ try {
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
   const moveRoom = async (label) => {
     await menuFor("BlueMoon")
-    const result = page.waitForResponse(response => response.url().endsWith(label.startsWith("Move") ? "/place" : "/order") && response.request().method() === "PUT")
+    const result = page.waitForResponse(response => response.url().endsWith("/place") && response.request().method() === "PUT")
     await page.getByRole("menuitem", { name: label, exact: true }).click()
     assert.ok((await result).ok())
   }

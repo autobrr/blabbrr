@@ -413,6 +413,15 @@ type ConversationMove struct {
 	Before  BufferID         `json:"before,omitzero"`
 	After   BufferID         `json:"after,omitzero"`
 	Edge    ViewEdge         `json:"edge,omitempty"`
+	Restore bool             `json:"restore,omitzero"`
+}
+
+func (l ConversationList) known() bool {
+	return l == ListPinned || l == ListChannels || l == ListDirect
+}
+
+func (m ConversationMove) ChangesPin() bool {
+	return m.From.known() && m.To.known() && (m.From == ListPinned) != (m.To == ListPinned)
 }
 
 func (m ConversationMove) Valid() bool {
@@ -422,13 +431,16 @@ func (m ConversationMove) Valid() bool {
 			targets++
 		}
 	}
-	if targets != 1 || m.From != m.To || (m.View == ViewNetwork) != (m.Network != 0) {
+	if m.Restore {
+		return m.ChangesPin() && targets == 0 && m.View == "" && m.Network == 0 && m.Visible == nil
+	}
+	if targets != 1 || (m.From != m.To && !m.ChangesPin()) || (m.View == ViewNetwork) != (m.Network != 0) {
 		return false
 	}
 	if m.Edge != "" && m.Edge != EdgeStart && m.Edge != EdgeEnd {
 		return false
 	}
-	switch m.From {
+	switch m.To {
 	case ListPinned:
 		return m.View == ViewMixed || m.View == ViewChannels || m.View == ViewDirect || m.View == ViewNetwork
 	case ListChannels:

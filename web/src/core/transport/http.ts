@@ -11,6 +11,7 @@ import {
   retentionPreview,
   type StorageReport,
   type ConversationMove,
+  type PinChange,
   type LoggingChange,
   type ChannelType,
   type RetentionChange,
@@ -223,6 +224,7 @@ export type Api = {
   readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
   readonly orderBuffers: (room: BufferId, buffers: readonly BufferId[], pinned: boolean) => Promise<void>
   readonly moveConversation: (room: BufferId, move: ConversationMove) => Promise<void>
+  readonly pinConversation: (room: BufferId, change: PinChange) => Promise<void>
   readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
   readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
   readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
@@ -552,6 +554,7 @@ export function createApi(options: ApiOptions = {}): Api {
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),
     moveConversation: (room, move) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: move }),
+    pinConversation: (room, change) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: change }),
     resetConversations: (channelsOf) => request("POST", "/api/conversations/reset", nothing, {
       body: channelsOf === null ? { list: "direct" } : { list: "channels", network: channelsOf },
     }),

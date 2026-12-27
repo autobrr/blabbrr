@@ -240,10 +240,16 @@ impl Window {
         let was_live = self.chat.link == blabbrr_core::Link::Live;
         let asking = self.asking();
         let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
+        let row = self.focused_row(tx);
         let Some(change) = self.chat.apply(input) else {
             return;
         };
         self.follow_appearance();
+        if let Some((id, pinned)) = row
+            && self.pinned(id).is_some_and(|now| now != pinned)
+        {
+            tx.focus(format!("room-{id}"), true);
+        }
         if auth != self.chat.auth {
             self.auth_changed(auth, tx);
         }
