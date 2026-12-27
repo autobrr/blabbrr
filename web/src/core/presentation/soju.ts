@@ -83,6 +83,15 @@ function moveDetail({ state, channels, paused, refusedResume }: SojuMove) {
   return moveLabels[state]
 }
 
+const serverReasonWithoutHistory = "The network did not move because its old messages did not all arrive."
+
+function moveReason({ state, reason = "", paused, refusedResume }: SojuMove, job: SojuJob | undefined) {
+  if (state !== "failed" || paused || refusedResume || !reason.startsWith(serverReasonWithoutHistory)) return reason
+  if (!job || job.state === "failed" || job.state === "unknown") return reason
+  return job.state === "done" && !job.partial ? "The old messages arrived. Try the move again."
+    : "The move stopped while blabbrr was getting old messages."
+}
+
 function progressRow(network: NetworkId, name: string, job: SojuJob | undefined, move: SojuMove | undefined) {
   const partial = job?.state === "done" && job.partial ? "Some messages could not be fetched." : ""
   if (!move) {
@@ -94,11 +103,12 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   const running = job !== undefined && sojuJobActive(job)
   const history = !job || (moving && !running) ? "" : progressOf(job)
   const fetching = moving && running && job.state !== "waiting"
-  const said = failed && move.reason?.includes(history)
+  const reason = moveReason(move, job)
+  const said = failed && reason.includes(history)
   const bothFailed = failed && job?.state === "failed"
   return {
     network, name, detail: fetching ? history : moveDetail(move),
-    notes: [move.reason ?? "", ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), moving || said ? "" : history, partial].filter(Boolean),
+    notes: [reason, ...move.channels.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : []), moving || said ? "" : history, partial].filter(Boolean),
     active: moving || (failed && running), failed, moves: true,
     retry: bothFailed ? "Retry move" : failed ? "Try again" : "",
     get: bothFailed ? oldMessages.get : "",

@@ -304,7 +304,7 @@ func moveCases() []moveCase {
 		{name: "old messages that never arrive", run: func(t *testing.T, m *movingRig, stopTalking func()) {
 			m.wire.watch(func(out bool, text string) bool { return !out || !strings.Contains(text, "CHATHISTORY ") })
 			move := m.move(t)
-			m.reason(t, move, "its old messages did not all arrive")
+			m.reason(t, move, "The network did not move because its old messages did not all arrive. ")
 			m.neverPaused(t)
 			m.checkSide(t, move, false, false)
 			m.wire.watch(nil)

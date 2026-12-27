@@ -397,3 +397,33 @@ func TestAMoveWithOldMessagesEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 	m.moves(t)
 	m.reads(t, "#busy", "added offline")
 }
+
+func TestOldMessagesThatArriveAfterAFailedMoveLeaveItFailed(t *testing.T) {
+	var refuses atomic.Bool
+	m := startAway(t, &simnet.Archive{Chats: map[string][]simnet.Archived{"#busy": oldLines(3, "zeph", time.Now().Add(-90*24*time.Hour), "old %d")}, Refuses: func([]string) string {
+		if refuses.Load() {
+			return "Failed to load messages"
+		}
+		return ""
+	}}, 5*time.Minute)
+	refuses.Store(true)
+	m.old = true
+	m.move(t)
+	failed := m.ends(t)
+	if failed.State != domain.MoveFailed || !strings.HasPrefix(failed.Reason, "The network did not move because its old messages did not all arrive. ") {
+		t.Fatalf("the move ended as %+v", failed)
+	}
+	refuses.Store(false)
+	if _, err := m.b.BringOldMessages(t.Context(), m.id); err != nil {
+		t.Fatal(err)
+	}
+	m.reads(t, "#busy", "old 0", "old 1", "old 2")
+	holds(t, "the job to end", func() bool {
+		job, err := m.b.reader.SojuJob(t.Context(), m.id)
+		return err == nil && job.State == domain.SojuDone && job.Added == 3
+	})
+	if now := m.ends(t); now.State != domain.MoveFailed || now.Reason != failed.Reason {
+		t.Errorf("the move became %+v", now)
+	}
+	m.moves(t)
+}

@@ -506,6 +506,67 @@ fn old_messages_have_their_own_retry_after_a_failed_move() {
 }
 
 #[test]
+fn old_messages_that_arrive_after_a_failed_move_replace_its_reason() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| {
+        account.soju = true;
+        account.history_failed = true;
+    });
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    let old = "The network did not move because its old messages did not all arrive. Disconnected";
+    let mut hears = |rt: &mut Runtime<Window>, event: &str, data: Value, note: &str, text: &str| {
+        server.change(|account| {
+            write!(
+                account.streams.last_mut().unwrap(),
+                "event: {event}\ndata: {data}\n\n"
+            )
+            .unwrap();
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while rt.find(note).is_none() || shown(rt, note) != text {
+            assert!(Instant::now() < until, "{note} never read {text}");
+            rt.frame(0.016);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    hears(
+        rt,
+        "soju-move",
+        json!({"network":2,"state":"failed","reason":old,"channels":[]}),
+        "job-note-2-0",
+        old,
+    );
+    let done = json!({"network":2,"state":"done","chats":3,"chatsFetched":3,"fetched":1200,"added":1200,"present":0});
+    hears(
+        rt,
+        "soju-job",
+        done,
+        "job-note-2-0",
+        "The old messages arrived. Try the move again.",
+    );
+    assert_eq!(shown(rt, "job-note-2-1"), "Done, 1,200 messages added");
+    assert_eq!(shown(rt, "job-detail-2"), "Still using soju");
+    assert!(rt.find("old-messages-2").is_none());
+    let elements = rt.elements();
+    assert!(
+        !named_control(
+            &elements,
+            "retry-move-2",
+            "button",
+            &json!("Try again · Simnet")
+        )
+        .disabled
+    );
+    assert!(server.requests("POST /api/soju/moves").is_empty());
+}
+
+#[test]
 fn an_unanswered_try_moves_nothing_when_long_versions_wrap() {
     let server = Server::start(Some("1.0.0-nightly.20261218153000+8d548ba"), "1.0.0");
     let mut rt = focused_window((390., 844.));

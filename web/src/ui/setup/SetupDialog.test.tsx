@@ -169,6 +169,17 @@ it("gets old messages again without retrying the move that failed too", async ()
   expect(input("soju-0-password").value).toBe("")
 })
 
+it("shows that the old messages arrived after the move that failed for them", async () => {
+  services.state.networks = [harbor]
+  services.state.sojuMoves = new Map([[5, { ...failed, reason: "The network did not move because its old messages did not all arrive. This network is disconnected." }]])
+  services.state.sojuJobs = new Map([[5, { network: 5, state: "done", chats: 3, chatsFetched: 3, fetched: 1200, added: 1200, present: 0 }]])
+  await press("Import from soju")
+  const text = panel()?.querySelector(".soju-choice")?.textContent
+  expect(text).toContain("The old messages arrived. Try the move again.")
+  expect(text).toContain("Done, 1,200 messages added")
+  expect(text).not.toContain("did not all arrive")
+})
+
 it("keeps the form that was opened after Back when a slow import ends", async () => {
   services.offers.list = [offer({})]
   await login()

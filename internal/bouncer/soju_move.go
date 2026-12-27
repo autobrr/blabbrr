@@ -421,13 +421,16 @@ func (w *sojuMove) insist(ctx context.Context, patience, wait, longest time.Dura
 	}
 }
 
+// Clients recognize this sentence to tell whether the old messages arrived since.
+const lackedHistory = "The network did not move because its old messages did not all arrive. "
+
 func (w *sojuMove) begin(ctx context.Context) error {
 	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return err
 	}
 	if w.plan.OldMessages && job.State == domain.SojuFailed {
-		return &moveError{reason: "The network did not move because its old messages did not all arrive. " + job.Reason}
+		return &moveError{reason: lackedHistory + job.Reason}
 	}
 	return w.advance(ctx, domain.MoveChecking)
 }

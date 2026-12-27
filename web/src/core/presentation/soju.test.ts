@@ -91,6 +91,24 @@ describe("old messages of a network whose move failed", () => {
     expect(row).toMatchObject({ notes: ["The network did not move because its old messages did not all arrive. " + reason], retry: "Retry move", get: "Get old messages" })
   })
 
+  it("tells the earlier move from what happened to them since", () => {
+    const old = "The network did not move because its old messages did not all arrive. The connection to soju dropped. Progress is saved."
+    const stopped = "The move stopped while blabbrr was getting old messages."
+    const arrived = "The old messages arrived. Try the move again."
+    for (const [job, notes] of [
+      [{ state: "done", added: 1_200 }, [arrived, "Done, 1,200 messages added"]],
+      [{ state: "done", present: 40 }, [arrived, "Done, no older messages to add"]],
+      [{ state: "done", added: 1_200, partial: true }, [stopped, "Done, 1,200 messages added", "Some messages could not be fetched."]],
+      [{ state: "fetching", chats: 3, chatsFetched: 1 }, [stopped, "Getting chats, 2 of 3"]],
+      [{ state: "unavailable", reason: "soju has none saved." }, [stopped, "soju has none saved."]],
+      [{ state: "failed", reason: "This network is disconnected." }, [old, "This network is disconnected."]],
+    ] as const) expect(shown(job, { reason: old })).toMatchObject({ detail: "Still using soju", notes, failed: true, moves: true })
+    expect(shown({ state: "done", added: 1_200 }, { reason: old })).toMatchObject({ retry: "Try again", get: "" })
+    for (const side of [{ paused: true }, { paused: true, refusedResume: true }]) {
+      expect(shown({ state: "done", added: 1_200 }, { reason: old, ...side }).notes).toEqual([old, "Done, 1,200 messages added"])
+    }
+  })
+
   it("offers nothing for them while the network moves or after it left soju", () => {
     for (const state of ["waiting", "checking", "returning", "moved", "unknown"] as const) {
       expect(shown({ state: "failed", reason: "Stopped." }, { state, reason: "" })).toMatchObject({ retry: "", get: "" })
