@@ -100,6 +100,8 @@ Only text logs can name `#a/b` as `#a-b`. blabbrr treats the two as one conversa
 
 Deleting a conversation saves up to which message it is gone, together with the deletion. For a private chat, that is the newest message blabbrr had. A later one opens the chat again. An earlier one that was still missing stays in soju, and so does one that already waited for its place. For a channel, it is the moment you left. Your own message that never came back from the server has only blabbrr's time, so blabbrr keeps its time, its length and a 16-bit check of its text until the catch-up has passed it. The check only tells messages apart. It cannot give the text back, but someone who reads the database can test a guess against it. The same text from you within a minute stays out as well.
 
+blabbrr also keeps when a conversation was deleted, for as long as the network stays on that soju. The job leaves out the older messages of that conversation, so getting old messages does not bring it back. If another channel shares its text log, that channel’s older messages stay in soju too, and the job reports a possible gap. A deletion from before this was saved cannot be told, so that conversation can come back.
+
 Some messages can still show twice or stay in soju:
 
 - Text logs hold no host names. A missed message from someone who is ignored by host shows if that person is in no channel with you when blabbrr comes back.

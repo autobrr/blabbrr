@@ -397,6 +397,25 @@ func (c *catchUp) isGone(chat string, at domain.UnixMilli, files bool) bool {
 	return false
 }
 
+// deletedOld takes out the old messages that a person deleted here with their
+// chat. It reports whether the text log of another chat had them, which does
+// not tell the two apart.
+func (c *catchUp) deletedOld(chat string, page *ircconn.OldPage) (shared bool) {
+	if c == nil {
+		return false
+	}
+	files := fromFiles(page.Lines)
+	for deleted, until := range c.mark.Chats.Deleted {
+		if !sameChat(files, deleted, chat) {
+			continue
+		}
+		before := len(page.Lines)
+		page.Lines = slices.DeleteFunc(page.Lines, func(line ircconn.Line) bool { return domain.UnixMilli(line.Time.UnixMilli()) <= until })
+		shared = shared || len(page.Lines) < before && domain.Fold(chat) != deleted
+	}
+	return shared
+}
+
 // leavesOut reports whether a message from soju stays there, because it was
 // removed here or live chat hid it.
 func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool, files bool) bool {

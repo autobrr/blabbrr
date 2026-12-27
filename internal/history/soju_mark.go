@@ -50,6 +50,9 @@ type MarkedChats struct {
 	Seen map[string]int `json:"seen,omitempty"`
 	// Gone has the time up to which messages of a chat were deleted here.
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
+	// Deleted has when a person deleted a chat. It stays for the old messages,
+	// which soju keeps.
+	Deleted map[string]domain.UnixMilli `json:"deleted,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
 	// Doubt is set by an upgrade when messages were removed here before
@@ -87,6 +90,8 @@ func UnechoedMessage(at domain.UnixMilli, text string) HiddenMessage {
 }
 
 type SojuDeletion struct {
+	// At is when a person deleted the chat, on the clock of this computer.
+	At       domain.UnixMilli
 	Until    domain.UnixMilli
 	Unechoed map[string][]HiddenMessage
 }
@@ -97,6 +102,12 @@ func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
 			c.Gone = make(map[string]domain.UnixMilli)
 		}
 		c.Gone[chat] = deleted.Until
+	}
+	if deleted.At > 0 {
+		if c.Deleted == nil {
+			c.Deleted = make(map[string]domain.UnixMilli)
+		}
+		c.Deleted[chat] = max(c.Deleted[chat], deleted.At, deleted.Until)
 	}
 	for target, messages := range deleted.Unechoed {
 		if c.Hidden == nil {
@@ -246,11 +257,12 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 		seen = ""
 	}
 	var newest domain.UnixMilli
-	ahead := time.Now().Add(clockAhead).UnixMilli()
+	at := time.Now()
+	ahead := at.Add(clockAhead).UnixMilli()
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT m.ts FROM message_log m WHERE m.buffer_id=? AND m.ts<=?`+seen+notElsewhere+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead, string(elsewhere)).Scan(&newest); err != nil {
 		return SojuDeletion{}, fmt.Errorf("find the newest message of conversation %d: %w", buffer.ID, err)
 	}
-	deleted := SojuDeletion{Until: max(until, newest, m.At)}
+	deleted := SojuDeletion{At: domain.UnixMilli(at.UnixMilli()), Until: max(until, newest, m.At)}
 	unechoed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.flags&?=?`+notElsewhere,
 		buffer.ID, m.From()-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed, string(elsewhere))
 	if err != nil {
