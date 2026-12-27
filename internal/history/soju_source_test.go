@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -114,5 +115,94 @@ func TestADeletionCountsOnlyTheMessagesOfItsSoju(t *testing.T) {
 	deletes("wren", SojuMark{}, 3000, 0)
 	if _, err := r.reader.SojuMark(ctx, room.Network); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the deletion made a mark: %v", err)
+	}
+}
+
+func TestExpiryCountsOnlyTheMessagesOfItsSoju(t *testing.T) {
+	for name, test := range map[string]struct {
+		said    []string
+		expired int
+		want    domain.UnixMilli
+	}{
+		"only another soju":    {[]string{"second", "second", "first"}, 2, 0},
+		"mixed":                {[]string{"first", "second", "first"}, 2, 1000},
+		"after the return":     {[]string{"first", "second", "first", "first"}, 3, 3000},
+		"only the first again": {[]string{"first", "first", "first"}, 2, 2000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r := openRooms(t)
+			room, err := r.reader.BufferMeta(ctx, r.lounge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.store.SaveSojuMark(ctx, room.Network, SojuMark{Source: "first", At: 9000}); err != nil {
+				t.Fatal(err)
+			}
+			for i, source := range test.said {
+				if _, _, err := r.store.EnterSoju(ctx, room.Network, source); err != nil {
+					t.Fatal(err)
+				}
+				r.say(t, Draft{Buffer: r.lounge, Time: domain.UnixMilli(1000 * (i + 1)), Kind: domain.KindMessage, Nick: "wren", Text: "hi"})
+			}
+			now := time.Now()
+			if err := r.store.SetRetention(ctx, RetentionChange{Buffer: r.lounge, Rule: &Retention{Count: 1}}, 0, now); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := r.reader.Due(ctx, now)
+			if err != nil || len(jobs) != 1 {
+				t.Fatalf("jobs %+v (%v)", jobs, err)
+			}
+			batch, found, err := jobs[0].Next(ctx)
+			if err != nil || !found {
+				t.Fatalf("next expiry found=%t (%v)", found, err)
+			}
+			gone, removed, err := r.store.PruneStep(ctx, batch, now)
+			if err != nil || removed != test.expired || gone.Soju.Until != test.want {
+				t.Errorf("expired %d up to %d (%v), want %d up to %d", removed, gone.Soju.Until, err, test.expired, test.want)
+			}
+			mark, err := r.reader.SojuMark(ctx, room.Network)
+			if err != nil || mark.Chats.Gone["#lounge"] != test.want {
+				t.Errorf("the first soju leaves out up to %d (%v), want %d", mark.Chats.Gone["#lounge"], err, test.want)
+			}
+		})
+	}
+}
+
+func TestAnUpgradedMarkStaysWithTheFirstSojuItMeets(t *testing.T) {
+	for name, deletes := range map[string]bool{"moved on": false, "deleted a chat": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r := openRooms(t)
+			room, err := r.reader.BufferMeta(ctx, r.lounge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.store.SaveSojuMark(ctx, room.Network, SojuMark{At: 1000}); err != nil {
+				t.Fatal(err)
+			}
+			first, marked, err := r.store.EnterSoju(ctx, room.Network, "first")
+			if err != nil || !marked || first.At != 1000 {
+				t.Fatalf("the first soju has %+v, %t, %v", first, marked, err)
+			}
+			if deletes {
+				if _, err := r.store.SetBufferClosed(ctx, r.lounge, true); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.store.BeginDeletion(ctx, r.lounge, first, 5000); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if second, marked, err := r.store.EnterSoju(ctx, room.Network, "second"); err != nil || marked || second.At != 0 {
+				t.Errorf("the second soju takes the mark: %+v, %t, %v", second, marked, err)
+			}
+			again, marked, err := r.store.EnterSoju(ctx, room.Network, "first")
+			if err != nil || !marked || again.At != 1000 {
+				t.Errorf("the first soju lost its mark: %+v, %t, %v", again, marked, err)
+			}
+			if deletes && again.Chats.Gone["#lounge"] != 5000 {
+				t.Errorf("the first soju leaves out up to %d, want 5000", again.Chats.Gone["#lounge"])
+			}
+		})
 	}
 }

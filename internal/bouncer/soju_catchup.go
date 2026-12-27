@@ -375,6 +375,14 @@ func (c *catchUp) forget(chat string, deleted history.SojuDeletion) {
 	c.sift()
 }
 
+// beforeExpiry saves how far the network is caught up, so messages that expire
+// next stay in soju even if blabbrr ends right after they are gone.
+func (c *catchUp) beforeExpiry() {
+	if c != nil && c.current {
+		c.write()
+	}
+}
+
 func (c *catchUp) expired(chat string, newest domain.UnixMilli) {
 	if c != nil {
 		c.gone(chat, min(newest, c.mark.At))
@@ -810,7 +818,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	name := page.Name
 	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
 	if page.whole = page.whole && fromFiles(lines); page.whole {
-		name = running.nameOf(page.OldPage)
+		name = b.nameOf(running, page.OldPage)
 	}
 	here := func(each string) bool {
 		return sameChat(page.whole, each, name) || sameChat(page.whole, each, chat.name)
@@ -843,6 +851,9 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 			}
 			older := copies.Older(drafts, c.mark.Floor, seen)
 			lines, before = lines[older:], max(0, seen-older)
+		}
+		if page.Crowded {
+			lines = withReplayed(lines, before, held)
 		}
 		steps, sure := c.compare(copies, lines, before, held, page)
 		if !sure {
@@ -900,6 +911,47 @@ type wording struct {
 	nick, text, msgid string
 }
 
+func wordingOf(line ircconn.Line) wording {
+	draft := said(line)
+	return wording{at: draft.Time, nick: domain.Fold(draft.Nick), text: draft.Text, msgid: draft.MsgID}
+}
+
+// withReplayed puts what soju repeated from the middle of a crowded moment
+// between the two ends that it hands out. It leaves the lines alone unless the
+// repeats continue the first end and lead up to the last one.
+func withReplayed(lines []ircconn.Line, before int, held []heldEntry) []ircconn.Line {
+	moment := sameTimeAsLast(lines)
+	start := len(lines) - len(moment)
+	if len(moment) == 0 || !lines[start].Time.Equal(moment[0].Time) {
+		return lines
+	}
+	var repeats []ircconn.Line
+	for _, entry := range held {
+		if entry.line.Repeated && entry.line.Time.Equal(moment[0].Time) {
+			repeats = append(repeats, *entry.line)
+		}
+	}
+	first, middle := moment, repeats
+	for len(first) > 0 && len(middle) > 0 && wordingOf(first[len(first)-1]) == wordingOf(middle[len(middle)-1]) {
+		first, middle = first[:len(first)-1], middle[:len(middle)-1]
+	}
+	same := func(a, b ircconn.Line) bool { return wordingOf(a) == wordingOf(b) }
+	overlap := min(len(first), len(middle))
+	for !slices.EqualFunc(first[len(first)-overlap:], middle[:overlap], same) {
+		overlap--
+	}
+	middle = middle[overlap:]
+	unrepeated := make(map[wording]bool)
+	for _, line := range first[:len(first)-overlap] {
+		unrepeated[wordingOf(line)] = true
+	}
+	at := start + len(first)
+	if len(first) == len(moment) || at < before || slices.ContainsFunc(middle, func(line ircconn.Line) bool { return unrepeated[wordingOf(line)] }) {
+		return lines
+	}
+	return slices.Insert(slices.Clone(lines), at, middle...)
+}
+
 // compare finds what is missing. A line that soju sent live since the sign-in
 // can have an equal one before it that was missed. When it arrived after the
 // page was asked for, only another look at the page can tell.
@@ -907,8 +959,7 @@ func (c *catchUp) compare(copies *history.Copies, lines []ircconn.Line, before i
 	live := false
 	equals := make(map[wording]int)
 	for i, line := range lines {
-		draft := said(line)
-		twin := wording{at: draft.Time, nick: domain.Fold(draft.Nick), text: draft.Text, msgid: draft.MsgID}
+		twin := wordingOf(line)
 		equals[twin]++
 		known, found := take(copies, line)
 		if i < before {
@@ -970,6 +1021,9 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked, page.whole) {
 				c.drop(*next.held)
 			} else {
+				if page.whole {
+					belongsTo(next.held.line, name)
+				}
 				c.release(*next.held, name)
 			}
 			continue

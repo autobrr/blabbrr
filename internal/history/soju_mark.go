@@ -132,7 +132,9 @@ func (s *Store) EnterSoju(ctx context.Context, network domain.NetworkID, source 
 	if err != nil {
 		return SojuMark{}, false, err
 	}
-	if marked = mark.Source == "" || mark.Source == source; marked {
+	// An upgrade does not know the soju of its mark. The first one keeps it.
+	unnamed := mark.Source == ""
+	if marked = unnamed || mark.Source == source; marked {
 		mark.Source = source
 	}
 	last := len(mark.Chats.Elsewhere) - 1
@@ -145,7 +147,7 @@ func (s *Store) EnterSoju(ctx context.Context, network domain.NetworkID, source 
 	case marked && away:
 		mark.Chats.Elsewhere[last].Through = head
 	}
-	if marked == away {
+	if unnamed || marked == away {
 		if err := saveSojuMark(ctx, s.writer, network, mark); err != nil {
 			return SojuMark{}, false, err
 		}
@@ -284,6 +286,8 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 	return deleted, nil
 }
 
+// expireFromSoju records what expires from a conversation for the soju whose mark
+// is saved, and returns the newest message that came from it.
 func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where string, args []any) (domain.UnixMilli, error) {
 	var network domain.NetworkID
 	var name string
@@ -294,13 +298,17 @@ func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where
 	if err != nil {
 		return 0, fmt.Errorf("find the soju mark of conversation %d: %w", room, err)
 	}
-	var newest domain.UnixMilli
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(+ts),0) FROM message_log`+where+` AND flags&`+strconv.Itoa(flagConversational)+`!=0`, args...).Scan(&newest); err != nil {
-		return 0, fmt.Errorf("find the newest expired message of conversation %d: %w", room, err)
-	}
 	mark, err := sojuMark(ctx, tx, network)
 	if err != nil {
 		return 0, err
+	}
+	elsewhere, err := json.Marshal(mark.Chats.Elsewhere)
+	if err != nil {
+		return 0, fmt.Errorf("encode when network %d was elsewhere: %w", network, err)
+	}
+	var newest domain.UnixMilli
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(+ts),0) FROM message_log m`+where+` AND flags&`+strconv.Itoa(flagConversational)+`!=0`+notElsewhere, append(args, string(elsewhere))...).Scan(&newest); err != nil {
+		return 0, fmt.Errorf("find the newest expired message of conversation %d: %w", room, err)
 	}
 	until := min(newest, mark.At)
 	if until < mark.From()-2*clockDrift || until <= mark.Chats.Gone[domain.Fold(name)] {

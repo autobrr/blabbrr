@@ -834,6 +834,45 @@ func TestWhatWasLetGoWaitsForTheOneThatWasRefused(t *testing.T) {
 	}
 }
 
+func TestAChatWaitsAgainWhenWhatItLetGoIsRefused(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.refuses(t, "first")
+	s.server.HoldArchive()
+	s.server.Say("zeph", "#lounge", "first")
+	holds(t, "the failed save", func() bool { caught, _ := s.state(t); return !caught })
+	backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+	s.refuses(t, "second")
+	at := time.Now().Add(5 * time.Millisecond)
+	hears := func(text string, at time.Time, settled func(bool)) {
+		t.Helper()
+		s.do(t, func(c *catchUp) {
+			line := loungeLine(text, at)
+			line.MsgID, line.Settled = text, settled
+			c.follow(&line)
+			s.receives(line)
+		})
+	}
+	refused := make(chan struct{})
+	hears("second", at, func(bool) {
+		for i, text := range []string{"second", "third"} {
+			s.server.Keep("#lounge", simnet.Archived{At: at.Add(time.Duration(i) * time.Millisecond), Nick: "zeph", Text: text, MsgID: text})
+		}
+		close(refused)
+	})
+	s.server.ReleaseArchive()
+	<-refused
+	hears("third", at.Add(time.Millisecond), nil)
+	if _, held := s.state(t); held != 1 {
+		t.Errorf("%d messages are held", held)
+	}
+	s.reads(t, "#lounge", "first")
+	backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "first", "second", "third")
+}
+
 func TestAChatGoesOnWhenItsMessageCanNeverBeSaved(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)

@@ -509,7 +509,7 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	if domain.IsChannelName(chat.Name) {
 		kind = domain.BufferChannel
 	}
-	name := running.nameOf(page)
+	name := b.nameOf(running, page)
 	if running.catchUp.deletedOld(name, &page) {
 		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
 			return 0, err
@@ -542,12 +542,26 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	return chat.Buffer, nil
 }
 
-// Text logs name their files without slashes, so the file of #a/b is #a-b.
-func (n *network) nameOf(page ircconn.OldPage) string {
-	if _, known := n.buffers[domain.Fold(page.Name)]; known || !fromFiles(page.Lines) {
+// nameOf finds the conversation that a page belongs to. Text logs name their
+// files without slashes, so #a/b and #a-b share one. What it has belongs to the
+// channel that you are in.
+func (b *Bouncer) nameOf(running *network, page ircconn.OldPage) string {
+	if !fromFiles(page.Lines) {
 		return page.Name
 	}
-	for name := range n.buffers {
+	channels := b.configOf(running).Channels
+	if slices.ContainsFunc(channels, sameChannel(page.Name)) {
+		return page.Name
+	}
+	for _, channel := range channels {
+		if ircconn.SameChat(channel.Name, page.Name) {
+			return channel.Name
+		}
+	}
+	if _, known := running.buffers[domain.Fold(page.Name)]; known {
+		return page.Name
+	}
+	for name := range running.buffers {
 		if ircconn.SameChat(name, page.Name) {
 			return name
 		}
