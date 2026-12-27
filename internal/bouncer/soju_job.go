@@ -157,7 +157,7 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 	unread, isChat := errors.AsType[*unreadError](err)
 	switch {
 	case errors.Is(err, errCatchingUp) && isChat && errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.name), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check soju’s server logs and try again.", unread.name), false
 	case errors.Is(err, errCatchingUp):
 		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ircconn.ErrNoHistory):
