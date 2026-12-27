@@ -762,6 +762,8 @@ func (w *sojuMove) hiccup(err error) string {
 		return fmt.Sprintf("Someone still uses the nick %s on the IRC server.", w.plan.Config.Nick)
 	case errors.Is(err, errSojuLeft), errors.Is(err, errSojuChanged), errors.Is(err, errSojuDisabled):
 		return w.explain(err)
+	case errors.Is(err, errUnsaved):
+		return "blabbrr could not save messages from the IRC server. Check the log of blabbrr."
 	}
 	return fmt.Sprintf("The IRC server %s did not let blabbrr in: %s.", w.plan.Config.Address, trimStop(plainCause(err)))
 }
@@ -785,6 +787,9 @@ func (w *sojuMove) tryDirect(ctx context.Context) (err error) {
 	b.mu.RUnlock()
 	connection := b.connection(config, channelsOf(config), away, trial.support)
 	connection.OnceCommands = nil
+	if err := w.holdDirect(ctx); err != nil {
+		return err
+	}
 	session := ircconn.Start(ctx, connection, trial)
 	defer func() {
 		if err != nil {
@@ -799,7 +804,12 @@ func (w *sojuMove) tryDirect(ctx context.Context) (err error) {
 	if err := w.fetchLast(ctx); err != nil {
 		return err
 	}
-	release, err := b.matchAway(waiting, running, session, away)
+	if err := w.showDirect(ctx); err != nil {
+		return fmt.Errorf("%w: %w", errUnsaved, err)
+	}
+	matching, cancel := context.WithTimeout(ctx, w.timing.Patience)
+	defer cancel()
+	release, err := b.matchAway(matching, running, session, away)
 	if err != nil {
 		return err
 	}
@@ -861,8 +871,9 @@ const notBackYet = " The network is still paused in soju, and blabbrr keeps tryi
 func (w *sojuMove) comeBack(ctx context.Context) {
 	cause, _, _ := strings.Cut(w.move.Reason, notBackYet)
 	for wait := sojuRetryFirst; ; wait = min(2*wait, returnRetry) {
+		unshown := w.settleDirect(ctx)
 		paused, note, err := w.revive(ctx)
-		if err == nil {
+		if err = cmp.Or(err, unshown); err == nil {
 			if err = w.endReturn(ctx, strings.TrimSpace(cause+" "+note), paused); err == nil {
 				return
 			}

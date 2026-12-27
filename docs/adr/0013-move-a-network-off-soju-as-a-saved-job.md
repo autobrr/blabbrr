@@ -33,7 +33,7 @@ While soju may be paused, the network cannot be edited, disconnected or removed.
 
 A message waits up to eight seconds in its request. After that the server answers 503 with the code `moving`, and the shared session asks again with the same tag without counting it as a failed attempt. Messages, joins, parts and nick changes of IRC clients wait up to 90 seconds, because those clients do not try again. Nothing is sent before the winning side is saved, so a message goes out once.
 
-A failed job for old messages fails the move before anything changes. The person can try again or move without the old messages. In that case the fetched ones that were not added yet are dropped, so `import-soju` still works.
+A failed job for old messages fails the move before anything changes. The person can try again or move without the old messages. In that case the fetched ones that were not added yet are dropped, so `import-soju` still works. While a move runs, no client can start to add old messages to that network.
 
 ### No message stays behind
 
@@ -45,9 +45,9 @@ The check, the pause and the time after the pause each wait until every message 
 
 The last look is needed because soju 0.8.2 and 0.11.1 close the connection to the IRC server shortly after they answer that a network is off. A message that arrives in between is stored and sent to nobody. The connection is certainly closed once the IRC server has given blabbrr the nick that soju used. Where one nick can have several connections, or the nick changes with the move, blabbrr relies on the time that signing in takes. blabbrr is in the channels by then, so this look costs no message. It compares what soju stored since a minute before the pause, and reads the detached channels, which are therefore no part of the pause either.
 
-The direct connection already receives messages while the move can still turn back. blabbrr saves each of them before it reads the next one, so a refusal, a lost connection or a stop does not lose it. soju has no copy of these messages. They carry a mark, so that no comparison with soju counts them and the place where a detached channel goes on stays the same. Joins, topics and member lists from the direct connection wait until the network has moved, so they can stand below the first messages.
+The direct connection already receives messages while the move can still turn back. blabbrr saves each of them before it reads the next one, so a refusal, a lost connection or a stop does not lose it. Until the last look ends, they wait in a table of their own, because what soju stored last is older. blabbrr then stores them in the order they came and removes each from that table in the same step. After a failed save, that message and the later ones wait for the next attempt. After a restart, the move looks once more and goes on from there. If the move turns back first, it takes that look before soju turns the network on again. soju has no copy of these messages. They carry a mark, so that no comparison with soju counts them and the place where a detached channel goes on stays the same. Joins, topics and member lists from the direct connection wait until the network has moved, so they can stand below the first messages.
 
-A move that fails makes the same comparison on the way back. The place from which it compares stays where it was at the pause, however long the network was off. What it finds then can stand below newer messages.
+A move that fails makes the same comparison on the way back. The place from which it compares stays where it was at the pause, however long the network was off. What it finds then can stand below newer messages. When soju cannot answer for 30 seconds, the messages from the direct connection show without waiting any longer.
 
 The wait shows how many messages it has read, and it ends:
 

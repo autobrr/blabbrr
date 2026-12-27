@@ -146,9 +146,11 @@ type network struct {
 	sending int
 	// returning is set while soju takes the network back. A value ends the wait before the next attempt.
 	returning chan struct{}
-	position  int
-	status    domain.NetworkStatus
-	buffers   map[string]domain.BufferID
+	// directWaits is set while messages from the direct connection wait for the last ones from soju.
+	directWaits bool
+	position    int
+	status      domain.NetworkStatus
+	buffers     map[string]domain.BufferID
 	// leaving holds the channels we sent a PART for that the network has not
 	// answered yet, by folded name.
 	leaving   map[string]departure

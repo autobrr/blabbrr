@@ -18,8 +18,10 @@ type awayMove struct {
 	irc *simnet.Server
 	// signsIn runs when the direct connection begins.
 	signsIn func()
-	nick    string
-	old     bool
+	// joins runs when it asks to be let into the channels.
+	joins func()
+	nick  string
+	old   bool
 }
 
 func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
@@ -36,6 +38,9 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Receipts: true, Registration: func(command string, _ []string) {
 		if command == "USER" && m.signsIn != nil {
 			m.signsIn()
+		}
+		if command == "JOIN" && m.joins != nil {
+			m.joins()
 		}
 	}})
 	if err != nil {

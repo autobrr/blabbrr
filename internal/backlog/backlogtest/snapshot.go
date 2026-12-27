@@ -37,3 +37,16 @@ func SQLite(t *testing.T, sqlText string) string {
 	}
 	return path
 }
+
+// Alter runs SQL on a database that something else has open.
+func Alter(t *testing.T, path, sqlText string) {
+	t.Helper()
+	db, err := openSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), sqlText); err != nil {
+		t.Fatal(err)
+	}
+}

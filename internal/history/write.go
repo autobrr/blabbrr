@@ -54,7 +54,9 @@ type Draft struct {
 	Refused     bool
 	// Direct is set when a message came over a direct connection while the
 	// network was still on soju, which has no copy of it.
-	Direct    bool
+	Direct bool
+	// Waiting is the row of a message that waited to be shown.
+	Waiting   int64
 	Highlight bool
 	MsgID     string
 	ClientTag string
@@ -324,6 +326,11 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		message, err := rows.add(ctx, draft)
 		if err != nil {
 			return nil, rollbackAppend(tx, err)
+		}
+		if draft.Waiting != 0 {
+			if err := dropWaitingLine(ctx, tx, draft.Waiting); err != nil {
+				return nil, rollbackAppend(tx, err)
+			}
 		}
 		if message.Reply == nil && message.Origin.ReplyTo != "" && message.Kind.Conversational() {
 			if err := (question{message.Buffer, message.Origin.ReplyTo}).await(ctx, tx, message.ID); err != nil {

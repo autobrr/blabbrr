@@ -18,6 +18,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -64,6 +65,12 @@ type stopPoint struct {
 	fails        bool
 	// talks lets people talk on the direct connection before the stop.
 	talks bool
+	// quiets ends the talk during the last look and lets the move go on once
+	// blabbrr has read all of it. So nothing is on its way at the stop.
+	quiets bool
+	// late is said on the direct connection once the move is saved. blabbrr
+	// stops as soon as it has read that, like on any direct network.
+	late string
 }
 
 func carries(out bool, part string) func(bool, string) bool {
@@ -103,7 +110,8 @@ func stopPoints() []stopPoint {
 		{name: "the direct connection joins", direct: carries(true, "JOIN ")},
 		{name: "the direct connection has joined", direct: carries(false, " 366 ")},
 		{name: "the last look has begun", soju: lastLook(), talks: true},
-		{name: "moved is saved", state: domain.MoveMoved},
+		{name: "moved is saved", state: domain.MoveMoved, quiets: true},
+		{name: "a message arrives after moved is saved", state: domain.MoveMoved, quiets: true, late: "on its way"},
 		{name: "returning is saved", state: domain.MoveReturning, fails: true},
 		{name: "soju did not get the resume yet", soju: carries(true, "-enabled true"), fails: true},
 		{name: "soju resumed and blabbrr did not hear it", soju: once(carries(false, "updated network")), fails: true},
@@ -180,7 +188,25 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 			return false
 		}
 	}
-	rig.wire.watch(stopAt(point.soju))
+	watched, looks := stopAt(point.soju), lastLook()
+	var quieting guard.Mutex
+	talksAgain := func() {}
+	quiet := sync.OnceFunc(func() {
+		talksAgain = rig.talk.pause()
+		rig.server.Say("zeph", "#lounge", "before the last look")
+		rig.talk.said = append(rig.talk.said, "zeph before the last look")
+		for read := false; !read && rest(t.Context(), time.Millisecond); {
+			read = slices.Contains(rig.server.Received(), "zeph before the last look")
+		}
+	})
+	rig.wire.watch(func(out bool, text string) bool {
+		quieting.Lock()
+		if point.quiets && looks(out, text) {
+			quiet()
+		}
+		quieting.Unlock()
+		return watched(out, text)
+	})
 	var opened int
 	refuse := func(out bool, text string) bool {
 		if carries(true, "NICK ")(out, text) {
@@ -193,7 +219,13 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		passing = refuse
 	}
 	var joined atomic.Int64
+	var late atomic.Bool
 	direct.watch(func(out bool, text string) bool {
+		if late.Load() && carries(true, "PONG")(out, text) {
+			halt()
+			<-ended
+			return true
+		}
 		if !passing(out, text) {
 			return false
 		}
@@ -215,6 +247,11 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 				states = append(states, text)
 			}
 			if state, _, _ := strings.Cut(text, " "); kind == "state" && point.state != "" && domain.SojuMoveState(state) == point.state {
+				if point.late != "" {
+					late.Store(true)
+					rig.server.Say("zeph", "#lounge", point.late)
+					continue
+				}
 				halt()
 			}
 		}
@@ -228,6 +265,9 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 	resumeTalk()
 	_ = child.Wait()
 	close(ended)
+	quieting.Lock()
+	talksAgain()
+	quieting.Unlock()
 	if !expired.Stop() {
 		t.Fatalf("the move never came to %q or blabbrr did not stop there: %q", point.name, states)
 	}
@@ -289,6 +329,21 @@ func stopDuringMove(t *testing.T, version, store string, point stopPoint, how os
 		mostTwice = 5
 	}
 	rig.checkMoved(t, reader.chat, network, []personalMessage{own}, mostTwice)
+	if !point.fails {
+		rig.checkOrder(t, reader.chat, network)
+	}
+	if point.late == "" {
+		return
+	}
+	room, err := reader.chat.reader.BufferNamed(t.Context(), network, "#lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := textsOf(wholeRoom(t, reader.chat, room.ID))
+	times := len(texts) - len(slices.DeleteFunc(slices.Clone(texts), func(text string) bool { return text == point.late }))
+	if times > 1 || how == syscall.SIGTERM && times != 1 {
+		t.Errorf("the message that was on its way at the stop is saved %d times", times)
+	}
 }
 
 func (r *sojuRig) paused(t *testing.T) bool {

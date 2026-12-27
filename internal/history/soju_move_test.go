@@ -174,3 +174,50 @@ func TestAMoveFollowsEveryChannelThatYouLeaveTogetherOrNone(t *testing.T) {
 		t.Fatalf("the move follows %+v", got)
 	}
 }
+
+func TestAWaitingMessageIsStoredAndTakenOffTheListInOneStep(t *testing.T) {
+	ctx := t.Context()
+	store := openStore(t, filepath.Join(t.TempDir(), "snug.db"), Options{})
+	saved, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "sim", Address: "soju.test:6697", Nick: "silt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, _, err := store.EnsureBuffer(ctx, saved.ID, "#lounge", domain.BufferChannel, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := func(want int) []WaitingLine {
+		t.Helper()
+		lines, err := store.Reader().WaitingLines(ctx, saved.ID, 10)
+		if err != nil || len(lines) != want {
+			t.Fatalf("%d messages wait, want %d: %v", len(lines), want, err)
+		}
+		return lines
+	}
+	for _, line := range []string{"one", "two", "three"} {
+		if err := store.KeepWaitingLine(ctx, saved.ID, WaitingLine{Nick: "silt", Line: line}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := waits(3)
+	draft := func(buffer domain.BufferID, line WaitingLine) Draft {
+		return Draft{Buffer: buffer, Time: 1, Kind: domain.KindMessage, Nick: "zeph", Text: line.Line, Waiting: line.ID}
+	}
+	if _, err := store.Append(ctx, draft(room.ID, lines[0]), draft(room.ID+100, lines[1])); !errors.Is(err, ErrAppendRolledBack) {
+		t.Fatalf("a message was stored in a room that does not exist: %v", err)
+	}
+	waits(3)
+	if page, err := store.Reader().Page(ctx, room.ID, Latest(), 10); err != nil || len(page.Messages) > 0 {
+		t.Errorf("a failed step left %+v: %v", page.Messages, err)
+	}
+	if _, err := store.Append(ctx, draft(room.ID, lines[0]), draft(room.ID, lines[1])); err != nil {
+		t.Fatal(err)
+	}
+	if left := waits(1); left[0].Line != "three" || left[0].Nick != "silt" {
+		t.Errorf("%+v still waits", left)
+	}
+	if err := store.DeleteNetwork(ctx, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	waits(0)
+}
