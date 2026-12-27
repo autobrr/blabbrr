@@ -1326,6 +1326,18 @@ impl Chat {
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
     }
+    pub fn conversation_drag(&self, id: u64, collapsed: &Collapsed) -> Option<ConversationDrag> {
+        self.query(json!({"kind":"conversationDrag","id":id,"collapsed":collapsed}))
+    }
+    pub fn conversation_drop(
+        &self,
+        id: u64,
+        collapsed: &Collapsed,
+        list: &str,
+        index: usize,
+    ) -> Option<ConversationDrop> {
+        self.query(json!({"kind":"conversationDrop","id":id,"collapsed":collapsed,"list":list,"index":index}))
+    }
     pub fn room_menu(&self, room: u64, collapsed: &Collapsed) -> Option<RoomMenu> {
         self.query(json!({"kind":"roomMenu","id":room,"collapsed":collapsed}))
     }
@@ -1467,6 +1479,38 @@ pub(super) struct SidebarBadges {
 }
 
 #[derive(Deserialize)]
+pub struct ArrangeLabels {
+    pub empty: String,
+}
+
+#[derive(Deserialize)]
+pub struct DropTarget {
+    pub list: String,
+    pub rooms: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ConversationDrag {
+    pub targets: Vec<DropTarget>,
+    pub lifted: String,
+    pub back: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ConversationDrop {
+    Refused {
+        refusal: String,
+    },
+    Move {
+        #[serde(rename = "move")]
+        change: Value,
+        over: String,
+        dropped: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NetworkBadges {
     server_badge: Option<Badge>,
@@ -1488,6 +1532,7 @@ pub struct Sidebar {
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
     pub direct_menu: Vec<Vec<CommandItem<NetworkCommand>>>,
+    pub arrange: Option<ArrangeLabels>,
     pub pinned_badge: Option<Badge>,
     pub direct_badge: Option<Badge>,
     pub networks_badge: Option<Badge>,

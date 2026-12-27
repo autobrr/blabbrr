@@ -11,11 +11,11 @@ import { TooltipProvider } from "../primitives"
 import { PhoneMenu, Sidebar, SidebarProvider } from "./index"
 
 const network: NetworkStatus = { id: 1, name: "North", phase: "ready", muted: false, nick: "birch", revision: 1 }
-const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, support: { "mention-controls": true, "conversation-reset": false, "conversation-close": false }, active: 1 }
+const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, support: { "mention-controls": true, "conversation-reset": false, "conversation-order": false, "conversation-pins": false, "conversation-close": false }, active: 1 }
 
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Kit>(),
-  useSession: () => ({}),
+  useSession: () => ({ getState: () => state }),
   useSessionState: (select: (value: typeof state) => unknown) => select(state),
 }))
 
@@ -37,8 +37,8 @@ function sidebar(phone = false) {
     state.networks = [network]
     state.buffers = []
     state.preferences.unreadBadges = "all"
-    state.support["conversation-reset"] = false
-    state.support["conversation-close"] = false
+    state.preferences.gatherMuted = false
+    Object.assign(state.support, { "conversation-reset": false, "conversation-order": false, "conversation-pins": false, "conversation-close": false })
     vi.unstubAllGlobals()
   })
   const render = () => act(() => root.render(
@@ -96,6 +96,37 @@ it.each([false, true])("puts the options for direct messages beside their headin
   state.buffers = [{ ...room, pinned: true }]
   render()
   expect(options()).toBe(0)
+})
+
+it.each([false, true])("shows an empty list in Edit sidebar only for a conversation that could go there, phone %s", (phone) => {
+  const { host, render } = sidebar(phone)
+  Object.assign(state.support, { "conversation-order": true, "conversation-pins": true })
+  const channel: Buffer = { id: 2, kind: "channel", network: 1, name: "#chat", closed: false, muted: false, pinned: true, newest: 0, readUpTo: 0, unread: 0, mentions: 0 }
+  const dm: Buffer = { ...channel, id: 1, kind: "query", name: "River" }
+  const pin = "Drop a conversation here to pin it."
+  const unpin = "Drop a chat here to unpin it."
+  const empty = () => [...host.querySelectorAll(".empty-list p")].map((list) => list.textContent)
+  state.buffers = [dm, channel]
+  render()
+  expect(empty()).toEqual([])
+  act(() => host.querySelector<HTMLElement>(".edit-sidebar")?.click())
+  expect(empty()).toEqual([unpin])
+  state.buffers = [{ ...dm, pinned: false }, { ...channel, pinned: false }]
+  render()
+  expect(empty()).toEqual([pin])
+  state.preferences.gatherMuted = true
+  state.networks = [{ ...network, muted: true }]
+  state.buffers = [dm, channel]
+  render()
+  expect(empty()).toEqual(phone ? [unpin] : [])
+  state.buffers = [channel]
+  render()
+  expect(empty()).toEqual([])
+  if (phone) {
+    act(() => { host.querySelectorAll('[role="tab"]')[1]?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })) })
+    expect(host.querySelector(".overview-list[data-state=active]")?.textContent.match(/No direct messages yet\./g)).toHaveLength(1)
+    expect(empty()).toEqual([])
+  }
 })
 
 it.each([false, true])("keeps the way to manage private chats when every one is pinned, phone %s", (phone) => {

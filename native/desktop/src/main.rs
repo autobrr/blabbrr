@@ -124,6 +124,7 @@ struct Window {
     session_look: Option<(u64, Value)>,
     folded: std::collections::HashSet<u64>,
     network_drag: networks::NetworkDrag,
+    room_drag: networks::RoomDrag,
     following_sort: rune_kit_core::SortableState,
     quiet_sort: rune_kit_core::SortableState,
     reply: Option<PendingReply>,

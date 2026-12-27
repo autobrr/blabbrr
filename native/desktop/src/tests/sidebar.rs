@@ -608,6 +608,214 @@ fn mixed_pins() {
 }
 
 #[test]
+#[ignore = "web/e2e/activity.mjs drags conversations between lists"]
+fn dragged_rooms() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| rt.find("room-13").is_some());
+    let shown = |s: &Window| {
+        let sidebar = &s.chat.sidebar;
+        let names = |rooms: &[usize]| -> Vec<String> {
+            let name = |index: &usize| s.chat.channels[*index].name.clone();
+            rooms.iter().map(name).collect()
+        };
+        let network = |id| names(&sidebar.section(id).unwrap().rooms);
+        json!({"pinned":names(&sidebar.pinned),"direct":names(&sidebar.direct),"north":network(1),"south":network(2)})
+    };
+    let same = |s: &Window, step: &Value| {
+        let lists = shown(s);
+        ["pinned", "direct", "north", "south"]
+            .iter()
+            .all(|list| lists[list] == step[list])
+    };
+    let rect = |rt: &Runtime<Window>, key: &str| {
+        let mut shown = rt.elements().into_iter().filter(|el| !el.exiting);
+        shown
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.rect)
+    };
+    let at_top = |rt: &Runtime<Window>| {
+        let top = |key: &str| rect(rt, key).unwrap()[1];
+        top("sidebar-group-pinnedClosed") >= top("rooms") - 1.
+    };
+    assert!(same(&rt.state, &web["initial"]));
+    let active = rt.state.chat.active;
+    let mut before = shown(&rt.state);
+    for step in items(&web["steps"]) {
+        let id = step["id"].as_u64().unwrap();
+        let list = step["list"].as_str().unwrap();
+        let scroll = step["scroll"] == true;
+        if step["first"] == true {
+            advance_fixture();
+            advance_fixture();
+            wait_for(&mut rt, |s| s.chat.sidebar.pinned.is_empty());
+            before = shown(&rt.state);
+        }
+        rt.settle_all();
+        rt.frame(0.016);
+        if scroll {
+            rt.set_viewport((1280., 360.), 1.);
+            rt.settle_all();
+            rt.frame(0.016);
+            rt.update(move |_, tx| tx.scroll_into_view(format!("room-row-{id}")));
+            rt.settle_all();
+            rt.frame(0.016);
+            assert!(!at_top(&rt));
+        }
+        let others = |rt: &Runtime<Window>| -> Vec<[f32; 4]> {
+            let sidebar = &rt.state.chat.sidebar;
+            let rooms = match list {
+                "pinned" => &sidebar.pinned,
+                "direct" => &sidebar.direct,
+                "network:1" => &sidebar.section(1).unwrap().rooms,
+                _ => &sidebar.section(2).unwrap().rooms,
+            };
+            let ids = rooms.iter().map(|index| rt.state.chat.channels[*index].id);
+            ids.filter(|&room| room != id)
+                .map(|room| rect(rt, &format!("room-row-{room}")).unwrap())
+                .collect()
+        };
+        let (x, y) = rt.find(&format!("room-{id}")).unwrap();
+        rt.pointer_move(x, y);
+        if step["quick"] == true {
+            let top = others(&rt)[0][1] + 1.;
+            rt.pointer_down(x, y);
+            rt.pointer_move(x, top);
+            rt.pointer_up(x, top);
+            wait_for(&mut rt, |s| same(s, step));
+            assert_eq!(rt.state.chat.active, active, "a drag opens nothing");
+            before = shown(&rt.state);
+            continue;
+        }
+        let resting = ["room-row-9", "network-row-1"].map(|key| rect(&rt, key));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + 3.);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.room_drag.is_active(),
+            "a small move is still a click"
+        );
+        rt.pointer_move(x, y + 6.);
+        rt.frame(0.016);
+        assert!(rt.state.room_drag.is_active(), "{step}");
+        rt.frame(0.016);
+        let others = others(&rt);
+        let index = step["index"].as_u64().unwrap() as usize;
+        let bottom = |rect: &[f32; 4]| rect[1] + rect[3];
+        let edge = others
+            .get(index)
+            .map(|rect| rect[1])
+            .or(others.last().map(bottom));
+        let target = match (others.get(index), edge) {
+            (Some(row), _) => row[1] + 1.,
+            (None, Some(edge)) => edge - 2.,
+            _ => {
+                let zone = rect(&rt, "empty-pinned").expect("Pinned should open for its first row");
+                zone[1] + zone[3] * 0.5
+            }
+        };
+        if scroll {
+            rt.pointer_move(x, rect(&rt, "rooms").unwrap()[1] + 4.);
+            for _ in 0..60 {
+                rt.frame(0.016);
+            }
+            assert!(at_top(&rt), "edge scroll");
+        } else {
+            for part in 1..=4 {
+                rt.pointer_move(x, y + (target - y) * part as f32 / 4.);
+                rt.frame(0.016);
+            }
+        }
+        rt.frame(0.016);
+        assert_eq!(shown(&rt.state), before, "a preview leaves the lists alone");
+        let line = rect(&rt, "drop-line");
+        if step["first"] == true {
+            rt.settle_all();
+            rt.frame(0.016);
+            let row = rect(&rt, &format!("room-row-{id}")).unwrap();
+            let zone = rect(&rt, "empty-pinned").unwrap();
+            let line = rect(&rt, "drop-line").unwrap();
+            let list = rect(&rt, "rooms").unwrap();
+            let over = rt.drawn_above(&format!("room-row-{id}"));
+            assert!(over.is_empty(), "{over:?} covers the lifted row");
+            assert!(bottom(&line) > bottom(&row) + 1., "{line:?} {row:?}");
+            assert!(zone[0] + zone[2] < list[0] + list[2], "{zone:?} {list:?}");
+            let still = ["room-row-9", "network-row-1"].map(|key| rect(&rt, key));
+            assert_eq!(still, resting, "a lift leaves the list in place");
+        }
+        if step["refused"] == true {
+            assert!(line.is_none(), "{step}");
+        } else {
+            let line = line.unwrap_or_else(|| panic!("no line for {step}"));
+            let row = rect(&rt, &format!("room-row-{id}")).unwrap();
+            if line[1] < bottom(&row) && bottom(&line) > row[1] {
+                assert!(
+                    line[0] < row[0] && line[0] + line[2] > row[0] + row[2],
+                    "the lifted conversation covers the drop line: {row:?} {line:?}"
+                );
+            }
+            if !scroll && let Some(edge) = edge {
+                assert!((line[1] + 1. - edge).abs() < 1.5, "{line:?} {edge}");
+            }
+        }
+        let at = if scroll {
+            rect(&rt, "rooms").unwrap()[1] + 4.
+        } else {
+            target
+        };
+        if step["cancel"] == true {
+            rt.key(Key::Escape.into());
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x, at);
+        rt.frame(0.016);
+        assert!(!rt.state.room_drag.is_active());
+        assert!(rect(&rt, "drop-line").is_none());
+        let notice = step["notice"].as_str();
+        if let Some(notice) = notice {
+            wait_until(&mut rt, |rt| {
+                rt.accessibility_tree()
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label().is_some_and(|label| label.contains(notice)))
+            });
+        }
+        wait_for(&mut rt, |s| same(s, step));
+        if scroll {
+            rt.set_viewport((1280., 800.), 1.);
+        }
+        assert_eq!(rt.state.chat.active, active, "a drag opens nothing");
+        before = shown(&rt.state);
+    }
+    advance_fixture();
+    advance_fixture();
+    wait_for(&mut rt, |s| {
+        same(s, &web["older"]) && s.chat.sidebar.arrange.is_none()
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    room_menu(&mut rt, 9);
+    let menu = menu_labels(&rt, "room-action-");
+    assert!(items(&menu).contains(&json!("Move down")));
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    let (x, y) = rt.find("room-9").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 50.);
+    rt.frame(0.016);
+    assert!(
+        !rt.state.room_drag.is_active(),
+        "an older server offers no drag"
+    );
+    rt.pointer_up(x, y - 50.);
+    rt.frame(0.016);
+    assert!(same(&rt.state, &web["older"]));
+    click(&mut rt, "room-9");
+    wait_for(&mut rt, |s| s.chat.active == Some(9));
+}
+
+#[test]
 #[ignore = "web/e2e/activity.mjs moves and sorts one list at a time"]
 fn list_orders() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
