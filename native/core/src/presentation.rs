@@ -1175,6 +1175,14 @@ pub struct DeletionPrompt {
 }
 
 #[derive(Deserialize)]
+pub struct OrderReset {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: DeletionConfirm,
+}
+
+#[derive(Deserialize)]
 pub struct DeletionConfirm {
     pub label: String,
     pub pending: String,
@@ -1438,6 +1446,7 @@ pub struct Sidebar {
     pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
+    pub direct_menu: Vec<Vec<CommandItem<NetworkCommand>>>,
     pub pinned_badge: Option<Badge>,
     pub direct_badge: Option<Badge>,
     pub networks_badge: Option<Badge>,
@@ -1506,6 +1515,9 @@ impl Chat {
     }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
+    pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
+        self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

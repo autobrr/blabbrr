@@ -14,6 +14,7 @@ function initial(): State {
       readUpTo: 0, newest: 1, unread: 1, mentions: 0, topic: { text: `News for room ${i}` },
     })),
     link: "live", active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
+    support: { "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true },
   }
 }
 
@@ -113,6 +114,17 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     expect(projection).toEqual(roomChanges(next))
     state = next
   }
+})
+
+it("offers to sort direct messages once there is one to sort and the server can", () => {
+  const state = initial()
+  const commands = (next: State, previous: State) => roomChanges(next, previous).sidebar?.directMenu.flat().map((item) => item.command)
+  const older = { ...state, support: { ...state.support, "conversation-reset": false } }
+  const direct = edit(state, 5, { kind: "query", name: "fox" })
+  expect(commands(edit(older, 5, { kind: "query", name: "fox" }), older)).toEqual([])
+  expect(commands(direct, state)).toEqual(["reset"])
+  expect(commands({ ...direct, support: older.support }, direct)).toEqual([])
+  expect(commands(edit(direct, 5, { pinned: true }), direct)).toEqual([])
 })
 
 it("hides confirmed operator status while the live connection is unavailable", () => {

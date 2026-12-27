@@ -163,6 +163,7 @@ export type SessionOptions = {
     | "muteNetwork"
     | "orderBuffers"
     | "moveConversation"
+    | "resetConversations"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -259,6 +260,7 @@ export type Session = {
   readonly excludeMentions: (buffer: BufferId, excluded: boolean) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly moveConversation: (room: BufferId, move: ConversationMove) => void
+  readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -288,7 +290,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -1196,7 +1198,9 @@ export function createSession(options: SessionOptions): Session {
         places = event.snapshot.order ? placesOf(event.snapshot.order) : null
         patch({
           synced: true,
-          support: options.build ? state.support : { ...state.support, "conversation-order": places !== null },
+          support: options.build ? state.support : api.support(event.snapshot.features ?? [
+            "search-zone", "mention-controls", ...(places ? ["conversation-order"] : []),
+          ]),
           roster: roster.clear(),
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
@@ -1916,6 +1920,7 @@ export function createSession(options: SessionOptions): Session {
         patch({ notice: stale ? "The list changed. Try moving the conversation again." : "Could not move that conversation. Check your connection and try again." })
       })
     },
+    resetConversations: (channelsOf) => api.resetConversations(channelsOf),
     bookmark(message, saved) {
       const connection = stream
       const refused = requestFailure()

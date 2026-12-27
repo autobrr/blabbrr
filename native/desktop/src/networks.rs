@@ -5,16 +5,18 @@ mod direct;
 mod editor;
 mod picker;
 mod removal;
+mod reset;
 mod start;
 pub(super) use removal::Removal;
 mod setup;
 mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::{NetworkContext, Overlay};
-use rune_kit_core::{Kit, Menu, SortableItem, SortableKeyboardMode, SortableList};
+use rune_kit_core::{Kit, Menu, Placement, SortableItem, SortableKeyboardMode, SortableList};
 
 const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
+const DIRECT: &str = "directClosed";
 
 const NAME_START: f32 = layout::FOLDWIDTH + layout::ROOMGAP;
 
@@ -75,6 +77,38 @@ fn certificate_notice(value: &str, rem: f32, size: f32, color: Color) -> El {
         .child(fingerprint(pin, pin_size).key("certificate-pin"))
 }
 
+fn placed(menu: Menu, context: Option<&NetworkContext>, placement: Placement) -> Menu {
+    match context {
+        Some(context) => menu
+            .at(context.point.x, context.point.y)
+            .focus_return(&context.trigger),
+        None => menu.placement(placement).gutter(4.),
+    }
+}
+
+fn options_button(
+    key: &str,
+    name: &str,
+    open: bool,
+    rem: f32,
+    menu: impl Fn() -> Overlay + Copy + 'static,
+) -> El {
+    let button = chrome::button(key, &format!("{name} options"), &chrome::OPTIONS)
+        .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
+        .radius(radius_lg(rem))
+        .on_key(move |s: &mut Window, event, _| {
+            if event.mods.alt && matches!(event.key, Key::Up | Key::Down) {
+                if event.key == Key::Down {
+                    s.overlay = Some(menu());
+                }
+                return true;
+            }
+            false
+        })
+        .on_press(move |s: &mut Window| s.overlay = Some(menu()));
+    if open { button.fill(hover()) } else { button }
+}
+
 fn sidebar_note(value: &str, rem: f32) -> El {
     let size = layout::SIDENOTE * rem;
     col().w_full().pl(NAME_START * rem).pr(0.5 * rem).child(
@@ -99,18 +133,9 @@ impl Window {
             self.chat.request(self.ticket, Call::Order(order));
         }
     }
-    pub fn network_menu(&self, mut menu: Menu, id: u64, context: Option<&NetworkContext>) -> Menu {
-        if let Some(context) = context {
-            menu = menu
-                .at(context.point.x, context.point.y)
-                .focus_return(&context.trigger);
-        } else {
-            menu = menu
-                .placement(rune_kit_core::Placement::BottomStart)
-                .gutter(4.);
-        }
+    pub fn network_menu(&self, menu: Menu, id: u64, context: Option<&NetworkContext>) -> Menu {
         menus::commands(
-            menu,
+            placed(menu, context, Placement::BottomStart),
             "network",
             self.chat.network_menu(id, self.folded.contains(&id)),
             chrome::network_icon,
@@ -119,7 +144,13 @@ impl Window {
     }
     pub(super) fn network_command(&mut self, id: u64, command: NetworkCommand, tx: &mut Tx) {
         use NetworkCommand::*;
-        self.overlay = None;
+        let trigger = match self.overlay.take() {
+            Some(Overlay::Network {
+                context: Some(context),
+                ..
+            }) => context.trigger,
+            _ => format!("manage-{id}-trigger"),
+        };
         let Some(section) = self.chat.sidebar.section(id) else {
             return;
         };
@@ -165,6 +196,7 @@ impl Window {
                     self.move_network(id, over)
                 }
             }
+            Reset => self.ask_reset(Some(id), trigger, tx),
             Edit => self.show(Screen::Network(id), tx),
             Connect | Disconnect if self.screen == Screen::Settings => {
                 if self.form.switching.contains_key(&id) {
@@ -233,27 +265,28 @@ impl Window {
     ) -> El {
         let rem = self.rem();
         let closed = self.settings[key] == true;
-        let mut button = group()
+        let heading = group().h(layout::SIDEROW * rem).px(0.5 * rem).child(
+            text(title.to_uppercase())
+                .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
+                .color(if closed && waiting {
+                    sidebar_colors().unread
+                } else {
+                    sidebar_colors().quiet
+                })
+                .grow(1.),
+        );
+        if key == DIRECT && self.chat.sidebar.direct.is_empty() {
+            return self.direct_head(heading);
+        }
+        let mut button = heading
             .key(key)
             .role("button")
             .label(title)
             .expanded(!closed)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .h(layout::SIDEROW * rem)
-            .px(0.5 * rem)
             .radius(radius_lg(rem))
             .hover(hover())
-            .child(
-                text(title.to_uppercase())
-                    .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
-                    .color(if closed && waiting {
-                        sidebar_colors().unread
-                    } else {
-                        sidebar_colors().quiet
-                    })
-                    .grow(1.),
-            )
             .on_press(move |s: &mut Window| {
                 s.settings[key] = json!(!closed);
                 s.persist();
@@ -268,12 +301,18 @@ impl Window {
         } else {
             &chrome::DOWN
         };
+        let arrow = rune::icon(arrow, 14.).color(sidebar_colors().quiet);
+        let head = if key == DIRECT && !self.chat.sidebar.direct_menu.is_empty() {
+            self.direct_head(button.child(arrow.ml(layout::SIDEROW * rem)))
+        } else {
+            button.child(arrow)
+        };
         let mut group = col()
             .key(format!("sidebar-group-{key}"))
             .w_full()
             .role("region")
             .label(title)
-            .child(button.child(rune::icon(arrow, 14.).color(sidebar_colors().quiet)));
+            .child(head);
         if !closed {
             group = group.child(contents());
         }
@@ -299,14 +338,14 @@ impl Window {
                 sidebar.unread_groups.pinned,
             ),
             (
-                "directClosed",
+                DIRECT,
                 layout::GROUP_DIRECT,
                 &sidebar.direct,
                 &sidebar.direct_badge,
                 sidebar.unread_groups.direct,
             ),
         ] {
-            if !rooms.is_empty() {
+            if !rooms.is_empty() || (key == DIRECT && !sidebar.direct_menu.is_empty()) {
                 list = list.child(self.sidebar_group(key, title, badge.as_ref(), waiting, || {
                     col().w_full().children(
                         rooms
@@ -517,24 +556,13 @@ impl Window {
                 .child(spacer())
                 .child(chrome::sidebar_badge(badge, rem));
         }
-        let options = chrome::button(
+        let options = options_button(
             &format!("manage-{id}-trigger"),
-            &format!("{} options", n.name),
-            &chrome::OPTIONS,
-        )
-        .size(layout::SIDEROW * rem, layout::SIDEROW * rem)
-        .radius(radius_lg(rem))
-        .on_key(move |s: &mut Window, event, _| {
-            if event.mods.alt && matches!(event.key, Key::Up | Key::Down) {
-                if event.key == Key::Down {
-                    s.overlay = Some(Overlay::Network { id, context: None });
-                }
-                return true;
-            }
-            false
-        })
-        .on_press(move |s: &mut Window| s.overlay = Some(Overlay::Network { id, context: None }));
-        let options = if open { options.fill(hover()) } else { options };
+            &n.name,
+            open,
+            rem,
+            move || Overlay::Network { id, context: None },
+        );
         let mut rooms = Vec::new();
         if let Some(detail) = &section.detail {
             let note = if section.trust.is_some() {

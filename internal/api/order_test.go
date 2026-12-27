@@ -155,6 +155,58 @@ func TestAMoveThatNoLongerFitsIsRefusedWithoutChangingTheOrder(t *testing.T) {
 	}
 }
 
+func TestAChannelMovedOnBothClientsAndResetReachesEveryDevice(t *testing.T) {
+	started, server, _ := chattingRig(t)
+	snapshot, err := started.chat.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := snapshot.Networks[0].ID
+	for _, name := range []string{"#annex", "#garden"} {
+		if err := started.chat.Join(t.Context(), network, name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rooms := roomsOf(t, started)
+	annex, garden, lounge, wren, zeph := rooms["#annex"], rooms["#garden"], rooms["#lounge"], rooms["wren"], rooms["zeph"]
+	direct := []domain.BufferID{wren, zeph}
+	phone := newBrowser(t, server, "/api/")
+	laptop := openStream(t, server, "")
+	var initial struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal([]byte(laptop.next(t, "snapshot").data), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(initial.Features, "conversation-reset") {
+		t.Fatalf("web client cannot offer Sort with features %v", initial.Features)
+	}
+
+	phone.expect("a newer client moves a channel", http.MethodPut, place(lounge),
+		fmt.Sprintf(`{"from":"channels","to":"channels","view":"network","network":%d,"before":%d}`, network, annex), http.StatusNoContent)
+	moved := []domain.BufferID{lounge, annex, garden}
+	laptop.heard(t, domain.ConversationsOrdered{Channels: moved, Direct: direct}, domain.BuffersOrdered{Buffers: moved})
+	phone.expect("an older client moves another channel", http.MethodPut, "buffers/"+strconv.FormatInt(int64(garden), 10)+"/order",
+		fmt.Sprintf(`{"pinned":false,"buffers":[%d,%d,%d]}`, lounge, garden, annex), http.StatusNoContent)
+	moved = []domain.BufferID{lounge, garden, annex}
+	laptop.heard(t, domain.ConversationsOrdered{Channels: moved, Direct: direct}, domain.BuffersOrdered{Buffers: moved})
+
+	for name, each := range map[string]struct {
+		body string
+		want int
+	}{
+		"pins":                       {`{"list":"pinned"}`, http.StatusBadRequest},
+		"an unknown list":            {`{"list":"recent"}`, http.StatusBadRequest},
+		"channels without a network": {`{"list":"channels"}`, http.StatusBadRequest},
+		"a network that left":        {`{"list":"channels","network":999}`, http.StatusConflict},
+	} {
+		phone.expect("resetting "+name, http.MethodPost, "conversations/reset", each.body, each.want)
+	}
+	phone.expect("resetting the channels", http.MethodPost, "conversations/reset", fmt.Sprintf(`{"list":"channels","network":%d}`, network), http.StatusNoContent)
+	sorted := []domain.BufferID{annex, garden, lounge}
+	laptop.heard(t, domain.ConversationsOrdered{Channels: sorted, Direct: direct}, domain.BuffersOrdered{Buffers: sorted})
+}
+
 func TestTwoDevicesMoveWhileTheTargetLeaves(t *testing.T) {
 	started, server, rooms := chattingRig(t)
 	wren, zeph := rooms["wren"], rooms["zeph"]
@@ -245,5 +297,13 @@ func TestAMoveStaysWithItsUser(t *testing.T) {
 	}
 	if got := read(users.brynID).Direct; !slices.Equal(got, bryn.Direct) {
 		t.Errorf("ada's move changed bryn's private chats to %v", got)
+	}
+	users.bryn.expect("bryn moves a chat", http.MethodPut, "api/"+place(bryn.Direct[1]), `{"from":"direct","to":"direct","view":"direct","edge":"start"}`, http.StatusNoContent)
+	users.ada.expect("ada resets the chats", http.MethodPost, "api/conversations/reset", `{"list":"direct"}`, http.StatusNoContent)
+	if got := read(users.adaID).Direct; !slices.Equal(got, ada.Direct) {
+		t.Errorf("ada's private chats are %v after the reset", got)
+	}
+	if got := read(users.brynID).Direct; !slices.Equal(got, []domain.BufferID{bryn.Direct[1], bryn.Direct[0]}) {
+		t.Errorf("ada's reset changed bryn's private chats to %v", got)
 	}
 }

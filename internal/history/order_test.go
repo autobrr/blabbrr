@@ -423,6 +423,138 @@ func TestAStaleOrForeignMoveChangesNothing(t *testing.T) {
 	}
 }
 
+func (a *arranged) move(t *testing.T, name string, list domain.ConversationList, before string) []string {
+	t.Helper()
+	move := domain.ConversationMove{From: list, To: list, View: domain.ViewDirect, Before: a.rooms[before]}
+	if list == domain.ListChannels {
+		server, _, _ := strings.Cut(name, "/")
+		move.View, move.Network = domain.ViewNetwork, a.networks[server]
+	}
+	saved, err := a.store.MoveConversation(t.Context(), a.rooms[name], move)
+	if err != nil {
+		t.Fatalf("move %s: %v", name, err)
+	}
+	return a.groups(saved)
+}
+
+func (a *arranged) reset(t *testing.T, reset domain.ConversationReset) []string {
+	t.Helper()
+	saved, err := a.store.ResetConversations(t.Context(), reset)
+	if err != nil {
+		t.Fatalf("reset %+v: %v", reset, err)
+	}
+	if got := a.order(t); !slices.Equal(got.Channels, saved.Order.Channels) || !slices.Equal(got.Direct, saved.Order.Direct) || !slices.Equal(got.Pinned, saved.Order.Pinned) {
+		t.Fatalf("the answer lists %+v, the database %+v", saved.Order, got)
+	}
+	return a.groups(saved)
+}
+
+func TestNewConversationsGoLastInTheOrderTheyArrive(t *testing.T) {
+	a := openArranged(t, "one/#b", "one/#a", "one/zoe", "two/amy")
+	a.move(t, "one/#b", domain.ListChannels, "one/#a")
+	a.move(t, "one/zoe", domain.ListDirect, "two/amy")
+	for _, name := range []string{"one/#z", "one/#c", "two/yan", "one/bo"} {
+		a.add(t, name)
+	}
+	check := func(when string) {
+		t.Helper()
+		a.shows(t, when, "", "one/#b one/#a one/#z one/#c", "one/zoe two/amy two/yan one/bo")
+	}
+	check("after new conversations")
+	a.reopen(t)
+	check("after a restart")
+	a.move(t, "one/#c", domain.ListChannels, "one/#b")
+	a.shows(t, "after moving a new channel", "", "one/#c one/#b one/#a one/#z", "one/zoe two/amy two/yan one/bo")
+}
+
+func TestAResetSortsOneListAndLeavesTheOthersAlone(t *testing.T) {
+	a := openArranged(t,
+		"one/#a", "one/#b", "one/#c", "one/#gone", "one/#pin", "two/#x", "two/#y",
+		"one/amy", "two/bea", "one/cat", "two/pal")
+	a.move(t, "one/#pin", domain.ListChannels, "one/#a")
+	a.move(t, "one/#gone", domain.ListChannels, "one/#a")
+	a.move(t, "one/#c", domain.ListChannels, "one/#a")
+	a.move(t, "two/#y", domain.ListChannels, "two/#x")
+	a.move(t, "one/cat", domain.ListDirect, "one/amy")
+	a.pin(t, "two/pal", "one/#pin")
+	if _, err := a.store.SetBufferClosed(t.Context(), a.rooms["one/#gone"], true); err != nil {
+		t.Fatal(err)
+	}
+	const pins, direct = "two/pal one/#pin", "one/cat one/amy two/bea"
+	a.shows(t, "before the reset", pins, "one/#gone one/#c one/#a one/#b two/#y two/#x", direct)
+
+	if groups := a.reset(t, domain.ConversationReset{List: domain.ListChannels, Network: a.networks["one"]}); !slices.Equal(groups, []string{"false one/#a one/#b one/#c one/#gone"}) {
+		t.Errorf("older clients heard %q", groups)
+	}
+	a.shows(t, "after the reset", pins, "one/#a one/#b one/#c one/#gone two/#y two/#x", direct)
+	a.positions(t, "after the reset", map[string]int{"one/#a": 0, "one/#c": 0, "one/#gone": 0, "one/#pin": 1, "two/#y": 1, "two/#x": 2, "one/cat": 1})
+	a.add(t, "one/#z")
+	a.add(t, "one/#aa")
+	if _, err := a.store.SetBufferClosed(t.Context(), a.rooms["one/#gone"], false); err != nil {
+		t.Fatal(err)
+	}
+	const channels = "one/#a one/#aa one/#b one/#c one/#gone one/#z two/#y two/#x"
+	a.shows(t, "after new and returning channels", pins, channels, direct)
+	a.reopen(t)
+	a.shows(t, "after a restart", pins, channels, direct)
+
+	if groups := a.reset(t, domain.ConversationReset{List: domain.ListDirect}); !slices.Equal(groups, []string{"false one/amy one/cat", "false two/bea"}) {
+		t.Errorf("older clients heard %q", groups)
+	}
+	a.add(t, "two/abe")
+	const sorted = "two/abe one/amy two/bea one/cat"
+	a.shows(t, "after resetting the private chats", pins, channels, sorted)
+	if groups := a.reset(t, domain.ConversationReset{List: domain.ListDirect}); len(groups) != 0 {
+		t.Errorf("a repeated reset told older clients %q", groups)
+	}
+	a.shows(t, "after a repeated reset", pins, channels, sorted)
+	a.move(t, "one/cat", domain.ListDirect, "two/abe")
+	a.shows(t, "after moving again", pins, channels, "one/cat two/abe one/amy two/bea")
+}
+
+func TestAResetUsesTheAutomaticOrderForEveryKindOfName(t *testing.T) {
+	a := openArranged(t, "n/|x", "n/_x", "n/[x", "n/Éa", "n/éb", "n/z", "n/10", "n/9", "n/ÅB", "n/åa", "m/Same", "n/same", "n/İ", "n/i2")
+	const automatic = "n/10 n/9 n/[x n/_x n/İ n/i2 m/Same n/same n/z n/|x n/åa n/ÅB n/Éa n/éb"
+	a.shows(t, "before a move", "", "", automatic)
+	a.move(t, "n/éb", domain.ListDirect, "n/10")
+	a.move(t, "n/same", domain.ListDirect, "m/Same")
+	a.shows(t, "after two moves", "", "", "n/éb n/10 n/9 n/[x n/_x n/İ n/i2 n/same m/Same n/z n/|x n/åa n/ÅB n/Éa")
+	a.reset(t, domain.ConversationReset{List: domain.ListDirect})
+	a.shows(t, "after the reset", "", "", automatic)
+}
+
+func TestAResetWithoutConversationsChangesNothing(t *testing.T) {
+	a := openArranged(t, "one/#b", "one/#a", "two/amy")
+	a.move(t, "one/#b", domain.ListChannels, "one/#a")
+	for name, network := range map[string]domain.NetworkID{"a network without channels": a.networks["two"], "a network that left": 999} {
+		if _, err := a.store.ResetConversations(t.Context(), domain.ConversationReset{List: domain.ListChannels, Network: network}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("resetting %s ended with %v", name, err)
+		}
+	}
+	a.shows(t, "after refused resets", "", "one/#b one/#a", "two/amy")
+	for name, reset := range map[string]domain.ConversationReset{
+		"no list":                           {},
+		"pins":                              {List: domain.ListPinned},
+		"channels of every network":         {List: domain.ListChannels},
+		"a negative network":                {List: domain.ListChannels, Network: -1},
+		"private chats of just one network": {List: domain.ListDirect, Network: 1},
+	} {
+		if reset.Valid() {
+			t.Errorf("a reset of %s is valid", name)
+		}
+	}
+}
+
+func TestMovesOnNewAndOlderClientsBothSurvive(t *testing.T) {
+	a := openArranged(t, "one/#a", "one/#b", "one/#c", "one/#d", "one/pal", "two/#x")
+	if groups := a.move(t, "one/#d", domain.ListChannels, "one/#a"); !slices.Equal(groups, []string{"false one/#d one/#a one/#b one/#c"}) {
+		t.Fatalf("older clients heard %q", groups)
+	}
+	a.legacy(t, "one/#c", false, "one/#d", "one/#a", "one/#c", "one/#b")
+	a.shows(t, "after both moves", "", "one/#d one/#a one/#c one/#b two/#x", "one/pal")
+	a.positions(t, "after both moves", map[string]int{"one/#d": 1, "one/#a": 2, "one/#c": 3, "one/#b": 4, "two/#x": 0, "one/pal": 0})
+}
+
 func TestMovesFromManyDevicesLoseNoConversation(t *testing.T) {
 	a := openArranged(t, "one/#a", "one/#b", "one/#c", "one/pal", "two/#x", "two/#y", "two/pat", "two/#z")
 	names := []string{"one/#a", "one/#b", "one/#c", "one/pal", "two/#x", "two/#y", "two/pat", "two/#z"}

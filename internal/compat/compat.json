@@ -1,5 +1,5 @@
 {
   "minimumServerVersion": "0.0.0",
   "minimumClientVersion": "0.0.0",
-  "features": ["search-zone", "mention-controls", "conversation-order"]
+  "features": ["search-zone", "mention-controls", "conversation-order", "conversation-reset"]
 }

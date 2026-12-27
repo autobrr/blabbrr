@@ -143,7 +143,7 @@ async function closeFromRows() {
     assert.equal(await title(), "BlueMoon")
     assert.equal(await composer.inputValue(), kept)
     await page.keyboard.press("Tab")
-    assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".sidebar")), true, "Tab continues in the sidebar")
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".sidebar-scroll")), true, "Tab stays in the chat list after closing a chat")
     await composer.fill("/query CopperComet")
     await composer.press("Enter")
     await page.locator(".stage-title h1", { hasText: "CopperComet" }).waitFor()

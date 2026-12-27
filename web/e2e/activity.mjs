@@ -3450,6 +3450,243 @@ async function mixedPins(url) {
   }
 }
 
+const listNames = { 3: "#test", 5: "#help", 8: "pine", 9: "oak", 10: "fir", 11: "#den", 12: "#fern", 13: "#alder", 14: "#bay", 15: "ash", 16: "wren", 17: "North", 18: "South" }
+const listCalls = [
+  { path: "/api/buffers/5/place", body: { from: "channels", to: "channels", view: "network", network: 1, visible: [3, 5], before: 3 }, channels: [5, 11, 3, 12, 13] },
+  { path: "/api/conversations/reset", body: { list: "channels", network: 1 }, channels: [11, 5, 3, 12, 13] },
+  { path: "/api/conversations/reset", body: { list: "direct" }, direct: [10, 9, 8] },
+  { path: "/api/buffers/8/place", body: { from: "direct", to: "direct", view: "direct", visible: [9, 8], before: 9 }, direct: [10, 8, 9] },
+  { path: "/api/conversations/reset", body: { list: "channels", network: 2 } },
+]
+
+function listStream() {
+  const networks = ["North", "South", "East"].map((name, i) => ({ ...north.networks[0], id: i + 1, name, muted: name === "East" }))
+  const room = (id, network, extra) => ({ ...north.buffers[0], id, network, name: listNames[id], kind: listNames[id].startsWith("#") ? "channel" : "query", ...(id > 3 && { newest: 0, readUpTo: 0 }), ...extra })
+  const buffers = [
+    room(3, 1), room(5, 1, { newest: 2, unread: 2 }), room(11, 1), room(12, 2), room(13, 2),
+    room(8, 1), room(9, 2), room(10, 3), room(16, 2, { pinned: true, position: 1 }),
+    room(17, 1, { kind: "server" }), room(18, 2, { kind: "server" }),
+  ]
+  const arrivals = [room(14, 1), room(15, 2)]
+  let order = { pinned: [16], channels: [3, 11, 5, 12, 13], direct: [8, 10, 9] }
+  const features = ["mention-controls", "conversation-order", "conversation-reset"]
+  const initial = { ...snapshot, networks, preferences: { revision: 1, gatherMuted: true }, buffers, order, features }
+  const steps = [initial, emit => {
+    order = { ...order, channels: [14, ...order.channels], direct: [...order.direct, 15] }
+    emit("conversations-ordered", order)
+    for (const buffer of arrivals) emit("buffer", buffer)
+    emit("message", { id: head + 1, buffer: 9, nick: "oak", kind: "message", text: "a new line", ts: Date.now() })
+  }, null, emit => emit("snapshot", { ...initial, buffers: [...buffers, ...arrivals], order }), emit => {
+    for (const network of networks.filter(network => !network.muted)) emit("network", { ...network, muted: true })
+  }]
+  const stream = controlledStream(steps)
+  const waiting = [...listCalls]
+  const respond = (path, res) => {
+    if (path === "/api/version") {
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
+      return true
+    }
+    if (!path.endsWith("/place") && path !== "/api/conversations/reset") return stream(path, res)
+    let raw = ""
+    res.req.on("data", chunk => { raw += chunk })
+    res.req.on("end", () => {
+      const { path: expected, body, ...change } = waiting.shift() ?? assert.fail("Unexpected " + path + " " + raw)
+      assert.equal(path, expected)
+      assert.equal(res.req.method, path.endsWith("/place") ? "PUT" : "POST")
+      assert.deepEqual(JSON.parse(raw), body)
+      if (!change.channels && !change.direct) {
+        res.writeHead(409)
+        return res.end('{"error":"those conversations are no longer in the list"}')
+      }
+      res.writeHead(204)
+      res.end()
+      order = { ...order, ...change }
+      stream.emit("conversations-ordered", order)
+      if (change.channels) stream.emit("buffers-ordered", { buffers: change.channels.slice(0, 3), pinned: false })
+    })
+    return true
+  }
+  return Object.assign(respond, { verify: () => assert.deepEqual(waiting, [], "Missing requests") })
+}
+
+async function listOrders(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const network = (name) => page.locator(".sidebar .network", { has: page.locator(".network-name", { hasText: name }) })
+    const head = (name) => network(name).locator(".network-row")
+    const direct = page.locator('.sidebar [data-group="direct"]')
+    const directOptions = direct.getByRole("button", { name: "Direct messages options" })
+    const composer = page.locator(".composer textarea")
+    const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
+    const dialog = page.locator('[data-panel="reset-order"]')
+    const focused = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+    const shown = async () => ({
+      north: await network("North").locator(".tuck-row:not([inert]) .room-name").allTextContents(),
+      south: await network("South").locator(".tuck-row:not([inert]) .room-name").allTextContents(),
+      direct: await direct.locator(".tuck-row:not([inert]) .room-name").allTextContents(),
+    })
+    const reaches = async (wanted) => {
+      let last
+      for (let i = 0; i < 100; i++) {
+        last = await shown()
+        if (Object.entries(wanted).every(([key, list]) => last[key].join() === list.join())) return last
+        await page.waitForTimeout(30)
+      }
+      assert.deepEqual(last, { ...last, ...wanted })
+    }
+    const keyboardMenu = async (control) => {
+      await control.focus()
+      await page.keyboard.press("Shift+F10")
+      await entries.first().waitFor()
+      return entries.allTextContents()
+    }
+    const choose = async (label) => {
+      await page.getByRole("menuitem", { name: label, exact: true }).press("Enter")
+      await entries.first().waitFor({ state: "detached" })
+    }
+    const sorting = (menu) => menu.find(label => label.includes("alphabetically"))
+    const asked = async () => {
+      await dialog.waitFor()
+      assert.equal(await dialog.getAttribute("role"), "alertdialog")
+      await focused(dialog.getByRole("button", { name: "Cancel", exact: true }))
+    }
+    const measured = async (trigger, label) => {
+      await keyboardMenu(trigger)
+      await choose(label)
+      await asked()
+      const widths = {}
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 800 })
+        await dialog.evaluate(async node => {
+          await new Promise(requestAnimationFrame)
+          await Promise.allSettled(node.getAnimations().map(animation => animation.finished))
+        })
+        widths[width] = await dialog.evaluate(node => {
+          const boxes = {}
+          const measure = (key, element) => {
+            const { x, y, width, height } = element.getBoundingClientRect()
+            boxes[key] = [x, y, width, height]
+            return element.textContent
+          }
+          measure("reset-order", node)
+          const title = measure("alert-title", node.querySelector("[data-slot=alert-dialog-title]"))
+          const warning = measure("alert-warning", node.querySelector("[data-slot=alert-dialog-description]"))
+          const buttons = Array.from(node.querySelectorAll("button"), (button, i) => measure(["cancel-reset", "confirm-reset"][i], button))
+          return { boxes, title, warning, buttons }
+        })
+      }
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+      return widths
+    }
+    const confirm = async () => {
+      await dialog.getByRole("button").last().click()
+      await dialog.waitFor({ state: "detached" })
+    }
+
+    await page.evaluate(() => document.fonts.ready)
+    await composer.fill("kept while sorting")
+    const initial = await reaches({ north: ["#test", "#den", "#help"], south: ["#fern", "#alder"], direct: ["pine", "oak"] })
+    const heading = await direct.evaluate(node => Object.fromEntries([["direct-row", ".direct-row"], ["directClosed", ".list-label"], ["manage-direct-trigger", ".direct-options"]]
+      .map(([key, selector]) => {
+        const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect()
+        return [key, [x, y, width, height]]
+      })))
+
+    await network("North").locator(".network-fold").click()
+    await reaches({ north: ["#test", "#help"] })
+    const help = page.locator(".sidebar .room", { hasText: "#help" })
+    const channelMenu = await keyboardMenu(help)
+    await choose("Move up")
+    await reaches({ north: ["#help", "#test"] })
+    await focused(help)
+    await network("North").locator(".network-fold").click()
+    const moved = await reaches({ north: ["#help", "#den", "#test"] })
+
+    const northHead = head("North").locator(".network-head")
+    const networkLabels = await keyboardMenu(northHead)
+    const channelReset = sorting(networkLabels)
+    await choose(channelReset)
+    await asked()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    await focused(northHead)
+    const channels = await measured(northHead, channelReset)
+    assert.deepEqual(await shown(), moved, "cancelling keeps the order")
+    await head("North").getByRole("button", { name: "North options" }).click()
+    await entries.first().waitFor()
+    await choose(channelReset)
+    await asked()
+    await confirm()
+    const sortedChannels = await reaches({ north: ["#den", "#help", "#test"], south: initial.south, direct: initial.direct })
+    await focused(head("North").getByRole("button", { name: "North options" }))
+
+    const title = direct.locator(".list-label")
+    const arrow = await title.locator("svg").boundingBox()
+    const pinArrow = await page.locator('.sidebar [data-group="pinned"] .list-label svg').boundingBox()
+    assert.equal(arrow.x, pinArrow.x)
+    const trigger = await directOptions.boundingBox()
+    assert.ok(trigger.x + trigger.width <= arrow.x, "the options button leaves the arrow free")
+    const directLabels = await keyboardMenu(title)
+    const directReset = sorting(directLabels)
+    await choose(directReset)
+    await asked()
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    await dialog.waitFor({ state: "detached" })
+    await focused(title)
+    const chats = await measured(title, directReset)
+    assert.deepEqual(await shown(), sortedChannels)
+    await directOptions.click()
+    await entries.first().waitFor()
+    const sidebar = await page.locator(".sidebar").boundingBox()
+    const menu = await page.locator('[role="menu"][data-state="open"]').boundingBox()
+    assert.ok(menu.x >= sidebar.x && menu.x + menu.width <= sidebar.x + sidebar.width, "the menu fits in the sidebar")
+    await choose(directReset)
+    await asked()
+    await confirm()
+    const sortedDirect = await reaches({ north: sortedChannels.north, direct: ["oak", "pine"] })
+    await focused(directOptions)
+    const pine = page.locator(".sidebar .room", { hasText: "pine" })
+    await keyboardMenu(pine)
+    await choose("Move up")
+    const movedAgain = await reaches({ north: sortedChannels.north, direct: ["pine", "oak"] })
+    await focused(pine)
+
+    await keyboardMenu(head("South").locator(".network-head"))
+    await choose(channelReset)
+    await asked()
+    await dialog.getByRole("button").last().click()
+    const refusal = await dialog.getByRole("alert").textContent()
+    assert.deepEqual(await shown(), movedAgain, "a refused reset keeps the saved order")
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+
+    await advance(url)
+    const arrived = await reaches({ north: ["#bay", "#den", "#help", "#test"], south: initial.south, direct: ["pine", "oak", "ash"] })
+    await page.locator(".sidebar .room", { hasText: "oak" }).locator(".badge").waitFor()
+    await advance(url)
+    await advance(url)
+    await page.locator(".sidebar .room", { hasText: "oak" }).locator(".badge").waitFor({ state: "detached" })
+    assert.deepEqual(await shown(), arrived, "a reconnect keeps both orders")
+    assert.deepEqual(await page.locator('.sidebar [data-group="pinned"] .room-name').allTextContents(), ["wren"])
+    await advance(url)
+    await page.locator(".sidebar .muted-group .network").first().waitFor({ state: "attached" })
+    await direct.locator(".room").first().waitFor({ state: "detached" })
+    assert.equal(await direct.getByRole("button", { name: "Direct messages", exact: true }).count(), 0)
+    assert.deepEqual(await keyboardMenu(directOptions), directLabels)
+    await choose(sorting(directLabels))
+    await asked()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    await focused(directOptions)
+    assert.equal(await composer.inputValue(), "kept while sorting")
+    return { initial, heading, channelMenu, networkLabels, directLabels, channels, chats, moved, sortedChannels, sortedDirect, movedAgain, refusal, arrived }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -5223,6 +5460,7 @@ try {
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
   await run("sidebar::mixed_pins", mixedPins, pinnedStream)
+  await run("sidebar::list_orders", listOrders, listStream)
   const phaseNetworks = {
     head,
     networks: [

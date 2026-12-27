@@ -92,8 +92,13 @@ func (p placements) find(id domain.BufferID) *placedRoom {
 }
 
 func (p placements) sort(list domain.ConversationList) {
+	if !slices.ContainsFunc(p, func(room *placedRoom) bool { return *room.rank(list) > 0 }) {
+		return
+	}
 	last := func(room *placedRoom) int { return cmp.Or(*room.rank(list), math.MaxInt) }
-	slices.SortStableFunc(p, func(left, right *placedRoom) int { return cmp.Compare(last(left), last(right)) })
+	slices.SortFunc(p, func(left, right *placedRoom) int {
+		return cmp.Or(cmp.Compare(last(left), last(right)), cmp.Compare(left.id, right.id))
+	})
 }
 
 func (p placements) sequence(of listed) placements {
@@ -243,6 +248,22 @@ func (s *Store) MoveConversation(ctx context.Context, id domain.BufferID, move d
 		sequence.saveSequence(moving.list())
 		return nil
 	}, id)
+}
+
+func (s *Store) ResetConversations(ctx context.Context, reset domain.ConversationReset) (Arrangement, error) {
+	return s.arrange(ctx, func(rooms placements) error {
+		found := false
+		for _, room := range rooms {
+			if room.ordinaryList() == (listed{list: reset.List, network: reset.Network}) {
+				room.ordinary = 0
+				found = true
+			}
+		}
+		if !found {
+			return ErrNotFound
+		}
+		return nil
+	}, 0)
 }
 
 func (s *Store) arrange(ctx context.Context, change func(placements) error, moved domain.BufferID) (Arrangement, error) {

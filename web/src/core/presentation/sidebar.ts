@@ -292,7 +292,7 @@ export function initialOf(name: string): string {
 }
 
 const networkItem = <C extends NetworkCommand>(command: C, label: string, checked?: boolean) => ({
-  command, label, checked, destructive: command === "remove", opensDialog: command === "edit" || command === "remove" || command === "join" || command === "chat",
+  command, label, checked, destructive: command === "remove", opensDialog: command === "reset" || command === "edit" || command === "remove" || command === "join" || command === "chat",
 })
 
 export function networkControls(network: NetworkStatus) {
@@ -317,9 +317,13 @@ export function networkControls(network: NetworkStatus) {
   }
 }
 
-export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "notices" | "up" | "down" | "edit" | "connect" | "disconnect" | "remove"
+export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "notices" | "up" | "down" | "reset" | "edit" | "connect" | "disconnect" | "remove"
 
-export function networkMenu({ network, server, unread, up, down }: NetworkSection, folded: boolean, mentionControls = false) {
+export function directMenu(rooms: number, canReset: boolean) {
+  return canReset && rooms > 0 ? [[networkItem("reset", "Sort alphabetically")]] : []
+}
+
+export function networkMenu({ network, server, rooms, unread, up, down }: NetworkSection, folded: boolean, mentionControls = false, canReset = false) {
   const controls = networkControls(network)
   return [
     [
@@ -332,6 +336,7 @@ export function networkMenu({ network, server, unread, up, down }: NetworkSectio
     [
       ...(up === undefined ? [] : [networkItem("up", "Move up")]),
       ...(down === undefined ? [] : [networkItem("down", "Move down")]),
+      ...(canReset && rooms.some(({ buffer }) => buffer.kind === "channel") ? [networkItem("reset", "Sort channels alphabetically")] : []),
     ],
     [
       networkItem("edit", "Edit network"),

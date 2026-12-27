@@ -1282,6 +1282,69 @@ fn pins_move_past_other_networks_only_when_the_server_lists_the_order() {
 }
 
 #[test]
+fn one_list_is_sorted_only_when_the_server_offers_it() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order", "conversation-reset"])
+        } else {
+            json!(["conversation-order"])
+        };
+        chat.response(version, server);
+        let room = |id: u64, network: u64, kind: &str| json!({"id":id,"network":network,"kind":kind,"name":format!("room{id}"),"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["buffers"] = json!([
+            room(11, 1, "channel"),
+            room(12, 1, "channel"),
+            room(21, 2, "query"),
+            room(13, 1, "query")
+        ]);
+        initial["order"] = json!({"pinned":[],"channels":[12,11],"direct":[21,13]});
+        chat.frame("snapshot", initial);
+        let rooms = |chat: &Chat| -> [Vec<u64>; 2] {
+            let ids = |list: &[usize]| list.iter().map(|index| chat.channels[*index].id).collect();
+            let sidebar = &chat.sidebar;
+            [
+                ids(&sidebar.section(1).unwrap().rooms),
+                ids(&sidebar.direct),
+            ]
+        };
+        assert_eq!(rooms(&chat), [[12, 11], [21, 13]]);
+        let offered = |menu: &[Vec<CommandItem<NetworkCommand>>]| {
+            let mut items = menu.iter().flatten();
+            items.any(|item| item.command == NetworkCommand::Reset)
+        };
+        assert_eq!(offered(&chat.network_menu(1, false)), listed);
+        assert!(!offered(&chat.network_menu(2, false)));
+        assert_eq!(offered(&chat.sidebar.direct_menu), listed);
+        assert!(chat.order_reset(Some(2)).is_none());
+        assert_eq!(chat.order_reset(Some(1)).is_some(), listed);
+        assert_eq!(chat.order_reset(None).is_some(), listed);
+
+        for (ticket, list, body) in [
+            (8, Some(1), json!({"list":"channels","network":1})),
+            (9, None, json!({"list":"direct"})),
+        ] {
+            chat.request(ticket, Call::ResetConversations(list));
+            let asked = chat.effects.iter().any(|effect| {
+                matches!(effect, Effect::Http { method, path, body: sent, .. }
+                    if method == "POST" && path.ends_with("/conversations/reset") && *sent == Some(body.clone()))
+            });
+            assert_eq!(asked, listed);
+        }
+        if listed {
+            chat.frame(
+                "conversations-ordered",
+                json!({"pinned":[],"channels":[12,11],"direct":[13,21]}),
+            );
+            assert_eq!(rooms(&chat), [[12, 11], [13, 21]]);
+        }
+    }
+}
+
+#[test]
 fn search_tracks_mentions_while_the_same_results_stay_open() {
     let mut chat = connected();
     chat.open(1);

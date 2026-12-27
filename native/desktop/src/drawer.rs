@@ -524,7 +524,10 @@ impl Window {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
-        } else if matches!(self.overlay, Some(menus::Overlay::Delete { .. })) {
+        } else if matches!(
+            self.overlay,
+            Some(menus::Overlay::Delete { .. } | menus::Overlay::Reset { .. })
+        ) {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();

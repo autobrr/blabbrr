@@ -22,6 +22,10 @@ blabbrr now checks two sign-in passwords at a time and lets the others wait up t
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### Arrange channels and private chats
+
+When you [move a channel or private chat](chat.md#arrange-channels-and-private-chats), new conversations go to the bottom of that list in the order they arrive. You can switch a single network’s channels or all of **Direct messages** back to alphabetical order. Your pins stay in place.
+
 ### One list for all your pins
 
 You can now [arrange pinned channels and private chats](chat.md#arrange-your-pins) together across networks. Muted pins stay in **Pinned**.

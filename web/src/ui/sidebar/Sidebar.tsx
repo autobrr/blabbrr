@@ -1,4 +1,4 @@
-import { closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, directMenu, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -36,13 +36,14 @@ type Props = {
   readonly onAddNetwork: () => void
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
+  readonly onResetOrder: (channelsOf: NetworkId | null) => void
   readonly onChannelSettings: (buffer: BufferId) => void
   readonly onDelete: (buffer: BufferId) => void
   readonly onAppearance: () => void
   readonly onSettings: () => void
 }
 
-export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
+export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onResetOrder, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
   const session = useSession()
   const { networks, buffers, active, gather, unreadBadges, groups } = useSidebar()
   const mentions = mentionCount(buffers)
@@ -53,6 +54,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
   const support = useSessionState((state) => state.support)
   const mentionControls = support["mention-controls"]
+  const canReset = support["conversation-reset"]
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
   const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge, overview } = groups
@@ -102,11 +104,13 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
           section={section}
           shut={shut}
           mentionControls={mentionControls}
+          canReset={canReset}
           onFold={(fold) => setFolded(network.id, fold)}
           onMarkAllRead={() => unread.forEach((id) => session.markRead(id))}
           onConversation={(privateChat) => onConversation(network.id, privateChat)}
           onEdit={() => onEditNetwork(network.id)}
           onRemove={() => onRemoveNetwork(network.id)}
+          onReset={() => onResetOrder(network.id)}
           onPick={onPick}
           grip={grip}
           moves={{ up: step(network.id, section.up), down: step(network.id, section.down) }}
@@ -199,6 +203,16 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       )}
     </>
   )
+  const directActions: Actions = directMenu(overview.directRooms.length, canReset).map((group) =>
+    group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: () => onResetOrder(null) })))
+  const directHead = (label: ReactNode) => directActions.length === 0 ? label : (
+    <ActionMenu actions={directActions}>
+      <div className="direct-row">
+        {label}
+        <ActionMenuButton actions={directActions} label={`${groupLabels.direct} options`} className="direct-options" waitForTap edgeGap={8} />
+      </div>
+    </ActionMenu>
+  )
   const quietAction = quietMode && (
     <button type="button" className="tool" onClick={() => onQuiet(null)}>
       <BellOff size={15} aria-hidden />
@@ -207,9 +221,9 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   )
 
   if (overviewSearch) {
-    const list = (entries: typeof pinned, name: "pinned" | "direct") => entries.length > 0 && (
+    const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label) => entries.length > 0 && (
       <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
-        <h2 className="list-label">{groupLabels[name]}</h2>
+        {head(<h2 className="list-label">{groupLabels[name]}</h2>)}
         <ul>{entries.map(entry => room(entry, true))}</ul>
       </section>
     )
@@ -228,7 +242,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
         direct={
           <>
             {list(overview.directPins, "pinned")}
-            {list(overview.directRooms, "direct")}
+            {list(overview.directRooms, "direct", directHead)}
             {!overview.directPins.length && !overview.directRooms.length && <p className="empty-direct">{toolLabels.emptyDirect}</p>}
           </>
         }
@@ -263,10 +277,14 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
               <ul>{pinned.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           )}
-          {direct.length > 0 && (
-            <SidebarGroup name="direct" badge={directBadge}>
+          {direct.length > 0 ? (
+            <SidebarGroup name="direct" badge={directBadge} head={directHead}>
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
+          ) : directActions.length > 0 && (
+            <section className="sidebar-group" data-group="direct" aria-label={groupLabels.direct}>
+              {directHead(<h2 className="list-label"><span>{groupLabels.direct}</span></h2>)}
+            </section>
           )}
           {sections}
         </div>
@@ -371,9 +389,10 @@ function Badge({ value }: { value: ReturnType<typeof roomActivity>["badge"] }) {
   return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>
 }
 
-function SidebarGroup({ name, badge, children }: {
+function SidebarGroup({ name, badge, head = (label) => label, children }: {
   name: keyof typeof sectionFolds
   badge: ReturnType<typeof roomActivity>["badge"]
+  head?: (label: ReactNode) => ReactNode
   children: ReactNode
 }) {
   const preference = sectionFolds[name]
@@ -382,7 +401,7 @@ function SidebarGroup({ name, badge, children }: {
   const id = useId()
   return (
     <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
-      <button
+      {head(<button
         className="list-label" type="button" aria-expanded={!closed} aria-controls={id}
         data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}
         onClick={() => preference.write(!closed)}
@@ -390,7 +409,7 @@ function SidebarGroup({ name, badge, children }: {
         <span>{groupLabels[name]}</span>
         {closed && <Badge value={badge} />}
         <ChevronDown size={14} data-state={closed ? "closed" : "open"} aria-hidden />
-      </button>
+      </button>)}
       <div id={id} hidden={closed}>{children}</div>
     </section>
   )
@@ -400,18 +419,20 @@ type NetworkRowProps = {
   readonly section: NetworkSection
   readonly shut: boolean
   readonly mentionControls: boolean
+  readonly canReset: boolean
   readonly onFold: (fold: boolean) => void
   readonly onMarkAllRead: () => void
   readonly onConversation: (privateChat: boolean) => void
   readonly onEdit: () => void
   readonly onRemove: () => void
+  readonly onReset: () => void
   readonly onPick: (buffer: BufferId) => void
   readonly grip: Grip
   readonly moves: { readonly up: (() => void) | null; readonly down: (() => void) | null }
   readonly children: ReactNode
 }
 
-function NetworkRow({ section, shut, mentionControls, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onPick, grip, moves, children }: NetworkRowProps) {
+function NetworkRow({ section, shut, mentionControls, canReset, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onReset, onPick, grip, moves, children }: NetworkRowProps) {
   const session = useSession()
   const { network, server } = section
   const { toggle } = useNetworkSwitch(network)
@@ -427,12 +448,13 @@ function NetworkRow({ section, shut, mentionControls, onFold, onMarkAllRead, onC
     notices: () => { if (server) session.excludeMentions(server.id, !server.mentionsExcluded) },
     up: () => moves.up?.(),
     down: () => moves.down?.(),
+    reset: onReset,
     edit: onEdit,
     connect: toggle,
     disconnect: toggle,
     remove: onRemove,
   }
-  const actions: Actions = networkMenu(section, shut, mentionControls).map((group) =>
+  const actions: Actions = networkMenu(section, shut, mentionControls, canReset).map((group) =>
     group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: run[command] })),
   )
   return (

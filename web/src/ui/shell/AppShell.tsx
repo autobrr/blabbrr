@@ -10,7 +10,7 @@ import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState, uploadAccess } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
-import { ConversationDialog, DeleteConversation, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
+import { ConversationDialog, DeleteConversation, NetworkEditor, OperatorDialog, RemoveNetwork, ResetOrder } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, dialogFocus, toast, Toaster } from "../primitives"
@@ -35,6 +35,7 @@ type Panel =
   | { readonly kind: "settings"; readonly section: SettingsSection | null }
   | { readonly kind: "edit"; readonly from?: SettingsSection }
   | { readonly kind: "remove"; readonly from?: SettingsSection }
+  | { readonly kind: "reset"; readonly channelsOf: NetworkId | null }
   | { readonly kind: "members" }
   | { readonly kind: "topic"; readonly buffer: BufferId }
   | { readonly kind: "channel"; readonly buffer: BufferId }
@@ -389,6 +390,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         setSubject(id)
         setPanel({ kind: "remove" })
       }}
+      onResetOrder={(channelsOf) => setPanel({ kind: "reset", channelsOf })}
       onChannelSettings={roomSettings}
       onDelete={deleteRoom}
       onAppearance={() => setPanel({ kind: "appearance" })}
@@ -610,6 +612,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       )}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
+      <ResetOrder open={panel?.kind === "reset"} channelsOf={panel?.kind === "reset" ? panel.channelsOf : null} onClose={close} />
       <DeleteConversation room={panel?.kind === "delete" ? panel.buffer : null} onClose={close} />
       <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
       <Settings

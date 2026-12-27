@@ -11,6 +11,14 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 
+## Arrange channels and private chats
+
+Open a conversation’s menu and choose **Move up** or **Move down**. Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
+
+Once you move a conversation, new ones go to the bottom of that list. Incoming messages leave each conversation in place. The server saves the order for all your devices.
+
+To go back to alphabetical order, choose **Sort channels alphabetically** from a network’s menu or **Sort alphabetically** from the menu beside **Direct messages**. Choose **Sort** to confirm. Only that list changes. New conversations in it will appear in alphabetical order too.
+
 ## Arrange your pins
 
 Open a conversation’s menu in **Pinned** and choose **Move up** or **Move down**. You can put a private chat between channels from different networks. Moving a network leaves your pins in place. A muted pin stays visible and quiet.

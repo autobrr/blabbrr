@@ -95,6 +95,11 @@ const iosKeyboard = (height, top = 0) => page.evaluate(async ([visible, top]) =>
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }, [height, top])
 
+const fullTouchTarget = (button) => button.evaluate(node => {
+  const { x, y, width, height } = node.getBoundingClientRect()
+  const hit = (dx, dy) => node.contains(document.elementFromPoint(x + width / 2 + dx, y + height / 2 + dy))
+  return [-21, 21].every(d => hit(d, 0) && hit(0, d))
+})
 const overview = page.locator(".pane-side[data-pane='start']")
 const composer = page.locator(".composer textarea")
 const openOverview = async () => {
@@ -117,15 +122,12 @@ try {
   check(await menu.getAttribute("aria-description") === "2 unread in other conversations", "the menu reports new messages outside the open chat")
   const menuSize = await menu.evaluate(button => {
     const header = button.closest(".stage-head")
-    const { x, y, width, height } = button.getBoundingClientRect()
-    const hit = (dx, dy) => button.contains(document.elementFromPoint(x + width / 2 + dx, y + height / 2 + dy))
     return {
       header: header.getBoundingClientRect().height,
       expected: parseFloat(getComputedStyle(header).minBlockSize),
-      reachable: [-21, 21].every(d => hit(d, 0) && hit(0, d)),
     }
   })
-  check(menuSize.reachable && Math.abs(menuSize.header - menuSize.expected) < 1, "the numbered menu keeps a 44px touch target without growing the header", JSON.stringify(menuSize))
+  check(await fullTouchTarget(menu) && Math.abs(menuSize.header - menuSize.expected) < 1, "the numbered menu keeps a 44px touch target without growing the header", JSON.stringify(menuSize))
   await shot("chat-unread")
   await composer.fill("Keep this draft")
   await openOverview()
@@ -146,6 +148,8 @@ try {
   check(await destinations.getByRole("tab", { name: "DMs" }).getAttribute("aria-description") === "2 unread", "DMs show their unread total")
   await shot("overview-dms")
   check((await overview.locator(".network-head").count()) === 0, "DMs have their own list")
+  const directMenu = overview.getByRole("button", { name: "Direct messages options" })
+  check(await fullTouchTarget(directMenu), "the first chat leaves the Direct messages menu a 44px touch target")
   const numbers = () => page.evaluate(() => {
     const read = (parent) => {
       const badge = parent?.querySelector(".phone-number")
