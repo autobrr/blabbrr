@@ -10,15 +10,17 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
-	"github.com/s0up4200/blabbrr/internal/history/historytest"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
+// goesBackBeforeMarks takes the closed database back to before blabbrr saved
+// how far it is caught up with soju. The next start upgrades it again.
 func (s *awaySoju) goesBackBeforeMarks(t *testing.T) {
 	t.Helper()
 	rest(t.Context(), 1100*time.Millisecond)
-	historytest.BeforeSojuMarks(t, s.path)
+	backlogtest.Alter(t, s.path, `DROP TABLE soju_marks; DELETE FROM migrations WHERE script='044_soju_marks.sql'`)
 }
 
 func (s *awaySoju) removesDeleted(t *testing.T) {
