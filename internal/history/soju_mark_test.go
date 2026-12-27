@@ -208,7 +208,7 @@ func TestTheLookForCopiesReadsOnlyTheMessagesAroundThem(t *testing.T) {
 	}
 }
 
-func TestADeletionCountsWhenTheAnswerCame(t *testing.T) {
+func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 	r := openRooms(t)
 	room, err := r.reader.BufferMeta(t.Context(), r.lounge)
 	if err != nil {
@@ -227,9 +227,13 @@ func TestADeletionCountsWhenTheAnswerCame(t *testing.T) {
 	if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.store.SaveSojuMark(t.Context(), room.Network, SojuMark{At: theirs.Time}); err != nil {
+		t.Fatal(err)
+	}
 	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, 0)
-	if err != nil || gone.Soju.Until != answered || len(gone.Soju.Unechoed) != 0 {
-		t.Errorf("the deletion reaches to %+v instead of %d: %v", gone.Soju, answered, err)
+	want := SojuDeletion{Until: theirs.Time, Unechoed: []HiddenMessage{UnechoedMessage(answered, "bye")}}
+	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
+		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
 	}
 }
 

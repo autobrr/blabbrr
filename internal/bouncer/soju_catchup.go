@@ -920,12 +920,12 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 	b, added := c.bouncer, 0
 	for _, next := range steps {
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
-		if page.quiet == nil {
-			c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
-		}
 		if next.answers != 0 {
 			c.confirm(next.answers, line)
 			continue
+		}
+		if page.quiet == nil {
+			c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		}
 		if next.held != nil {
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked) {

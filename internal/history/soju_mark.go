@@ -128,19 +128,18 @@ func (s *Store) ForgetSojuMark(ctx context.Context, network domain.NetworkID) er
 }
 
 func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until domain.UnixMilli) (SojuDeletion, error) {
-	seen := ` AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
+	// Your own message has your time until its answer comes, so it says
+	// nothing about the ones that soju stored around it.
+	seen := ` AND echoed_ts IS NULL AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
 	if buffer.Kind == domain.BufferChannel {
 		seen = ""
 	}
-	var newest, answered domain.UnixMilli
+	var newest domain.UnixMilli
 	ahead := time.Now().Add(clockAhead).UnixMilli()
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND ts<=?`+seen+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead).Scan(&newest); err != nil {
 		return SojuDeletion{}, fmt.Errorf("find the newest message of conversation %d: %w", buffer.ID, err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(echoed_ts),0) FROM message_log WHERE buffer_id=? AND ts>=? AND echoed_ts<=?`, buffer.ID, newest-confirmWithin, ahead).Scan(&answered); err != nil {
-		return SojuDeletion{}, fmt.Errorf("find the newest answer in conversation %d: %w", buffer.ID, err)
-	}
-	deleted := SojuDeletion{Until: max(until, newest, answered)}
+	deleted := SojuDeletion{Until: max(until, newest)}
 	mark, err := sojuMark(ctx, tx, buffer.Network)
 	if errors.Is(err, ErrNotFound) {
 		return deleted, nil
@@ -156,6 +155,14 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 	}
 	for _, message := range unechoed {
 		deleted.Unechoed = append(deleted.Unechoed, UnechoedMessage(message.Time, message.Text))
+	}
+	// soju has it at the time of the answer.
+	answered, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.echoed_ts>?`, buffer.ID, deleted.Until-confirmWithin, deleted.Until)
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	for _, message := range answered {
+		deleted.Unechoed = append(deleted.Unechoed, UnechoedMessage(message.Echoed.At, message.Text))
 	}
 	mark.Chats.Delete(buffer.Name, deleted)
 	return deleted, saveSojuMark(ctx, tx, buffer.Network, mark)
