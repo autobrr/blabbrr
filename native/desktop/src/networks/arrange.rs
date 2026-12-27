@@ -75,9 +75,9 @@ impl RoomDrag {
 
 fn drop_line(below: bool) -> El {
     el().key("drop-line").h(2.).radius(1.).fill(ring()).pin(
-        Some(0.),
+        Some(-layout::DROPLINEOVERHANGPX),
         (!below).then_some(-1.),
-        Some(0.),
+        Some(-layout::DROPLINEOVERHANGPX),
         below.then_some(-1.),
     )
 }

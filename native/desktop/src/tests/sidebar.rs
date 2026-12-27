@@ -747,6 +747,13 @@ fn dragged_rooms() {
             assert!(line.is_none(), "{step}");
         } else {
             let line = line.unwrap_or_else(|| panic!("no line for {step}"));
+            let row = rect(&rt, &format!("room-row-{id}")).unwrap();
+            if line[1] < bottom(&row) && bottom(&line) > row[1] {
+                assert!(
+                    line[0] < row[0] && line[0] + line[2] > row[0] + row[2],
+                    "the lifted conversation covers the drop line: {row:?} {line:?}"
+                );
+            }
             if !scroll && let Some(edge) = edge {
                 assert!((line[1] + 1. - edge).abs() < 1.5, "{line:?} {edge}");
             }

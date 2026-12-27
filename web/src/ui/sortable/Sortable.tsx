@@ -97,7 +97,12 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
   const frame = area.getBoundingClientRect()
   const zone = list.getBoundingClientRect()
   const edge = others[index]?.top ?? others.at(-1)?.bottom ?? zone.bottom
-  return { drop: result, line: { top: Math.round(edge - frame.top), start: zone.left - frame.left, width: zone.width } }
+  const overhang = layout.dropLineOverhangPx
+  return { drop: result, line: {
+    top: Math.round(edge - frame.top),
+    start: zone.left - frame.left - overhang,
+    width: zone.width + 2 * overhang,
+  } }
 }
 
 const sameAim = (left: Aim | null, right: Aim | null) =>

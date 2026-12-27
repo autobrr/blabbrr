@@ -141,6 +141,10 @@ export async function draggedRooms({ browser, page }, advance) {
         const zone = document.querySelector(`.sidebar [data-drop-list="${list}"]`)
         const others = [...zone.querySelectorAll("[data-row]")].filter(row => row.dataset.row !== String(id)).map(row => row.getBoundingClientRect())
         const line = document.querySelector(".drop-line").getBoundingClientRect()
+        const lifted = document.querySelector(".sidebar [data-lifted][data-row]").getBoundingClientRect()
+        if (line.top < lifted.bottom && line.bottom > lifted.top && (line.left >= lifted.left || line.right <= lifted.right)) {
+          throw new Error("The lifted conversation covers the drop line")
+        }
         return Math.round(line.top + 1 - (others[index]?.top ?? others.at(-1)?.bottom ?? zone.getBoundingClientRect().bottom))
       }, drag)
       if (cancel) await page.keyboard.press("Escape")
