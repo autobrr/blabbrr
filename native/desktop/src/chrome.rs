@@ -128,6 +128,7 @@ pub enum Segment {
     Search(Option<&'static Icon>),
     Scheme(&'static Icon, Typeface),
     Preference,
+    Scope { small: bool },
     Quote,
     Moderation,
 }
@@ -181,10 +182,16 @@ impl Segment {
                 muted()
             });
         let start = if i == 0 { 1. } else { 0. };
-        if matches!(self, Self::Scheme(..) | Self::Preference | Self::Quote) {
+        if matches!(
+            self,
+            Self::Scheme(..) | Self::Preference | Self::Scope { .. } | Self::Quote
+        ) {
             item = item.border_sides([1., 1., 1., start], input_edge());
         }
-        if matches!(self, Self::Scheme(..) | Self::Preference) {
+        if matches!(
+            self,
+            Self::Scheme(..) | Self::Preference | Self::Scope { .. }
+        ) {
             item = item.w(0.).grow(1.);
         }
         match self {
@@ -196,6 +203,7 @@ impl Segment {
                     .child(icon(glyph, 4. * unit).color(ink).group_color(hover_ink));
             }
             Self::Preference => item = item.px(1.5 * unit),
+            Self::Scope { .. } => item = item.px(0.5 * unit),
             Self::Quote => item = item.pl(3. * unit + start).pr(3. * unit + 1.),
             Self::Moderation => {
                 item = item
@@ -204,16 +212,18 @@ impl Segment {
                     .border(1., if active { ring() } else { edge() });
             }
         }
+        let size = if matches!(self, Self::Scope { small: true }) {
+            layout::TEXTXS
+        } else {
+            layout::TEXTSM
+        };
         let font = match self {
             Self::Scheme(_, font) => font,
             _ => Typeface::default(),
         };
         item.child(
             text(name.to_owned())
-                .font(
-                    font.style(layout::TEXTSM * rem, layout::MEDIUM)
-                        .lh(5. * unit),
-                )
+                .font(font.style(size * rem, layout::MEDIUM).lh(5. * unit))
                 .color(ink)
                 .group_color(hover_ink)
                 .min_w(0.)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { json } from "node:stream/consumers"
 
-import { openPage, openSettings, wear } from "./browser.mjs"
+import { dismissPanel, openPage, openSettings, wear } from "./browser.mjs"
 import { asset } from "./passwords.mjs"
 
 const people = { fox: "user-fox", elm: "user-elm" }
@@ -189,6 +189,247 @@ export async function sharedAppearance(url, advance) {
     await openSettings(page, "appearance")
     assert.equal(await page.locator("[data-appearance-share]").count(), 0, "An older server has nothing to share")
     return panels
+  } finally {
+    await browser.close()
+  }
+}
+
+const following = { theme: "catppuccin", mode: "dark", font: "inter", variations: { catppuccin: "peach" } }
+const elsewhere = [{ theme: "kanagawa-wave", font: "fira-code", size: "small" }, { theme: "dracula" }, { theme: "phosphor", size: "larger" }]
+
+export function editingServer(snapshot) {
+  let saved = { revision: 1, appearance: following }
+  let release
+  const streams = new Set()
+  const requests = []
+  const remote = elsewhere.slice()
+  const merge = (change) => {
+    const { appearance } = saved
+    saved = { revision: saved.revision + 1, appearance: { ...appearance, ...change, variations: { ...appearance.variations, ...change.variations } } }
+    for (const stream of streams) stream.write("event: preferences\ndata: " + JSON.stringify(saved) + "\n\n")
+  }
+  const edit = async (res) => {
+    const { changeAppearance: { userId, choices } } = await json(res.req)
+    assert.equal(userId, people.fox)
+    requests.push(choices)
+    if (requests.length === 1) await new Promise((resolve) => { release = resolve })
+    if (requests.length === 2) return res.writeHead(503).end('{"error":"Unavailable"}')
+    merge(choices)
+    res.end(JSON.stringify(saved))
+  }
+  const features = ["user-identity", "shared-appearance", "shared-appearance-edits"]
+  const respond = (path, res) => {
+    const { req } = res
+    const account = JSON.stringify({ username: "fox", userId: people.fox })
+    const signedIn = /session=fox/.test(req.headers.cookie ?? "")
+    if (path === "/api/auth/login") {
+      req.resume()
+      res.setHeader("Set-Cookie", "session=fox; Path=/; HttpOnly")
+      res.end(account)
+    } else if (path === "/api/auth/check-setup") res.end('{"setupRequired":false}')
+    else if (path === "/api/auth/me") {
+      if (signedIn) res.end(account)
+      else res.writeHead(401).end('{"error":"Sign in again."}')
+    } else if (path === "/api/version") res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
+    else if (path === "/api/events") {
+      streams.add(res)
+      res.once("close", () => streams.delete(res))
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write("event: snapshot\ndata: " + JSON.stringify({ ...snapshot, features, preferences: saved }) + "\n\n")
+    } else if (path === "/api/preferences" && req.method === "PATCH") void edit(res)
+    else if (path === "/advance") {
+      if (release) {
+        release()
+        release = undefined
+      } else merge(remote.shift())
+      res.writeHead(204).end()
+    } else if (path.startsWith("/api/")) return false
+    else asset(path, res)
+    return true
+  }
+  respond.verify = () => {
+    assert.deepEqual(requests, [{ mode: "light" }, { size: "larger" }, { theme: "catppuccin" }, { variations: { catppuccin: "blue" } }])
+    assert.deepEqual(remote, [])
+  }
+  return respond
+}
+
+const scopeGroups = [
+  { name: "theme", id: "0", title: "Theme", value: "[data-theme-button]", valueKey: "choose-theme" },
+  { name: "mode", id: "mode", title: "Color mode", value: "[data-slot=toggle-group]:not([data-scope])", valueKey: "appearance-modes" },
+  { name: "accent", id: "accent", title: "Accent", value: "[data-slot=toggle-group]:not([data-scope])", valueKey: "appearance-accents" },
+  { name: "size", id: "1", title: "Text size", value: "[data-slot=toggle-group]:not([data-scope])", valueKey: "setting-options-1" },
+  { name: "font", id: "2", title: "Chat font", value: "[data-slot=toggle-group]:not([data-scope])", valueKey: "setting-options-2" },
+]
+
+async function measureScopes(page, without = []) {
+  const expected = scopeGroups.filter(({ name }) => !without.includes(name))
+  await page.locator("[data-scope=theme]").waitFor()
+  const views = []
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.waitForFunction((view) => document.querySelector(".settings")?.dataset.view === view &&
+      document.getAnimations().every((motion) => motion.playState !== "running"), width < 640 ? "section" : "split")
+    await page.evaluate(() => document.fonts.ready)
+    assert.deepEqual(await page.locator("[data-scope]").evaluateAll((nodes) => nodes.map((node) => node.dataset.scope)), expected.map(({ name }) => name))
+    const scopes = {}
+    for (const group of expected) {
+      const { name, title } = group
+      scopes[name] = await page.locator(`[data-scope=${name}]`).evaluate(async (node, { name, id, value, valueKey }) => {
+        const section = node.closest(".setting")
+        section.scrollIntoView({ block: "start" })
+        await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)) })
+        const top = section.getBoundingClientRect().y
+        const box = (part) => {
+          const { x, y, width, height } = part.getBoundingClientRect()
+          return [x, y - top, width, height]
+        }
+        const choices = [...node.querySelectorAll("[role=radio]")]
+        const heading = section.querySelector("h3")
+        const control = section.querySelector(value)
+        const restriction = section.querySelector("[data-scheme-restriction]")
+        const [title, scope, chosen] = [heading, node, control].map((part) => part.getBoundingClientRect())
+        return {
+          title: heading.textContent,
+          grouped: section.getAttribute("aria-labelledby") === heading.id && section.querySelectorAll("h3, [data-scope]").length === 2,
+          beside: scope.left >= title.right && scope.top < title.bottom,
+          below: scope.top >= title.bottom && Math.abs(scope.width - title.width) < 1,
+          first: scope.bottom <= chosen.top && !!(node.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING),
+          restriction: restriction?.textContent ?? null,
+          boxes: { [`setting-title-${id}`]: box(heading), [valueKey]: box(control), [`scope-${name}`]: box(node), ...Object.fromEntries(choices.map((choice) => [`scope-${name}-${choice.dataset.scopeChoice}`, box(choice)])) },
+          label: node.getAttribute("aria-label"),
+          choices: choices.map((choice) => [choice.textContent, choice.getAttribute("aria-checked") === "true"]),
+          fits: choices.every((choice) => {
+            const text = document.createRange()
+            text.selectNodeContents(choice)
+            const [label, room] = [text.getBoundingClientRect(), choice.getBoundingClientRect()]
+            return label.left >= room.left && label.right <= room.right
+          }),
+        }
+      }, group)
+      const { [name]: seen } = scopes
+      assert.equal(seen.title, title)
+      assert(seen.grouped, `${title} has its own group at ${width}px`)
+      assert(seen.first, `The scope of ${name} comes before its choice at ${width}px`)
+      assert(width === 1280 || width === 639 ? seen.beside : seen.below, `The scope of ${name} sits in the wrong place at ${width}px`)
+      assert(seen.fits, `The choices of ${name} fit at ${width}px`)
+    }
+    views.push({ width, scopes })
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  return views
+}
+
+async function touchScopes(browser, page) {
+  const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, reducedMotion: "reduce", storageState: await page.context().storageState() })
+  try {
+    const phone = await context.newPage()
+    await phone.goto(page.url())
+    await phone.locator(".composer").waitFor()
+    await openSettings(phone, "appearance")
+    const local = phone.locator("[data-scope=mode] [data-scope-choice=device]")
+    const boxes = await phone.locator("[data-scope-choice]").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))
+    assert(boxes.length === 8 && boxes.every((height) => height >= 44), "The scope choices are large enough for a finger")
+    await local.tap()
+    await phone.locator("[data-scope=mode] [data-scope-choice=device][aria-checked=true]").waitFor()
+  } finally {
+    await context.close()
+  }
+}
+
+export async function appearanceScopes(url, advance) {
+  const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" }, { url: url + "/", signedIn: false, ready: ".gate-card" })
+  const result = { states: {}, quick: {} }
+  const scope = (name, place) => page.locator(`[data-scope=${name}] [data-scope-choice=${place}]`)
+  const until = (expected) => page.waitForFunction((expected) => {
+    const { theme, scheme, text, variation } = document.documentElement.dataset
+    const shown = { theme, scheme, variation, text: text ?? "default" }
+    return Object.entries(expected).every(([key, value]) => shown[key] === value)
+  }, expected)
+  const record = async (state, name = state) => { result.states[name] = await measure(page, state) }
+  const quick = async (name) => {
+    const picker = page.locator('[data-panel="appearance"]')
+    await picker.evaluate((node) => Promise.allSettled(node.getAnimations().map((motion) => motion.finished)))
+    result.quick[name] = await picker.evaluate((node) => {
+      const box = (selector) => {
+        const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect()
+        return [x, y, width, height]
+      }
+      return { text: node.querySelector("[data-quick-scope]").textContent, boxes: { "appearance-header": box("[data-slot=sheet-header]"), "appearance-search": box("[data-slot=command-input-wrapper]") } }
+    })
+  }
+  try {
+    page.setDefaultTimeout(7500)
+    await signIn(page, "fox")
+    await until({ theme: "catppuccin", scheme: "dark", variation: "peach", text: "default" })
+    await openSettings(page, "appearance")
+    result.following = await measureScopes(page)
+    await record("shared", "following")
+
+    await scope("size", "device").click()
+    await page.locator("[data-size=large]").click()
+    await scope("accent", "device").click()
+    await page.locator("[data-font=inter]").click()
+    await until({ text: "large" })
+    await advance(url)
+    await until({ theme: "kanagawa-wave", text: "large" })
+    assert.equal((await look(page)).font, "fira-code", "The font follows the other device")
+    await page.reload()
+    await page.locator(".composer").waitFor()
+    await until({ theme: "kanagawa-wave", text: "large" })
+    await openSettings(page, "appearance")
+    result.mixed = await measureScopes(page)
+    await scope("size", "shared").click()
+    await until({ text: "small" })
+
+    await page.getByRole("radio", { name: "Light", exact: true }).click()
+    await until({ scheme: "light" })
+    await record("saving")
+    await advance(url)
+    await record("shared")
+    await page.locator("[data-size=larger]").click()
+    await page.locator("[data-appearance-share=unsaved]").waitFor()
+    await until({ text: "small" })
+    await record("unsaved")
+    await dismissPanel(page, "settings")
+
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    const picker = page.locator('[data-panel="appearance"]')
+    await quick("shared")
+    await page.keyboard.press("ArrowDown")
+    await page.waitForFunction(() => document.documentElement.dataset.theme !== "kanagawa-wave")
+    const tried = (await look(page)).theme
+    await advance(url)
+    await picker.locator('[cmdk-item][data-value=dracula] [aria-label="In use"]').waitFor()
+    assert.equal((await look(page)).theme, tried, "A change from another device leaves the trial alone")
+    await page.keyboard.press("Escape")
+    await until({ theme: "dracula", scheme: "light" })
+
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    await page.keyboard.type("catppuccin")
+    await page.keyboard.press("Enter")
+    await until({ theme: "catppuccin", variation: "peach" })
+    await page.getByRole("button", { name: "Change the theme" }).click()
+    await quick("mixed")
+    await picker.getByRole("radio", { name: "green", exact: true }).click()
+    await until({ variation: "green" })
+    await dismissPanel(page, "appearance")
+    await openSettings(page, "appearance")
+    await scope("accent", "shared").click()
+    await until({ variation: "peach" })
+    await page.locator(".settings").getByRole("radio", { name: "blue", exact: true }).click()
+    await until({ variation: "blue" })
+    await page.locator("[data-appearance-share=shared]").waitFor()
+
+    await advance(url)
+    await until({ theme: "phosphor", scheme: "dark", text: "larger" })
+    result.single = await measureScopes(page, ["accent"])
+    for (const { scopes } of result.single) assert.equal(scopes.mode.restriction, "Dark only")
+    await scope("mode", "device").click()
+    await page.locator("[data-scope=mode] [data-scope-choice=device][data-state=on]").waitFor()
+    await scope("mode", "shared").click()
+    await touchScopes(browser, page)
+    return result
   } finally {
     await browser.close()
   }

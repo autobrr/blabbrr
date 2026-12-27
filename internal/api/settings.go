@@ -70,9 +70,11 @@ func (s *Server) changePreferences(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &change) {
 		return
 	}
-	if share := change.ShareAppearance; share != nil && (share.UserID == "" || share.UserID != sessionOf(r.Context()).UserID) {
-		respondError(w, http.StatusForbidden, "another user is signed in")
-		return
+	for _, write := range []*domain.AppearanceWrite{change.ShareAppearance, change.ChangeAppearance} {
+		if write != nil && (write.UserID == "" || write.UserID != sessionOf(r.Context()).UserID) {
+			respondError(w, http.StatusForbidden, "another user is signed in")
+			return
+		}
 	}
 	changed, err := s.chat.ChangePreferences(r.Context(), change)
 	if err != nil {

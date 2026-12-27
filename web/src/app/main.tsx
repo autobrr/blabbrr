@@ -7,6 +7,7 @@ import { createPortal } from "react-dom"
 import { createRoot } from "react-dom/client"
 
 import { createAlerts } from "@/core/alerts"
+import { shownAppearance } from "@/core/presentation"
 import { createSession } from "@/core/session"
 import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/transport"
 import { followVisibleHeight, ServicesProvider, stored } from "@/ui/kit"
@@ -35,6 +36,7 @@ const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({
   appearance: appearanceStore(window),
+  shownAppearance: (choices) => shownAppearance(catalog, choices),
   justSignedIn: returnedFromProvider(location.search),
   api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered,
   image: prepareImage,

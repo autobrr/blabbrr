@@ -1307,6 +1307,61 @@ fn a_look_is_shared_once_and_never_over_another_devices() {
 }
 
 #[test]
+fn one_setting_stays_here_while_the_rest_changes_the_shared_look() {
+    let features = json!([
+        "user-identity",
+        "shared-appearance",
+        "shared-appearance-edits"
+    ]);
+    let shared = |revision: u64, theme: &str, size: &str| json!({"revision":revision,"appearance":{"theme":theme,"size":size,"variations":{"catppuccin":"peach"}}});
+    let mut snapshot = snapshot(0);
+    snapshot["preferences"] = shared(4, "catppuccin", "small");
+    let mut chat = resuming(features, json!({}));
+    assert!(chat.appearance.scopes.is_none());
+    chat.frame("snapshot", snapshot);
+    let scope = |chat: &Chat| {
+        let scopes = chat.appearance.scopes.clone().unwrap();
+        [
+            scopes.theme.scope,
+            scopes.accent.unwrap().scope,
+            scopes.size.scope,
+        ]
+    };
+    let (device, follows) = (AppearanceScope::Device, AppearanceScope::Shared);
+    assert_eq!(scope(&chat), [follows; 3]);
+
+    chat.scope_appearance(&AppearanceSetting::Size, device);
+    chat.scope_appearance(&AppearanceSetting::Accent("catppuccin".into()), device);
+    chat.choose_appearance(json!({"size":"larger","variations":{"catppuccin":"green"}}));
+    assert_eq!(scope(&chat), [follows, device, device]);
+    assert!(!asks_for(&chat, "/preferences"));
+    chat.frame("preferences", shared(5, "catppuccin", "large"));
+    assert_eq!(chat.appearance.size, "larger");
+
+    chat.choose_appearance(json!({"theme":"nord"}));
+    let sent = chat.effects.iter().find_map(|effect| match effect {
+        Effect::Http { path, body, .. } if path.contains("/preferences") => body.clone(),
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(json!({"changeAppearance":{"userId":"user-fox","choices":{"theme":"nord"}}}))
+    );
+    let state = |chat: &Chat| chat.appearance.share.clone().unwrap().state;
+    assert_eq!(state(&chat), AppearanceSharing::Saving);
+    assert_eq!(chat.appearance.theme, "nord");
+    let request = chat.http("/preferences");
+    chat.http_result(request, 503, json!({"error":"Unavailable"}));
+    assert_eq!(state(&chat), AppearanceSharing::Unsaved);
+    assert_eq!(chat.appearance.theme, "catppuccin");
+    assert_eq!(scope(&chat), [follows, device, device]);
+
+    chat.scope_appearance(&AppearanceSetting::Size, follows);
+    assert_eq!(chat.appearance.size, "large");
+    assert_eq!(chat.appearance.variations["catppuccin"], "green");
+}
+
+#[test]
 fn edits_from_an_earlier_version_are_offered_on_top_of_the_saved_look() {
     let saved = json!({"theme":"meridian","mode":"dark","font":"jetbrains-mono","size":"larger"});
     for (features, id, home) in [

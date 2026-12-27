@@ -28,7 +28,7 @@ import {
   type ImageMode, type DestinationList,
 } from "@/protocol"
 
-import { createAppearance, documentStore, type AppearanceAnswer, type AppearanceChoices, type AppearanceState, type AppearanceStore } from "../appearance"
+import { createAppearance, documentStore, type AppearanceAnswer, type AppearanceChoices, type AppearanceEdit, type AppearanceScope, type AppearanceSetting, type AppearanceState, type AppearanceStore } from "../appearance"
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -69,6 +69,7 @@ export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable" | "o
 export type Link = "idle" | StreamStatus
 
 const versionRetryMs = 60_000
+const appearanceProblem = "Couldn’t update the appearance on your other devices. Check your connection and try again."
 const hostingRetryMs = 30_000
 const checkingHosting = { status: "checking", limit: 0 } as const
 const hostingFor = (account: Account) =>
@@ -137,6 +138,7 @@ export type Cancel = () => void
 
 export type SessionOptions = {
   readonly appearance?: AppearanceStore
+  readonly shownAppearance?: (choices: AppearanceChoices) => AppearanceChoices
   readonly autobrrDialogs?: boolean
   readonly build?: Build
   readonly api: Pick<
@@ -189,6 +191,7 @@ export type SessionOptions = {
     | "changePreferences"
     | "preferences"
     | "shareAppearance"
+    | "changeAppearance"
     | "upload"
   >
   readonly uploadDevice: {
@@ -223,6 +226,7 @@ export type Session = {
   readonly chooseAppearance: (change: AppearanceChoices) => void
   readonly answerAppearance: (answer: AppearanceAnswer) => Promise<void>
   readonly shareAppearance: () => void
+  readonly scopeAppearance: (setting: AppearanceSetting, scope: AppearanceScope) => void
   readonly paintedAppearance: (paint: unknown) => void
   readonly forgetAppearance: () => void
   readonly recheck: () => void
@@ -313,7 +317,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -390,7 +394,9 @@ export function createSession(options: SessionOptions): Session {
     for (const listener of [...resumes]) listener()
   }
   let justSignedIn = options.justSignedIn === true
-  const looks = createAppearance({ site: options.uploadDevice.site, store: options.appearance ?? documentStore({}) }, (appearance) => {
+  const looks = createAppearance({
+    site: options.uploadDevice.site, store: options.appearance ?? documentStore({}), shown: options.shownAppearance ?? ((choices) => choices),
+  }, (appearance) => {
     const answered = state.appearance.offer?.gate && !appearance.offer?.gate
     patch({ appearance })
     if (!answered || state.active === null) return
@@ -660,7 +666,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const followDefaults = () => {
-    if (state.auth === "open") looks.heard(state.synced && state.support["shared-appearance"] ? book.saved.appearance ?? null : undefined)
+    if (state.auth === "open") looks.heard(state.synced && state.support["shared-appearance"] ? book.saved.appearance ?? null : undefined, state.support["shared-appearance-edits"])
   }
 
   const shareAppearance = () => {
@@ -677,18 +683,49 @@ export function createSession(options: SessionOptions): Session {
       if (connection === stream) settle({ book: heard(book, saved), send: null })
     }, async (error: unknown) => {
       if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) looks.refused(share)
-      const status = error instanceof ApiError ? error.status : 0
       if (connection === stream) {
         if (refused(error)) return
-        if (status === 409) {
-          const winner = await api.preferences().catch(() => null)
-          if (winner && connection === stream) settle({ book: heard(book, winner), send: null })
-        } else if (status === 403) {
-          accountProbe = undefined
-          await checkSession()
-        }
+        await catchUpAppearance(error)
       }
-      looks.notShared(share, status === 409)
+      looks.notShared(share, error instanceof ApiError && error.status === 409)
+    })
+  }
+
+  const catchUpAppearance = async (error: unknown) => {
+    const connection = stream
+    const status = error instanceof ApiError ? error.status : 0
+    if (status === 409) {
+      const latest = await api.preferences().catch(() => null)
+      if (latest && connection === stream) settle({ book: heard(book, latest), send: null })
+    } else if (status === 403) {
+      accountProbe = undefined
+      await checkSession()
+    }
+  }
+
+  const editAppearance = (edit: AppearanceEdit | null) => {
+    if (!edit) return
+    const finish = (saved: Preferences | null) => {
+      const result = looks.edited(edit, saved?.appearance ?? null)
+      if (!result) return
+      if (!result.kept) patch({ notice: appearanceProblem })
+      editAppearance(result.next)
+    }
+    if (state.auth !== "open") {
+      finish(null)
+      return
+    }
+    const connection = stream
+    const refused = requestFailure()
+    api.changeAppearance(edit.userId, edit.choices).then((saved) => {
+      if (connection === stream) settle({ book: heard(book, saved), send: null })
+      finish(saved)
+    }, async (error: unknown) => {
+      if (connection === stream) {
+        if (refused(error)) return
+        await catchUpAppearance(error)
+      }
+      finish(null)
     })
   }
 
@@ -1905,7 +1942,8 @@ export function createSession(options: SessionOptions): Session {
       arrive()
     },
     compared,
-    chooseAppearance: (change) => looks.choose(change),
+    chooseAppearance: (change) => editAppearance(looks.choose(change)),
+    scopeAppearance: (setting, scope) => looks.scope(setting, scope),
     answerAppearance: (answer) => looks.answer(answer),
     shareAppearance,
     paintedAppearance: (paint) => looks.painted(paint),

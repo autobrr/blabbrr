@@ -267,6 +267,7 @@ export type Api = {
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
   readonly preferences: () => Promise<Preferences>
   readonly shareAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
+  readonly changeAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
@@ -593,6 +594,7 @@ export function createApi(options: ApiOptions = {}): Api {
     }), { body: change }),
     preferences: () => request("GET", "/api/preferences", preferences),
     shareAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { shareAppearance: { userId, choices } } }),
+    changeAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { changeAppearance: { userId, choices } } }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")

@@ -11,6 +11,7 @@ export type ThemeState = {
   readonly scheme: Scheme
   readonly system: Scheme
   readonly variation: string | null
+  readonly canEditAccent: boolean
   readonly loading: string | null
   readonly failed: string | null
 }
@@ -64,6 +65,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
       scheme: shown.scheme,
       system: systemDark.matches ? "dark" : "light",
       variation: shown.variation,
+      canEditAccent: shown.theme.id === chosen.theme.id || shown.theme.id === previewing,
       loading: loading ?? pendingChoice?.theme ?? null,
       failed,
     }
@@ -147,7 +149,9 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     const next = source.getState()
     if (next === kept) return
     const replaced = next.owner !== kept.owner
-    if (replaced || (next.own.theme !== undefined && next.own.theme !== kept.own.theme)) pendingChoice = null
+    const resumed = kept.own.theme !== undefined && next.own.theme === undefined
+    const elsewhere = next.own.theme !== undefined && next.own.theme !== kept.own.theme && themeChoice(catalog, next.choices).theme !== choice.theme
+    if (replaced || resumed || elsewhere) pendingChoice = null
     if (replaced) previewing = null
     kept = next
     choice = themeChoice(catalog, next.choices)

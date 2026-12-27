@@ -42,6 +42,8 @@ export const appearance = {
   inUse: "In use",
 } as const
 
+export const appearanceHeadings = { mode: "Color mode", accent: "Accent" } as const
+
 export const appearanceKeys = [
   { keys: ["↑", "↓"], meaning: "try on" },
   { keys: ["Enter"], meaning: "keep" },

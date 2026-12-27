@@ -98,6 +98,17 @@ describe("choosing a chat font", () => {
     expect(fonts.getState().saved).toBe("fira-code")
   })
 
+  it("goes back to the newest font when a trial is cancelled after another device changed it", async () => {
+    const { fonts, settle, elsewhere, face } = rig({ stored: "inter" })
+    fonts.attempt("fira-code")
+    await settle(0, true)
+    elsewhere("roboto-mono")
+    expect(face()).toContain("Roboto Mono")
+    fonts.cancel()
+    expect(fonts.getState()).toEqual({ saved: "roboto-mono", trial: null })
+    expect(face()).toContain("Roboto Mono")
+  })
+
   it("drops a font that was tried when the account changes", async () => {
     const { fonts, loads, settle, elsewhere, face } = rig({ stored: "inter" })
     fonts.attempt("fira-code")

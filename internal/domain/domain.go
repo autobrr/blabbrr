@@ -594,7 +594,7 @@ type Appearance struct {
 	Variations map[string]string `json:"variations,omitempty"`
 }
 
-type AppearanceShare struct {
+type AppearanceWrite struct {
 	UserID  string     `json:"userId"`
 	Choices Appearance `json:"choices"`
 }
@@ -640,7 +640,8 @@ type PreferencesChange struct {
 	GIFPlayback       *GIFPlayback  `json:"gifPlayback,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
 
-	ShareAppearance *AppearanceShare `json:"shareAppearance,omitzero"`
+	ShareAppearance  *AppearanceWrite `json:"shareAppearance,omitzero"`
+	ChangeAppearance *AppearanceWrite `json:"changeAppearance,omitzero"`
 }
 
 type PreviewChoice string

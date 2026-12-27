@@ -198,12 +198,16 @@ impl Window {
             Section::Appearance => {
                 let small = panel.view == SettingsView::Section;
                 let inset = (0.5 * width - 8.5 * rem).clamp(0.375 * rem, rem);
-                let compact = width - 2. * inset < 25. * rem;
+                let room = width - 2. * inset;
                 body = body
                     .children(self.previous_appearance().map(|group| group.px(inset)))
-                    .child(self.theme_setting(compact).px(inset))
-                    .child(self.size_setting(&panel.text_setting).px(inset))
-                    .children(self.font_setting(small).map(|group| group.px(inset)))
+                    .children(
+                        self.theme_settings(room)
+                            .into_iter()
+                            .map(|group| group.px(inset)),
+                    )
+                    .child(self.size_setting(&panel.text_setting, room).px(inset))
+                    .children(self.font_setting(small, room).map(|group| group.px(inset)))
                     .children(self.share_setting().map(|group| group.px(inset)));
             }
             Section::Interface => {
@@ -418,7 +422,7 @@ impl Window {
             Window::set_titlebar,
         )
     }
-    fn size_setting(&self, text: &TextSetting) -> El {
+    fn size_setting(&self, text: &TextSetting, room: f32) -> El {
         let rem = self.rem();
         let mut sizes = options(1, &text.title, rem);
         for (i, name) in TEXT_LABELS.iter().enumerate() {
@@ -438,7 +442,9 @@ impl Window {
                     }),
             );
         }
-        setting(1, &text.title, &text.hint, rem).child(sizes)
+        let scopes = self.chat.appearance.scopes.as_ref();
+        let group = self.scoped("1", &text.title, scopes.map(|s| ("size", &s.size)), room);
+        described(group, "setting-hint-1", &text.hint, rem).child(sizes)
     }
     fn size_index(&self) -> usize {
         size_index(&self.look)
@@ -553,6 +559,17 @@ fn setting_group(i: usize, name: &str, rem: f32) -> El {
 }
 
 fn titled(key: &str, title: &str, divided: bool, name: &str, rem: f32) -> El {
+    framed(key, divided, name, rem).child(heading(title, name, rem))
+}
+
+fn heading(key: &str, name: &str, rem: f32) -> El {
+    body_text(name, rem, 700., foreground())
+        .key(key.to_owned())
+        .w_full()
+        .wrap()
+}
+
+fn framed(key: &str, divided: bool, name: &str, rem: f32) -> El {
     let mut group = col()
         .key(key.to_owned())
         .role("group")
@@ -563,12 +580,7 @@ fn titled(key: &str, title: &str, divided: bool, name: &str, rem: f32) -> El {
     if divided {
         group = group.pt(rem + 1.).border_sides(TOP_DIVIDER, edge());
     }
-    group.child(
-        body_text(name, rem, 700., foreground())
-            .key(title.to_owned())
-            .w_full()
-            .wrap(),
-    )
+    group
 }
 
 fn options(i: usize, name: &str, rem: f32) -> El {

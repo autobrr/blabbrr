@@ -6,13 +6,17 @@ export type AppearanceChoices = {
   readonly size?: string
 }
 
+const plainSettings = ["theme", "mode", "font", "size"] as const
+
+export type AppearanceSetting = (typeof plainSettings)[number] | { readonly accent: string }
+
 export function fieldsOf(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
 export function choicesIn(value: unknown): AppearanceChoices {
   const fields = fieldsOf(value)
-  const texts = (["theme", "mode", "font", "size"] as const).flatMap((name) => {
+  const texts = plainSettings.flatMap((name) => {
     const text = fields[name]
     return typeof text === "string" ? [[name, text] as const] : []
   })
@@ -28,10 +32,25 @@ export function mergedChoices(base: AppearanceChoices, change: AppearanceChoices
   return choicesIn({ ...base, ...change, variations: { ...base.variations, ...change.variations } })
 }
 
+export function choiceFor(choices: AppearanceChoices, setting: AppearanceSetting): string | undefined {
+  return typeof setting === "string" ? choices[setting] : choices.variations?.[setting.accent]
+}
+
+export function choiceOf(setting: AppearanceSetting, value: string): AppearanceChoices {
+  return typeof setting === "string" ? { [setting]: value } : { variations: { [setting.accent]: value } }
+}
+
+export function filteredChoices(choices: AppearanceChoices, keeps: (setting: AppearanceSetting, value: string) => boolean): AppearanceChoices {
+  const texts = plainSettings.flatMap((name) => {
+    const value = choices[name]
+    return value !== undefined && keeps(name, value) ? [[name, value] as const] : []
+  })
+  const variations = Object.entries(choices.variations ?? {}).filter(([accent, value]) => keeps({ accent }, value))
+  return choicesIn({ ...Object.fromEntries(texts), variations: Object.fromEntries(variations) })
+}
+
 export function remainingChoices(choices: AppearanceChoices, published: AppearanceChoices): AppearanceChoices {
-  const texts = (["theme", "mode", "font", "size"] as const).filter((name) => choices[name] !== published[name])
-  const variations = Object.entries(choices.variations ?? {}).filter(([theme, accent]) => published.variations?.[theme] !== accent)
-  return choicesIn({ ...Object.fromEntries(texts.map((name) => [name, choices[name]])), variations: Object.fromEntries(variations) })
+  return filteredChoices(choices, (setting, value) => choiceFor(published, setting) !== value)
 }
 
 export function sameChoices(left: AppearanceChoices, right: AppearanceChoices): boolean {

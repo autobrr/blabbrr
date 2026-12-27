@@ -73,15 +73,23 @@ On the device that looks the way you want, open **Settings → Appearance** and 
 
 Your saved theme, color mode, accents, chat font and text size become the defaults for your other devices. With **System**, each device uses its own light or dark mode. Previews stay on the device where you try them.
 
-Each device keeps the settings you’ve already changed there. For example, if you chose a larger text size on your laptop, it keeps that size when it picks up the shared theme. Later changes apply only to that device.
+Each device keeps the settings you’ve already changed there. If two devices share at the same time, the first one sets the defaults. The other keeps its own choices.
 
-If two devices share at the same time, the server uses the first set of defaults it receives. The other device keeps its own choices.
+### Keep one setting on this device
+
+For larger text on your laptop, open **Settings → Appearance**. Set **Text size** to **This device only**, then pick **Larger**. Your laptop still picks up changes to the shared theme and chat font. You can also keep a different accent for each theme on this device.
+
+Choose **Use shared default** to switch back to the latest shared text size. From then on, changing the size here also changes it on every device that uses the shared size. The shortcuts in **Jump to** follow the same choices.
+
+Trying a theme or font leaves the shared settings alone. If you change the theme on another device while you’re trying one, press **Escape** to see the latest saved theme.
+
+If you’ve shared your appearance and don’t see these options, update the app and server. Older versions keep later changes on the device where you make them.
 
 ## Choose a chat font
 
 Open **Settings → Appearance** and try a font in **Chat font**. The preview uses messages from the conversation you have open. If there are no messages, it uses examples.
 
-Choose **Use this font** to save your choice on this device or **Cancel** to keep the font you had. The font applies to messages and the text you type, even when you switch themes. Choose **Theme default** to use each theme’s own font again.
+Choose **Use this font** to save your choice or **Cancel** to keep the font you had. The font applies to messages and the text you type, even when you switch themes. Choose **Theme default** to use each theme’s own font again.
 
 **Text size** changes the whole app, including the sidebar and menus. In **Jump to**, search for **Change the theme**, **Change the text size** or **Change the chat font**.
 

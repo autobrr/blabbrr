@@ -373,6 +373,41 @@ describe("the controller", () => {
     expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme: "both" })
   })
 
+  test("keeping the theme on this device leaves a choice that is still loading alone", async () => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    publish({ theme: "home" }, 1, { theme: "home" })
+    expect(controller.getState().loading).toBe("both")
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("both")
+    expect(controller.getState()).toMatchObject({ chosen: { id: "both" }, loading: null })
+  })
+
+  test("returning to the shared theme cancels a local choice still loading", async () => {
+    const { controller, answer, publish, values } = rig()
+    controller.start()
+    publish({ theme: "home" })
+    controller.choose({ theme: "both" })
+    publish({ theme: "home" }, 1, {})
+    await answer("both", "load")
+    expect(controller.getState()).toMatchObject({ shown: { id: "home" }, loading: null })
+    expect(values.has(choiceKey)).toBe(false)
+  })
+
+  test("a refused change of a shared theme goes back under a preview without ending it", async () => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.preview("both")
+    await answer("both", "load")
+    publish({ theme: "ink" }, 1, {})
+    publish({ theme: "paper" }, 1, {})
+    expect(facts(doc).theme).toBe("both")
+    controller.preview(null)
+    await answer("paper", "load")
+    expect(facts(doc)).toMatchObject({ theme: "paper", scheme: "light" })
+  })
+
   test("a shared theme that does not load keeps the last working one", async () => {
     const { doc, controller, values, answer, publish } = rig({ stored: { [choiceKey]: JSON.stringify({ mode: "dark" }) } })
     controller.start()
@@ -475,6 +510,9 @@ describe("the controller", () => {
     await answer("ink", "error")
     expect(facts(doc)).toMatchObject({ theme: "wave", variation: "pink" })
     expect(controller.getState()).toMatchObject({ failed: "ink", shown: { id: "wave" } })
+    expect(controller.getState().canEditAccent).toBe(false)
+    controller.preview("wave")
+    expect(controller.getState().canEditAccent).toBe(true)
   })
 
   test("a change from elsewhere waits behind a preview", async () => {

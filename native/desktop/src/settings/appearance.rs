@@ -1,5 +1,6 @@
 use super::*;
 use crate::appearance::Picker;
+use blabbrr_core::{AppearanceScope, SettingScope};
 
 impl Window {
     pub(super) fn shown_look(&self) -> Value {
@@ -60,20 +61,79 @@ impl Window {
         })))
     }
 
-    pub(super) fn theme_setting(&self, small: bool) -> El {
+    pub(super) fn scoped(
+        &self,
+        id: &str,
+        title: &str,
+        scope: Option<(&str, &SettingScope)>,
+        room: f32,
+    ) -> El {
+        let rem = self.rem();
+        let heading = super::heading(&format!("setting-title-{id}"), title, rem);
+        let divided = id != "0" || self.chat.appearance.offer.is_some();
+        framed(&format!("setting-{id}"), divided, title, rem).child(match scope {
+            None => heading,
+            Some((name, scope)) if room < 28. * rem => col()
+                .w_full()
+                .gap(0.5 * rem)
+                .child(heading)
+                .child(self.scope_choice(name, scope, room).w_full()),
+            Some((name, scope)) => row()
+                .w_full()
+                .center_y()
+                .gap(0.5 * rem)
+                .child(heading.w(0.).grow(1.))
+                .child(self.scope_choice(name, scope, room).w(21. * rem)),
+        })
+    }
+
+    fn scope_choice(&self, name: &str, scope: &SettingScope, room: f32) -> El {
+        let rem = self.rem();
+        let mut choices =
+            chrome::radios(&format!("scope-{name}"), &scope.label).h(8. * layout::SPACING * rem);
+        for (i, choice) in scope.choices.iter().enumerate() {
+            let id = choice.id;
+            let setting = scope.setting.clone();
+            let place = match id {
+                AppearanceScope::Device => "device",
+                AppearanceScope::Shared => "shared",
+            };
+            choices = choices.child(
+                chrome::Segment::Scope {
+                    small: room < 20. * rem,
+                }
+                .render(
+                    &format!("scope-{name}-{place}"),
+                    &choice.label,
+                    id == scope.scope,
+                    rem,
+                    i,
+                    scope.choices.len(),
+                )
+                .on_press(move |s: &mut Window| {
+                    s.chat.scope_appearance(&setting, id);
+                    s.follow_appearance();
+                    s.version += 1;
+                }),
+            );
+        }
+        choices
+    }
+
+    pub(super) fn theme_settings(&self, room: f32) -> Vec<El> {
         let rem = self.rem();
         let theme = selected(&self.look);
         let name = string(&theme["name"]);
         let picker = Picker::default();
-        let mut group = titled(
-            "setting-0",
-            "setting-title-0",
-            self.chat.appearance.offer.is_some(),
+        let scopes = self.chat.appearance.scopes.as_ref();
+        let mut group = self.scoped(
+            "0",
             layout::THEME_THEME,
-            rem,
+            scopes.map(|s| ("theme", &s.theme)),
+            room,
         );
         let Some(panel) = self.chat.appearance(&self.look, None, theme::system_dark()) else {
-            return group;
+            return vec![group];
         };
         let words = col()
             .min_w(0.)
@@ -108,14 +168,36 @@ impl Window {
                 .child(rune::icon(&chrome::RIGHT, rem).color(dim()))
                 .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Themes, tx)),
         );
-        group = group.child(picker.modes(&panel, rem, small));
-        if panel.variation.is_some() || panel.modes.locked {
-            group = group.child(picker.details(&panel, rem));
-        }
-        group
+        let modes = picker.modes(&panel, rem, room < 25. * rem);
+        let Some(scopes) = scopes else {
+            group = group.child(modes);
+            if panel.variation.is_some() || panel.modes.locked {
+                group = group.child(picker.details(&panel, rem));
+            }
+            return vec![group];
+        };
+        let mode = self
+            .scoped(
+                "mode",
+                layout::HEADING_MODE,
+                Some(("mode", &scopes.mode)),
+                room,
+            )
+            .child(modes)
+            .children(picker.restriction(&panel, rem));
+        let accent = scopes.accent.as_ref().map(|scope| {
+            self.scoped(
+                "accent",
+                layout::HEADING_ACCENT,
+                Some(("accent", scope)),
+                room,
+            )
+            .child(picker.accents(&panel, rem))
+        });
+        [group, mode].into_iter().chain(accent).collect()
     }
 
-    pub(super) fn font_setting(&self, small: bool) -> Option<El> {
+    pub(super) fn font_setting(&self, small: bool, room: f32) -> Option<El> {
         let rem = self.rem();
         let panel = self.chat.chat_font(
             self.chat_font_id(),
@@ -143,8 +225,10 @@ impl Window {
                         )
                         .px(0.125 * rem)
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            tx.scroll_into_view("font-keep");
-                            s.form.font_trial = Some(id.clone());
+                            s.form.font_trial = (id != s.chat_font_id()).then(|| id.clone());
+                            if s.form.font_trial.is_some() {
+                                tx.scroll_into_view("font-keep");
+                            }
                             s.version += 1;
                         }),
                 );
@@ -197,8 +281,15 @@ impl Window {
             .gap(0.5 * rem)
             .child(action(cancel))
             .child(action(keep));
+        let scopes = self.chat.appearance.scopes.as_ref();
+        let group = self.scoped(
+            "2",
+            layout::FONT_TITLE,
+            scopes.map(|s| ("font", &s.font)),
+            room,
+        );
         Some(
-            setting(2, layout::FONT_TITLE, layout::FONT_HINT, rem)
+            described(group, "setting-hint-2", layout::FONT_HINT, rem)
                 .child(choices)
                 .child(preview)
                 .child(actions),

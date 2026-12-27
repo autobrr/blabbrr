@@ -190,6 +190,7 @@ export async function play({ root, irc, version }) {
     const session = createSession({
       api, build, appearance: looks,
       uploadDevice: { site: root + "/", approval: () => false },
+      shownAppearance: (choices) => ({ theme: "meridian", ...choices }),
       openStream: (handlers) => openStream({ ...handlers, onNotification: (alert) => alerts.push(alert) }, platform),
     })
     session.start()
@@ -487,14 +488,14 @@ export async function play({ root, irc, version }) {
       const [userId] = ids
       const shared = () => state().savedPreferences.appearance
       const other = { theme: "nord", variations: { "a-later-theme": "a-later-accent" } }
-      const sharedBy = async (choices, holder = userId) => (await wire.unrecorded(root + "/api/preferences", {
-        method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "blabbrr-script" }, body: JSON.stringify({ shareAppearance: { userId: holder, choices } }), signal: AbortSignal.timeout(stepLimitMs),
+      const sharedBy = async (choices, holder = userId, write = "shareAppearance") => (await wire.unrecorded(root + "/api/preferences", {
+        method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "blabbrr-script" }, body: JSON.stringify({ [write]: { userId: holder, choices } }), signal: AbortSignal.timeout(stepLimitMs),
       })).status
       await until(() => state().appearance.sharing === "ready", "the choice to share an appearance")
       assert.equal(shared(), undefined, "The server had an appearance before anyone shared one")
       assert.equal(await sharedBy(other, "someone-else"), 403, "The server took an appearance for another user")
       session.chooseAppearance({ variations: { "a-later-theme": "a-later-accent" } })
-      const choices = { font: "inter", variations: { "a-later-theme": "a-later-accent" } }
+      let choices = { font: "inter", variations: { "a-later-theme": "a-later-accent" } }
       session.shareAppearance()
       await until(() => state().appearance.sharing === "saved", "the shared appearance")
       assert.deepEqual(shared(), choices)
@@ -511,9 +512,31 @@ export async function play({ root, irc, version }) {
       await live()
       await until(() => state().appearance.sharing === "shared", "the shared appearance on a new device")
       assert.deepEqual(state().appearance.choices, choices, "A new device did not follow the shared appearance")
+      session.scopeAppearance("theme", "device")
       session.chooseAppearance({ theme: "dracula" })
       assert.deepEqual(state().appearance.choices, { ...choices, theme: "dracula" })
       assert.deepEqual((await api.preferences()).appearance, choices, "A local choice changed the shared appearance")
+      if (state().support["shared-appearance-edits"]) {
+        const revision = () => state().savedPreferences.revision
+        const before = revision()
+        session.chooseAppearance({ size: "large", variations: { nord: "frost" } })
+        await until(() => state().appearance.sharing === "shared" && revision() > before, "the edited appearance")
+        const edited = { ...choices, size: "large", variations: { ...choices.variations, nord: "frost" } }
+        assert.deepEqual(shared(), edited, "An edit of two settings changed the rest of the shared appearance")
+        assert.deepEqual(state().appearance.choices, { ...edited, theme: "dracula" })
+        assert.equal(await sharedBy({ font: "theme" }, "someone-else", "changeAppearance"), 403, "The server took an edit for another user")
+        await api.changeAppearance(userId, { font: "fira-code" })
+        await until(() => shared().font === "fira-code", "an edit that another device made")
+        assert.deepEqual(state().appearance.choices, { ...edited, font: "fira-code", theme: "dracula" })
+        await api.changePreferences({ emoticons })
+        await until(() => state().savedPreferences.emoticons === emoticons, "a preference saved without the edited appearance")
+        assert.deepEqual(shared(), { ...edited, font: "fira-code" }, "An older request dropped an edit of the shared appearance")
+        await api.changePreferences({ emoticons: !emoticons })
+        await until(() => state().savedPreferences.emoticons === !emoticons, "the preference to return again")
+        session.scopeAppearance("theme", "shared")
+        assert.deepEqual(state().appearance.choices, { ...edited, font: "fira-code" })
+        choices = { ...edited, font: "fira-code" }
+      }
       await settled()
       session.stop()
       ;({ api, session } = start())
