@@ -1,6 +1,8 @@
 package bouncer
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -149,6 +151,55 @@ func TestADetachedChannelKeepsItsNameNextToTheOneInItsFile(t *testing.T) {
 				m.moves(t)
 				m.reads(t, attached, "hello")
 				m.reads(t, detached, "older")
+			})
+		})
+	}
+}
+
+func TestADeletedDetachedChannelStaysGoneUntilSomethingArrivesThere(t *testing.T) {
+	for name, check := range map[string]struct {
+		attached, detached, said, in string
+		back                         bool
+	}{
+		"a slash next to a dash":    {"#a-b", "#a/b", "wren", "#a-b", false},
+		"a dash next to a slash":    {"#a/b", "#a-b", "wren", "#a/b", false},
+		"somebody who is blocked":   {"#other", "#quiet", "rook", "#quiet", false},
+		"somebody who can be heard": {"#other", "#quiet", "wren", "#quiet", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+				archive.Detached, archive.Blocked = []string{check.detached}, []string{"rook"}
+				m := startAway(t, archive, waitLimit, check.attached)
+				m.isIn(t, check.attached)
+				room, err := perform(t.Context(), m.b, func(ctx context.Context) (domain.Buffer, error) {
+					return m.b.hiddenRoom(ctx, m.id, check.detached)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.b.DeleteConversation(t.Context(), room.ID); err != nil {
+					t.Fatal(err)
+				}
+				m.server.ShiftClock(5 * time.Second)
+				m.server.Say(check.said, check.in, "later")
+				if check.in == check.attached {
+					m.reads(t, check.attached, "later")
+				}
+				m.moves(t)
+				if check.in == check.attached {
+					m.reads(t, check.attached, "later")
+				}
+				room, err = m.b.reader.BufferNamed(t.Context(), m.id, check.detached)
+				if !check.back {
+					if !errors.Is(err, history.ErrNotFound) {
+						t.Errorf("the deleted channel came back as %+v: %v", room, err)
+					}
+					return
+				}
+				m.reads(t, check.detached, "later")
+				if !room.Closed || room.Unread != 0 {
+					t.Errorf("the channel is %+v", room)
+				}
 			})
 		})
 	}

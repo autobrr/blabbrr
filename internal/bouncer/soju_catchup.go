@@ -114,6 +114,8 @@ type missedPage struct {
 	blocked map[string]bool
 	// quiet is set for a channel that nobody follows here. It learns whether each message was saved.
 	quiet func(kept bool)
+	// ensure makes the room of such a channel before its first message.
+	ensure func() error
 }
 
 func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config domain.NetworkConfig) *catchUp {
@@ -974,10 +976,15 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	if err != nil {
 		return false, err
 	}
-	name := chat.name
+	// Only the messages have the exact name of a chat, because soju can list it
+	// in lower case. It lists its detached channels with their own names.
+	name := page.Name
 	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
-	// soju lists its detached channels with their own names.
-	if page.whole = page.whole && fromFiles(lines); page.whole && page.quiet == nil {
+	page.whole = page.whole && fromFiles(lines)
+	switch {
+	case page.quiet != nil:
+		name = chat.name
+	case page.whole:
 		if name, err = b.nameOf(c.ctx, running, page.OldPage); err != nil {
 			return false, err
 		}
@@ -1228,6 +1235,12 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		}
 		if line.Self && line.Kind == domain.KindNotice && !domain.IsChannelName(name) {
 			line = aside(line)
+		}
+		if page.ensure != nil {
+			if err := page.ensure(); err != nil {
+				c.log.Error().Err(err).Msg("could not make the room of a detached channel")
+				return false
+			}
 		}
 		c.mixed = true
 		if line.Settled, line.Quiet = page.quiet, page.quiet != nil; !line.Quiet {

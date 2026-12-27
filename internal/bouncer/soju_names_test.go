@@ -27,6 +27,29 @@ func (s *awaySoju) isIn(t *testing.T, names ...string) {
 	})
 }
 
+func TestAMissedChatKeepsTheNameThatItsMessagesHave(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.stop()
+		names := []string{"Alice", "Zeph[x]", `Ro\ok^`}
+		for _, nick := range names {
+			s.server.Say(nick, "silt", "missed")
+		}
+		// soju can have this from text logs that were moved to its database.
+		s.server.Keep("fern-a", simnet.Archived{At: time.Now(), Nick: `Fern\a`, Text: "missed"})
+		s.start(t)
+		s.catchesUp(t)
+		for _, nick := range append(names, `Fern\a`) {
+			s.reads(t, nick, "missed")
+			if name := s.buffer(t, nick).Name; name != nick {
+				t.Errorf("the chat with %s is called %s", nick, name)
+			}
+		}
+	})
+}
+
 func TestDeletingAChannelLeavesTheOneWithTheSameFileName(t *testing.T) {
 	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 		s := sojuThatKeeps(t, archive, inChannels("#a/b", "#a-b"))

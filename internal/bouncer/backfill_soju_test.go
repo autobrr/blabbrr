@@ -627,13 +627,18 @@ type sojuFollower struct {
 
 func follow(t *testing.T, address string) *sojuFollower {
 	t.Helper()
+	return followAs(t, address, "phone")
+}
+
+func followAs(t *testing.T, address, client string) *sojuFollower {
+	t.Helper()
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	follower := &sojuFollower{conn: conn}
-	follower.send("PASS disposable\r\nNICK silt\r\nUSER silt/sim@phone 0 * :silt")
+	follower.send("PASS disposable\r\nNICK silt\r\nUSER silt/sim@" + client + " 0 * :silt")
 	joined := make(chan struct{})
 	seen := sync.OnceFunc(func() { close(joined) })
 	go func() {
