@@ -150,6 +150,13 @@ it("offers the room menu's read, mute and pin commands as one-word swipes", () =
   expect(swiped(edit(state, 5, { closed: true, mentions: 2 }), 5)).toEqual([["Read"], ["Mute"]])
 })
 
+it("adds Close after the other trailing swipes of an open private chat", () => {
+  const state = edit(initial(), 5, { kind: "query", name: "River" })
+  expect(swiped(state, 5)).toEqual([["Read"], ["Mute", "Pin", "Close"]])
+  expect(swiped(edit(state, 5, { muted: true, pinned: true }), 5)).toEqual([["Read"], ["Unmute", "Unpin", "Close"]])
+  expect(swiped(edit(state, 5, { closed: true }), 5)).toEqual([["Read"], ["Mute"]])
+})
+
 it("sends every room again when a network is muted, because its rooms then offer Unmute", () => {
   const state = initial()
   const muted = { ...state, networks: state.networks.map((network) => ({ ...network, muted: true })) }

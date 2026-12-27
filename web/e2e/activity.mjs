@@ -3469,7 +3469,8 @@ function listStream() {
   ]
   const arrivals = [room(14, 1), room(15, 2)]
   let order = { pinned: [16], channels: [3, 11, 5, 12, 13], direct: [8, 10, 9] }
-  const initial = { ...snapshot, networks, preferences: { revision: 1, gatherMuted: true }, buffers, order }
+  const features = ["mention-controls", "conversation-order", "conversation-reset"]
+  const initial = { ...snapshot, networks, preferences: { revision: 1, gatherMuted: true }, buffers, order, features }
   const steps = [initial, emit => {
     order = { ...order, channels: [14, ...order.channels], direct: [...order.direct, 15] }
     emit("conversations-ordered", order)
@@ -3480,7 +3481,7 @@ function listStream() {
   const waiting = [...listCalls]
   const respond = (path, res) => {
     if (path === "/api/version") {
-      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls", "conversation-order", "conversation-reset"] }))
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
       return true
     }
     if (!path.endsWith("/place") && path !== "/api/conversations/reset") return stream(path, res)

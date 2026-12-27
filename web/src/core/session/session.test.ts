@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true }),
+    support: createApi().support,
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -3134,15 +3134,25 @@ describe("signing in", () => {
       expect(built.session.getState().notice).toBeNull()
     })
 
-    it("offers a reset to a web tab only while its server sends one order", async () => {
-      const built = await opened()
+    it("keeps moves and hides Sort when a web tab reconnects to a server with only moves", async () => {
+      const api = createApi({ exchange: () => Promise.reject(new Error("Unexpected reset request")) })
+      const built = await opened({ support: api.support, resetConversations: api.resetConversations })
       const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
-      const offered = () => built.session.getState().support["conversation-reset"]
-      expect(offered()).toBe(true)
-      built.emit({ type: "snapshot", resumed: true, snapshot })
-      expect(offered()).toBe(false)
+      const offered = () => {
+        const { support } = built.session.getState()
+        return [support["conversation-order"], support["conversation-reset"]]
+      }
+      expect(offered()).toEqual([true, false])
+      const current = { ...snapshot, order, features: ["conversation-order", "conversation-reset"] }
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
       built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
-      expect(offered()).toBe(true)
+      expect(offered()).toEqual([true, false])
+      await expect(built.session.resetConversations(null)).rejects.toThrow("Update the blabbrr server")
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(offered()).toEqual([false, false])
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
     })
 
     it("switches move requests when a web tab reconnects across server versions", async () => {

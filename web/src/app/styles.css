@@ -242,7 +242,7 @@
       scale 120ms ease-out;
   }
 
-  :where(.room, .network-row button, .direct-row button, .member, .member-menu) {
+  :where(.room, .room-close, .network-row button, .direct-row button, .member, .member-menu) {
     transition-property: scale;
   }
 
@@ -1017,13 +1017,14 @@
     inline-size: 100%;
     min-block-size: 2rem;
     padding: 0.2rem 0.5rem 0.2rem var(--name-start);
+    padding-inline-end: var(--room-end, 0.5rem);
     border-radius: var(--radius-lg);
     color: var(--room-read);
     text-align: start;
   }
 
   @media (hover: hover) {
-    .room:hover {
+    :where(.room-row):hover > .room {
       background: var(--hover);
     }
   }
@@ -1056,6 +1057,126 @@
     --fill: var(--sidebar-accent);
     background: var(--fill);
     color: var(--sidebar-accent-foreground);
+  }
+
+  .room-row {
+    position: relative;
+  }
+
+  .room-row:has(> .room-close) {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  @media (any-pointer: fine) {
+    .room-row:has(> .room-close, .room-network) {
+      --room-end: calc(var(--side-row) + 0.25rem);
+    }
+  }
+
+  .room-row:has(> .room-close):where(:has(:focus-visible)) {
+    --room-end: calc(var(--side-row) + 0.25rem);
+  }
+
+  .room:focus-visible:has(+ .room-close) {
+    outline: none;
+  }
+
+  .room:focus-visible:has(+ .room-close)::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: 0 calc(var(--side-row) - 2px);
+    border-radius: inherit;
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+    pointer-events: none;
+  }
+
+  .room-close {
+    position: absolute;
+    inset-block: 2px;
+    inset-inline-end: 2px;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border-radius: var(--radius-lg);
+    background: transparent;
+    color: var(--room-detail);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .room-close > span {
+    display: none;
+  }
+
+  .room-close:hover {
+    color: var(--room-unread);
+  }
+
+  .room-close:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .room-row:not([data-swipe]) > .room[aria-current="page"] + .room-close {
+    --fill: var(--sidebar-accent);
+    background: var(--fill);
+    color: var(--sidebar-accent-foreground);
+  }
+
+  .room-row:has(:focus-visible) > .room-close {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: hover) {
+    .room-row:hover > .room-close {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  .room-row[data-swipe] {
+    --close-width: 4.5rem;
+    --room-end: calc(0.5rem + var(--revealed, var(--close-width)));
+  }
+
+  .room-row[data-swipe] > .room-close {
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: var(--close-width);
+    aspect-ratio: auto;
+    color: var(--sidebar-foreground);
+    font-size: 0.875rem;
+    font-weight: 600;
+    opacity: 1;
+    pointer-events: auto;
+    translate: var(--swipe, 0);
+  }
+
+  .room-row[data-swipe="open"] > .room-close {
+    @media (prefers-reduced-motion: no-preference) {
+      transition: translate 120ms ease-out;
+    }
+  }
+
+  .room-row[data-swipe="open"] > .room {
+    @media (prefers-reduced-motion: no-preference) {
+      transition: padding-inline-end 120ms ease-out;
+    }
+  }
+
+  .room-row[data-swipe] > .room-close > svg {
+    display: none;
+  }
+
+  .room-row[data-swipe] > .room-close > span {
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    block-size: calc(100% - 8px);
+    border-radius: inherit;
+    background: linear-gradient(var(--press), var(--press)) var(--sidebar);
   }
 
   .network-muted {
@@ -3397,6 +3518,7 @@
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],
+    .room-row:not([data-swipe]) > .room[aria-current="page"] + .room-close,
     .network-head[aria-current="page"] {
       --y: max(0, sign(var(--contrast-threshold) - y));
       color: color(from var(--fill) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
@@ -3408,6 +3530,7 @@
     .pill[data-mentions],
     .send,
     .room[aria-current="page"],
+    .room-row:not([data-swipe]) > .room[aria-current="page"] + .room-close,
     .network-head[aria-current="page"] {
       color: contrast-color(var(--fill));
     }

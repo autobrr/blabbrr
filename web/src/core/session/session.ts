@@ -1198,7 +1198,9 @@ export function createSession(options: SessionOptions): Session {
         places = event.snapshot.order ? placesOf(event.snapshot.order) : null
         patch({
           synced: true,
-          support: options.build ? state.support : { ...state.support, "conversation-order": places !== null, "conversation-reset": places !== null },
+          support: options.build ? state.support : api.support(event.snapshot.features ?? [
+            "search-zone", "mention-controls", ...(places ? ["conversation-order"] : []),
+          ]),
           roster: roster.clear(),
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,

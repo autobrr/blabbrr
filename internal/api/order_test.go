@@ -172,7 +172,15 @@ func TestAChannelMovedOnBothClientsAndResetReachesEveryDevice(t *testing.T) {
 	direct := []domain.BufferID{wren, zeph}
 	phone := newBrowser(t, server, "/api/")
 	laptop := openStream(t, server, "")
-	laptop.next(t, "snapshot")
+	var initial struct {
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal([]byte(laptop.next(t, "snapshot").data), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(initial.Features, "conversation-reset") {
+		t.Fatalf("web client cannot offer Sort with features %v", initial.Features)
+	}
 
 	phone.expect("a newer client moves a channel", http.MethodPut, place(lounge),
 		fmt.Sprintf(`{"from":"channels","to":"channels","view":"network","network":%d,"before":%d}`, network, annex), http.StatusNoContent)

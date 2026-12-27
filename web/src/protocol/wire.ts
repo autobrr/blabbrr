@@ -256,6 +256,7 @@ export const linkCard = recognized(linkPreview)
 export const uploadDestinations = destinationList.nullable().catch(null)
 
 export const snapshot = z.object({
+  features: z.array(z.string()).optional(),
   uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
   networks: z.array(networkStatus),

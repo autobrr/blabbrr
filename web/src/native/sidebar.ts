@@ -1,4 +1,4 @@
-import { behind, canLoadPreviews, directMenu, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
+import { behind, canLoadPreviews, closeSwipe, directMenu, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
 import type { Buffer, NetworkId, NetworkStatus } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
@@ -31,13 +31,13 @@ function sidebar({ link, active, networks, buffers, preferences, support }: Stat
   }
 }
 
-const swipeLabels = { read: "Read", mute: "Mute", unmute: "Unmute", pin: "Pin", unpin: "Unpin" } satisfies Partial<Record<RoomCommand, string>>
+const swipeLabels = { read: "Read", mute: "Mute", unmute: "Unmute", pin: "Pin", unpin: "Unpin", close: closeSwipe } satisfies Partial<Record<RoomCommand, string>>
 type Swipe = keyof typeof swipeLabels
 
 function swipes(state: State, room: Buffer, network: NetworkStatus | undefined) {
   const commands = network ? roomMenu(room, network, state.preferences).groups.flat().map((entry) => entry.command) : []
   const offered = (wanted: readonly Swipe[]) => wanted.filter((command) => commands.includes(command)).map((command) => ({ command, label: swipeLabels[command] }))
-  return { leading: offered(["read"]), trailing: offered(["mute", "unmute", "pin", "unpin"]) }
+  return { leading: offered(["read"]), trailing: offered(["mute", "unmute", "pin", "unpin", "close"]) }
 }
 
 function channel(state: State, room: Buffer) {

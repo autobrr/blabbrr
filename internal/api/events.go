@@ -91,8 +91,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 	initial := struct {
 		bouncer.Snapshot
-		Uploads *destinationList `json:"uploads,omitzero"`
-	}{Snapshot: snapshot}
+		Features []string         `json:"features"`
+		Uploads  *destinationList `json:"uploads,omitzero"`
+	}{Snapshot: snapshot, Features: s.compat.Features}
 	var changes <-chan domain.Event
 	var lagged <-chan struct{}
 	if s.destinations != nil {

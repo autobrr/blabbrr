@@ -22,6 +22,10 @@ blabbrr now checks two sign-in passwords at a time and lets the others wait up t
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### Arrange channels and private chats
+
+When you [move a channel or private chat](chat.md#arrange-channels-and-private-chats), new conversations go to the bottom of that list in the order they arrive. You can switch a single network’s channels or all of **Direct messages** back to alphabetical order. Your pins stay in place.
+
 ### One list for all your pins
 
 You can now [arrange pinned channels and private chats](chat.md#arrange-your-pins) together across networks. Muted pins stay in **Pinned**.
@@ -97,6 +101,10 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 ### Run commands on connect
 
 In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
+
+### Close a private chat from the sidebar
+
+You can now close a private chat while you read another conversation. Point to the chat and choose **×**, or swipe left and tap **Close**. Closing it clears its unread count on all devices and keeps its history.
 
 ### Delete a conversation
 

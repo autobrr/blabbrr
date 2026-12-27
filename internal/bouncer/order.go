@@ -13,7 +13,7 @@ import (
 
 const (
 	conversationsChanged = "the conversation list changed. Try moving it again"
-	nothingToReset       = "those conversations are no longer in the list, so there is nothing to put in order"
+	nothingToReset       = "this list has no conversations to sort"
 )
 
 func (b *Bouncer) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {

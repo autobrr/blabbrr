@@ -1321,6 +1321,71 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_closes_a_private_chat_with_the_last_trailing_swipe() {
+        const EVENTS: &str = concat!(
+            "event: snapshot\ndata: ",
+            r##"{"head":3,"networks":[{"id":1,"name":"North","nick":"fox","phase":"ready","revision":1}],"buffers":["##,
+            r##"{"id":2,"network":1,"kind":"query","name":"River","readUpTo":0,"newest":3,"unread":2,"mentions":0},"##,
+            r##"{"id":3,"network":1,"kind":"query","name":"Fern","pinned":true,"muted":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0},"##,
+            r##"{"id":4,"network":1,"kind":"channel","name":"#chat","readUpTo":0,"newest":0,"unread":0,"mentions":0}]}"##,
+            "\n\n"
+        );
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/events") => ("200 OK", EVENTS),
+            _ => {
+                if String::from_utf8_lossy(body).contains("/close") {
+                    seen.lock().unwrap().push((
+                        line.to_owned(),
+                        serde_json::from_slice::<Value>(body).unwrap(),
+                    ));
+                }
+                ("404 Not Found", r#"{"error":"no such endpoint"}"#)
+            }
+        });
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        let update = host.wait("update", |update| {
+            update["channels"]
+                .as_array()
+                .is_some_and(|rooms| rooms.len() == 3)
+        });
+        let trailing = ["River", "Fern", "#chat"].map(|name| {
+            let rooms = update["channels"].as_array().unwrap();
+            let room = rooms.iter().find(|room| room["name"] == name).unwrap();
+            room["swipes"]["trailing"].clone()
+        });
+        assert_eq!(
+            trailing[0],
+            json!([{"command":"mute","label":"Mute"},{"command":"pin","label":"Pin"},{"command":"close","label":"Close"}])
+        );
+        assert_eq!(
+            trailing[1],
+            json!([{"command":"unmute","label":"Unmute"},{"command":"unpin","label":"Unpin"},{"command":"close","label":"Close"}])
+        );
+        assert_eq!(
+            trailing[2],
+            json!([{"command":"mute","label":"Mute"},{"command":"pin","label":"Pin"}])
+        );
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "showing the action sends nothing"
+        );
+        client.send(json!({"op":"command","room":2,"text":"/close"}));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while sent.lock().unwrap().is_empty() && std::time::Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let sent = sent.lock().unwrap();
+        let (line, body) = sent.first().expect("the server receives the command");
+        assert!(line.starts_with("POST /api/buffers/2/"), "{line}");
+        assert_eq!(body["text"], "/close");
+    }
+
+    #[test]
     fn a_network_added_by_hand_on_the_phone_still_gets_its_icon() {
         let (host, client, call) = phone_beside_a_catalog();
         let preset = call("presets", json!([]))["custom"].clone();

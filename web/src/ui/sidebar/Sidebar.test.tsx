@@ -137,6 +137,16 @@ it("makes only DMs and mentions red on the phone menu and respects the badge set
   expect(count()?.hasAttribute("data-personal")).toBe(true)
 })
 
+it.each([false, true])("offers Close beside open private chats only, phone %s", phone => {
+  const { host, render } = sidebar(phone)
+  const room: Buffer = { id: 2, kind: "query", network: 1, name: "River", closed: false, muted: false, newest: 1, readUpTo: 1, unread: 0, mentions: 0 }
+  state.buffers = [room, { ...room, id: 3, name: "Fern", pinned: true }, { ...room, id: 4, name: "Moss", muted: true }, { ...room, id: 1, name: "Gone", closed: true }, { ...room, id: 5, name: "#chat", kind: "channel" }]
+  render()
+  const labels = [...host.querySelectorAll(".room-close")].map(button => button.getAttribute("aria-label"))
+  expect(labels.toSorted()).toEqual(["Fern", "Moss", "River"].map(name => `Close private chat with ${name}`))
+  expect(host.querySelector(".room .room-close")).toBeNull()
+})
+
 it("updates a room badge without rebuilding other rooms and refreshes controls when a neighbor moves", () => {
   const { host, render } = sidebar()
   const reads = new Set<number>()

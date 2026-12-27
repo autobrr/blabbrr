@@ -87,6 +87,7 @@ fn rooms() -> Value {
             {"id":7,"network":3,"kind":"server","name":"East","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0},
             {"id":9,"network":3,"kind":"query","name":"lark","pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0}],
+        "features":["search-zone","mention-controls","conversation-order","conversation-reset"],
         "order":{"pinned":[9,3],"channels":[2,6,8],"direct":[4]}})
 }
 
