@@ -303,14 +303,17 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 		}
 	}
 	var room domain.Buffer
-	if len(page.Lines) > 0 {
-		if room, err = b.hiddenRoom(ctx, w.network, name); err != nil {
-			return false, err
+	if _, known := running.buffers[folded]; !known {
+		defer delete(running.buffers, folded)
+	}
+	page.ensure = func() (err error) {
+		if room.ID != 0 {
+			return nil
 		}
-		if _, known := running.buffers[folded]; !known {
+		if room, err = b.hiddenRoom(ctx, w.network, name); err == nil {
 			running.buffers[folded] = room.ID
-			defer delete(running.buffers, folded)
 		}
+		return err
 	}
 	if page.head, err = b.reader.Head(ctx); err != nil {
 		return false, err

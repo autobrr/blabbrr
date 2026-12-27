@@ -213,6 +213,70 @@ func TestAPasteAcrossALostConnectionArrivesOnceAndInOrder(t *testing.T) {
 	}
 }
 
+func TestAMissedChatFromRealSojuKeepsItsName(t *testing.T) {
+	names := []string{"Alice", "Zeph[x]", `Ro\ok^`, "Fern{}|"}
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		for _, store := range []string{"db", "fs"} {
+			t.Run(version+" "+store, func(t *testing.T) {
+				t.Parallel()
+				server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, nick := range names {
+					server.Join(nick, "#lounge")
+				}
+				server.Join("wren", "#Mixed[Case]")
+				soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{})
+				path := filepath.Join(t.TempDir(), "chat.db")
+				reader := startReader(t, path)
+				imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: soju.Address, Username: "silt", Password: "disposable"}, []string{"sim"}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				network := imported[0].ID
+				reader.catchesUp(t, network)
+				if err := reader.chat.Join(t.Context(), network, "#Mixed[Case]", ""); err != nil {
+					t.Fatal(err)
+				}
+				holds(t, "the channel", func() bool { return slices.Contains(server.Members("#Mixed[Case]"), "silt") })
+				server.Say("wren", "#Mixed[Case]", "live")
+				waitForLine(t, reader.chat, network, "#Mixed[Case]", "live")
+				reader.stop()
+				for _, nick := range names {
+					server.Say(nick, "silt", "missed")
+				}
+				server.Say("wren", "#Mixed[Case]", "missed")
+				// It takes what soju would repeat to blabbrr, so only the history of soju has it.
+				instead := followAs(t, soju.Address, "blabbrr")
+				holds(t, "the repeated messages", func() bool {
+					instead.mu.Lock()
+					defer instead.mu.Unlock()
+					return !slices.ContainsFunc(names, func(nick string) bool { return !slices.Contains(instead.heard, nick+" missed") })
+				})
+				if !rest(t.Context(), sojuCalms) {
+					t.Fatal("the test ended")
+				}
+				if err := instead.conn.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reader = startReader(t, path)
+				reader.catchesUp(t, network)
+				for _, name := range append(names, "#Mixed[Case]") {
+					waitForLine(t, reader.chat, network, name, "missed")
+					room, err := reader.chat.reader.BufferNamed(t.Context(), network, name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if room.Name != name {
+						t.Errorf("the chat with %s is called %s", name, room.Name)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestRealSojuKeepsADeletedChannelOutOfTheOneInItsFile(t *testing.T) {
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
