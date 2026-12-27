@@ -295,6 +295,13 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 	if running.leaving[folded].deleted || running.catchUp == nil {
 		return true, nil
 	}
+	page.Skipped = page.Skipped && !running.catchUp.deletedAll(name, page.At)
+	if running.catchUp.deletedOld(name, &page.OldPage) {
+		b.log.Warn().Int64("network", int64(w.network)).Str("chat", name).Msg("left messages in soju, because their text log also has those of a deleted channel")
+		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
+			return false, err
+		}
+	}
 	var room domain.Buffer
 	if len(page.Lines) > 0 {
 		if room, err = b.hiddenRoom(ctx, w.network, name); err != nil {

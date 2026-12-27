@@ -254,11 +254,13 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 	if err != nil {
 		return SojuDeletion{}, fmt.Errorf("encode when network %d was elsewhere: %w", buffer.Network, err)
 	}
-	// Your own message has your time until its answer comes, so it says
-	// nothing about the ones that soju stored around it.
-	seen := ` AND echoed_ts IS NULL AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
-	if buffer.Kind == domain.BufferChannel {
-		seen = ""
+	// soju has neither what the server refused nor what came over a direct
+	// connection, so their times say nothing about its messages.
+	seen := ` AND flags&` + strconv.Itoa(flagRefused|flagDirect) + `=0`
+	// Neither does your own message, which has your time until its answer comes.
+	private := ` AND echoed_ts IS NULL AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
+	if buffer.Kind != domain.BufferChannel {
+		seen += private
 	}
 	var newest domain.UnixMilli
 	at := time.Now()

@@ -464,6 +464,15 @@ func (c *catchUp) deletedOld(chat string, page *ircconn.OldPage) (shared bool) {
 	return shared
 }
 
+// deletedAll reports whether a person deleted a chat after every message that
+// soju can have from one moment. In text logs, that is a whole second.
+func (c *catchUp) deletedAll(chat string, at domain.UnixMilli) bool {
+	if at%1000 == 0 {
+		at += 999
+	}
+	return at <= c.mark.Chats.Deleted[domain.Fold(chat)]
+}
+
 // leavesOut reports whether a message from soju stays there, because it was
 // removed here or live chat hid it.
 func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool, files bool) bool {

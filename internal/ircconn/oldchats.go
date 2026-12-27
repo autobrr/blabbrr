@@ -92,7 +92,10 @@ type OldPage struct {
 	Name    string
 	Lines   []Line
 	Through string
+	// Skipped is set when soju can have more messages from one moment than it
+	// hands out. That moment is At.
 	Skipped bool
+	At      domain.UnixMilli
 	// Last is set when soju had nothing after this page when it answered.
 	Last bool
 }
@@ -444,7 +447,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	if err != nil {
 		return OldPage{}, fmt.Errorf("record how far a chat was fetched: %w", err)
 	}
-	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, Last: !read.more && (read.exact || read.through > tomorrow())}
+	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, At: place.At, Last: !read.more && (read.exact || read.through > tomorrow())}
 	if len(fresh) == 0 && next.At == place.At {
 		page.Through = through
 	}
