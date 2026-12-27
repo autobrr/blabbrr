@@ -12,7 +12,7 @@ fn compare_widths(rt: &mut Runtime<Window>, web: &Value, name: &str) {
 fn choose_mentions(rt: &mut Runtime<Window>, query: u64) {
     use blabbrr_core::{NetworkCommand, RoomCommand};
     let offers = |s: &Window, wanted: RoomCommand| {
-        let menu = s.chat.room_menu(query).unwrap();
+        let menu = s.chat.room_menu(query, &s.collapsed()).unwrap();
         menu.groups.iter().flatten().any(|i| i.command == wanted)
     };
     for (action, next) in [

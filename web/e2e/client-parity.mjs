@@ -748,12 +748,12 @@ async function measureSettings(width) {
     const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
     const controls = Array.from(node.querySelectorAll(".setting:not([aria-label=Destinations])"), (group, i) => {
-      if (!pings || i === 0) box("setting-" + i, group)
+      if ((!pings || i === 0) && !group.querySelector(".font-preview")) box("setting-" + i, group)
       box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
       box("setting-title-" + i, group.querySelector("h3"))
-      box("setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      box(group.querySelector("[data-theme-button]") ? "appearance-modes" : "setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
       const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
-        label: item.textContent, selected: item.getAttribute("data-state") === "on",
+        label: item.getAttribute("aria-label") ?? item.textContent, selected: item.getAttribute("data-state") === "on",
       }))
       return { title: group.querySelector("h3").textContent, hint: group.querySelector(".settings-hint, .pings-hint")?.textContent ?? null, choices }
     })
@@ -844,8 +844,8 @@ async function measureSettings(width) {
     await toggles.nth(saved).click()
   }
   await index("chat")
-  await section("interface")
-  const display = await read()
+  await section("appearance")
+  const looks = await read()
   const sectionBody = panel.locator(".settings-section")
   assert(await sectionBody.evaluate((body) => body.scrollWidth === body.clientWidth))
   if (initial.controls.length) {
@@ -855,6 +855,10 @@ async function measureSettings(width) {
     assert(await sectionBody.evaluate((body) => body.scrollTop > 0))
     assert.deepEqual(await menu.boundingBox(), before)
   }
+  await index("appearance")
+  await section("interface")
+  const display = await read()
+  assert(await sectionBody.evaluate((body) => body.scrollWidth === body.clientWidth))
   await index("interface")
   await section("notifications")
   const word = panel.locator(".pings input:enabled")
@@ -931,7 +935,7 @@ async function measureSettings(width) {
   await index("account")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, notifications, networks, uploads, account, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, looks, display, notifications, networks, uploads, account, examples }
 }
 
 async function measureAppearance(width) {
@@ -1540,15 +1544,15 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 })
   for (const size of textSizes.filter((value) => value !== "default")) {
-    const panel = await openSettings(page, "interface")
-    await panel.locator(`button[data-size="${size}"]`).click()
+    const panel = await openSettings(page, "appearance")
+    await panel.locator(`button[role="radio"][data-size="${size}"]`).click()
     await page.keyboard.press("Escape")
     await panel.waitFor({ state: "hidden" })
     await page.waitForSelector(`html[data-text="${size}"]`)
     await measure(1280, size)
   }
-  const settings = await openSettings(page, "interface")
-  await settings.locator('button[data-size="default"]').click()
+  const settings = await openSettings(page, "appearance")
+  await settings.locator('button[role="radio"][data-size="default"]').click()
   await page.keyboard.press("Escape")
   await settings.waitFor({ state: "hidden" })
   const previews = await measurePreviewCards(page)

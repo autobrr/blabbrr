@@ -80,7 +80,7 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       if (!room || !before || before.id !== room.id) return full()
       edits.push({ index, channel: channel(state, room) })
       regroup ||= before.kind !== room.kind || before.network !== room.network ||
-        before.closed !== room.closed || before.pinned !== room.pinned ||
+        before.closed !== room.closed || before.pinned !== room.pinned || before.place !== room.place ||
         behind(before) !== behind(room) || before.muted !== room.muted ||
         (room.id === active && (before.name !== room.name || before.topic !== room.topic))
       if ((waiting(before) || waiting(room)) &&

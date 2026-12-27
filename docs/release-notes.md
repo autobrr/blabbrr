@@ -22,6 +22,14 @@ blabbrr now checks two sign-in passwords at a time and lets the others wait up t
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### One list for all your pins
+
+You can now [arrange pinned channels and private chats](chat.md#arrange-your-pins) together across networks. Muted pins stay in **Pinned**.
+
+When you update the server, a few names may change places if your devices sorted them differently. Updated apps follow the same order.
+
+If you roll back, [restore the backup you took before upgrading](upgrading.md#restart-and-check-the-clients). If you run the older server on the upgraded database, moves you make there can disappear the next time you upgrade.
+
 ### Switch conversations from the keyboard
 
 In your browser and Rune, **Alt+↑** and **Alt+↓** now open the conversation above or below in the sidebar. To choose a message to reply to, use **Ctrl+↑** and **Ctrl+↓** instead. On Mac, switch with **Option** and choose a reply with **⌘** while the message box is empty.
@@ -35,6 +43,10 @@ In a wide chat, a small icon now marks a name that comes through a relay, so “
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
+
+### Choose a font for chat
+
+You can now [preview a chat font](chat.md#choose-a-chat-font) in **Settings → Appearance** and keep it when you switch themes. Your sidebar and menus keep the theme’s font. **Text size** moved here from **Interface**.
 
 ### One text font for the themes
 

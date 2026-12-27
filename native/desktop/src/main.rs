@@ -626,6 +626,21 @@ fn line(
     compact: bool,
     device: media::Device,
 ) -> El {
+    let entry = plain_line(s, m, item, compact, device, theme::chat_font());
+    match &item.actions {
+        Some(actions) => entry.child(message::buttons(s, m, actions, s.rem())),
+        None => entry,
+    }
+}
+
+fn plain_line(
+    s: &Window,
+    m: &Message,
+    item: &blabbrr_core::Row,
+    compact: bool,
+    device: media::Device,
+    font: Typeface,
+) -> El {
     let id = m.id;
     let layout = TranscriptLine::new(s, compact, item.lead);
     let size = layout.size;
@@ -682,7 +697,7 @@ fn line(
         }
     }
     let body = s
-        .message_text(m, item, size, device)
+        .message_text(m, item, size, device, font)
         .key(format!("body-{id}"))
         .min_w(0.);
     let time = timestamp(
@@ -690,7 +705,7 @@ fn line(
         rem,
         item.actions.as_ref().is_some_and(|actions| !actions.save),
     );
-    let mut entry = layout
+    let entry = layout
         .render(
             time.key(format!("message-time-{id}"))
                 .selectable_text(item.lead),
@@ -700,11 +715,7 @@ fn line(
         .key(format!("line-{id}"))
         .hover_group()
         .on_secondary_press(move |s: &mut Window, _, tx| s.show(Screen::Message(id), tx));
-    entry = s.paint_line(entry, m);
-    if let Some(actions) = &item.actions {
-        entry = entry.child(message::buttons(s, m, actions, rem));
-    }
-    entry
+    s.paint_line(entry, m)
 }
 
 fn chat_list(key: &'static str) -> El {

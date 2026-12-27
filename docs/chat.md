@@ -11,6 +11,12 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 
+## Arrange your pins
+
+Open a conversation’s menu in **Pinned** and choose **Move up** or **Move down**. You can put a private chat between channels from different networks. Moving a network leaves your pins in place. A muted pin stays visible and quiet.
+
+The server saves the order for all your devices. An older app may still group pins by network.
+
 ## Choose what appears in Mentions
 
 **Network notices** such as sign-in confirmations stay out of **Mentions** by default. Find them in **Open server messages** or search **Everywhere**. To see notices that match your nick or a saved word or phrase, open that network’s menu and choose **Include network notices in Mentions**. Personal invitations always count. Invitations blabbrr requests automatically stay quiet.
@@ -20,6 +26,14 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 Both choices apply to saved and new messages on all your devices. They leave channel messages alone. **Mark all mentions as read** skips excluded messages. When you include them again, only the ones you haven’t read count as unread. You won’t get alerts for old messages.
 
 See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
+
+## Choose a chat font
+
+Open **Settings → Appearance** and try a font in **Chat font**. The preview uses messages from the conversation you have open. If there are no messages, it uses examples.
+
+Choose **Use this font** to save your choice on this device or **Cancel** to keep the font you had. The font applies to messages and the text you type, even when you switch themes. Choose **Theme default** to use each theme’s own font again.
+
+**Text size** changes the whole app, including the sidebar and menus. In **Jump to**, search for **Change the theme**, **Change the text size** or **Change the chat font**.
 
 ## Keyboard shortcuts
 

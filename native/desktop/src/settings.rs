@@ -1,11 +1,12 @@
 use super::*;
+mod appearance;
 mod chips;
 mod destinations;
 pub use destinations::Editor as DestinationEditor;
 mod notifications;
 mod profile;
 mod storage;
-use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView};
+use blabbrr_core::{Network, NetworkCommand, SettingsPanel, SettingsView, TextSetting};
 use chips::*;
 use layout::{SIZES, Section, TEXT_LABELS};
 pub(crate) use notifications::MUTE_SOUNDS;
@@ -20,6 +21,7 @@ impl Window {
             self.size_index(),
             self.device_state(),
             self.form.example_time,
+            &self.look(),
         ) else {
             return drawer.child(chrome::close());
         };
@@ -54,8 +56,12 @@ impl Window {
             .child(chrome::close().size(2.25 * rem, 2.25 * rem))
             .border_sides(BOTTOM_DIVIDER, edge());
         let mut page = row().w_full().grow(1.).min_h(0.);
+        let mut section_width = width - 2. * border;
         if panel.view != SettingsView::Section {
-            page = page.child(self.settings_menu(&panel, width - 2. * border));
+            let menu_width = (section_width * layout::SETTINGSNAVSHARE / 100.)
+                .clamp(layout::SETTINGSNAVMIN * rem, layout::SETTINGSNAV * rem);
+            page = page.child(self.settings_menu(&panel, menu_width));
+            section_width -= menu_width;
         }
         if let Some(section) = panel.shown {
             let mut content = col().w_full().key("drawer-top");
@@ -68,7 +74,7 @@ impl Window {
             {
                 content = content.child(hint(&self.form.error).padding(rem));
             }
-            content = content.child(self.section_body(section, &panel));
+            content = content.child(self.section_body(section, &panel, section_width));
             page = page.child(
                 col()
                     .key("drawer")
@@ -90,6 +96,7 @@ impl Window {
             let id = item.id;
             let glyph = match id {
                 Section::Chat => &chrome::MESSAGES,
+                Section::Appearance => &chrome::PALETTE,
                 Section::Interface => &chrome::PANELS,
                 Section::Notifications => &chrome::BELL,
                 Section::Networks => &chrome::SERVER,
@@ -162,14 +169,13 @@ impl Window {
             return nav.w_full();
         }
         row()
-            .w((width * layout::SETTINGSNAVSHARE / 100.)
-                .clamp(layout::SETTINGSNAVMIN * rem, layout::SETTINGSNAV * rem))
+            .w(width)
             .h_full()
             .child(nav.min_w(0.).grow(1.))
             .child(el().w(1.).h_full().fill(edge()))
     }
 
-    fn section_body(&self, section: Section, panel: &SettingsPanel) -> El {
+    fn section_body(&self, section: Section, panel: &SettingsPanel, width: f32) -> El {
         let rem = self.rem();
         let mut body = stack().gap(0.);
         if section == Section::Networks {
@@ -189,28 +195,16 @@ impl Window {
             Section::Chat => {
                 body = self.preference_controls(body, section, panel);
             }
+            Section::Appearance => {
+                let small = panel.view == SettingsView::Section;
+                let inset = (0.5 * width - 8.5 * rem).clamp(0.375 * rem, rem);
+                let compact = width - 2. * inset < 25. * rem;
+                body = body
+                    .child(self.theme_setting(compact).px(inset))
+                    .child(self.size_setting(&panel.text_setting).px(inset))
+                    .children(self.font_setting(small).map(|group| group.px(inset)));
+            }
             Section::Interface => {
-                let mut sizes = options(0, &panel.text_setting.title, rem);
-                for (i, name) in TEXT_LABELS.iter().enumerate() {
-                    sizes = sizes.child(
-                        chrome::Segment::Preference
-                            .render(
-                                &format!("size-{i}"),
-                                name,
-                                i == self.size_index(),
-                                rem,
-                                i,
-                                TEXT_LABELS.len(),
-                            )
-                            .on_press(move |s: &mut Window| {
-                                s.settings["size"] = json!(i);
-                                s.version += 1;
-                                s.persist()
-                            }),
-                    );
-                }
-                let text = &panel.text_setting;
-                body = body.child(setting(0, &text.title, &text.hint, rem).child(sizes));
                 body = self.preference_controls(body, section, panel);
                 body = body.child(self.close_setting());
                 if titlebar::offered() {
@@ -363,7 +357,6 @@ impl Window {
             .filter(|control| control.section == section)
             .enumerate()
         {
-            let index = index + usize::from(section == Section::Interface);
             let mut buttons = options(index, &control.title, rem);
             for (i, item) in control.choices.iter().enumerate() {
                 let change = item.change.clone();
@@ -422,6 +415,30 @@ impl Window {
             self.rem(),
             Window::set_titlebar,
         )
+    }
+    fn size_setting(&self, text: &TextSetting) -> El {
+        let rem = self.rem();
+        let mut sizes = options(1, &text.title, rem);
+        for (i, name) in TEXT_LABELS.iter().enumerate() {
+            sizes = sizes.child(
+                chrome::Segment::Preference
+                    .render(
+                        &format!("size-{i}"),
+                        name,
+                        i == self.size_index(),
+                        rem,
+                        i,
+                        TEXT_LABELS.len(),
+                    )
+                    .px(0.125 * rem)
+                    .on_press(move |s: &mut Window| {
+                        s.settings["size"] = json!(i);
+                        s.version += 1;
+                        s.persist()
+                    }),
+            );
+        }
+        setting(1, &text.title, &text.hint, rem).child(sizes)
     }
     fn size_index(&self) -> usize {
         size_index(&self.settings)

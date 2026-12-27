@@ -22,19 +22,11 @@ function roomMute(buffer: Buffer, network: NetworkStatus) {
 
 export type RoomCommand = "pause" | "pin" | "unpin" | "up" | "down" | "read" | "mute" | "unmute" | "show" | "hide" | "exclude" | "include" | "settings" | "leave" | "close" | "delete"
 
-export function roomMoves(buffer: Buffer, peers: readonly Buffer[], index: number) {
-  const neighbor = (offset: number) => {
-    const peer = index < 0 ? undefined : peers[index + offset]
-    return peer && !!peer.pinned === !!buffer.pinned ? peer.id : undefined
-  }
-  return { up: neighbor(-1), down: neighbor(1) }
-}
-
 function choosesMentions(buffer: Buffer | undefined, supported: boolean): buffer is Buffer {
   return supported && buffer?.mentionsExcluded !== undefined
 }
 
-export function roomMenu(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down, mentionControls = false }: Partial<ReturnType<typeof roomMoves>> & { readonly mentionControls?: boolean } = {}) {
+export function roomMenu<Move>(buffer: Buffer, network: NetworkStatus, preferences: Pick<Preferences, "linkPreviews">, { up, down, mentionControls = false }: { readonly up?: Move; readonly down?: Move; readonly mentionControls?: boolean } = {}) {
   const mute = roomMute(buffer, network)
   const shown = previewsShown(preferences, buffer)
   const preview = {
@@ -126,10 +118,12 @@ export function networkLocation(network: NetworkStatus, server: boolean, live: b
 type SidebarEntry = {
   readonly network: NetworkStatus
   readonly buffer: Buffer
-  readonly peers: readonly Buffer[]
-  readonly index: number
   readonly visibleWhenFolded: boolean
 }
+
+const unplaced = Number.MAX_SAFE_INTEGER
+
+const byPlace = (left: Buffer, right: Buffer) => (left.place ?? unplaced) - (right.place ?? unplaced)
 
 function groupActivity(mode: BadgeMode) {
   let unread = 0
@@ -175,8 +169,7 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
     const server = own.find((room) => room.kind === "server")
     const rooms: SidebarEntry[] = []
     for (const kind of ["channel", "query"]) {
-      const peers = own.filter((room) => room.kind === kind)
-      peers.forEach((buffer, index) => {
+      for (const buffer of own.filter((room) => room.kind === kind)) {
         const pending = unreadConversation(buffer, network)
         if (pending) {
           const messages = mode === "mentions" ? buffer.mentions : Math.max(buffer.unread, buffer.mentions)
@@ -195,16 +188,17 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
           counts.mentions += buffer.mentions
         }
         const visibleWhenFolded = buffer.id === active || pending
-        const entry = { network, buffer, peers, index, visibleWhenFolded }
-        if (kind === "query") {
-          if (buffer.pinned) directPins.push(entry)
-          else directRooms.push(entry)
-        } else if (buffer.pinned && !(gather && network.muted)) channelPins.push(entry)
-        if (gather && network.muted) rooms.push(entry)
-        else if (buffer.pinned) pinned.push(entry)
-        else if (kind === "query") direct.push(entry)
+        const entry = { network, buffer, visibleWhenFolded }
+        if (buffer.pinned) {
+          pinned.push(entry)
+          if (kind === "query") directPins.push(entry)
+          else channelPins.push(entry)
+          continue
+        }
+        if (kind === "query") directRooms.push(entry)
+        if (kind === "query" && !(gather && network.muted)) direct.push(entry)
         else rooms.push(entry)
-      })
+      }
     }
     const activity = server && roomActivity(server, network, mode)
     if (server && activity?.waiting) {
@@ -219,11 +213,16 @@ export function sidebarFor(networks: readonly NetworkStatus[], buffers: readonly
       server, rooms, serverBadge: activity?.badge ?? null,
       unread: own.filter(behind).map((room) => room.id),
       up: group[index - 1]?.id, down: group[index + 1]?.id,
-      holdsActive: own.some((room) => room.id === active),
+      holdsActive: own.some((room) => room.id === active && !room.pinned),
     }
   }
-  const visible = following.map(section)
-  const muted = quiet.map(section)
+  const sections = networks.map((network) => {
+    const group = quiet.includes(network) ? quiet : following
+    return section(network, group.indexOf(network), group)
+  })
+  const visible = sections.filter(({ network }) => following.includes(network))
+  const muted = sections.filter(({ network }) => quiet.includes(network))
+  for (const list of [pinned, direct, channelPins, directPins, directRooms]) list.sort((left, right) => byPlace(left.buffer, right.buffer))
   const backBadge = phoneBadge(personalElsewhere, counts.elsewhere)
   const directTab = phoneBadge(personalDirect, counts.direct)
   return {

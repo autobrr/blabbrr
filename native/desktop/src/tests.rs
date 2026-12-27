@@ -7,6 +7,7 @@ mod background;
 mod conversations;
 mod direct;
 mod emoji;
+mod fonts;
 mod gifs;
 mod newer;
 mod passwords;
@@ -593,7 +594,7 @@ fn layout_samples(web: &Value) -> &[Value] {
 fn choose_size(rt: &mut Runtime<Window>, size: u64) {
     rt.key(Key::Command(',').into());
     rt.frame(0.016);
-    click(rt, "section-Interface");
+    click(rt, "section-Appearance");
     let option = format!("size-{size}");
     click(rt, &option);
     assert_eq!(rt.state.settings["size"], size, "text size was not saved");
@@ -2281,6 +2282,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
         }
         for (title, name) in [
             ("Chat", "chat"),
+            ("Appearance", "looks"),
             ("Interface", "display"),
             ("Notifications", "notifications"),
             ("Networks", "networks"),
@@ -2456,13 +2458,13 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                     compare_settings(rt, &view[name], width);
                 }
             }
-            if !small && title == "Interface" {
+            if !small && title == "Appearance" {
                 let nav = rt.find("section-Chat");
-                let last = rt.find("setting-options-3").unwrap();
+                let last = rt.find("setting-options-2").unwrap();
                 rt.update(|_, tx| tx.scroll_to_bottom_instant("drawer"));
                 rt.frame(0.016);
                 assert_eq!(rt.find("section-Chat"), nav);
-                assert!(rt.find("setting-options-3").unwrap().1 < last.1);
+                assert!(rt.find("setting-options-2").unwrap().1 < last.1);
             }
             if title == "Interface" {
                 inspect_closing(rt, width);
@@ -8964,17 +8966,24 @@ fn copy_feedback() {
 
 fn text_point(rt: &Runtime<Window>, key: &str, offset: usize) -> (f32, f32) {
     let elements = rt.elements();
-    let [left, top, width, height] = elements
+    let element = elements
         .iter()
         .find(|e| e.key.as_deref() == Some(key))
-        .unwrap()
-        .rect;
-    let y = top + height / 2.;
-    let x = (1..width as usize)
-        .map(|delta| left + delta as f32)
-        .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
         .unwrap();
-    (x, y)
+    let [left, top, width, height] = element.rect;
+    let line = element.text_style.as_ref().unwrap().line_height;
+    assert!(line > 0.);
+    let mut y = top + line.min(height) / 2.;
+    while y < top + height {
+        if let Some(x) = (1..width as usize)
+            .map(|delta| left + delta as f32)
+            .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
+        {
+            return (x, y);
+        }
+        y += line;
+    }
+    panic!("No point for offset {offset} in {key}")
 }
 
 fn copy_selected(rt: &mut Runtime<Window>) -> String {

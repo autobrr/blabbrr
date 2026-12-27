@@ -18,6 +18,10 @@ it.each(["password", "change password", "sign out", "log out"])("opens Account f
   expect(first(query)).toBe("account")
 })
 
+it.each(["text size", "font", "chat font", "monospace"])("opens Appearance for %s", (query) => {
+  expect(first(query)).toBe("appearance")
+})
+
 it("still finds the choice about a network's name", () => {
   expect(first("network name")).toBe("interface")
 })

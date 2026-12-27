@@ -1,0 +1,90 @@
+import { ChevronRight } from "lucide-react"
+import { useEffect, useId, useLayoutEffect, useRef } from "react"
+
+import { appearance, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
+
+import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
+import { SchemeChoice, Swatch, ThemeDetails, useChatFont, useThemeState } from "../theme"
+import { FontPreview } from "../timeline"
+import { TextSettings } from "./TextSettings"
+
+export function AppearanceSettings({ onThemes }: { readonly onThemes: () => void }) {
+  return (
+    <>
+      <ThemeSettings onThemes={onThemes} />
+      <TextSettings />
+      <FontSettings />
+    </>
+  )
+}
+
+function ThemeSettings({ onThemes }: { readonly onThemes: () => void }) {
+  const { chosen, scheme } = useThemeState()
+  const headingId = useId()
+  return (
+    <div className="setting @container" role="group" aria-labelledby={headingId}>
+      <h3 id={headingId}>{appearance.theme}</h3>
+      <Button type="button" variant="outline" className="h-auto w-full justify-start gap-3 px-3 py-2" aria-haspopup="dialog" data-theme-button="" onClick={onThemes}>
+        <Swatch theme={chosen} scheme={scheme} />
+        <span className="grid min-w-0 flex-1 text-start">
+          <span className="truncate font-medium">{chosen.name}</span>
+          <span className="truncate text-xs font-normal text-muted-foreground">{toolLabels.themes}</span>
+        </span>
+        <ChevronRight aria-hidden />
+      </Button>
+      <SchemeChoice className="@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1" />
+      {(chosen.variations.length > 0 || chosen.scheme !== "both") && <ThemeDetails />}
+    </div>
+  )
+}
+
+function FontSettings() {
+  const { saved, trial, controller } = useChatFont()
+  const panel = chatFontPanel(saved, trial)
+  const headingId = useId()
+  const hintId = useId()
+  const actions = useRef<HTMLDivElement>(null)
+  const problem = useRef<HTMLParagraphElement>(null)
+  const choices = useRef<HTMLDivElement>(null)
+  useEffect(() => controller.cancel, [controller])
+  useLayoutEffect(() => {
+    if (trial?.status === "ready") actions.current?.scrollIntoView({ block: "nearest" })
+    if (trial?.status === "failed") problem.current?.scrollIntoView({ block: "nearest" })
+  }, [trial])
+
+  const settle = (id: ChatFont["id"], act: () => void) => {
+    choices.current?.querySelector<HTMLElement>(`[data-font="${id}"]`)?.focus({ preventScroll: true })
+    act()
+  }
+
+  return (
+    <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
+      <h3 id={headingId}>{chatFontLabels.title}</h3>
+      <p id={hintId} className="settings-hint">{chatFontLabels.hint}</p>
+      <ToggleGroup
+        ref={choices}
+        type="single"
+        variant="outline"
+        spacing={1.5}
+        className="grid w-full grid-cols-2"
+        aria-label={chatFontLabels.title}
+        value={panel.selected}
+        onValueChange={(id) => {
+          if (id !== "") controller.attempt(chatFontFor(id).id)
+        }}
+      >
+        {panel.choices.map(({ id, label }) => (
+          <ToggleGroupItem key={id} value={id} data-font={id} className="max-[25rem]:px-0.5">
+            {label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <p ref={problem} className="form-error" role="alert" data-shown={panel.problem === null ? undefined : ""}>{panel.problem}</p>
+      <FontPreview font={panel.shown} />
+      <div ref={actions} className="sheet-actions">
+        <Button type="button" variant="outline" disabled={!panel.trying} onClick={() => settle(saved, controller.cancel)}>{chatFontLabels.cancel}</Button>
+        <Button type="button" disabled={!panel.ready} onClick={() => settle(panel.selected, controller.keep)}>{panel.keep}</Button>
+      </div>
+    </div>
+  )
+}

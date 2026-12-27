@@ -163,6 +163,7 @@ export const messageLabels = {
 
 export const sections = [
   { id: "chat", title: "Chat" },
+  { id: "appearance", title: "Appearance" },
   { id: "interface", title: "Interface" },
   { id: "notifications", title: "Notifications" },
   { id: "networks", title: "Networks" },

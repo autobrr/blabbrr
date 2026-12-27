@@ -7,6 +7,7 @@ import { describe, expect, test } from "vitest"
 
 import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
 import { catalog } from "../../src/core/presentation/catalog.gen.ts"
+import { chatFonts } from "../../src/core/presentation/chatFont.ts"
 import { hostedFonts, themesWithTheirOwnFont } from "./compile.mjs"
 
 const web = path.resolve(import.meta.dirname, "..", "..")
@@ -82,6 +83,9 @@ describe("the built-in themes", () => {
           if (family !== windowsFont) asked.add(family)
         }
       }
+    }
+    for (const { family } of chatFonts) {
+      for (const [, name] of (family ?? "").matchAll(/"([^"]+ Variable)"/g)) asked.add(name)
     }
     expect([...shipped].sort()).toEqual([...asked].sort())
   })

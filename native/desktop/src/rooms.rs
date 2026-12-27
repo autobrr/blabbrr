@@ -12,7 +12,7 @@ impl Window {
 
     pub fn room_command(&mut self, id: u64, command: RoomCommand, tx: &mut Tx) {
         self.overlay = None;
-        let Some(menu) = self.chat.room_menu(id) else {
+        let Some(menu) = self.chat.room_menu(id, &self.collapsed()) else {
             return;
         };
         if !menu
@@ -388,7 +388,7 @@ impl Window {
                         )
                     }
                 }
-                if let Some(menu) = self.chat.room_menu(id) {
+                if let Some(menu) = self.chat.room_menu(id, &self.collapsed()) {
                     body = body.child(
                         action("mute", &menu.mute.label)
                             .on_press(move |s: &mut Window| s.mute_room(&menu.mute)),

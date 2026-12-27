@@ -1,6 +1,12 @@
 import { emojiCatalog } from "@/core/emoji"
 import {
   catalog,
+  chatFontFor,
+  chatFontPanel,
+  type ChatFont,
+  type FontTrial,
+  fontPreview,
+  messageBody,
   matchingThemes,
   resolveTarget,
   themeModes,
@@ -48,6 +54,7 @@ import {
   timelineJumps,
   buildRows,
   landingRow,
+  messageActions,
   type Docking,
   memberButton,
   placeName,
@@ -117,9 +124,10 @@ import {
   withSite,
 } from "@/core/presentation"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
+import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -284,7 +292,7 @@ type Input =
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
-  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: ConversationMove | null }
   | { op: "open" | "warm"; room: number }
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
@@ -586,7 +594,10 @@ export function input(raw: string) {
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
-    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
+    case "orderBuffer":
+      if (event.over) session.moveConversation(event.room, event.over)
+      else session.orderBuffer(event.room, event.pinned)
+      return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -742,7 +753,8 @@ export type QueryInput =
   | { kind: "unavailable" }
   | { kind: "secure" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number; look?: { theme: string; font: ChatFont["id"] } }
+  | { kind: "chatFont"; saved: ChatFont["id"]; trial: FontTrial | null; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
@@ -755,7 +767,7 @@ export type QueryInput =
   | { kind: "anchor"; id: number }
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
-  | { kind: "roomMenu"; id: number }
+  | { kind: "roomMenu"; id: number; collapsed?: Collapsed }
   | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -824,7 +836,9 @@ export function answer(request: QueryInput) {
     const status = {
       off: "off", enabling: "off", on: "on", checking: "checking", blocked: "systemBlocked", unavailable: "unsupported",
     } as const
-    const summaries = settingsSummaries(state, size, pings.get().words.length, status[request.device])
+    const theme = catalog.themes.find((entry) => entry.id === request.look?.theme)?.name ?? null
+    const look = { theme, font: chatFontFor(request.look?.font).id, size }
+    const summaries = settingsSummaries(state, look, pings.get().words.length, status[request.device])
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -865,6 +879,21 @@ export function answer(request: QueryInput) {
       swatch: choice.mode === "system" ? system : choice.mode,
       modes: themeModes(theme, choice.mode, system),
     }
+  }
+  if (request.kind === "chatFont") {
+    const { active, timelines, buffers, networks, roster } = session.getState()
+    const room = buffers.find((entry) => entry.id === active)
+    const timeline = active === null ? undefined : timelines.get(active)
+    const nicks = trackNicks(transcriptNames(room, roster.names), networks.find((entry) => entry.id === room?.network)?.nick ?? "").find
+    const lines = fontPreview(timeline ? messagesOf(timeline) : [], request.now)
+    const rows = buildRows(lines, null, null, "hidden")
+      .filter((row) => row.kind === "message")
+      .map((row, first) => ({
+        first, lead: row.lead, mark: row.lead ? roleMark(row.message.role) : null,
+        actions: messageActions(row.message, row.showReply), ...messageBody(row.message, row.showReply, nicks), previews: [],
+      }))
+    const saved = chatFontFor(request.saved).id
+    return { ...chatFontPanel(saved, request.trial), saved, lines, rows }
   }
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
@@ -908,8 +937,7 @@ export function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
-    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, { ...roomMoves(room, peers, peers.indexOf(room)), mentionControls })
+    return roomMenu(room, network, preferences, { ...roomMoves(session.getState(), room.id, request.collapsed ?? { overview: false, networks: [] }), mentionControls })
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {

@@ -11,6 +11,7 @@ import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
 import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
+import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
 import panelCases from "./panel-cases.json" with { type: "json" }
@@ -1218,8 +1219,8 @@ async function previewBounds(url) {
     const chooseSize = async name => {
       await page.keyboard.press("Control+,")
       await page.locator("[data-panel='settings']").waitFor()
-      const panel = await openSettings(page, "interface")
-      await panel.locator(`button[data-size="${name}"]`).click()
+      const panel = await openSettings(page, "appearance")
+      await panel.locator(`button[role="radio"][data-size="${name}"]`).click()
       await dismissPanel(page, "settings")
       assert.equal(await page.evaluate(() => document.documentElement.dataset.text ?? "default"), name)
     }
@@ -2681,7 +2682,7 @@ async function jumpActions(url) {
     const keys = await rows.evaluateAll(nodes => nodes.map(node => node.dataset.value))
     const routes = {
       search: "search", mentions: "search", history: "search", modes: "channel", add: "setup", appearance: "appearance",
-      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "interface", muted: "interface", network: "interface", icons: "interface", badges: "interface",
+      settings: "chat", notifications: "notifications", networks: "networks", uploads: "uploads", storage: "storage", account: "account", status: "chat", size: "appearance", font: "appearance", muted: "interface", network: "interface", icons: "interface", badges: "interface",
       bookmarks: "search", quiet: "quiet", shortcuts: "shortcuts",
       markall: "#test", channels: "sidebar", people: "people-dock", "goto-4": "spruce", unread: "spruce",
     }
@@ -2705,7 +2706,7 @@ async function jumpActions(url) {
         if (key === "unread") await page.getByText("No other unread conversations.", { exact: true }).waitFor()
         await page.locator(".stage-title h1", { hasText: destination }).waitFor()
       } else {
-        const setting = sections.find(section => section.id === destination)
+        const setting = key === "appearance" ? undefined : sections.find(section => section.id === destination)
         const name = setting ? "settings" : destination
         const panel = page.locator('[data-panel="' + name + '"]')
         await panel.waitFor()
@@ -3336,6 +3337,114 @@ async function networkProblemDots(url) {
       })
     }
     return styles
+  } finally {
+    await browser.close()
+  }
+}
+
+const pinMoves = [
+  { name: "wren", label: "Move up", keys: true, id: 6, sent: { from: "pinned", to: "pinned", view: "mixed", before: 5 }, pinned: [3, 6, 5, 7] },
+  { name: "lark", label: "Move up", id: 7, sent: { from: "pinned", to: "pinned", view: "mixed", before: 5 }, pinned: [3, 6, 7, 5] },
+  { name: "wren", label: "Move down", keys: true, id: 6, sent: { from: "pinned", to: "pinned", view: "mixed", after: 7 }, pinned: [3, 7, 6, 5] },
+  { name: "oak", label: "Move up", id: 9, sent: { from: "direct", to: "direct", view: "direct", visible: [8, 9], before: 8 }, direct: [9, 10, 8] },
+  { name: "#help", label: "Move up", id: 5, sent: { from: "pinned", to: "pinned", view: "mixed", before: 6 } },
+]
+
+function pinnedStream() {
+  const networks = ["North", "South", "East"].map((name, i) => ({ ...north.networks[0], id: i + 1, name, muted: name === "East" }))
+  const room = (id, network, name, extra) => ({ ...north.buffers[0], id, network, name, kind: name.startsWith("#") ? "channel" : "query", ...(id > 3 && { newest: 0, readUpTo: 0 }), ...extra })
+  const initial = {
+    ...snapshot, networks, preferences: { revision: 1, gatherMuted: true },
+    buffers: [
+      room(3, 1, "#test", { pinned: true, position: 1 }), room(5, 1, "#help", { pinned: true, position: 2 }),
+      room(6, 2, "wren", { pinned: true, position: 1 }), room(7, 3, "lark", { pinned: true, position: 1, newest: 4, unread: 4, mentions: 4 }),
+      room(8, 1, "pine"), room(9, 2, "oak"), room(10, 3, "fir"),
+    ],
+    order: { pinned: [3, 5, 6, 7], channels: [], direct: [8, 10, 9] },
+  }
+  const older = { pinned: [5, 7, 6, 3], channels: [], direct: [9, 10, 8] }
+  const stream = controlledStream([initial, emit => {
+    emit("conversations-ordered", older)
+    emit("buffers-ordered", { buffers: [5, 3], pinned: true })
+  }, null, { ...initial, networks: networks.toReversed(), order: older }])
+  const waiting = [...pinMoves]
+  let order = initial.order
+  const respond = (path, res) => {
+    if (path === "/api/version") {
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls", "conversation-order"] }))
+      return true
+    }
+    if (res.req.method !== "PUT") return stream(path, res)
+    let body = ""
+    res.req.on("data", chunk => { body += chunk })
+    res.req.on("end", () => {
+      const { id, sent, pinned, direct } = waiting.shift()
+      assert.equal(path, "/api/buffers/" + id + "/place")
+      assert.deepEqual(JSON.parse(body), sent)
+      if (!pinned && !direct) {
+        res.writeHead(409)
+        return res.end('{"error":"the conversation list changed. Try moving it again"}')
+      }
+      res.writeHead(204)
+      res.end()
+      order = { ...order, ...(pinned && { pinned }), ...(direct && { direct }) }
+      stream.emit("conversations-ordered", order)
+      stream.emit("buffers-ordered", { buffers: id === 5 ? [5, 3] : [id], pinned: !!pinned })
+    })
+    return true
+  }
+  return Object.assign(respond, { verify: () => assert.deepEqual(waiting, [], "Missing moves") })
+}
+
+async function mixedPins(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const names = (group) => page.locator(`.sidebar [data-group="${group}"] .room-name`).allTextContents()
+    const row = (name) => page.locator(".sidebar .room", { hasText: name })
+    const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
+    const shown = async () => ({ pinned: await names("pinned"), direct: await names("direct") })
+    const reaches = (group, list) => page.waitForFunction(([group, list]) =>
+      [...document.querySelectorAll(`.sidebar [data-group="${group}"] .room-name`)].map(node => node.textContent).join() === list, [group, list.join()])
+    const initial = await shown()
+    assert.deepEqual(initial, { pinned: ["#test", "#help", "wren", "lark"], direct: ["pine", "oak"] })
+    await row("lark").getByLabel("Muted").waitFor()
+    assert.equal(await page.locator('[data-group="pinned"] .badge').count(), 0, "a muted pin stays quiet")
+    const nameOf = { 3: "#test", 5: "#help", 6: "wren", 7: "lark", 8: "pine", 9: "oak" }
+    const composer = page.locator(".composer textarea")
+    await composer.fill("kept while moving")
+    const steps = []
+    for (const { name, label, keys, pinned, direct } of pinMoves) {
+      const room = row(name)
+      if (keys) {
+        await room.focus()
+        await page.keyboard.press("Shift+F10")
+      } else await room.click({ button: "right" })
+      await entries.first().waitFor()
+      const menu = await entries.allTextContents()
+      const item = page.getByRole("menuitem", { name: label, exact: true })
+      if (keys) await item.press("Enter")
+      else await item.click()
+      await entries.first().waitFor({ state: "detached" })
+      if (pinned) await reaches("pinned", pinned.map(id => nameOf[id]))
+      else if (direct) await reaches("direct", direct.flatMap(id => nameOf[id] ?? []))
+      else await page.getByText("The list changed. Try moving the conversation again.").waitFor()
+      if (keys) await room.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+      steps.push({ name, menu, ...await shown() })
+    }
+    await page.locator(".muted-head").click()
+    const quiet = page.locator(".sidebar .network", { hasText: "East" }).locator(".room-name")
+    await quiet.first().waitFor()
+    assert.deepEqual(await quiet.allTextContents(), ["fir"], "the Muted group leaves its pins in Pinned")
+    await page.locator(".muted-head").click()
+    await page.request.post(url + "/advance")
+    await reaches("pinned", ["#help", "lark", "wren", "#test"])
+    const older = await shown()
+    await page.request.post(url + "/advance")
+    await page.request.post(url + "/advance")
+    await page.waitForFunction(() => document.querySelector(".sidebar .network-name")?.textContent === "South")
+    assert.deepEqual(await shown(), older, "a reconnect and a new network order keep the pins")
+    assert.equal(await composer.inputValue(), "kept while moving")
+    return { initial, steps, older }
   } finally {
     await browser.close()
   }
@@ -5113,6 +5222,7 @@ try {
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
+  await run("sidebar::mixed_pins", mixedPins, pinnedStream)
   const phaseNetworks = {
     head,
     networks: [
@@ -5234,6 +5344,7 @@ try {
   const extraRooms = ["cedar", "elm"].map((name, i) => ({ ...north.buffers[1], id: i + 5, name }))
   await run("swatch_styles", swatchStyles, [north])
   await run("accent_choices", accentChoices, [north])
+  await run("fonts::chat_fonts", (url) => measureChatFonts(url, openHistory), [north], fontLines(messages))
   await run("jump_actions", jumpActions, () => menuRequests(controlledStream([channel]), [
     ["/api/buffers/4/read", { upTo: head, readVersion: 0 }, { buffer: 4, readUpTo: head, unread: 0, mentions: 0 }],
   ]))
