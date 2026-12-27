@@ -637,3 +637,54 @@ func collectText(rows *sql.Rows) ([]string, error) {
 		return text, row.Scan(&text)
 	})
 }
+
+func TestOldMessagesStayOfflineAfterAnOfflineImport(t *testing.T) {
+	for name, interrupted := range map[string]bool{"at once": false, "resumed": true} {
+		t.Run(name, func(t *testing.T) {
+			original := openReserved(t)
+			room := original.open(t, original.network, "#room")
+			neighbor := original
+			neighbor.network = original.addNetwork(t, "neighbor")
+			next := neighbor.open(t, neighbor.network, "#next")
+			original.say(t, line(room, 900, "zeph", "live"), line(next, 901, "zeph", "live next door"))
+
+			b := original.importOffline(t, "ten days old", 10, interrupted)
+			page := BackfillPage{Buffer: room, Through: "end", Lines: []Draft{line(room, 700, "oak", "three days old")}}
+			if err := b.store.StageBackfill(t.Context(), b.network, page); !errors.Is(err, ErrNothingReserved) {
+				t.Fatalf("fetching after an offline import answered %v", err)
+			}
+			if _, err := b.reader.Backfill(t.Context(), b.network); !errors.Is(err, ErrNothingReserved) {
+				t.Fatalf("the network still offers its reserved IDs: %v", err)
+			}
+			neighbor.store, neighbor.reader = b.store, b.reader
+			neighbor.stage(t, next, "", "end", line(next, 1, "oak", "old next door"))
+			neighbor.settle(t)
+			neighbor.place(t)
+			if got, want := b.texts(t, next), []string{"old next door", "live next door"}; !slices.Equal(got, want) {
+				t.Fatalf("the other network reads %q, want %q", got, want)
+			}
+
+			b = b.importOffline(t, "three days old", 700, false)
+			if got, want := b.texts(t, room), []string{"ten days old", "three days old", "live"}; !slices.Equal(got, want) {
+				t.Fatalf("the chat reads %q, want %q", got, want)
+			}
+			b.say(t, line(room, 950, "zeph", "after the import"))
+			if got := b.texts(t, room); got[len(got)-1] != "after the import" {
+				t.Fatalf("the chat reads %q", got)
+			}
+		})
+	}
+}
+
+func TestAnOfflineImportThatAddsNothingKeepsTheReservedIDs(t *testing.T) {
+	b := openReserved(t)
+	room := b.open(t, b.network, "#room")
+	b.say(t, line(room, 900, "oak", "live"))
+	b = b.importOffline(t, "live", 900, false)
+	b.stage(t, room, "", "end", line(room, 1, "oak", "old"))
+	b.settle(t)
+	b.place(t)
+	if got, want := b.texts(t, room), []string{"old", "live"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
+	}
+}

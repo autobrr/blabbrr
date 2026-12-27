@@ -1,6 +1,11 @@
 package history
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
@@ -261,4 +266,53 @@ func (b backfilled) pointsAt(t *testing.T, room domain.BufferID, reply, target s
 	if !slices.ContainsFunc(around.Messages, func(m domain.Message) bool { return m.ID == link.To && m.Text == target }) {
 		t.Fatalf("%q jumps to message %d, which is not %q", reply, link.To, target)
 	}
+}
+
+func (b backfilled) importOffline(t *testing.T, text string, minute int, resume bool) backfilled {
+	t.Helper()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "stopped.db")
+	if err := copyDatabase(ctx, b.store.writer, path); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := testArchive()
+	archive.Rooms[0].Name = "#room"
+	lines := importFixture{{ID: 1, Draft: line(0, minute, "oak", text)}}
+	plan := func() *ImportPlan {
+		return previewArchive(t, path, archive, lines, ImportOptions{Into: b.network, Overlap: "match"})
+	}
+	target := filepath.Join(t.TempDir(), "copy.db")
+	if resume {
+		full := errors.New("no space")
+		checks := 0
+		if _, err := plan().Write(ctx, CopyOptions{Target: target, CheckSpace: func(int64) error {
+			if checks++; checks == 2 {
+				return full
+			}
+			return nil
+		}}); !errors.Is(err, full) {
+			t.Fatalf("the interrupted import gave %v", err)
+		}
+	}
+	if _, err := plan().Write(ctx, CopyOptions{Target: target, Resume: resume}); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, original) {
+		t.Fatal("the import changed the original database")
+	}
+	store, err := OpenWith(ctx, target, Options{KeyFile: b.store.KeyFilePath()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+	b.store, b.reader = store, store.Reader()
+	return b
 }

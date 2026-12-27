@@ -101,12 +101,8 @@ func backfillState(ctx context.Context, db queryer, network domain.NetworkID) (B
 }
 
 func checkBackfillFinished(ctx context.Context, db queryer, network domain.NetworkID) error {
-	var upgraded bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='reserved_ids')`).Scan(&upgraded); err != nil {
-		return fmt.Errorf("check for reserved message IDs: %w", err)
-	}
-	if !upgraded {
-		return nil
+	if upgraded, err := knowsReservedIDs(ctx, db); err != nil || !upgraded {
+		return err
 	}
 	state, err := backfillState(ctx, db, network)
 	if errors.Is(err, ErrNothingReserved) {

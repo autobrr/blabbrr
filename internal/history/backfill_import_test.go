@@ -162,6 +162,9 @@ func TestArchivesMergeIntoANetworkWithOldMessages(t *testing.T) {
 			if err != nil || added[0].ID <= before {
 				t.Fatalf("the next message has %+v after %d: %v", added, before, err)
 			}
+			if state, err := merged.Reader().Backfill(ctx, network.ID); err != nil || state.Stage != history.BackfillDone || state.Placed != 2 {
+				t.Fatalf("the finished backfill is now %+v: %v", state, err)
+			}
 			page, err := merged.Reader().Page(ctx, room.ID, history.Latest(), 50)
 			if err != nil {
 				t.Fatal(err)

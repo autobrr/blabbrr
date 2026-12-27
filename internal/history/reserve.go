@@ -61,3 +61,20 @@ func reservedAfter(ctx context.Context, db queryer, after domain.MessageID) ([]i
 	}
 	return ranges, nil
 }
+
+func knowsReservedIDs(ctx context.Context, db queryer) (known bool, err error) {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='reserved_ids')`).Scan(&known); err != nil {
+		return false, fmt.Errorf("check for reserved message IDs: %w", err)
+	}
+	return known, nil
+}
+
+func releaseUnusedIDs(ctx context.Context, tx *sql.Tx, network domain.NetworkID) error {
+	if known, err := knowsReservedIDs(ctx, tx); err != nil || !known {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM reserved_ids WHERE network_id=? AND stage=? AND lowest_id>last_id`, network, BackfillUnused); err != nil {
+		return fmt.Errorf("release the reserved message IDs of network %d: %w", network, err)
+	}
+	return nil
+}
