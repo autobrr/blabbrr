@@ -239,3 +239,26 @@ func textsOf(messages []domain.Message) []string {
 	}
 	return texts
 }
+
+func (b backfilled) pointsAt(t *testing.T, room domain.BufferID, reply, target string) {
+	t.Helper()
+	page, err := b.reader.Page(t.Context(), room, Latest(), 400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(page.Messages, func(m domain.Message) bool { return m.Text == reply })
+	if index < 0 {
+		t.Fatalf("the chat lacks %q", reply)
+	}
+	link := page.Messages[index].Reply
+	if link == nil || link.Snippet != target || link.Certainty != domain.ReplyTagged {
+		t.Fatalf("%q points at %+v, want %q", reply, link, target)
+	}
+	around, err := b.reader.Page(t.Context(), room, Around(link.To), 400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(around.Messages, func(m domain.Message) bool { return m.ID == link.To && m.Text == target }) {
+		t.Fatalf("%q jumps to message %d, which is not %q", reply, link.To, target)
+	}
+}

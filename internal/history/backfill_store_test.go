@@ -135,20 +135,54 @@ func TestALateReplyInABusyChatPointsAtItsOldMessage(t *testing.T) {
 	b.stage(t, room, "", "end", question)
 	b.settle(t)
 	b.place(t)
-	latest, err := b.reader.Page(t.Context(), room, Latest(), 1)
-	if err != nil {
-		t.Fatal(err)
+	b.pointsAt(t, room, "answer", "question")
+}
+
+func TestALiveReplyDuringTheImportPointsAtItsOldMessage(t *testing.T) {
+	for _, moment := range []string{"fetched", "partly placed"} {
+		t.Run(moment, func(t *testing.T) {
+			b := openReserved(t)
+			room, other := b.open(t, b.network, "#room"), b.open(t, b.network, "#other")
+			question, elsewhere := line(room, 1, "oak", "question"), line(other, 0, "oak", "same id elsewhere")
+			question.MsgID, elsewhere.MsgID = "asked", "asked"
+			answer := line(room, 900, "ivy", "answer")
+			answer.Origin.ReplyTo, answer.Reply.MsgID = "asked", "asked"
+			old := []Draft{question}
+			for i := range placedPerStep {
+				old = append(old, line(room, 10+i, "zeph", "chatter"))
+			}
+			b.stage(t, other, "", "end", elsewhere)
+			b.stage(t, room, "", "end", old...)
+			if moment == "fetched" {
+				b.say(t, answer)
+			}
+			b.settle(t)
+			if step, err := b.store.PlaceBackfill(t.Context(), b.network); err != nil || step.Done {
+				t.Fatalf("the first step gave %+v: %v", step, err)
+			}
+			if moment == "partly placed" {
+				b.say(t, answer)
+			}
+			b.place(t)
+			b.pointsAt(t, room, "answer", "question")
+		})
 	}
-	reply := latest.Messages[0]
-	if reply.Text != answer.Text || reply.Reply == nil || reply.Reply.Snippet != question.Text || reply.Reply.Certainty != domain.ReplyTagged {
-		t.Fatalf("%q points at %+v, want %q", reply.Text, reply.Reply, question.Text)
-	}
-	around, err := b.reader.Page(t.Context(), room, Around(reply.Reply.To), 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first := around.Messages[0]; first.ID != reply.Reply.To || first.Text != question.Text {
-		t.Fatalf("the reply jumps to %q", first.Text)
+}
+
+func TestAnOldReplyPointsAtItsLiveMessage(t *testing.T) {
+	b := openReserved(t)
+	room, other := b.open(t, b.network, "#room"), b.open(t, b.network, "#other")
+	question, elsewhere := line(room, 1, "oak", "question"), line(other, 1, "oak", "same id elsewhere")
+	question.MsgID, elsewhere.MsgID = "asked", "asked"
+	answer := line(room, 2, "ivy", "answer")
+	answer.MsgID, answer.Origin.ReplyTo = "answered", "asked"
+	b.say(t, elsewhere, question, line(room, 3, "zeph", "live"))
+	b.stage(t, room, "", "end", line(room, 0, "zeph", "old"), question, answer)
+	b.settle(t)
+	b.place(t)
+	b.pointsAt(t, room, "answer", "question")
+	if got, want := b.texts(t, room), []string{"old", "answer", "question", "live"}; !slices.Equal(got, want) {
+		t.Fatalf("the chat reads %q, want %q", got, want)
 	}
 }
 

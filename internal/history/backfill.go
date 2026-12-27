@@ -287,7 +287,7 @@ func (s *Store) PlaceBackfill(ctx context.Context, network domain.NetworkID) (Ba
 		return BackfillStep{}, err
 	}
 	step := BackfillStep{Done: len(lines) < placedPerStep}
-	placer := backfillPlacer{tx: tx, next: state.lowest - 1, rooms: make(map[domain.BufferID]filledRoom)}
+	placer := backfillPlacer{tx: tx, reserved: state.reserved.last, next: state.lowest - 1, rooms: make(map[domain.BufferID]filledRoom)}
 	if step.Placed, err = placer.place(ctx, lines); err != nil {
 		return BackfillStep{}, err
 	}
@@ -335,15 +335,17 @@ func newestStaged(ctx context.Context, tx *sql.Tx, network domain.NetworkID) ([]
 }
 
 type backfillPlacer struct {
-	tx    *sql.Tx
-	next  domain.MessageID
-	rooms map[domain.BufferID]filledRoom
+	tx       *sql.Tx
+	reserved domain.MessageID
+	next     domain.MessageID
+	rooms    map[domain.BufferID]filledRoom
 }
 
 const placeStaged = `INSERT INTO message_log(` + messageColumns + `,id)
  SELECT l.buffer_id,l.ts,l.kind,l.nick,coalesce((SELECT cast(id AS blob) FROM history_names WHERE name=l.nick_folded),l.nick_folded),
- l.text,l.flags,l.msgid,NULL,NULL,NULL,0,l.style,l.role,l.speaker,l.cut,NULL,l.userhost,l.account,l.command,l.reply_msgid,?1-j.key
- FROM json_each(?2) j CROSS JOIN backfill_lines l ON l.id=j.value ORDER BY j.key DESC`
+ l.text,l.flags,l.msgid,NULL,live.id,iif(live.id IS NULL,NULL,?4),0,l.style,l.role,l.speaker,l.cut,NULL,l.userhost,l.account,l.command,l.reply_msgid,?1-j.key
+ FROM json_each(?2) j CROSS JOIN backfill_lines l ON l.id=j.value
+ LEFT JOIN message_log live ON live.id=(SELECT min(id) FROM message_log WHERE buffer_id=l.buffer_id AND msgid=l.reply_msgid AND id>?3) ORDER BY j.key DESC`
 
 func (p *backfillPlacer) place(ctx context.Context, lines []stagedLine) (int, error) {
 	lines = slices.DeleteFunc(slices.Clone(lines), func(l stagedLine) bool { return !l.wanted || !l.open })
@@ -355,7 +357,7 @@ func (p *backfillPlacer) place(ctx context.Context, lines []stagedLine) (int, er
 		return 0, err
 	}
 	top := p.next
-	if _, err := p.tx.ExecContext(ctx, placeStaged, top, ids); err != nil {
+	if _, err := p.tx.ExecContext(ctx, placeStaged, top, ids, p.reserved, domain.ReplyTagged); err != nil {
 		return 0, fmt.Errorf("place old messages: %w", err)
 	}
 	awaited, err := awaitedReplies(ctx, p.tx, ids)
@@ -474,7 +476,8 @@ func awaitedReplies(ctx context.Context, tx *sql.Tx, staged string) (map[questio
 }
 
 func (q question) await(ctx context.Context, tx *sql.Tx, reply domain.MessageID) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO backfill_replies SELECT id,?2,?3 FROM buffers WHERE id=?1`, q.room, q.msgid, reply); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO backfill_replies
+ SELECT b.id,?2,?3 FROM backfill_rooms r JOIN buffers b ON b.id=r.buffer_id WHERE r.buffer_id=?1`, q.room, q.msgid, reply); err != nil {
 		return fmt.Errorf("remember an unanswered reply: %w", err)
 	}
 	return nil
