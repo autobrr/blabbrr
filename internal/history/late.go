@@ -62,5 +62,10 @@ func (r *Reader) LastHeard(ctx context.Context, room domain.BufferID) (domain.Un
 	return at, nil
 }
 
+// heardBetween finds the messages of a conversation that were sent or answered
+// from ?2 to ?3. An answer comes within confirmWithin, so the index still
+// bounds the search.
+var heardBetween = fmt.Sprintf(`m.buffer_id=?1 AND m.ts BETWEEN ?2-%[1]d AND ?3+%[1]d AND (m.ts BETWEEN ?2 AND ?3 OR m.echoed_ts BETWEEN ?2 AND ?3)`, confirmWithin)
+
 // heardAt is the time that soju has for a message.
 func heardAt(saved domain.Message) domain.UnixMilli { return cmp.Or(saved.Echoed.At, saved.Time) }

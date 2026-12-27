@@ -2,6 +2,7 @@ package history
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"reflect"
@@ -162,6 +163,73 @@ func TestWhatWasRefusedStandsForNothingFromSoju(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestALateAnswerStandsForOneFromSoju(t *testing.T) {
+	for _, late := range []domain.UnixMilli{90_000, -90_000, confirmWithin} {
+		for _, kind := range []domain.MessageKind{domain.KindMessage, domain.KindNotice} {
+			for _, whole := range []bool{false, true} {
+				t.Run(fmt.Sprint(kind, " ", late, " ", whole), func(t *testing.T) {
+					r := openRooms(t)
+					mine, search := said(r.lounge, 700_000, "silt", "psst"), CopySearch{Rooms: []domain.BufferID{r.lounge}, Whole: whole}
+					mine.Kind, mine.Self, mine.Unconfirmed = kind, true, true
+					from := mine
+					if kind == domain.KindNotice {
+						mine.Text, search.Rooms, search.Server, search.Person = "oak: psst", nil, r.lounge, "oak"
+					}
+					from.Time += late
+					sent := r.say(t, mine)[0]
+					if _, err := r.store.Confirm(t.Context(), sent.ID, from.Time, ""); err != nil {
+						t.Fatal(err)
+					}
+					search.From, search.To = from.Time, from.Time
+					copies, err := r.reader.SojuCopies(t.Context(), search)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got, found := copies.Take(from); !found || got.ID != sent.ID {
+						t.Errorf("the message stands for %+v, %v, want %d", got, found, sent.ID)
+					}
+					if got, found := copies.Take(from); found {
+						t.Errorf("the message stands for a second one as %+v", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestTheLookForCopiesReadsOnlyTheMessagesAroundThem(t *testing.T) {
+	r := openRooms(t)
+	plan := queryPlan(t, r.reader, `SELECT m.id FROM message_log m WHERE `+heardBetween, r.lounge, 700_000, 760_000)
+	if want := []string{"SEARCH m USING INDEX messages_buffer_time (buffer_id=? AND ts>? AND ts<?)"}; !slices.Equal(plan, want) {
+		t.Errorf("SQLite used %q", plan)
+	}
+}
+
+func TestADeletionCountsWhenTheAnswerCame(t *testing.T) {
+	r := openRooms(t)
+	room, err := r.reader.BufferMeta(t.Context(), r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := r.store.EnsureBuffer(t.Context(), room.Network, "wren", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := said(chat.ID, 1000, "silt", "bye"), said(chat.ID, 31_000, "wren", "hi")
+	mine.Self, mine.Unconfirmed = true, true
+	sent, answered := r.say(t, mine, theirs)[0], mine.Time+90_000
+	if _, err := r.store.Confirm(t.Context(), sent.ID, answered, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, 0)
+	if err != nil || gone.Soju.Until != answered || len(gone.Soju.Unechoed) != 0 {
+		t.Errorf("the deletion reaches to %+v instead of %d: %v", gone.Soju, answered, err)
 	}
 }
 

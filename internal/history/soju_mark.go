@@ -131,12 +131,15 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 	if buffer.Kind == domain.BufferChannel {
 		seen = ""
 	}
-	var newest domain.UnixMilli
+	var newest, answered domain.UnixMilli
 	ahead := time.Now().Add(clockAhead).UnixMilli()
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND ts<=?`+seen+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead).Scan(&newest); err != nil {
 		return SojuDeletion{}, fmt.Errorf("find the newest message of conversation %d: %w", buffer.ID, err)
 	}
-	deleted := SojuDeletion{Until: max(until, newest)}
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(echoed_ts),0) FROM message_log WHERE buffer_id=? AND ts>=? AND echoed_ts<=?`, buffer.ID, newest-confirmWithin, ahead).Scan(&answered); err != nil {
+		return SojuDeletion{}, fmt.Errorf("find the newest answer in conversation %d: %w", buffer.ID, err)
+	}
+	deleted := SojuDeletion{Until: max(until, newest, answered)}
 	mark, err := sojuMark(ctx, tx, buffer.Network)
 	if errors.Is(err, ErrNotFound) {
 		return deleted, nil
@@ -205,7 +208,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		if err != nil {
 			return nil, err
 		}
-		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?=?`, room, from, to, flagConversational|flagRefused|flagDirect, flagConversational)
+		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE `+heardBetween+` AND m.flags&?=?`, room, from, to, flagConversational|flagRefused|flagDirect, flagConversational)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +217,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		}
 	}
 	if search.Person != "" {
-		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused|flagDirect)
+		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE `+heardBetween+` AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused|flagDirect)
 		if err != nil {
 			return nil, err
 		}
