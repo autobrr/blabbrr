@@ -516,12 +516,9 @@ func (c *catchUp) deletedOld(chat string, page *ircconn.OldPage) (shared bool) {
 	return shared
 }
 
-// deletedAll reports whether a person deleted a chat after every message that
-// soju can have from one moment. In text logs, that is a whole second.
+// deletedAll reports whether deletedOld takes out everything that soju has from
+// one moment.
 func (c *catchUp) deletedAll(chat string, at domain.UnixMilli) bool {
-	if at%1000 == 0 {
-		at += 999
-	}
 	return at <= c.mark.Chats.Deleted[domain.Fold(chat)]
 }
 
@@ -937,6 +934,27 @@ func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*histor
 	return b.reader.SojuCopies(c.ctx, search)
 }
 
+// unsaved leaves out what soju repeated although it is saved. In a text log it
+// would stand in for an equal message from the same second, which then shows
+// twice.
+func (c *catchUp) unsaved(chat string, lines []ircconn.Line, held []heldEntry, files bool) ([]heldEntry, error) {
+	repeated := func(entry heldEntry) bool { return entry.line.Repeated }
+	if !files || !slices.ContainsFunc(held, repeated) {
+		return held, nil
+	}
+	saved, err := c.copies(chat, lines, files)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(held), func(entry heldEntry) bool {
+		if !repeated(entry) {
+			return false
+		}
+		_, found := take(saved, *entry.line)
+		return found
+	}), nil
+}
+
 // deliver puts the messages of a page in place that are not here yet, in the
 // order of soju, and lets go of the held ones it contains. It reports false
 // when the chat needs another page, or the same one again.
@@ -946,9 +964,10 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	if err != nil {
 		return false, err
 	}
-	name := page.Name
+	name := chat.name
 	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
-	if page.whole = page.whole && fromFiles(lines); page.whole {
+	// soju lists its detached channels with their own names.
+	if page.whole = page.whole && fromFiles(lines); page.whole && page.quiet == nil {
 		if name, err = b.nameOf(c.ctx, running, page.OldPage); err != nil {
 			return false, err
 		}
@@ -959,7 +978,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	if c.hold != nil {
 		c.hold.files = page.whole
 	}
-	var held []heldEntry
+	var waiting, held []heldEntry
 	if len(lines) > 0 {
 		copies, err := c.copies(name, lines, page.whole)
 		if err != nil {
@@ -968,9 +987,14 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		if c.hold != nil {
 			for _, entry := range c.hold.entries {
 				if !entry.heldBefore && entry.line.Kind.Conversational() && here(entry.chat) {
-					copies.Hold(said(*entry.line))
-					held = append(held, entry)
+					waiting = append(waiting, entry)
 				}
+			}
+			if held, err = c.unsaved(name, lines, waiting, page.whole); err != nil {
+				return false, err
+			}
+			for _, entry := range held {
+				copies.Hold(said(*entry.line))
 			}
 		}
 		seen = min(chat.seen, sentAt(page.Lines, c.mark.Floor))
@@ -986,7 +1010,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 			lines, before = lines[older:], max(0, seen-older)
 		}
 		if page.Crowded {
-			lines = withReplayed(lines, before, held)
+			lines = withReplayed(lines, before, waiting)
 		}
 		steps, sure := c.compare(copies, lines, before, held, page)
 		if !sure {

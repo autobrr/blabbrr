@@ -1559,6 +1559,50 @@ func TestAHeldMessageThatSojuRepeatsAfterAReconnectLeavesEqualOnesAlone(t *testi
 	}
 }
 
+func TestASavedMessageThatSojuRepeatsDoesNotStandInForAnEqualOne(t *testing.T) {
+	for name, missed := range map[string]bool{"all were live": false, "one was missed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+			s.start(t)
+			s.catchesUp(t)
+			at := time.Now().Truncate(time.Second).Add(time.Second)
+			said := func(text string) ircconn.Line {
+				s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text})
+				return loungeLine(text, at)
+			}
+			saved := said("ok")
+			s.do(t, func(*catchUp) { s.receives(saved) })
+			s.reads(t, "#lounge", "ok")
+			before := s.registration(t)
+			s.server.HoldArchive()
+			s.server.DropConnections()
+			holds(t, "the hold of the next sign-in", func() (held bool) {
+				s.do(t, func(c *catchUp) { held = c.registration != before && c.hold != nil })
+				return held
+			})
+			want, repeats := []string{"ok"}, []ircconn.Line{saved}
+			if missed {
+				want, repeats = append(want, "ok"), append(repeats, said("ok"))
+			}
+			live := []ircconn.Line{said("between"), said("ok"), said("later")}
+			want = append(want, "between", "ok", "later")
+			s.do(t, func(*catchUp) {
+				for _, line := range repeats {
+					line.Repeated = true
+					s.receives(line)
+				}
+				for _, line := range live {
+					s.receives(line)
+				}
+			})
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#lounge", want...)
+		})
+	}
+}
+
 func TestWhatSojuRepeatsIsComparedHoweverItIsLetGo(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)

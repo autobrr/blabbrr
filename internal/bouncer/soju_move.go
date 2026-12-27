@@ -364,7 +364,7 @@ func (w *sojuMove) explain(err error) string {
 	case errors.Is(err, ircconn.ErrHistoryFailed) && isChat:
 		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check that soju can read them and try again.", unread.Chat)
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return "soju could not read its newest messages, so blabbrr could not check that all of them are here."
+		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."
 	case errors.Is(err, errDetachedUnknown):
 		return "soju did not say which channels are detached, so blabbrr could not check that their messages are here. Check the channel list in soju and try again."
 	}

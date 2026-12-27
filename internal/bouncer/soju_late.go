@@ -263,11 +263,7 @@ func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixM
 	if err != nil {
 		return 0, err
 	}
-	shown, err := w.bouncer.nameOf(ctx, running, ircconn.OldPage{Name: name})
-	if err != nil {
-		return 0, err
-	}
-	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, shown)
+	room, err := w.bouncer.reader.BufferNamed(ctx, w.network, name)
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
 		return 0, err
 	}
@@ -294,10 +290,7 @@ func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page mis
 	if err != nil {
 		return false, err
 	}
-	name, err := w.bouncer.nameOf(ctx, running, page.OldPage)
-	if err != nil {
-		return false, err
-	}
+	name := chat.name
 	folded := domain.Fold(name)
 	if running.leaving[folded].deleted || running.catchUp == nil {
 		return true, nil
