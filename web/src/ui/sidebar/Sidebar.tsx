@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -22,6 +22,7 @@ import { SortableItem, SortableList, type Grip } from "../sortable"
 import { PhoneOverview, type OverviewSearch } from "./PhoneOverview"
 import { useSidebar } from "./context"
 import { readCollapsed, sectionFolds, useFolds, useMutedOpen } from "./folds"
+import { swipeToReveal } from "./swipe"
 
 type Props = {
   readonly overviewSearch?: OverviewSearch | undefined
@@ -335,8 +336,8 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
   const { muted, waiting: unread, badge } = roomActivity(buffer, network, unreadBadges)
   return (
     <li className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
-      <div className="tuck">
-        <ActionMenu actions={actions}>
+      <ActionMenu actions={actions}>
+        <div className="tuck room-row">
           <button
             type="button"
             className="room"
@@ -354,8 +355,14 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
             <Badge value={badge} />
             {grouped && <span className="room-network" title={network.name}>{network.name}</span>}
           </button>
-        </ActionMenu>
-      </div>
+          {buffer.kind === "query" && !buffer.closed && (
+            <button ref={swipeToReveal} type="button" className="room-close" aria-label={`${closePrivateChat} with ${buffer.name}`} title={closePrivateChat} onClick={run.close}>
+              <roomIcons.close size={15} aria-hidden />
+              <span>{closeSwipe}</span>
+            </button>
+          )}
+        </div>
+      </ActionMenu>
     </li>
   )
 })

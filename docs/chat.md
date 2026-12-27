@@ -2,7 +2,9 @@
 
 Open the network menu to join a channel or start a private chat. You can also right-click a nickname (touch and hold on a phone) and choose **Message**, or type `/query nick` to open a chat without sending anything.
 
-To close a private chat, choose **×** in the header or type `/close`. This clears the unread count and hides the chat on all devices. To reopen it with its history, search for the nickname in **Jump to** (**Ctrl+K** or **⌘+K** on Mac). The next incoming message also brings it back.
+To close a private chat from the sidebar, point to it or use **Tab** to reach its **×** button. On a touch screen, swipe left on the chat and tap **Close**. In an open chat, you can also choose **×** in the header or type `/close`.
+
+Closing a chat clears its unread count and hides it on all devices. To reopen it with its history, search for the nickname in **Jump to** (**Ctrl+K** or **⌘+K** on Mac). The next incoming message also brings it back.
 
 - Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
 - Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
