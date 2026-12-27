@@ -30,10 +30,12 @@ const drags = [
   { id: 11, list: "pinned", index: 0, first: true, folded: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }, sent: { ...pins, from: "channels", edge: "start" }, order: { pinned: [11], channels: [3, 12, 5, 13] } },
   { id: 12, list: "pinned", index: 0, folded: true, sent: { ...pins, from: "channels", before: 11 }, order: { pinned: [12, 11], channels: [3, 5, 13] } },
   { id: 8, list: "pinned", index: 0, first: true, swaps: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8], closed: [6, 9] }, sent: { ...pins, from: "direct", edge: "start" }, order: { pinned: [8], direct: [] } },
+  { id: 13, list: "network:2", index: 0, muted: true, stage: { pinned: [11, 13], channels: [3, 12, 5], direct: [8, 10, 6, 9, 7], quiet: ["South", "East"] }, sent: { from: "pinned", to: "channels", view: "network", network: 2, edge: "start" }, order: { pinned: [11], channels: [3, 12, 5, 13] } },
 ]
 
 export function draggedStream(snapshot, controlledStream) {
-  const networks = ["North", "South", "East"].map((name, i) => ({ ...snapshot.networks[0], id: i + 1, name, muted: name === "East" }))
+  let quiet = ["East"]
+  const networks = () => ["North", "South", "East"].map((name, i) => ({ ...snapshot.networks[0], id: i + 1, name, muted: quiet.includes(name) }))
   const all = ["mention-controls", "conversation-order", "conversation-pins"]
   let features = all
   let order = { pinned: [5, 6, 11, 7], channels: [3, 12, 13], direct: [8, 10, 9] }
@@ -46,16 +48,17 @@ export function draggedStream(snapshot, controlledStream) {
       ...(id > 3 && { newest: 0, readUpTo: 0 }), ...(closed.includes(id) && { closed: true }), ...(order.pinned.includes(id) && { pinned: true, position: 1 }),
     }
   })
-  const current = () => ({ ...snapshot, networks, features, preferences: { revision: 1, gatherMuted: true }, buffers: buffers(), order })
+  const current = () => ({ ...snapshot, networks: networks(), features, preferences: { revision: 1, gatherMuted: true }, buffers: buffers(), order })
   const steps = [
     emit => emit("snapshot", current()),
     ...drags.flatMap(({ stage }) => stage ? [null, emit => {
-      ;({ closed = [], ...order } = stage)
+      ;({ closed = [], quiet = ["East"], ...order } = stage)
       emit("snapshot", current())
     }] : []),
     null,
     emit => {
       closed = []
+      quiet = ["East"]
       order = { ...order, pinned: [8], direct: [9, 7, 10, 6] }
       emit("snapshot", current())
     },

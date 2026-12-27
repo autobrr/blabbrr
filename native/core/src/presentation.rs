@@ -1522,6 +1522,7 @@ pub struct ArrangeLabels {
 pub struct DropTarget {
     pub list: String,
     pub rooms: Vec<u64>,
+    pub next: Option<u64>,
 }
 
 #[derive(Deserialize)]

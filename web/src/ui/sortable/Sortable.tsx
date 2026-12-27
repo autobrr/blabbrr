@@ -149,11 +149,14 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
     const over = lists.reduce<typeof lists[number] | null>((best, each) => (best && hits(best.bounds, at(best.rest)) <= hits(each.bounds, at(each.rest)) ? best : each), null)
     const key = over?.element.dataset["dropList"]
     if (!over || key === undefined) return null
-    const others = (targets(id).find((target) => target.list === key)?.rooms ?? []).filter((room) => room !== id).flatMap((room) => {
+    const target = targets(id).find((entry) => entry.list === key)
+    const restsOf = (rooms: readonly Id[]) => rooms.flatMap((room) => {
       const peer = over.element.querySelector<HTMLElement>(`[data-row="${String(room)}"]`)
       const rest = peer && restOf(area, peer)
       return rest && rest.bottom - rest.top > 1 ? [rest] : []
     })
+    const others = restsOf((target?.rooms ?? []).filter((room) => room !== id))
+    const [below] = restsOf(target?.next ? [target.next] : [])
     const index = others.filter((rest) => middle(rest) < at(rest)).length
     const result = drop(id, key, index)
     if (!result) return null
@@ -164,7 +167,7 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
     const added = hint && addedBy(area, hint, over.rest)
     const closed = (hint ?? over.element).hasAttribute("data-closed")
     const hidden = closed && !(over.element.matches(".network") && row.querySelector(".room[aria-current], .room[data-unread]"))
-    const to = hidden ? null : others[index]?.top ?? others.at(-1)?.bottom ?? empty
+    const to = hidden ? null : others[index]?.top ?? others.at(-1)?.bottom ?? below?.top ?? empty
     return { drop: result, gap: { list: over.element, from, to, height: drawn.height, emptied: over.element.contains(row) ? null : emptied, added } }
   }
   const next = aim(emptied)

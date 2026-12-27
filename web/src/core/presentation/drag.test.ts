@@ -40,6 +40,14 @@ describe("dropTargets", () => {
     expect(targets(33, tabs, gathered)).toEqual({ pinned: [21, 31], direct: [23, 33, 16] })
   })
 
+  it("names the private chat below the channels of a gathered network", () => {
+    const gathered = { preferences: { gatherMuted: true }, ...only(33), networks: [network(3, true)] }
+    const pinned = room(34, { network: 3, pinned: true })
+    const next = (changed: Partial<typeof state>) => dropTargets({ ...state, ...gathered, buffers: [...gathered.buffers, pinned], ...changed }, wide, pinned.id).map((target) => target.next)
+    expect(next({})).toEqual([undefined, 33])
+    expect(next({ preferences: { gatherMuted: false } })).toEqual([undefined, undefined])
+  })
+
   it("lists only the rows that a folded network shows, and an empty Pinned", () => {
     expect(targets(13, { networks: [1] }, { ...only(13, 14), active: 14 as never })).toEqual({ pinned: [], "network:1": [14] })
   })

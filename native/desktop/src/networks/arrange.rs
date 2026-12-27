@@ -360,7 +360,11 @@ impl Window {
                 bottom(&zone)
             };
             let row = others.get(index).map(|rect| rect[1]);
-            let to = row.or(others.last().map(bottom)).unwrap_or(empty);
+            let next = target
+                .and_then(|target| target.next)
+                .and_then(|room| drag.rect(&row_key(room)))
+                .map(|rect| rect[1]);
+            let to = row.or(others.last().map(bottom)).or(next).unwrap_or(empty);
             slides(&drag.rects, from, (!hidden).then_some(to), [emptied, added])
         } else {
             HashMap::new()
