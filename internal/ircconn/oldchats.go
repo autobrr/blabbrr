@@ -208,7 +208,7 @@ func (o *OldChats) answer(got historyAnswer) {
 }
 
 func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.Batch, error) {
-	waiting, err := o.send(requests)
+	asked, err := o.send(requests)
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +216,12 @@ func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.B
 	defer timer.Stop()
 	batches := make([]*ircevent.Batch, 0, len(requests))
 	var failed error
-	for _, answer := range waiting {
+	for _, each := range asked {
 		select {
-		case got := <-answer:
-			failed = cmp.Or(failed, got.err)
+		case got := <-each.answer:
+			if got.err != nil && failed == nil {
+				failed = unread(each.request, got.err)
+			}
 			batches = append(batches, got.batch)
 		case <-o.lost:
 			return nil, ErrHistoryLost
@@ -232,10 +234,32 @@ func (o *OldChats) ask(ctx context.Context, requests ...[]string) ([]*ircevent.B
 	return batches, failed
 }
 
-func (o *OldChats) send(requests [][]string) ([]chan historyAnswer, error) {
+// UnreadError names the chat whose messages soju could not read.
+type UnreadError struct {
+	Chat string
+	Err  error
+}
+
+func (u *UnreadError) Error() string { return u.Chat + ": " + u.Err.Error() }
+
+func (u *UnreadError) Unwrap() error { return u.Err }
+
+func unread(request []string, err error) error {
+	if request[0] == "TARGETS" {
+		return err
+	}
+	return &UnreadError{Chat: request[1], Err: err}
+}
+
+type askedHistory struct {
+	request []string
+	answer  chan historyAnswer
+}
+
+func (o *OldChats) send(requests [][]string) ([]askedHistory, error) {
 	o.sending.Lock()
 	defer o.sending.Unlock()
-	waiting := make([]chan historyAnswer, 0, len(requests))
+	asked := make([]askedHistory, 0, len(requests))
 	for _, request := range requests {
 		answer := make(chan historyAnswer, 1)
 		o.asking.Lock()
@@ -245,9 +269,9 @@ func (o *OldChats) send(requests [][]string) ([]chan historyAnswer, error) {
 		if err := o.conn.Send("CHATHISTORY", request...); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHistoryLost, err)
 		}
-		waiting = append(waiting, answer)
+		asked = append(asked, askedHistory{request, answer})
 	}
-	return waiting, nil
+	return asked, nil
 }
 
 func stamped(at domain.UnixMilli) string {
@@ -380,8 +404,11 @@ func SameChat(name, listed string) bool {
 
 // SameFile reports whether soju keeps two chats in one text log.
 func SameFile(a, b string) bool {
-	return domain.Fold(inFileName.Replace(a)) == domain.Fold(inFileName.Replace(b))
+	return FileName(a) == FileName(b)
 }
+
+// FileName is what soju calls a chat in its text logs.
+func FileName(chat string) string { return domain.Fold(inFileName.Replace(chat)) }
 
 // unnamed returns the channels that are not among the listed chats. Only text
 // logs, which have whole seconds, list a channel by the name of its file, and

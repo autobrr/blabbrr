@@ -130,9 +130,10 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if len(jobs) > 0 {
-		if _, err := perform(ctx, b, func(context.Context) (struct{}, error) {
-			b.eachCatchUp((*catchUp).beforeExpiry)
-			return struct{}{}, nil
+		if _, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
+			var failed []error
+			b.eachCatchUp(func(c *catchUp) { failed = append(failed, c.beforeExpiry(ctx)) })
+			return struct{}{}, errors.Join(failed...)
 		}); err != nil {
 			return err
 		}
@@ -167,7 +168,7 @@ func (b *Bouncer) expire(ctx context.Context, now time.Time) error {
 			expired, removed, err := b.store.PruneStep(ctx, batch, start)
 			if err == nil && removed != 0 {
 				if running, err := b.running(expired.Network); err == nil {
-					running.catchUp.expired(expired.Name, expired.Soju.Until)
+					running.catchUp.expired(expired.Name, expired.Soju)
 				}
 				b.publishRoom(ctx, expired.Buffer)
 			}

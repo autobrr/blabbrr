@@ -214,7 +214,7 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 	if err := removePostings(ctx, tx, batch.ids[0], batch.ids[len(batch.ids)-1], where, args...); err != nil {
 		return Deletion{}, 0, fmt.Errorf("remove expired messages from search: %w", err)
 	}
-	newest, err := expireFromSoju(ctx, tx, batch.limits.buffer, where, args)
+	expired, err := expireFromSoju(ctx, tx, batch.limits.buffer, where, args)
 	if err != nil {
 		return Deletion{}, 0, err
 	}
@@ -223,7 +223,7 @@ func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time)
 		return Deletion{}, 0, fmt.Errorf("expire messages: %w", err)
 	}
 	buffer, removed, err := s.finishRemoval(ctx, tx, batch.limits.buffer, rows, 0)
-	return Deletion{Buffer: buffer, Soju: SojuDeletion{Until: newest}}, removed, err
+	return Deletion{Buffer: buffer, Soju: expired}, removed, err
 }
 
 const removedHistory = ` RETURNING id,coalesce(block_id,0)`

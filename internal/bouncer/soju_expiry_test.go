@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,14 @@ import (
 
 func (s *awaySoju) keepsTheLast(t *testing.T, count int) {
 	t.Helper()
+	s.limits(t, count)
+	if err := s.expires(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *awaySoju) limits(t *testing.T, count int) {
+	t.Helper()
 	preview, err := s.b.PreviewRetention(t.Context(), history.RetentionChange{Rule: &history.Retention{Count: count}})
 	if err != nil {
 		t.Fatal(err)
@@ -21,12 +30,13 @@ func (s *awaySoju) keepsTheLast(t *testing.T, count int) {
 	if err := s.b.ConfirmRetention(t.Context(), preview.Confirmation); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (s *awaySoju) expires(t *testing.T) (err error) {
 	for err = history.ErrStaleRetention; errors.Is(err, history.ErrStaleRetention); {
 		err = s.b.expire(t.Context(), time.Now())
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	return err
 }
 
 func (s *awaySoju) connects(t *testing.T, connected bool) {
@@ -209,12 +219,155 @@ func TestWhatExpiresStaysGoneWhenNothingIsSavedAfterIt(t *testing.T) {
 		}
 		s.reads(t, "#lounge", "one", "two", "three", "four")
 		backlogtest.Alter(t, s.path, `CREATE TRIGGER crash BEFORE UPDATE ON soju_marks WHEN (SELECT expired FROM history_settings)>0 BEGIN SELECT RAISE(ABORT,'crashed'); END`)
-		s.keepsTheLast(t, 1)
+		s.limits(t, 1)
+		// The round can begin again and meet the crash.
+		_ = s.expires(t)
 		s.reads(t, "#lounge", "four")
 		s.stop()
 		backlogtest.Alter(t, s.path, `DROP TRIGGER crash`)
 		s.start(t)
 		s.catchesUp(t)
 		s.reads(t, "#lounge", "four")
+	})
+}
+
+func TestWhatExpiresBeforeANewLookStaysGone(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		for _, text := range []string{"one", "two", "three", "four"} {
+			s.server.Say("zeph", "#lounge", text)
+			rest(t.Context(), 5*time.Millisecond)
+		}
+		s.reads(t, "#lounge", "one", "two", "three", "four")
+		if archive.TextLogs {
+			rest(t.Context(), 1100*time.Millisecond)
+		}
+		s.server.HoldArchive()
+		backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='five' BEGIN SELECT RAISE(ABORT,'refused'); END`)
+		s.server.Say("zeph", "#lounge", "five")
+		holds(t, "blabbrr to be behind", func() bool { caught, _ := s.state(t); return !caught })
+		backlogtest.Alter(t, s.path, `CREATE TRIGGER crash BEFORE UPDATE ON soju_marks WHEN (SELECT expired FROM history_settings)>0 BEGIN SELECT RAISE(ABORT,'crashed'); END`)
+		s.limits(t, 1)
+		// The round can begin again and meet the crash.
+		_ = s.expires(t)
+		s.reads(t, "#lounge", "four")
+		s.stop()
+		backlogtest.Alter(t, s.path, `DROP TRIGGER crash; DROP TRIGGER refuse`)
+		s.server.ReleaseArchive()
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "#lounge", "four", "five")
+	})
+}
+
+func TestNothingExpiresUntilItsPlaceInSojuIsSaved(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	texts := []string{"one", "two", "three", "four"}
+	for _, text := range texts {
+		s.server.Say("zeph", "#lounge", text)
+		rest(t.Context(), 5*time.Millisecond)
+	}
+	s.reads(t, "#lounge", texts...)
+	backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE UPDATE ON soju_marks WHEN NEW.at>OLD.at BEGIN SELECT RAISE(ABORT,'refused'); END`)
+	s.limits(t, 1)
+	if err := s.expires(t); err == nil {
+		t.Error("the round went on")
+	}
+	s.reads(t, "#lounge", texts...)
+	backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+	if err := s.expires(t); err != nil {
+		t.Fatal(err)
+	}
+	s.reads(t, "#lounge", "four")
+}
+
+// Until a look at soju is through, soju can have messages from before live chat
+// that are missing here.
+func TestWhatExpiresFromLiveChatBeforeTheLookIsThroughStaysGone(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, nil)
+		s.start(t)
+		s.catchesUp(t)
+		s.server.Say("zeph", "#lounge", "seen")
+		s.reads(t, "#lounge", "seen")
+		pause := func() {
+			if archive.TextLogs {
+				rest(t.Context(), 1100*time.Millisecond)
+			} else {
+				rest(t.Context(), 5*time.Millisecond)
+			}
+		}
+		s.limits(t, 2)
+		backlogtest.Alter(t, s.path, `CREATE TRIGGER refuse BEFORE INSERT ON message_log WHEN NEW.text='refused' BEGIN SELECT RAISE(ABORT,'refused'); END`)
+		var last []string
+		for _, round := range []string{"first", "second"} {
+			s.stop()
+			pause()
+			s.server.Say("zeph", "#lounge", "missed "+round)
+			pause()
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			s.do(t, func(c *catchUp) { c.giveUp() })
+			s.server.Say("wren", "silt", "live "+round)
+			pause()
+			for i := range 4 {
+				s.server.Say("zeph", "#lounge", fmt.Sprint(round, " ", i))
+				pause()
+			}
+			if round == "second" {
+				s.server.Say("zeph", "#lounge", "refused")
+				pause()
+				s.server.Say("wren", "silt", "live again")
+				pause()
+				for i := range 3 {
+					s.server.Say("zeph", "#lounge", fmt.Sprint("last ", i))
+					pause()
+				}
+				last = []string{"last 1", "last 2"}
+			} else {
+				last = []string{"first 2", "first 3"}
+			}
+			holds(t, "the live messages", func() bool {
+				said := textsOf(s.room(t, "#lounge"))
+				return len(said) > 0 && said[len(said)-1] == last[1]
+			})
+			if err := s.expires(t); err != nil {
+				t.Fatal(err)
+			}
+			s.reads(t, "#lounge", last...)
+			if round == "first" {
+				s.server.Say("zeph", "#lounge", "expires after the restart")
+				s.reads(t, "#lounge", append(last, "expires after the restart")...)
+			}
+		}
+		s.stop()
+		backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+		s.server.ReleaseArchive()
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "#lounge", append(last, "missed first", "missed second", "refused")...)
+	})
+}
+
+func TestExpiryFromAnotherSojuIsNotNotedForThisOne(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#lounge", "seen")
+	s.reads(t, "#lounge", "seen")
+	s.do(t, func(c *catchUp) {
+		c.expired("#lounge", history.SojuDeletion{Source: "another", Until: c.mark.At})
+		if len(c.mark.Chats.Gone) > 0 {
+			t.Errorf("the mark has %v", c.mark.Chats.Gone)
+		}
+		c.expired("#lounge", history.SojuDeletion{Source: c.mark.Source, Until: c.mark.At})
+		if len(c.mark.Chats.Gone) != 1 {
+			t.Errorf("the mark has %v", c.mark.Chats.Gone)
+		}
 	})
 }

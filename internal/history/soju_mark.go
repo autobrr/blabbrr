@@ -38,6 +38,11 @@ type MessageSpan struct {
 	Through domain.MessageID `json:"through,omitzero"`
 }
 
+type TimeSpan struct {
+	From  domain.UnixMilli `json:"from"`
+	Until domain.UnixMilli `json:"until"`
+}
+
 type MarkedChats struct {
 	// First names the chats that live chat had heard from when Floor was only
 	// the time of the first live message. What soju has before is old.
@@ -55,6 +60,12 @@ type MarkedChats struct {
 	Deleted map[string]domain.UnixMilli `json:"deleted,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
+	// Heard has the times after At in which live chat got everything that soju
+	// stored. Outside of them, messages can be missing.
+	Heard []TimeSpan `json:"heard,omitempty"`
+	// Expired has the time up to which messages of a chat expired here, where
+	// that is after At.
+	Expired map[string]domain.UnixMilli `json:"expired,omitempty"`
 	// Doubt is set by an upgrade when messages were removed here before
 	// blabbrr noted from which chat. A message up to then can be one of them,
 	// unless its chat still has an older one.
@@ -90,6 +101,8 @@ func UnechoedMessage(at domain.UnixMilli, text string) HiddenMessage {
 }
 
 type SojuDeletion struct {
+	// Source is the soju whose mark was looked at for an expiry.
+	Source string
 	// At is when a person deleted the chat, on the clock of this computer.
 	At       domain.UnixMilli
 	Until    domain.UnixMilli
@@ -115,6 +128,55 @@ func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
 		}
 		c.Hidden[target] = append(c.Hidden[target], messages...)
 	}
+}
+
+// Expire notes what expired from a chat, up to its newest message that did. It
+// reports whether that is new. A message that was never here does not count as
+// expired, even if it is older.
+func (m *SojuMark) Expire(chat string, newest domain.UnixMilli) (changed bool) {
+	now := time.Now()
+	if newest > domain.UnixMilli(now.Add(clockAhead).UnixMilli()) {
+		newest = domain.UnixMilli(now.UnixMilli())
+	}
+	chat = domain.Fold(chat)
+	if until := min(newest, m.At); until >= m.From()-2*clockDrift && until > m.Chats.Gone[chat] {
+		m.Chats.Delete(chat, SojuDeletion{Until: until})
+		changed = true
+	}
+	if newest <= max(m.At, m.Chats.Expired[chat]) || len(m.Chats.Heard) == 0 {
+		return changed
+	}
+	if m.Chats.Expired == nil {
+		m.Chats.Expired = make(map[string]domain.UnixMilli)
+	}
+	m.Chats.Expired[chat] = newest
+	return true
+}
+
+func (c *MarkedChats) heard(at domain.UnixMilli) bool {
+	return slices.ContainsFunc(c.Heard, func(span TimeSpan) bool { return span.From <= at && at <= span.Until })
+}
+
+// Removed reports whether a message that is not here was deleted or expired.
+func (c *MarkedChats) Removed(at domain.UnixMilli, isIn func(chat string) bool) bool {
+	removed := func(until map[string]domain.UnixMilli) bool {
+		for chat, last := range until {
+			if at <= last && isIn(chat) {
+				return true
+			}
+		}
+		return false
+	}
+	return removed(c.Gone) || c.heard(at) && removed(c.Expired)
+}
+
+// CaughtUp moves the mark to where nothing is missing any more.
+func (m *SojuMark) CaughtUp(at domain.UnixMilli) {
+	m.At = max(m.At, at)
+	for chat, until := range m.Chats.Expired {
+		m.Chats.Delete(chat, SojuDeletion{Until: min(until, m.At)})
+	}
+	m.Chats.Expired, m.Chats.Heard = nil, nil
 }
 
 // EnterSoju returns how far a network is caught up with the soju it connects
@@ -287,35 +349,54 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 }
 
 // expireFromSoju records what expires from a conversation for the soju whose mark
-// is saved, and returns the newest message that came from it.
-func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where string, args []any) (domain.UnixMilli, error) {
+// is saved, and returns that soju with the newest message that came from it.
+func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where string, args []any) (SojuDeletion, error) {
 	var network domain.NetworkID
 	var name string
 	err := tx.QueryRowContext(ctx, `SELECT b.network_id,b.name FROM buffers b JOIN soju_marks s ON s.network_id=b.network_id WHERE b.id=?`, room).Scan(&network, &name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return SojuDeletion{}, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("find the soju mark of conversation %d: %w", room, err)
+		return SojuDeletion{}, fmt.Errorf("find the soju mark of conversation %d: %w", room, err)
 	}
 	mark, err := sojuMark(ctx, tx, network)
 	if err != nil {
-		return 0, err
+		return SojuDeletion{}, err
 	}
 	elsewhere, err := json.Marshal(mark.Chats.Elsewhere)
 	if err != nil {
-		return 0, fmt.Errorf("encode when network %d was elsewhere: %w", network, err)
+		return SojuDeletion{}, fmt.Errorf("encode when network %d was elsewhere: %w", network, err)
 	}
 	var newest domain.UnixMilli
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(+ts),0) FROM message_log m`+where+` AND flags&`+strconv.Itoa(flagConversational)+`!=0`+notElsewhere, append(args, string(elsewhere))...).Scan(&newest); err != nil {
-		return 0, fmt.Errorf("find the newest expired message of conversation %d: %w", room, err)
+		return SojuDeletion{}, fmt.Errorf("find the newest expired message of conversation %d: %w", room, err)
 	}
-	until := min(newest, mark.At)
-	if until < mark.From()-2*clockDrift || until <= mark.Chats.Gone[domain.Fold(name)] {
-		return newest, nil
+	expired := SojuDeletion{Source: mark.Source, Until: newest}
+	if !mark.Expire(name, newest) {
+		return expired, nil
 	}
-	mark.Chats.Delete(name, SojuDeletion{Until: until})
-	return newest, saveSojuMark(ctx, tx, network, mark)
+	return expired, saveSojuMark(ctx, tx, network, mark)
+}
+
+type SavedChat struct {
+	ID     domain.BufferID
+	Name   string
+	Closed bool
+}
+
+func (r *Reader) SavedChats(ctx context.Context, network domain.NetworkID) ([]SavedChat, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id,name,closed FROM buffers WHERE network_id=? AND NOT deleting ORDER BY id`, network)
+	if err != nil {
+		return nil, fmt.Errorf("list the conversations of network %d: %w", network, err)
+	}
+	chats, err := collect(rows, func(row *sql.Rows) (chat SavedChat, err error) {
+		return chat, row.Scan(&chat.ID, &chat.Name, &chat.Closed)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the conversations of network %d: %w", network, err)
+	}
+	return chats, nil
 }
 
 // Copies tells which messages from soju are already here. Each message here

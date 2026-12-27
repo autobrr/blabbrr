@@ -452,3 +452,129 @@ func TestWhatAChannelMissedStaysOutOfTheOneThatWasLeft(t *testing.T) {
 		}
 	}
 }
+
+// soju names a line from a text log after each channel that it ever sent from
+// it, in no fixed order.
+func TestWhatSojuRepeatsFromASharedLogAfterLiveChatWentOn(t *testing.T) {
+	slash, dash, both := []string{"#a/b"}, []string{"#a-b"}, []string{"#a/b", "#a-b"}
+	for name, test := range map[string]struct {
+		left     string
+		deleted  bool
+		repeated []string
+		open     string
+	}{
+		"under the channel with a slash that was left":       {left: "#a/b", repeated: slash, open: "#a-b"},
+		"under the channel with a slash that was deleted":    {left: "#a/b", deleted: true, repeated: slash, open: "#a-b"},
+		"under the channel with a dash that was left":        {left: "#a-b", repeated: dash, open: "#a/b"},
+		"under the channel with a dash that was deleted":     {left: "#a-b", deleted: true, repeated: dash, open: "#a/b"},
+		"under both, with the slash left":                    {left: "#a/b", repeated: both, open: "#a-b"},
+		"under both, with the dash left":                     {left: "#a-b", repeated: both, open: "#a/b"},
+		"under both, with the slash deleted":                 {left: "#a/b", deleted: true, repeated: both, open: "#a-b"},
+		"under both, with the dash deleted":                  {left: "#a-b", deleted: true, repeated: both, open: "#a/b"},
+		"under both, with both open":                         {repeated: both, open: "#a-b"},
+		"under both the other way around, with both open":    {repeated: []string{"#a-b", "#a/b"}, open: "#a-b"},
+		"under both the other way around, with a slash left": {left: "#a/b", repeated: []string{"#a-b", "#a/b"}, open: "#a-b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, inChannels(both...))
+			for _, channel := range both {
+				s.server.Join("wren", channel)
+			}
+			s.start(t)
+			s.catchesUp(t)
+			s.isIn(t, both...)
+			s.server.Say("wren", test.open, "seen")
+			s.reads(t, test.open, "seen")
+			other := both[1-slices.Index(both, test.open)]
+			if test.deleted {
+				s.deletes(t, test.left)
+			} else if test.left != "" {
+				if err := s.b.Part(t.Context(), s.id, test.left, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.left != "" {
+				holds(t, "the channel to be left", func() bool { return !slices.Contains(s.server.Members(test.left), "silt") })
+			}
+			s.stop()
+			rest(t.Context(), 1100*time.Millisecond)
+			moment := time.Now().Truncate(time.Second)
+			// One person can say the same twice in one second.
+			texts := []string{"missed", "missed", "more"}
+			for _, text := range texts {
+				s.server.Keep(test.open, simnet.Archived{At: moment, Nick: "wren", Text: text})
+			}
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			s.do(t, func(c *catchUp) { c.giveUp() })
+			for _, channel := range test.repeated {
+				for _, text := range texts {
+					s.server.SayBare(simnet.Bare{Source: "wren", Target: channel, Text: text, At: moment, Replayed: true})
+				}
+			}
+			want := append([]string{"seen"}, texts...)
+			s.reads(t, test.open, want...)
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.server.Say("wren", test.open, "live")
+			s.reads(t, test.open, append(want, "live")...)
+			if test.deleted {
+				s.hasNo(t, other)
+			} else if said := s.room(t, other); len(said) > 0 {
+				t.Errorf("%s reads %q", other, textsOf(said))
+			}
+		})
+	}
+}
+
+// soju lets ten messages through at once and then one every two seconds, so it
+// can still be in a channel for a while after its deletion.
+func TestADeletedChannelThatSojuIsStillInStaysEmpty(t *testing.T) {
+	for name, test := range map[string]struct {
+		repeated []string
+		goesOn   bool
+	}{
+		"fetched":                         {},
+		"repeated under both names":       {repeated: []string{"#a-b", "#a/b"}},
+		"fetched after live chat went on": {goesOn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
+			// blabbrr has only the channels in its settings that someone joined from it.
+			opens := func(channels ...string) {
+				s.do(t, func(*catchUp) {
+					for _, channel := range channels {
+						s.receives(ircconn.Line{Kind: domain.KindJoin, Target: channel, Nick: "silt", Self: true, Time: time.Now()})
+					}
+				})
+			}
+			s.start(t)
+			s.catchesUp(t)
+			opens("#a/b", "#a-b")
+			s.deletes(t, "#a-b")
+			s.stop()
+			rest(t.Context(), 1100*time.Millisecond)
+			moment := time.Now().Truncate(time.Second)
+			s.server.Keep("#a/b", simnet.Archived{At: moment, Nick: "wren", Text: "missed"})
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			opens("#a/b", "#a-b")
+			if test.goesOn {
+				s.do(t, func(c *catchUp) { c.giveUp() })
+			}
+			for _, channel := range test.repeated {
+				s.server.SayBare(simnet.Bare{Source: "wren", Target: channel, Text: "missed", At: moment, Replayed: true})
+			}
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#a/b", "missed")
+			if said := s.room(t, "#a-b"); len(said) > 0 {
+				t.Errorf("the deleted channel reads %q", textsOf(said))
+			}
+		})
+	}
+}
