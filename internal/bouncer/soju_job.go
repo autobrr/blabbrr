@@ -468,19 +468,21 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 		if err := w.fillGaps(ctx, generation, page); err != nil {
 			return err
 		}
-		if chat.Buffer == 0 && len(page.Lines) == 0 {
-			if page.Through == through {
-				return nil
-			}
-			through = page.Through
-			continue
+		if chat.Buffer != 0 || len(page.Lines) > 0 {
+			chat.Buffer, err = perform(ctx, w.bouncer, func(ctx context.Context) (domain.BufferID, error) { return w.stage(ctx, chat, page) })
 		}
-		chat.Buffer, err = perform(ctx, w.bouncer, func(ctx context.Context) (domain.BufferID, error) { return w.stage(ctx, chat, page) })
 		if errors.Is(err, history.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if chat.Buffer == 0 {
+			if page.Through == through {
+				return nil
+			}
+			through = page.Through
+			continue
 		}
 		through, complete = w.reached(chat)
 		w.moved = true
@@ -514,6 +516,8 @@ func (w *sojuImport) reached(chat history.SojuChat) (through string, complete bo
 	return through, place.Complete
 }
 
+// stage saves a page for later. A chat gets its conversation with its first
+// message, so it returns none while there is nothing to save.
 func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircconn.OldPage) (domain.BufferID, error) {
 	b := w.bouncer
 	running, err := b.running(w.network)
@@ -527,8 +531,16 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	if domain.IsChannelName(chat.Name) {
 		kind = domain.BufferChannel
 	}
+	name := running.nameOf(page)
+	if running.catchUp.deletedOld(name, &page) {
+		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
+			return 0, err
+		}
+	}
 	if chat.Buffer == 0 {
-		name := running.nameOf(page)
+		if len(page.Lines) == 0 {
+			return 0, nil
+		}
 		if running.leaving[domain.Fold(name)].deleted {
 			return 0, history.ErrNotFound
 		}

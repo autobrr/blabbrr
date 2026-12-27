@@ -233,6 +233,7 @@ func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 	}
 	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, mark, 0)
 	want := SojuDeletion{Until: theirs.Time, Unechoed: map[string][]HiddenMessage{"wren": {UnechoedMessage(answered, "bye")}}}
+	gone.Soju.At = 0
 	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
 		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
 	}
@@ -315,6 +316,10 @@ func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark, err := r.reader.SojuMark(ctx, room.Network)
+	if mark.Chats.Deleted["wren"] < 400_000 {
+		t.Errorf("the mark does not say when the chat was deleted: %+v", mark.Chats)
+	}
+	mark.Chats.Deleted = nil
 	want := MarkedChats{Gone: map[string]domain.UnixMilli{"wren": 400_000}, Hidden: map[string][]HiddenMessage{"wren": {UnechoedMessage(600_000, "unechoed")}}}
 	if err != nil || !reflect.DeepEqual(mark.Chats, want) {
 		t.Errorf("the mark holds %+v, %v, want %+v", mark.Chats, err, want)
