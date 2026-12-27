@@ -543,9 +543,9 @@ fn close_from_rows(rt: &mut Runtime<Window>, web: &Value, open: u64, other: u64,
         assert!(rt.find(&format!("room-{other}")).is_none());
         rt.key(Key::Tab.into());
         rt.frame(0.016);
-        let mut in_sidebar = false;
-        rt.update(|_, tx| in_sidebar = tx.focus_within("sidebar"));
-        assert!(in_sidebar, "Tab stays in the sidebar after closing a chat");
+        let mut in_list = false;
+        rt.update(|_, tx| in_list = tx.focus_within("rooms"));
+        assert!(in_list, "Tab stays in the chat list after closing a chat");
         replace_input(rt, "composer", "/query CopperComet");
         rt.key(Key::Enter.into());
         wait_for(rt, |s| {
