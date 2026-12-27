@@ -97,10 +97,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 		if op.run != nil {
 			flush()
 			switch {
-			case ctx.Err() == nil:
-				op.run(ctx)
 			case op.finish:
 				op.run(incoming)
+			case ctx.Err() == nil:
+				op.run(ctx)
 			case op.refuse != nil:
 				op.refuse()
 			}
