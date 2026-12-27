@@ -9,6 +9,10 @@ import {
   messageBody,
   matchingThemes,
   resolveTarget,
+  appearanceOffer,
+  previousAppearance,
+  themeChoice,
+  textSizeFor,
   themeModes,
   type Choice,
   paletteGroups,
@@ -124,6 +128,7 @@ import {
   withoutSite,
   withSite,
 } from "@/core/presentation"
+import { documentFor, documentStore, holding, type AppearanceAnswer, type AppearanceChoices } from "@/core/appearance"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
 import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
@@ -159,6 +164,8 @@ let storage: ReturnType<typeof createStorageEditor>
 let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let signingOut = false
+let savedAppearance: Record<string, unknown> = {}
+let appearanceSaved = false
 let site = ""
 let edition: Edition
 let last: {
@@ -265,8 +272,28 @@ export function configure(chosen: Edition) {
   api = chosen.api(serverApi)
 }
 
+type PreviousLook = Record<string, unknown>
+type SavedAppearance = Record<string, unknown> & {
+  readonly legacy?: { readonly server?: string; readonly username?: string; readonly previous?: PreviousLook }
+  readonly rolledBack?: { readonly server: string; readonly username: string; readonly previous: PreviousLook }
+}
+
+const choicesFrom = (previous: PreviousLook) =>
+  previousAppearance(catalog, { ...previous, size: typeof previous.size === "number" ? textSizes[previous.size] : previous.size })
+
+function appearanceDocument({ legacy, rolledBack, ...records }: SavedAppearance) {
+  const edits = rolledBack && choicesFrom(rolledBack.previous)
+  const saved = edits ? holding(records, rolledBack, edits) : records
+  if (!legacy?.previous) return legacy ? { ...saved, legacy } : saved
+  const { previous, ...owner } = legacy
+  const choices = choicesFrom(previous)
+  return choices ? { ...saved, legacy: { ...owner, choices } } : saved
+}
+
 type Input =
-  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "chooseAppearance"; change: AppearanceChoices }
+  | { op: "answerAppearance"; answer: AppearanceAnswer }
+  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; appearance?: SavedAppearance; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -329,6 +356,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       presets: async () => edition.presets(await api.presets()),
       signOut: async (): Promise<undefined> => {
         signingOut = true
+        session.forgetAppearance()
         session.stop()
         outstanding.clear()
         try {
@@ -440,7 +468,13 @@ export function input(raw: string) {
   switch (event.op) {
     case "start": {
       site = event.site
+      savedAppearance = documentFor(site, appearanceDocument(event.appearance ?? {}))
+      appearanceSaved = JSON.stringify(savedAppearance) !== JSON.stringify(event.appearance ?? {})
       session = createSession({
+        appearance: event.appearance && documentStore(savedAppearance, (saved) => {
+          savedAppearance = saved
+          appearanceSaved = true
+        }),
         api, newTag, build: event.build, preferred: event.preferred, signedIn: event.signedIn, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
@@ -515,6 +549,8 @@ export function input(raw: string) {
       session.start()
       return
     }
+    case "chooseAppearance": session.chooseAppearance(event.change); return
+    case "answerAppearance": void session.answerAppearance(event.answer); return
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
     case "answerAutobrr": session.answerAutobrr(event.accept); return
@@ -659,6 +695,17 @@ function stageFor(state: SessionState) {
   return stage.kind === "welcome" ? { ...stage, description: edition.wording.welcome } : stage
 }
 
+function appearanceFor({ owner, choices, offer }: SessionState["appearance"]) {
+  return {
+    owner, offer: appearanceOffer(offer), ...themeChoice(catalog, choices),
+    font: chatFontFor(choices.font).id, size: textSizeFor(choices.size),
+  }
+}
+
+export function appearanceRecord() {
+  return JSON.stringify(savedAppearance)
+}
+
 export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
@@ -705,7 +752,7 @@ export function drain() {
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
     effects: effects.splice(0), notifications: notifications.splice(0), opened,
     delay: !signingOut && Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
-    problem,
+    problem, appearanceSaved: appearanceSaved || undefined,
     transcript: transcript(timeline, preferences.statusMessages, roster.names, me, room),
     ...roomChanges(state, previous, day !== last?.day),
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
@@ -713,6 +760,7 @@ export function drain() {
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {
+      appearance: appearanceFor(state.appearance),
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null, state.attachmentMenu),
       outdated: state.outdated && outdatedPanel(state.outdated), support: state.support,
@@ -734,6 +782,7 @@ export function drain() {
   completed = undefined
   last = { state, name, me, day, room, command }
   problem = undefined
+  appearanceSaved = false
   return result
 }
 

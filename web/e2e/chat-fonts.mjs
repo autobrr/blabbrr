@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { chatFonts, chatFontPanel } from "../src/core/presentation/chatFont.ts"
-import { dismissPanel, openSettings, renderedFonts } from "./browser.mjs"
+import { dismissPanel, kept as keptLook, openSettings, renderedFonts, wear } from "./browser.mjs"
 
 const long = "The ferry leaves at 0700 on weekdays, 1130 on Saturdays; bring a coat, some lunch and a map. ".repeat(5).trim()
 const styled = [{ text: "Run " }, { text: "make parity", mono: true }, { text: " before " }, { text: "every", bold: true }, { text: " release", italic: true }]
@@ -131,19 +131,12 @@ async function copyLines(page) {
 }
 
 async function look(page, { theme, mode, variation }) {
-  await page.evaluate(({ theme, mode, variation }) => {
-    const value = JSON.stringify({ theme, mode, variations: variation ? { [theme]: variation } : {} })
-    localStorage.setItem("snug.theme", value)
-    dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue: value }))
-  }, { theme, mode, variation })
+  await wear(page, { theme, mode, variations: variation ? { [theme]: variation } : {} })
   await page.waitForFunction(({ theme, mode }) => document.documentElement.dataset.theme === theme && ["light dark", mode].includes(document.querySelector('meta[name="color-scheme"]').content), { theme, mode })
 }
 
 async function useFont(page, id) {
-  await page.evaluate((id) => {
-    localStorage.setItem("blabbrr.chatFont", id)
-    dispatchEvent(new StorageEvent("storage", { key: "blabbrr.chatFont", newValue: id }))
-  }, id)
+  await wear(page, { font: id })
   await page.evaluate(() => document.fonts.ready)
 }
 
@@ -162,7 +155,7 @@ async function tryFonts(page) {
   const choice = (id) => panel.locator(`[data-font="${id}"]`)
   const keep = panel.locator(".sheet-actions button").last()
   const cancel = panel.locator(".sheet-actions button").first()
-  const saved = () => page.evaluate(() => localStorage.getItem("blabbrr.chatFont"))
+  const saved = async () => (await keptLook(page)).font ?? null
   const ready = () => page.waitForFunction(() => !document.querySelector(".sheet-actions button:last-child").disabled)
 
   await page.locator('.scroller [data-row="m40"]').evaluate((row) => row.scrollIntoView({ block: "start" }))
@@ -345,7 +338,7 @@ async function touchFont(url, openHistory) {
     await page.waitForFunction(() => !document.querySelector(".sheet-actions button:last-child").disabled)
     await checkTrialInView(panel)
     await panel.locator(".sheet-actions button").last().tap()
-    assert.equal(await page.evaluate(() => localStorage.getItem("blabbrr.chatFont")), "roboto-mono")
+    assert.equal((await keptLook(page)).font, "roboto-mono")
   } finally {
     await browser.close()
   }

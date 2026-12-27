@@ -1,4 +1,5 @@
 import { chatFontFor, type ChatFont, type FontTrial } from "@/core/presentation"
+import type { AppearanceSource } from "./controller"
 
 type FontState = { readonly saved: ChatFont["id"]; readonly trial: FontTrial | null }
 
@@ -13,32 +14,16 @@ export type ChatFontController = {
 
 type Environment = {
   readonly document: Document
-  readonly storage: Pick<Storage, "getItem" | "setItem">
+  readonly source: Omit<AppearanceSource, "painted">
   readonly load: (family: string) => Promise<boolean>
 }
 
-export const chatFontKey = "blabbrr.chatFont"
-
-export function createChatFontController({ document: doc, storage, load }: Environment): ChatFontController {
+export function createChatFontController({ document: doc, source, load }: Environment): ChatFontController {
   const listeners = new Set<() => void>()
+  const read = () => chatFontFor(source.getState().choices.font).id
+  let { owner } = source.getState()
   let state: FontState = { saved: read(), trial: null }
   let turn = 0
-
-  function read() {
-    try {
-      return chatFontFor(storage.getItem(chatFontKey)).id
-    } catch {
-      return chatFontFor(null).id
-    }
-  }
-
-  function write(id: string) {
-    try {
-      storage.setItem(chatFontKey, id)
-    } catch {
-      return
-    }
-  }
 
   function change(next: FontState) {
     const { family } = chatFontFor(next.saved)
@@ -48,6 +33,16 @@ export function createChatFontController({ document: doc, storage, load }: Envir
     for (const listener of listeners) listener()
   }
 
+  function follow() {
+    const next = source.getState()
+    const saved = read()
+    const replaced = next.owner !== owner
+    if (!replaced && saved === state.saved) return
+    owner = next.owner
+    if (replaced) turn++
+    change({ saved, trial: replaced || state.trial?.id === saved ? null : state.trial })
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -55,14 +50,9 @@ export function createChatFontController({ document: doc, storage, load }: Envir
     },
     getState: () => state,
     start() {
-      const onStorage = ({ key }: StorageEvent) => {
-        if (key !== chatFontKey && key !== null) return
-        const saved = read()
-        change({ saved, trial: state.trial?.id === saved ? null : state.trial })
-      }
-      doc.defaultView?.addEventListener("storage", onStorage)
-      change(state)
-      return () => doc.defaultView?.removeEventListener("storage", onStorage)
+      const stop = source.subscribe(follow)
+      change({ ...state, saved: read() })
+      return stop
     },
     attempt(id) {
       const mine = ++turn
@@ -84,8 +74,8 @@ export function createChatFontController({ document: doc, storage, load }: Envir
     keep() {
       if (state.trial?.status !== "ready") return
       turn++
-      write(state.trial.id)
-      change({ saved: state.trial.id, trial: null })
+      source.choose({ font: state.trial.id })
+      change({ saved: read(), trial: null })
     },
     cancel() {
       turn++

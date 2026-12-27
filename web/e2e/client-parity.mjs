@@ -2,18 +2,16 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, plainLook, renderedFonts, replyKey, savePreference, wear, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
 const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" }, {
+  look: plainLook,
   prepare: async (context) => {
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => {
-      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-    })
   },
 })
 async function checkSelection(row) {
@@ -1131,10 +1129,7 @@ async function measureFonts() {
   const result = []
   for (const { id, swatch } of catalog.themes) {
     for (const mode of Object.keys(swatch)) {
-      await page.evaluate(({ theme, mode }) => {
-        const newValue = JSON.stringify({ theme, mode, variations: {} })
-        window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-      }, { theme: id, mode })
+      await wear(page, { theme: id, mode, variations: {} })
       await page.waitForFunction(({ id, mode }) =>
         document.documentElement.dataset.theme === id &&
         document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
@@ -1145,10 +1140,7 @@ async function measureFonts() {
       result.push({ id, mode, body: await family(".search-tips p"), heading: await family(".stage-title h1"), brand: await family(".brand"), mono: await family(".search-filter code") })
     }
   }
-  await page.evaluate(() => {
-    const key = "snug.theme"
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }))
-  })
+  await wear(page, plainLook)
   await page.waitForFunction(() => document.documentElement.dataset.theme === "meridian" &&
     document.querySelector('meta[name="color-scheme"]').content === "dark")
   await close()
@@ -1601,8 +1593,7 @@ try {
       for (const mode of Object.keys(swatch)) {
         for (const variant of variations.length ? variations : [null]) {
           const variation = variant?.id
-          const newValue = JSON.stringify({ theme: id, mode, variations: { [id]: variation } })
-          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+          window.wearLook({ theme: id, mode, variations: { [id]: variation } })
           const until = performance.now() + 5000
           while (root.dataset.theme !== id || root.dataset.variation !== variation || document.querySelector('meta[name="color-scheme"]').content !== mode) {
             if (performance.now() > until) throw new Error(`Could not apply ${id} in ${mode} mode`)
@@ -1635,10 +1626,7 @@ try {
   const privateRooms = []
   const query = page.locator('.sidebar .room[aria-current="page"]', { hasText: "CopperComet" })
   const heading = page.locator('[data-group="direct"] .list-label')
-  await page.evaluate(() => {
-    const newValue = JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })
-    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-  })
+  await wear(page, { ...plainLook, variations: {} })
   await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
   for (const [size, value] of textSizes.entries()) {
     await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)

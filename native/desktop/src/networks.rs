@@ -321,7 +321,7 @@ impl Window {
     pub fn sidebar_rooms(&self) -> El {
         let sidebar = &self.chat.sidebar;
         let rem = self.rem();
-        let mut kit = Kit::neutral(scheme(selected(&self.settings)) == "dark");
+        let mut kit = Kit::neutral(scheme(selected(&self.look)) == "dark");
         kit.c.layer_02 = sidebar_colors().bg;
         kit.c.bg_accent = blue();
         let mut list = chat_list("rooms")

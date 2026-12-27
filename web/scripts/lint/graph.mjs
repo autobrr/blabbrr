@@ -11,15 +11,16 @@ const fonts = [
 
 export const modules = {
   protocol: { imports: [], packages: ["zod"] },
+  "core/appearance": { imports: [], packages: [] },
   "core/compat": { imports: ["protocol"], packages: [] },
   "core/uploads": { imports: ["protocol"], packages: [] },
   "core/transport": { imports: ["core/uploads", "protocol"], packages: [] },
   "core/timeline": { imports: ["protocol"], packages: [] },
   "core/preferences": { imports: ["protocol"], packages: [] },
   "core/emoji": { imports: [], packages: [] },
-  "core/presentation": { imports: ["core/emoji", "core/uploads", "core/roster", "protocol", "core/timeline"], packages: [] },
+  "core/presentation": { imports: ["core/appearance", "core/emoji", "core/uploads", "core/roster", "protocol", "core/timeline"], packages: [] },
   "core/media": { imports: ["protocol"], packages: ["magic-bytes.js"] },
-  "core/session": { imports: ["core/compat", "core/uploads", "core/media", "core/roster", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
+  "core/session": { imports: ["core/appearance", "core/compat", "core/uploads", "core/media", "core/roster", "protocol", "core/transport", "core/timeline", "core/preferences"], packages: [] },
   "core/alerts": { imports: [], packages: [] },
   "core/roster": { imports: ["protocol"], packages: [] },
   "ui/primitives": { imports: [], packages: components },
@@ -70,9 +71,9 @@ export const modules = {
     ],
     packages: screen,
   },
-  native: { imports: ["core/emoji", "core/roster", "core/presentation", "protocol", "core/transport", "core/session", "core/timeline"], packages: [] },
+  native: { imports: ["core/appearance", "core/emoji", "core/roster", "core/presentation", "protocol", "core/transport", "core/session", "core/timeline"], packages: [] },
   app: {
-    imports: ["protocol", "core/media", "core/transport", "core/session", "core/alerts", "ui/kit", "ui/primitives", "ui/theme", "ui/shell"],
+    imports: ["protocol", "core/media", "core/presentation", "core/transport", "core/session", "core/alerts", "ui/kit", "ui/primitives", "ui/theme", "ui/shell"],
     packages: [...screen, ...fonts, "@jsquash/webp", "react-dom", "workbox-window", "virtual:pwa-register"],
   },
 }

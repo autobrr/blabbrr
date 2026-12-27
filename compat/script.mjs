@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 import { Readable } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { documentStore } from "@/core/appearance"
 import { createSession } from "@/core/session"
 import { messagesOf } from "@/core/timeline"
 import { createApi, openStream } from "@/core/transport"
@@ -163,8 +164,11 @@ async function neighbour(nick, address) {
 export async function play({ root, irc, version }) {
   const { answers, record: note } = recorder()
   const heard = new Set()
+  const holders = new Map()
+  const appearance = documentStore({})
   const record = (name, value) => {
     note(name, value)
+    if (/ \/api\/auth\/(setup|login|me) 20[01]$/.test(name)) holders.set(name, value.userId)
     if (name === "event message") heard.add(value.text)
   }
   const unreadable = []
@@ -184,7 +188,7 @@ export async function play({ root, irc, version }) {
   const start = () => {
     const api = watched(createApi({ root, fetch: wire.fetch }), { online: wire.online, failures: unreadable, calls })
     const session = createSession({
-      api, build,
+      api, build, appearance,
       uploadDevice: { site: root + "/", approval: () => false },
       openStream: (handlers) => openStream({ ...handlers, onNotification: (alert) => alerts.push(alert) }, platform),
     })
@@ -253,9 +257,16 @@ export async function play({ root, irc, version }) {
     await members()
     await chat("still there?")
 
+    session.chooseAppearance({ font: "inter" })
     session.stop()
     ;({ api, session } = start())
     await live()
+    assert.deepEqual(state().appearance.choices, { font: "inter" }, "The restored session lost its local appearance")
+    assert.equal(state().appearance.offer, null, "The restored session offered its own appearance")
+    assert.equal(holders.size, 3, "Setup, sign-in and restore did not all answer: " + [...holders.keys()].join(", "))
+    const ids = new Set(holders.values())
+    assert.equal(ids.size, 1, "Setup, sign-in and restore named different users")
+    assert.equal(typeof [...ids][0], state().support["user-identity"] ? "string" : "undefined", "The user ID does not match the feature list")
     assert.equal((await api.serverVersion())?.version, version, "The server did not report its version")
     session.open(room().id)
     await line("line " + chatter, "the newest page")

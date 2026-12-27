@@ -21,7 +21,7 @@ impl Window {
             self.size_index(),
             self.device_state(),
             self.form.example_time,
-            &self.look(),
+            &self.shown_look(),
         ) else {
             return drawer.child(chrome::close());
         };
@@ -200,6 +200,7 @@ impl Window {
                 let inset = (0.5 * width - 8.5 * rem).clamp(0.375 * rem, rem);
                 let compact = width - 2. * inset < 25. * rem;
                 body = body
+                    .children(self.previous_appearance().map(|group| group.px(inset)))
                     .child(self.theme_setting(compact).px(inset))
                     .child(self.size_setting(&panel.text_setting).px(inset))
                     .children(self.font_setting(small).map(|group| group.px(inset)));
@@ -432,16 +433,14 @@ impl Window {
                     )
                     .px(0.125 * rem)
                     .on_press(move |s: &mut Window| {
-                        s.settings["size"] = json!(i);
-                        s.version += 1;
-                        s.persist()
+                        s.wear(json!({"size": layout::SIZE_IDS[i]}));
                     }),
             );
         }
         setting(1, &text.title, &text.hint, rem).child(sizes)
     }
     fn size_index(&self) -> usize {
-        size_index(&self.settings)
+        size_index(&self.look)
     }
     pub fn rem(&self) -> f32 {
         SIZES[self.size_index()]
@@ -454,13 +453,13 @@ impl Window {
     }
 }
 
-fn size_index(settings: &Value) -> usize {
-    settings["size"].as_u64().unwrap_or(layout::DEFAULT_SIZE) as usize % SIZES.len()
+fn size_index(look: &Value) -> usize {
+    look["size"].as_u64().unwrap_or(layout::DEFAULT_SIZE) as usize % SIZES.len()
 }
 
 /// The text size a window opens with, before it has state to ask.
-pub(super) fn rem_of(settings: &Value) -> f32 {
-    SIZES[size_index(settings)]
+pub(super) fn rem_of(look: &Value) -> f32 {
+    SIZES[size_index(look)]
 }
 
 /// A choice between two that this device keeps, keyed `key`, with `off` first.

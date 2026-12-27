@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, openSettings, plainLook } from "./browser.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use the disposable IRC simulator")
 const { browser, page, problems } = await openPage({ width: 1280, height: 900 }, { reducedMotion: "reduce" }, {
+  look: plainLook,
   async prepare(context) {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })))
   },
 })
 page.setDefaultTimeout(6000)

@@ -7,4 +7,4 @@ configure({
   presets: ({ custom }) => ({ custom }),
 })
 
-export { drain, frames, input, query, response } from "./rune"
+export { appearanceRecord, drain, frames, input, query, response } from "./rune"

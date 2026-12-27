@@ -14,8 +14,9 @@ import { TooltipProvider } from "@/ui/primitives"
 import { announceUpdate, AppNotices, AppShell } from "@/ui/shell"
 import { catalog, createChatFontController, createThemeController, fontLoader, ThemeProvider } from "@/ui/theme"
 
+import { appearanceSource, appearanceStore, followTextSize } from "./appearance"
 import { prepareImage } from "./image"
-import { browserSignIn } from "./oidc"
+import { browserSignIn, returnedFromProvider } from "./oidc"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
 import { engaged, followUpdates } from "./update"
@@ -24,17 +25,6 @@ const lastRoom = stored<number | null>("snug.lastRoom", (value) => typeof value 
 const tooltipDelayMs = 350
 const tooltipGraceMs = 250
 
-const storage = { getItem: (key: string) => localStorage.getItem(key), setItem: (key: string, value: string) => localStorage.setItem(key, value) }
-const theme = createThemeController({
-  document,
-  storage,
-  systemDark: matchMedia("(prefers-color-scheme: dark)"),
-  catalog,
-})
-theme.start()
-const chatFont = createChatFontController({ document, storage, load: fontLoader(document) })
-chatFont.start()
-const looks = { controller: theme, chatFont }
 followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
@@ -44,6 +34,8 @@ const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({
+  appearance: appearanceStore(window),
+  justSignedIn: returnedFromProvider(location.search),
   api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered,
   image: prepareImage,
   async prepareUpload(attachment) {
@@ -60,6 +52,13 @@ const session = createSession({
     },
   },
 })
+const source = appearanceSource(session)
+const theme = createThemeController({ document, source, systemDark: matchMedia("(prefers-color-scheme: dark)"), catalog })
+theme.start()
+const chatFont = createChatFontController({ document, source, load: fontLoader(document) })
+chatFont.start()
+followTextSize(document.documentElement, session)
+const looks = { controller: theme, chatFont }
 const signIn = await browserSignIn(session)
 if (signIn) followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })

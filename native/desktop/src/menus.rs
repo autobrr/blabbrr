@@ -287,7 +287,7 @@ impl Window {
         };
         let rem = self.rem();
         let mut kit =
-            Kit::neutral(scheme(selected(&self.settings)) == "dark").with_text_scale(rem / 14.);
+            Kit::neutral(scheme(selected(&self.look)) == "dark").with_text_scale(rem / 14.);
         kit.ty.ui_compact = TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem);
         kit.radius.md = radius_md(rem);
         kit.radius.sm = radius_sm(rem);

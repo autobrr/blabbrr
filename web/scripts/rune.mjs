@@ -199,6 +199,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
   "pub const DEFAULT_SIZE:u64=" + textSizes.indexOf("default") + ";",
   "pub const SIZES:&[f32]=&[" + sizes.map((n) => n + "f32").join(",") + "];",
+  "pub const SIZE_IDS:&[&str]=&" + JSON.stringify(textSizes) + ";",
   "pub const TEXT_LABELS:&[&str]=&" + JSON.stringify(textSizes.map((key) => textLabels[key])) + ";",
   "#[derive(serde::Serialize,serde::Deserialize,Debug,Clone,Copy,PartialEq)] #[serde(rename_all=\"lowercase\")] pub enum Section {" + sectionNames.join(",") + "}",
 ].join("\n"))

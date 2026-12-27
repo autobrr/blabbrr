@@ -1,8 +1,9 @@
 import { ChevronRight } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useRef } from "react"
 
-import { appearance, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
+import { appearance, appearanceOffer, chatFontFor, chatFontLabels, chatFontPanel, toolLabels, type ChatFont } from "@/core/presentation"
 
+import { useSession, useSessionState } from "../kit"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { SchemeChoice, Swatch, ThemeDetails, useChatFont, useThemeState } from "../theme"
 import { FontPreview } from "../timeline"
@@ -11,10 +12,29 @@ import { TextSettings } from "./TextSettings"
 export function AppearanceSettings({ onThemes }: { readonly onThemes: () => void }) {
   return (
     <>
+      <PreviousAppearance />
       <ThemeSettings onThemes={onThemes} />
       <TextSettings />
       <FontSettings />
     </>
+  )
+}
+
+function PreviousAppearance() {
+  const session = useSession()
+  const panel = appearanceOffer(useSessionState((state) => state.appearance.offer))
+  const headingId = useId()
+  if (!panel) return null
+  return (
+    <div className="setting" role="group" aria-labelledby={headingId} data-appearance-offer="">
+      <h3 id={headingId}>{panel.title}</h3>
+      <p className="settings-hint">{panel.hint}</p>
+      <div className="grid grid-cols-2 gap-2">
+        {panel.actions.map(({ answer, label }) => (
+          <Button key={answer} type="button" variant={answer === "keep" ? "default" : "outline"} onClick={() => { void session.answerAppearance(answer) }}>{label}</Button>
+        ))}
+      </div>
+    </div>
   )
 }
 

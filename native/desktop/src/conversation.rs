@@ -192,7 +192,7 @@ impl Window {
         true
     }
     pub(super) fn panel_shortcut(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.chat.auth != Auth::Open
+        if !self.chatting()
             || self.overlay.is_some()
             || self.viewer.is_some()
             || self.chat.autobrr.is_some()

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, dismissPanel, openPage, openSettings } from "./browser.mjs"
+import { baseUrl, dismissPanel, openPage, openSettings, plainLook } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR__DEMO_PORT)
 assert(process.env.BLABBRR__DEMO_DIR)
 const { browser, page, problems } = await openPage({ width: 1280, height: 900 }, { reducedMotion: "reduce" }, {
+  look: plainLook,
   async prepare(context) {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })))
   },
 })
 page.setDefaultTimeout(7500)

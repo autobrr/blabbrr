@@ -1,22 +1,29 @@
 import { describe, expect, it } from "vitest"
 
-import { chatFontKey, createChatFontController } from "./chatFont"
+import { createChatFontController } from "./chatFont"
 
-function rig({ stored, blocked = false }: { stored?: string; blocked?: boolean } = {}) {
+const chatFontKey = "font"
+
+function rig({ stored }: { stored?: string } = {}) {
   const values = new Map(stored === undefined ? [] : [[chatFontKey, stored]])
   const loads: Array<{ family: string; settle: (loaded: boolean) => Promise<void> }> = []
+  const watchers = new Set<() => void>()
+  let state = { owner: 1, choices: { font: stored } }
+  const publish = (font: string, owner = state.owner) => {
+    values.set(chatFontKey, font)
+    state = { owner, choices: { font } }
+    for (const watcher of watchers) watcher()
+  }
   document.documentElement.style.removeProperty("--chat-font")
   const fonts = createChatFontController({
     document,
-    storage: {
-      getItem: (key) => {
-        if (blocked) throw new Error("blocked")
-        return values.get(key) ?? null
+    source: {
+      getState: () => state,
+      subscribe(watcher) {
+        watchers.add(watcher)
+        return () => watchers.delete(watcher)
       },
-      setItem: (key, value) => {
-        if (blocked) throw new Error("blocked")
-        values.set(key, value)
-      },
+      choose: ({ font = "" }) => { publish(font) },
     },
     load: (family) => new Promise((resolve) => {
       loads.push({ family, settle: async (loaded) => { resolve(loaded); await Promise.resolve(); await Promise.resolve() } })
@@ -28,11 +35,7 @@ function rig({ stored, blocked = false }: { stored?: string; blocked?: boolean }
     if (load === undefined) throw new Error("no such load")
     await load.settle(loaded)
   }
-  const elsewhere = (value: string) => {
-    values.set(chatFontKey, value)
-    dispatchEvent(new StorageEvent("storage", { key: chatFontKey, newValue: value }))
-  }
-  return { fonts, values, loads, settle, stop, elsewhere, face: () => document.documentElement.style.getPropertyValue("--chat-font") }
+  return { fonts, values, loads, settle, stop, elsewhere: publish, face: () => document.documentElement.style.getPropertyValue("--chat-font") }
 }
 
 describe("choosing a chat font", () => {
@@ -95,12 +98,13 @@ describe("choosing a chat font", () => {
     expect(fonts.getState().saved).toBe("fira-code")
   })
 
-  it("keeps the choice for this visit when storage is blocked", async () => {
-    const { fonts, settle, face } = rig({ blocked: true })
-    fonts.attempt("inter")
+  it("drops a font that was tried when the account changes", async () => {
+    const { fonts, loads, settle, elsewhere, face } = rig({ stored: "inter" })
+    fonts.attempt("fira-code")
+    elsewhere("theme", 2)
     await settle(0, true)
     fonts.keep()
-    expect(fonts.getState().saved).toBe("inter")
-    expect(face()).toContain("Inter Variable")
+    expect(fonts.getState()).toEqual({ saved: "theme", trial: null })
+    expect([loads.length, face()]).toEqual([1, ""])
   })
 })

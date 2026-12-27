@@ -28,6 +28,7 @@ import {
   type ImageMode, type DestinationList,
 } from "@/protocol"
 
+import { createAppearance, documentStore, type AppearanceAnswer, type AppearanceChoices, type AppearanceState, type AppearanceStore } from "../appearance"
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -92,6 +93,7 @@ function accessFor(reply: SetupState | Account) {
 }
 
 export type SessionState = {
+  readonly appearance: AppearanceState
   readonly autobrr: AutobrrPrompt | null
   readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
@@ -131,6 +133,7 @@ export type SessionState = {
 export type Cancel = () => void
 
 export type SessionOptions = {
+  readonly appearance?: AppearanceStore
   readonly autobrrDialogs?: boolean
   readonly build?: Build
   readonly api: Pick<
@@ -192,6 +195,7 @@ export type SessionOptions = {
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
   readonly signedIn?: boolean
+  readonly justSignedIn?: boolean
   readonly newTag?: () => string
   readonly now?: () => number
   readonly later?: (run: () => void, delayMs: number) => Cancel
@@ -209,7 +213,11 @@ export type Session = {
   readonly subscribe: (listener: () => void) => Cancel
   readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
-  readonly start: () => void
+  readonly start: (justSignedIn?: boolean) => void
+  readonly chooseAppearance: (change: AppearanceChoices) => void
+  readonly answerAppearance: (answer: AppearanceAnswer) => Promise<void>
+  readonly paintedAppearance: (paint: unknown) => void
+  readonly forgetAppearance: () => void
   readonly recheck: () => void
   readonly compared: () => Promise<void>
   readonly stop: () => void
@@ -286,12 +294,13 @@ export type Session = {
 }
 
 const initial: SessionState = {
+  appearance: { owner: 0, choices: {}, offer: null },
   autobrr: null,
   operatorPrompt: null,
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -366,7 +375,22 @@ export function createSession(options: SessionOptions): Session {
   const resume = () => {
     for (const listener of [...resumes]) listener()
   }
-  let state: SessionState = { ...initial, support: api.support(options.build ? [] : null) }
+  let justSignedIn = options.justSignedIn === true
+  const looks = createAppearance({ site: options.uploadDevice.site, store: options.appearance ?? documentStore({}) }, (appearance) => {
+    const answered = state.appearance.offer?.gate && !appearance.offer?.gate
+    patch({ appearance })
+    if (!answered || state.active === null) return
+    considerRead(state.active)
+    watchMentions()
+  }, () => {
+    accountProbe = undefined
+    if (state.auth === "open") void checkSession()
+    else if (state.auth === "checking") arrive()
+  })
+  looks.resume(options.signedIn !== false && !justSignedIn)
+  let unfollowLooks: Cancel | undefined
+  let userId: string | null = null
+  let state: SessionState = { ...initial, appearance: looks.state(), support: api.support(options.build ? [] : null) }
   let stream: Stream | null = null
   let leaving: Promise<void> | undefined
   let credentialVersion = 0
@@ -694,6 +718,7 @@ export function createSession(options: SessionOptions): Session {
   const clearAccount = () => {
     access.reset()
     accountRevision++
+    userId = null
     bookmarks = undefined
     heldUnread = null
     preferred = null
@@ -708,7 +733,7 @@ export function createSession(options: SessionOptions): Session {
     preloads.clear()
     confirmedOrder = []
     places = null
-    patch({ ...initial, auth: "locked", access: state.access, support: state.support })
+    patch({ ...initial, appearance: looks.state(), auth: "locked", access: state.access, support: state.support })
   }
 
   const unanswered = () =>
@@ -740,7 +765,8 @@ export function createSession(options: SessionOptions): Session {
     const interrupted = state.uploads.size > 0
     const exposed = transfers.mayBePublic()
     disconnect()
-    updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
+    const support = options.build ? state.support : api.support(null)
+    updateLink("idle", { appearance: looks.leave(), auth: "locked", username: reason === "expired" ? state.username : null, support })
     if (reason === "signOut") {
       clearAccount()
     } else {
@@ -889,7 +915,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (state.auth !== "open" || !attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
+    if (state.auth !== "open" || state.appearance.offer?.gate || !attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -942,7 +968,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const mentionsInView = () => {
-    if (!onScreen || !attending || heldUnread === onScreen.buffer || state.active !== onScreen.buffer) return null
+    if (!onScreen || state.appearance.offer?.gate || !attending || heldUnread === onScreen.buffer || state.active !== onScreen.buffer) return null
     const room = bufferOf(onScreen.buffer)
     if (!room || room.mentions === 0) return null
     const ids = onScreen.ids.filter(unreadMentions(room))
@@ -1224,6 +1250,7 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        if (!options.build) confirmUser()
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
         if (gone.size > 0) drop(gone, current?.network ?? 0)
         catchUp()
@@ -1331,10 +1358,13 @@ export function createSession(options: SessionOptions): Session {
     try {
       const account = await probe
       if (accountProbe === probe && state.auth === "open") {
-        if (account.username !== state.username) {
+        if (account.username !== state.username || (userId !== null && account.userId !== undefined && account.userId !== userId)) {
           lock("expired")
           return
         }
+        if (account.userId) userId = account.userId
+        if (looks.held()) confirmUser()
+        else patch({ appearance: enterAppearance(account, state.appearance.offer?.gate ?? false) })
         patch({
           access: accessFor(account), method: account.method ?? "password",
           localHosting: state.link === "live" ? hostingFor(account) : checkingHosting,
@@ -1376,7 +1406,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const block = (found: Outdated, account?: Account) => {
-    const identity = account && identify(account)
+    const identity = account && { ...identify(account), appearance: enterAppearance(account, false) }
     const unconfirmed = [...state.timelines].flatMap(([buffer, timeline]) =>
       timeline.pending.filter(line => line.status === "sending" || line.status === "waiting").map(line => ({ buffer, tag: line.tag })))
     const notice = transfers.mayBePublic() ? "Your upload stopped. A file may already be public."
@@ -1412,6 +1442,7 @@ export function createSession(options: SessionOptions): Session {
     }
     comparisonDue = false
     patch({ support: api.support(listed) })
+    confirmUser()
     passed()
   }
 
@@ -1460,13 +1491,24 @@ export function createSession(options: SessionOptions): Session {
 
   const identify = (account: Account) => {
     const { username } = account
-    if (state.username !== null && state.username !== username) clearAccount()
+    if (state.username !== null && (state.username !== username || (userId !== null && account.userId !== undefined && account.userId !== userId))) clearAccount()
+    userId = account.userId ?? null
     return { username, access: accessFor(account), method: account.method ?? "password" }
+  }
+
+  const enterAppearance = (account: Account, gating: boolean) => {
+    const fresh = justSignedIn
+    justSignedIn = false
+    return looks.enter({ username: account.username, userId: account.userId ?? null, confirmed: state.support["user-identity"] }, fresh, gating)
+  }
+
+  const confirmUser = () => {
+    if (state.auth === "open" && userId !== null && state.support["user-identity"]) looks.confirm(userId)
   }
 
   const connect = (account: Account) => {
     transfers.clear()
-    patch({ auth: "open", ...identify(account), localHosting: hostingFor(account), active: state.synced ? state.active : null })
+    patch({ auth: "open", ...identify(account), appearance: enterAppearance(account, true), localHosting: hostingFor(account), active: state.synced ? state.active : null })
     if (stream) return
     stream = options.openStream({ onEvent, onStatus, hold })
     if (state.active === null && preferred) {
@@ -1477,6 +1519,7 @@ export function createSession(options: SessionOptions): Session {
 
   const admit = async (request: Promise<Account>) => {
     const account = await request
+    justSignedIn = true
     await compare(() => connect(account), account)
     if (state.auth === "locked" || state.auth === "setup") {
       throw new ApiError("unauthorized", "The server ended this sign-in. Try again.", 401)
@@ -1500,7 +1543,10 @@ export function createSession(options: SessionOptions): Session {
         if (turn !== comparisonTurn) return
         if (!(error instanceof ApiError && error.failure === "unauthorized")) unanswered()
         else if (state.outdated?.signedIn) lock("expired")
-        else return refreshAccess()
+        else {
+          patch({ appearance: looks.leave() })
+          return refreshAccess()
+        }
       },
     ))
   }
@@ -1726,7 +1772,9 @@ export function createSession(options: SessionOptions): Session {
       return () => resumes.delete(listener)
     },
     getState: () => state,
-    start() {
+    start(returned = false) {
+      if (returned) justSignedIn = true
+      unfollowLooks ??= looks.follow()
       transfers.clear()
       patch({ auth: "checking" })
       arrive()
@@ -1738,7 +1786,13 @@ export function createSession(options: SessionOptions): Session {
       arrive()
     },
     compared,
+    chooseAppearance: (change) => looks.choose(change),
+    answerAppearance: (answer) => looks.answer(answer),
+    paintedAppearance: (paint) => looks.painted(paint),
+    forgetAppearance: () => patch({ appearance: looks.leave() }),
     stop() {
+      unfollowLooks?.()
+      unfollowLooks = undefined
       disconnect()
       patch({ roster: roster.clear() })
       updateLink("idle")
@@ -1837,7 +1891,7 @@ export function createSession(options: SessionOptions): Session {
     },
     followNotification() {
       const { notification } = state
-      if (!notification || state.auth !== "open" || !state.synced) return false
+      if (!notification || state.auth !== "open" || state.appearance.offer?.gate || !state.synced) return false
       const { buffer, message } = notification
       if (!bufferOf(buffer)) {
         if (countedUpTo >= message) patch({ notification: null })

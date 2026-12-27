@@ -1,4 +1,6 @@
-use super::*;
+use super::{appearance_offer::open, provider::Keyring, *};
+use blabbrr_core::SessionStore;
+use std::sync::Arc;
 
 fn ready(rt: &mut Runtime<Window>) {
     rt.settle_all();
@@ -71,16 +73,17 @@ fn open_appearance(rt: &mut Runtime<Window>) {
 
 fn use_look(rt: &mut Runtime<Window>, sample: &Value) {
     let theme = string(&sample["theme"]);
-    let settings = &mut rt.state.settings;
-    settings["theme"] = json!(theme);
-    settings["light"] = json!(sample["mode"] == "light");
-    settings["variations"] = match sample["variation"].as_str() {
-        Some(id) => json!({theme: id}),
-        None => json!({}),
-    };
-    settings["chatFont"] = sample["font"].clone();
-    settings["size"] = sample["size"].clone();
-    rt.state.version += 1;
+    let look = json!({
+        "theme": theme,
+        "light": sample["mode"] == "light",
+        "variations": match sample["variation"].as_str() {
+            Some(id) => json!({theme: id}),
+            None => json!({}),
+        },
+        "chatFont": sample["font"],
+        "size": sample["size"],
+    });
+    put_on(rt, look);
     ready(rt);
 }
 
@@ -104,7 +107,7 @@ fn try_fonts(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(preview_family(rt), platform_family(&kept["message"]));
     assert_eq!(family(rt, "setting-title-2"), controls);
     compare_families(rt, before);
-    assert!(rt.state.settings["chatFont"].is_null());
+    assert_eq!(rt.state.look["chatFont"], "theme");
     let drawer = element(rt, "drawer").rect;
     let save = element(rt, "font-keep").rect;
     assert!(save[1] + save[3] <= drawer[1] + drawer[3] + 1.);
@@ -121,7 +124,7 @@ fn try_fonts(rt: &mut Runtime<Window>, web: &Value) {
     ready(rt);
     assert_eq!(rt.state.screen, Screen::None);
     compare_families(rt, before);
-    assert!(rt.state.settings["chatFont"].is_null());
+    assert_eq!(rt.state.look["chatFont"], "theme");
 
     open_appearance(rt);
     assert_eq!(chosen(rt), ["theme"]);
@@ -141,7 +144,7 @@ fn try_fonts(rt: &mut Runtime<Window>, web: &Value) {
     ready(rt);
     assert_eq!(chosen(rt), ["jetbrains-mono"]);
     assert_focused(rt, "font-jetbrains-mono");
-    assert_eq!(rt.state.settings["chatFont"], "jetbrains-mono");
+    assert_eq!(rt.state.look["chatFont"], "jetbrains-mono");
     assert_eq!(
         element(rt, "summary-Appearance").text.as_deref(),
         web["summary"].as_str()
@@ -282,7 +285,7 @@ fn open_picker(rt: &mut Runtime<Window>) {
     ready(rt);
     assert_eq!(rt.state.screen, Screen::Settings);
     assert_eq!(rt.state.form.section(), Some(layout::Section::Appearance));
-    assert_eq!(rt.state.settings["theme"], "meridian");
+    assert_eq!(rt.state.look["theme"], "meridian");
     rt.key(Key::Escape.into());
     ready(rt);
 }
@@ -293,17 +296,21 @@ fn chat_fonts() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
-    rt.state.settings["theme"] = json!("meridian");
-    rt.state.settings["light"] = json!(false);
-    rt.state.version += 1;
+    put_on(
+        &mut rt,
+        json!({"theme": "meridian", "light": false, "chatFont": "theme"}),
+    );
     ready(&mut rt);
     try_fonts(&mut rt, &web);
-    let settings = rt.state.settings.to_string();
+    let server = string(&rt.state.settings["server"]).to_owned();
+    let settings = json!({
+        "server": server, "remember": true, "appearance": rt.state.settings["appearance"],
+    });
     drop(rt);
 
-    let mut rt = focused_window((1280., 800.));
-    rt.state.settings = serde_json::from_str(&settings).unwrap();
-    rt.state.version += 1;
+    let keyring = Arc::new(Keyring::default());
+    keyring.save(&format!("{server}/api"), Some("session=fixture"));
+    let mut rt = open(settings, &server, &keyring);
     wait_until(&mut rt, |rt| rt.find("msg-84").is_some());
     ready(&mut rt);
     compare_families(&rt, &web["kept"]);

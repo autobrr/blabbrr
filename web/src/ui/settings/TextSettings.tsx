@@ -1,11 +1,13 @@
 import { useId } from "react"
 
-import { textSetting } from "@/core/presentation"
+import { textLabels, textSetting, textSizeFor, textSizes } from "@/core/presentation"
+import { useSession } from "../kit"
 import { ToggleGroup, ToggleGroupItem } from "../primitives"
-import { chooseText, isTextSize, textLabels, textSize, textSizes } from "./text"
+import { useTextSize } from "./text"
 
 export function TextSettings() {
-  const size = textSize.useValue()
+  const session = useSession()
+  const size = useTextSize()
   const headingId = useId()
   const hintId = useId()
   return (
@@ -19,9 +21,7 @@ export function TextSettings() {
         aria-label={textSetting.title}
         value={size}
         onValueChange={(value) => {
-          if (isTextSize(value)) {
-            chooseText(value)
-          }
+          if (value !== "") session.chooseAppearance({ size: textSizeFor(value) })
         }}
       >
         {textSizes.map((choice) => (

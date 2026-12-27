@@ -1,6 +1,7 @@
 export { catalog } from "./catalog.gen"
 export type { Catalog, Scheme, Theme } from "./catalog"
 export { appearance, appearanceKeys, matchingThemes, resolveTarget, themeModes, type Choice, type Mode } from "./appearance"
+export { appearanceOffer, previousAppearance, textSizeFor, themeChoice, type AppearanceChoices } from "./looks"
 export { chatFontFor, chatFontLabels, chatFontPanel, chatFonts, type ChatFont, type FontTrial } from "./chatFont"
 export { fontPreview } from "./fontPreview"
 export { memberButton, placeName, topicFormat, topicSettings, motdHint } from "./topic"

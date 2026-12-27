@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 
-import { paintKey, paintStored } from "./boot"
-import { catalog, type Catalog, type Theme } from "@/core/presentation"
-import { choiceKey, createThemeController, readChoice, resolveTarget, type Choice, type Mode } from "./controller"
+import { paintStored } from "./boot"
+import { catalog, previousAppearance, themeChoice, type AppearanceChoices, type Catalog, type Theme } from "@/core/presentation"
+import { createThemeController, resolveTarget, type AppearanceSource, type Choice, type Mode } from "./controller"
+
+const choiceKey = "choice"
+const paintKey = "paint"
+
+function readChoice(catalog: Catalog, stored: string | null): Choice {
+  const value = () => {
+    try {
+      return JSON.parse(stored ?? "") as unknown
+    } catch {
+      return null
+    }
+  }
+  return themeChoice(catalog, previousAppearance(catalog, value()) ?? {})
+}
 
 const swatch = { background: "#fff", foreground: "#000", primary: "#00f", sidebar: "#eee" }
 const entry = (id: string, more: Partial<Theme> = {}): Theme => ({
@@ -54,7 +68,7 @@ function livePage(): Document {
   return document
 }
 
-function rig(options: { stored?: Record<string, string>; dark?: boolean; storage?: "broken"; catalog?: Catalog; sheetTimeoutMs?: number; live?: boolean } = {}) {
+function rig(options: { stored?: Record<string, string>; dark?: boolean; catalog?: Catalog; sheetTimeoutMs?: number; live?: boolean } = {}) {
   const doc = options.live === true ? livePage() : page()
   const values = new Map(Object.entries(options.stored ?? {}))
   const listeners = new Set<() => void>()
@@ -63,20 +77,36 @@ function rig(options: { stored?: Record<string, string>; dark?: boolean; storage
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }
-  const storage =
-    options.storage === "broken"
-      ? {
-          getItem: (): string => {
-            throw new Error("storage is blocked")
-          },
-          setItem: (): void => {
-            throw new Error("storage is blocked")
-          },
-        }
-      : { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value) }
+  const watchers = new Set<() => void>()
+  let state = { owner: 1, choices: JSON.parse(values.get(choiceKey) ?? "{}") as AppearanceChoices }
+  const publish = (choices: AppearanceChoices, owner = state.owner) => {
+    state = { owner, choices }
+    for (const watcher of watchers) watcher()
+  }
+  const elsewhere = ({ key, newValue }: StorageEvent) => {
+    if (key === choiceKey) publish(JSON.parse(newValue ?? "{}") as AppearanceChoices)
+  }
+  const source: AppearanceSource = {
+    getState: () => state,
+    subscribe(watcher) {
+      watchers.add(watcher)
+      if (options.live) window.addEventListener("storage", elsewhere)
+      return () => {
+        watchers.delete(watcher)
+        window.removeEventListener("storage", elsewhere)
+      }
+    },
+    choose(change) {
+      const choices = { ...state.choices, ...change, variations: { ...state.choices.variations, ...change.variations } }
+      if (JSON.stringify(choices) === JSON.stringify(state.choices)) return
+      values.set(choiceKey, JSON.stringify(choices))
+      publish(choices)
+    },
+    painted: (paint) => { values.set(paintKey, JSON.stringify(paint)) },
+  }
   const controller = createThemeController({
     document: doc,
-    storage,
+    source,
     systemDark: system as unknown as MediaQueryList,
     catalog: options.catalog ?? small,
     sheetTimeoutMs: options.sheetTimeoutMs,
@@ -91,7 +121,7 @@ function rig(options: { stored?: Record<string, string>; dark?: boolean; storage
       listener()
     }
   }
-  return { doc, controller, values, answer, turnSystem }
+  return { doc, controller, values, answer, turnSystem, publish }
 }
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -227,7 +257,7 @@ describe("the controller", () => {
   })
 
   test.each(["load", "error"] as const)("a mode change survives a delayed theme %s", async (event) => {
-    const { controller, values, answer } = rig()
+    const { controller, values, answer } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "home" }) } })
     controller.start()
     controller.choose({ theme: "both" })
     controller.choose({ mode: "dark" })
@@ -293,6 +323,41 @@ describe("the controller", () => {
     expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, shown: { id: "ink" } })
   })
 
+  test("choosing the saved theme again ends the preview of another", async () => {
+    const { doc, controller, answer } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "home", variations: {} }) } })
+    controller.start()
+    controller.preview("paper")
+    await answer("paper", "load")
+    controller.choose({ theme: "home" })
+    controller.preview(null)
+    expect(facts(doc)).toMatchObject({ theme: "home", scheme: "light dark" })
+    expect(controller.getState()).toMatchObject({ chosen: { id: "home" }, shown: { id: "home" } })
+  })
+
+  test("choosing the saved theme again stops waiting for another", async () => {
+    const { doc, controller, answer } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "home", variations: {} }) } })
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.choose({ theme: "home" })
+    expect(controller.getState().loading).toBeNull()
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("home")
+  })
+
+  test("a theme chosen in another tab replaces one that is still loading here", async () => {
+    const { doc, controller, values, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "both" })
+    publish({ mode: "dark" })
+    expect(controller.getState().loading).toBe("both")
+    publish({ theme: "ink", mode: "dark" })
+    await answer("ink", "load")
+    await answer("both", "load")
+    expect(facts(doc).theme).toBe("ink")
+    expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, loading: null })
+    expect(values.has(choiceKey)).toBe(false)
+  })
+
   test("a choice made in another tab shows here, until the controller is stopped", async () => {
     const { doc, controller, answer } = rig({ live: true })
     const another = (theme: string) => window.dispatchEvent(new StorageEvent("storage", { key: choiceKey, newValue: JSON.stringify({ theme, mode: "system", variations: {} }) }))
@@ -333,12 +398,77 @@ describe("the controller", () => {
     expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme: "home", variations: { wave: "green" } })
   })
 
-  test("blocked storage does not stop a theme from showing", async () => {
-    const { doc, controller, answer } = rig({ storage: "broken" })
+  test("a new account ends the preview and drops a theme that is still loading", async () => {
+    const { doc, controller, values, answer, publish } = rig()
     controller.start()
-    controller.choose({ theme: "ink" })
+    controller.preview("paper")
+    await answer("paper", "load")
+    controller.choose({ theme: "both" })
+    publish({ theme: "ink" }, 2)
+    await answer("both", "load")
     await answer("ink", "load")
     expect(facts(doc)).toMatchObject({ theme: "ink", scheme: "dark" })
+    expect(controller.getState()).toMatchObject({ chosen: { id: "ink" }, shown: { id: "ink" }, loading: null })
+    expect(values.has(choiceKey)).toBe(false)
+  })
+
+  test.each(["load", "error"] as const)("a new account whose theme gives %s never shows the previous account’s colors", async (event) => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "wave" })
+    await answer("wave", "load")
+    controller.choose({ variation: "green" })
+    publish({ theme: "ink", mode: "dark" }, 2)
+    expect(facts(doc)).toMatchObject({ theme: "home", variation: null, scheme: "dark" })
+    expect(controller.getState()).toMatchObject({ shown: { id: "home" }, loading: "ink" })
+    await answer("ink", event)
+    expect(facts(doc)).toMatchObject({ theme: event === "load" ? "ink" : "home", variation: null, scheme: "dark" })
+    expect(controller.getState()).toMatchObject({ loading: null, failed: event === "load" ? null : "ink" })
+  })
+
+  test("the same account keeps its colors when a change from elsewhere cannot load", async () => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.choose({ theme: "wave" })
+    await answer("wave", "load")
+    publish({ theme: "ink" })
+    await answer("ink", "error")
+    expect(facts(doc)).toMatchObject({ theme: "wave", variation: "pink" })
+    expect(controller.getState()).toMatchObject({ failed: "ink", shown: { id: "wave" } })
+  })
+
+  test("a change from elsewhere waits behind a preview", async () => {
+    const { doc, controller, answer, publish } = rig()
+    controller.start()
+    controller.preview("paper")
+    await answer("paper", "load")
+    publish({ theme: "wave", variations: { wave: "green" } })
+    expect(facts(doc).theme).toBe("paper")
+    controller.preview(null)
+    await answer("wave", "load")
+    expect(facts(doc)).toMatchObject({ theme: "wave", variation: "green" })
+  })
+
+  test("a choice records only what was picked", async () => {
+    const { controller, values, answer } = rig()
+    const kept = () => JSON.parse(values.get(choiceKey) ?? "{}") as unknown
+    controller.start()
+    controller.choose({ mode: "dark" })
+    expect(kept()).toEqual({ mode: "dark", variations: {} })
+    controller.choose({ theme: "wave" })
+    await answer("wave", "load")
+    controller.choose({ theme: "wave", variation: "green" })
+    expect(kept()).toEqual({ mode: "dark", theme: "wave", variations: { wave: "green" } })
+    controller.choose({ theme: "home" })
+    expect(kept()).toMatchObject({ theme: "home" })
+  })
+
+  test("a saved theme that this version doesn’t know shows the default and stays saved", () => {
+    const { doc, controller, values } = rig({ stored: { [choiceKey]: JSON.stringify({ theme: "tomorrow", mode: "dark" }) } })
+    controller.start()
+    expect(facts(doc)).toMatchObject({ theme: "home", scheme: "dark" })
+    controller.choose({ mode: "light" })
+    expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme: "tomorrow", mode: "light" })
   })
 
   test("the system turning dark changes the reported mode only while following the system", () => {

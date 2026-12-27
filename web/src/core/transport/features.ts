@@ -6,6 +6,7 @@ export const featureNeeds = {
   "conversation-order": ["moveConversation"],
   "conversation-reset": ["resetConversations"],
   "conversation-pins": ["pinConversation"],
+  "user-identity": [],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

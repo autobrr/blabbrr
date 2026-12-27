@@ -10,7 +10,8 @@ import { controlsFor } from "../src/core/presentation/controls.ts"
 import { defaultPreferences } from "../src/protocol/wire.ts"
 import { dateFormats } from "../src/core/presentation/day.ts"
 import { layout, sections, textSizes } from "../src/core/presentation/layout.ts"
-import { dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, withMessageActions } from "./browser.mjs"
+import { dismissPanel, kept, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, readPixels, renderedFonts, replyKey, savePreference, wear, withMessageActions } from "./browser.mjs"
+import { identityServer, previousAppearance } from "./appearance-offer.mjs"
 import { fontLines, measureChatFonts } from "./chat-fonts.mjs"
 import calendar from "./calendar.json" with { type: "json" }
 import pickerSteps from "./picker-keys.json" with { type: "json" }
@@ -439,6 +440,16 @@ function interruptedSession() {
   }
 }
 
+async function enterChat(page) {
+  const keep = page.locator("[data-appearance-offer]").getByRole("button", { name: "Keep", exact: true })
+  const field = page.locator(".composer textarea")
+  await keep.or(field).waitFor()
+  const asked = await keep.isVisible()
+  if (asked) await keep.click()
+  await field.waitFor()
+  return asked
+}
+
 async function recoverPending(url) {
   const { browser, page } = await openHistory(url, '.row[data-row="m84"]')
   try {
@@ -458,6 +469,7 @@ async function recoverPending(url) {
     await signIn()
     await page.locator(".gate-card .form-error[data-shown]").waitFor()
     await signIn()
+    assert(await enterChat(page), "An older server asks a returning user after a fresh sign-in")
     await page.locator('[data-row="m84"]').waitFor()
     assert.equal(await page.locator("[data-pending]").count(), 0)
     await visit("spruce")
@@ -471,7 +483,7 @@ async function recoverPending(url) {
     await row.getByText("Not sent: Retry declined").waitFor()
     await advance(url)
     await signIn()
-    await field.waitFor()
+    assert(!await enterChat(page))
     await visit("spruce")
     assert.equal(await page.locator("[data-pending]").count(), 0)
     await field.fill("clear this send")
@@ -480,7 +492,7 @@ async function recoverPending(url) {
     const account = await openSettings(page, "account")
     await account.getByRole("button", { name: "Sign out", exact: true }).click()
     await signIn()
-    await field.waitFor()
+    assert(!await enterChat(page))
     await visit("spruce")
     assert.equal(await page.locator("[data-pending]").count(), 0)
     return { note }
@@ -494,12 +506,12 @@ async function recoverDrafts(url) {
   try {
     const field = page.locator(".composer textarea")
     const visit = name => page.locator(".room", { hasText: name }).first().click()
-    const signIn = async (refusal = false) => {
+    const signIn = async ({ refusal = false, asked = false } = {}) => {
       await page.getByLabel("Username").fill("fox")
       await page.getByLabel("Password", { exact: true }).fill("local fixture")
       await page.getByRole("button", { name: "Sign in" }).click()
       if (refusal) await page.locator(".gate-card .form-error[data-shown]").waitFor()
-      else await field.waitFor()
+      else assert.equal(await enterChat(page), asked)
     }
     await visit("spruce")
     await field.fill("parked in spruce")
@@ -509,8 +521,8 @@ async function recoverDrafts(url) {
     const quote = page.locator(".reply-bar-quote").getByText("Quote", { exact: true })
     await quote.click()
     await advance(url)
-    await signIn(true)
-    await signIn()
+    await signIn({ refusal: true })
+    await signIn({ asked: true })
     const draft = await field.inputValue()
     const target = await page.locator(".reply-bar-target span").innerText()
     assert.equal(await quote.getAttribute("aria-checked"), "true")
@@ -1351,10 +1363,7 @@ function shadows(locator) {
 }
 
 async function switchTheme(page, id, mode) {
-  await page.evaluate(({ id, mode }) => {
-    const newValue = JSON.stringify({ theme: id, mode, variations: {} })
-    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-  }, { id, mode })
+  await wear(page, { theme: id, mode, variations: {} })
   await page.waitForFunction(({ id, mode }) => document.documentElement.dataset.theme === id &&
     document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
 }
@@ -2588,7 +2597,7 @@ async function accentChoices(url) {
     await page.getByRole("button", { name: "Change the theme" }).click()
     const panel = page.locator('[data-panel="appearance"]')
     const group = panel.getByRole("radiogroup", { name: /^Accent colour/ })
-    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("snug.theme")))
+    const saved = () => kept(page)
     const results = []
     for (const theme of catalog.themes.filter((entry) => entry.variations.length)) {
       await panel.getByRole("combobox").fill(theme.id)
@@ -4054,7 +4063,7 @@ function serveActivity(req, res) {
 
 function openHistory(url, ready, theme = "meridian", options = {}) {
   return openPage(undefined, { reducedMotion: "reduce", ...options }, {
-    url, signedIn: false, ready,
+    url, signedIn: false, ready, look: { theme, mode: "dark" }, account: { username: "fox", id: null },
     prepare: async (context) => {
       await context.route("**/*", (route) => {
         const request = new URL(route.request().url())
@@ -4063,7 +4072,6 @@ function openHistory(url, ready, theme = "meridian", options = {}) {
         const asset = request.pathname === "/" ? "/index.html" : request.pathname
         return route.fulfill({ path: fileURLToPath(new URL("../dist" + asset, import.meta.url)) })
       })
-      await context.addInitScript((theme) => localStorage.setItem("snug.theme", JSON.stringify({ theme, mode: "dark", variations: {} })), theme)
     },
   })
 }
@@ -5457,6 +5465,7 @@ try {
   })
   await signOutOffline()
   await run("passwords::refused_over_http", url => refusedPasswords(url, advance), passwordServer)
+  await run("appearance_offer::returning_users", url => previousAppearance(url, advance), () => identityServer(snapshot))
   await run("passwordless_account", url => closedGate(url, "Sign-in is unavailable."), () => lockedOut("none"))
   await run("newer::sign_in", url => closedGate(url, "This server’s sign-in needs a newer version of blabbrr. Update or reload blabbrr."), () => lockedOut("passkey"))
   await run("newer::chat", newerServer, newerStream, newerLines)

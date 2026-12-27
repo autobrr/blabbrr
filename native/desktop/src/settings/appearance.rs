@@ -2,24 +2,45 @@ use super::*;
 use crate::appearance::Picker;
 
 impl Window {
-    pub(super) fn look(&self) -> Value {
-        json!({"theme": selected(&self.settings)["id"], "font": self.chat_font_id()})
+    pub(super) fn shown_look(&self) -> Value {
+        json!({"theme": selected(&self.look)["id"], "font": self.chat_font_id()})
     }
 
     fn chat_font_id(&self) -> &str {
-        string(&self.settings["chatFont"])
+        string(&self.look["chatFont"])
+    }
+
+    pub(super) fn previous_appearance(&self) -> Option<El> {
+        let rem = self.rem();
+        let offer = self.chat.appearance.offer.as_ref()?;
+        let mut actions = row().w_full().gap(0.5 * rem);
+        for action in &offer.actions {
+            let answer = action.answer;
+            let primary = answer == blabbrr_core::AppearanceAnswer::Keep;
+            let button = settings_button(gate::offer_key(answer), &action.label, primary, rem)
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    s.answer_appearance(answer, tx);
+                    tx.focus("choose-theme", false);
+                });
+            actions = actions.child(button.w(0.).grow(1.));
+        }
+        let group = titled("setting-3", "setting-title-3", false, &offer.title, rem);
+        Some(described(group, "setting-hint-3", &offer.hint, rem).child(actions))
     }
 
     pub(super) fn theme_setting(&self, small: bool) -> El {
         let rem = self.rem();
-        let theme = selected(&self.settings);
+        let theme = selected(&self.look);
         let name = string(&theme["name"]);
         let picker = Picker::default();
-        let mut group = setting_group(0, layout::THEME_THEME, rem);
-        let Some(panel) = self
-            .chat
-            .appearance(&self.settings, None, theme::system_dark())
-        else {
+        let mut group = titled(
+            "setting-0",
+            "setting-title-0",
+            self.chat.appearance.offer.is_some(),
+            layout::THEME_THEME,
+            rem,
+        );
+        let Some(panel) = self.chat.appearance(&self.look, None, theme::system_dark()) else {
             return group;
         };
         let words = col()
@@ -131,10 +152,8 @@ impl Window {
         let keep = settings_button("font-keep", &panel.keep, true, rem)
             .disabled(!panel.ready)
             .on_press(move |s: &mut Window, tx: &mut Tx| {
-                s.settings["chatFont"] = json!(chosen);
                 s.form.font_trial = None;
-                s.version += 1;
-                s.persist();
+                s.wear(json!({"font": chosen}));
                 tx.focus(format!("font-{chosen}"), false);
             });
         let action = |item: El| {

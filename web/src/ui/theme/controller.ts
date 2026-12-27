@@ -1,5 +1,5 @@
-import { applyScheme, paintKey } from "./boot"
-import { resolveTarget, type Catalog, type Choice, type Mode, type Scheme, type Theme } from "@/core/presentation"
+import { applyScheme } from "./boot"
+import { resolveTarget, themeChoice, type AppearanceChoices, type Catalog, type Choice, type Mode, type Scheme, type Theme } from "@/core/presentation"
 
 export type { Choice, Mode } from "@/core/presentation"
 export { resolveTarget } from "@/core/presentation"
@@ -23,75 +23,37 @@ export type ThemeController = {
   readonly start: () => () => void
 }
 
+export type AppearanceSource = {
+  readonly getState: () => { readonly owner: number; readonly choices: AppearanceChoices }
+  readonly subscribe: (listener: () => void) => () => void
+  readonly choose: (change: AppearanceChoices) => void
+  readonly painted: (paint: unknown) => void
+}
+
 export type ThemeEnvironment = {
   readonly document: Document
-  readonly storage: Pick<Storage, "getItem" | "setItem"> | null
+  readonly source: AppearanceSource
   readonly systemDark: Pick<MediaQueryList, "matches" | "addEventListener" | "removeEventListener">
   readonly catalog: Catalog
   readonly sheetTimeoutMs?: number
 }
 
-export const choiceKey = "snug.theme"
-
 const defaultSheetTimeoutMs = 8000
 
-export function readChoice(catalog: Catalog, stored: string | null): Choice {
-  const fallback: Choice = { theme: catalog.themes[0].id, mode: "system", variations: {} }
-  if (stored === null) {
-    return fallback
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stored)
-  } catch {
-    return fallback
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return fallback
-  }
-  const fields = parsed as Record<string, unknown>
-  const theme = catalog.themes.find((entry) => entry.id === fields.theme)
-  const mode = fields.mode === "light" || fields.mode === "dark" ? fields.mode : "system"
-  const variations: Record<string, string> = {}
-  if (typeof fields.variations === "object" && fields.variations !== null) {
-    for (const [id, variation] of Object.entries(fields.variations)) {
-      if (typeof variation === "string" && catalog.themes.some((entry) => entry.id === id && entry.variations.some((known) => known.id === variation))) {
-        variations[id] = variation
-      }
-    }
-  }
-  return { theme: theme?.id ?? fallback.theme, mode, variations }
-}
-
 export function createThemeController(env: ThemeEnvironment): ThemeController {
-  const { document: doc, storage, systemDark, catalog } = env
+  const { document: doc, source, systemDark, catalog } = env
   const listeners = new Set<() => void>()
   const sheets = new Map<string, Promise<boolean>>()
   const ready = new Set<string>()
-  let choice = readChoice(catalog, read(choiceKey))
-  let pendingChoice: { theme: string; mode: Mode } | null = null
+  let kept = source.getState()
+  let choice = themeChoice(catalog, kept.choices)
+  let pendingChoice: { theme: string; change: AppearanceChoices } | null = null
   let previewing: string | null = null
   let shown = resolveTarget(catalog, choice, null, systemDark.matches)
   let loading: string | null = null
   let failed: string | null = null
   let turn = 0
   let state = snapshot()
-
-  function read(key: string): string | null {
-    try {
-      return storage?.getItem(key) ?? null
-    } catch {
-      return null
-    }
-  }
-
-  function write(key: string, value: string): void {
-    try {
-      storage?.setItem(key, value)
-    } catch {
-      return
-    }
-  }
 
   function snapshot(): ThemeState {
     const chosen = resolveTarget(catalog, choice, null, systemDark.matches)
@@ -172,10 +134,33 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     tintBrowser(doc)
   }
 
-  function showChoice(): void {
-    const saved = resolveTarget(catalog, choice, null, systemDark.matches)
-    write(paintKey, JSON.stringify(saved.paint))
+  function loaded(theme: Theme): boolean {
+    return theme.href === null || ready.has(theme.id)
+  }
+
+  function rememberPaint(): void {
+    const { theme, paint } = resolveTarget(catalog, choice, null, systemDark.matches)
+    if (loaded(theme)) source.painted(paint)
+  }
+
+  function follow(): void {
+    const next = source.getState()
+    if (next === kept) return
+    const replaced = next.owner !== kept.owner
+    if (replaced || next.choices.theme !== kept.choices.theme) pendingChoice = null
+    if (replaced) previewing = null
+    kept = next
+    choice = themeChoice(catalog, next.choices)
+    if (replaced) paint(resolveTarget(catalog, choice, catalog.themes[0].id, systemDark.matches))
     show()
+    rememberPaint()
+  }
+
+  function keep(change: AppearanceChoices): void {
+    const before = turn
+    source.choose(change)
+    follow()
+    if (turn === before) show()
   }
 
   function show(): void {
@@ -184,7 +169,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     }
     const mine = ++turn
     const target = resolveTarget(catalog, choice, previewing, systemDark.matches)
-    if (target.theme.href === null || ready.has(target.theme.id)) {
+    if (loaded(target.theme)) {
       loading = null
       failed = null
       paint(target)
@@ -193,15 +178,16 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
     }
     loading = target.theme.id
     publish()
-    void sheet(target.theme).then((loaded) => {
+    void sheet(target.theme).then((arrived) => {
       if (mine !== turn) {
         return
       }
       loading = null
-      failed = loaded ? null : target.theme.id
-      if (!loaded) previewing = null
+      failed = arrived ? null : target.theme.id
+      if (!arrived) previewing = null
       const current = resolveTarget(catalog, choice, previewing, systemDark.matches)
-      if (current.theme.href === null || ready.has(current.theme.id)) paint(current)
+      if (loaded(current.theme)) paint(current)
+      rememberPaint()
       publish()
     })
   }
@@ -216,30 +202,28 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
       const owner = catalog.themes.find((entry) => entry.id === change.theme) ?? state.chosen
       const theme = owner.id
       const variation = owner.variations.find((entry) => entry.id === change.variation)?.id
-      const next = { theme, mode: change.mode ?? choice.mode }
-      const keep = () => {
-        choice = { ...next, variations: variation === undefined ? choice.variations : { ...choice.variations, [theme]: variation } }
-        write(choiceKey, JSON.stringify(choice))
-        showChoice()
-      }
+      const mode = change.mode === undefined ? {} : { mode: change.mode }
+      const variations = variation === undefined ? {} : { variations: { [theme]: variation } }
       if (change.theme === undefined) {
-        if (pendingChoice && change.mode !== undefined) pendingChoice.mode = change.mode
-        keep()
+        if (pendingChoice) pendingChoice.change = { ...pendingChoice.change, ...mode }
+        keep({ ...mode, ...variations })
         return
       }
       previewing = null
       pendingChoice = null
-      if (owner.href === null || ready.has(theme)) {
-        keep()
+      const accentOnly = change.variation !== undefined && theme === state.chosen.id
+      const next = { theme, change: { ...(accentOnly ? {} : { theme }), ...mode, ...variations } }
+      if (loaded(owner)) {
+        keep(next.change)
         return
       }
       pendingChoice = next
       show()
-      void sheet(owner).then((loaded) => {
+      void sheet(owner).then((arrived) => {
         if (pendingChoice !== next) return
         pendingChoice = null
-        if (loaded) {
-          keep()
+        if (arrived) {
+          keep(next.change)
         } else {
           failed = theme
           publish()
@@ -262,21 +246,15 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
         tintBrowser(doc)
         publish()
       }
-      const onStorage = (event: StorageEvent) => {
-        if (event.key === choiceKey) {
-          pendingChoice = null
-          choice = readChoice(catalog, event.newValue)
-          showChoice()
-        }
-      }
       systemDark.addEventListener("change", onSystem)
-      doc.defaultView?.addEventListener("storage", onStorage)
-      showChoice()
+      const unfollow = source.subscribe(follow)
+      show()
+      rememberPaint()
       return () => {
         turn++
         pendingChoice = null
         systemDark.removeEventListener("change", onSystem)
-        doc.defaultView?.removeEventListener("storage", onStorage)
+        unfollow()
       }
     },
   }

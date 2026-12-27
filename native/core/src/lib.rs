@@ -30,11 +30,11 @@ mod version;
 pub use version::{Build, VERSION};
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime, convert::List};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use transport::Connection;
-pub use transport::{Login, SessionStore, same_server, upload_approval};
+pub use transport::{Login, SessionStore, same_server, site_of, upload_approval};
 use uuid::Uuid;
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -387,6 +387,7 @@ pub struct UploadDetail {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub appearance: WornAppearance,
     pub outdated: Option<OutdatedPanel>,
     /// Whether the server has each feature that came after the first stable release.
     pub support: std::collections::HashMap<String, bool>,
@@ -413,6 +414,40 @@ pub struct View {
     /// Whether a conversation opened earlier, or one left by going back, can be returned to.
     pub can_back: bool,
     pub can_forward: bool,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct WornAppearance {
+    pub owner: u64,
+    pub theme: String,
+    pub mode: String,
+    pub variations: std::collections::BTreeMap<String, String>,
+    pub font: String,
+    pub size: String,
+    pub offer: Option<AppearanceOffer>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceOffer {
+    pub gate: bool,
+    pub title: String,
+    pub hint: String,
+    pub actions: Vec<OfferAction>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct OfferAction {
+    pub answer: AppearanceAnswer,
+    pub label: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceAnswer {
+    Keep,
+    Later,
+    Decline,
 }
 
 #[derive(Deserialize, Default)]
@@ -645,6 +680,8 @@ struct Update {
     opened: bool,
     delay: Option<u64>,
     problem: Option<String>,
+    #[serde(default, rename = "appearanceSaved")]
+    appearance_saved: bool,
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
@@ -763,6 +800,14 @@ impl Model {
             drain.call(()).catch(&ctx).map_err(|e| e.to_string())
         })
     }
+
+    fn appearance_record(&self) -> Option<Value> {
+        self.0.with(|ctx| {
+            let module: Object = ctx.globals().get("Blabbrr").ok()?;
+            let record: Function = module.get("appearanceRecord").ok()?;
+            serde_json::from_str(&record.call::<_, String>(()).ok()?).ok()
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -853,6 +898,7 @@ pub struct Chat {
     uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     mirror: Option<Mirror>,
+    appearance_record: Option<Value>,
     #[cfg(test)]
     effects: Vec<Effect>,
 }
@@ -1018,6 +1064,15 @@ impl Chat {
                 .map_err(|e| e.to_string())
         })
     }
+    pub fn choose_appearance(&mut self, change: Value) {
+        self.apply(json!({"op":"chooseAppearance","change":change}));
+    }
+    pub fn answer_appearance(&mut self, answer: AppearanceAnswer) {
+        self.apply(json!({"op":"answerAppearance","answer":answer}));
+    }
+    pub fn take_appearance_record(&mut self) -> Option<Value> {
+        self.appearance_record.take()
+    }
     pub fn attachment_menu(&mut self, open: bool) {
         self.apply(json!({"op":"attachmentMenu","open":open}));
     }
@@ -1143,6 +1198,9 @@ impl Chat {
         };
         if let (Some(mirror), Ok(raw)) = (&mut self.mirror, &raw) {
             mirror(raw);
+        }
+        if update.appearance_saved {
+            self.appearance_record = self.model.as_ref().and_then(Model::appearance_record);
         }
         self.running = update.running;
         self.refused = update.refused;
