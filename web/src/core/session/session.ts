@@ -1627,6 +1627,7 @@ export function createSession(options: SessionOptions): Session {
     const entering = state.active !== buffer
     if (entering) {
       heldUnread = null
+      closing.opened(buffer)
       patch({ active: buffer })
       watchMentions()
     }
@@ -1733,8 +1734,12 @@ export function createSession(options: SessionOptions): Session {
       return await runCommand(buffer, text, follow)
     } finally {
       const left = (commands.get(buffer) ?? 1) - 1
-      if (left > 0) commands.set(buffer, left)
-      else commands.delete(buffer)
+      if (left > 0) {
+        commands.set(buffer, left)
+      } else {
+        commands.delete(buffer)
+        patch({})
+      }
     }
   }
 

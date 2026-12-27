@@ -37,6 +37,7 @@ export function createClosing(
   const held = new Map<BufferId, { readonly chat: ChatState; closed: boolean }>()
   let turn = 0
   let heard: (() => void) | null = null
+  let keepUnsent: ((id: BufferId) => void) | null = null
   const roomOf = (id: BufferId) => state().buffers.find((room) => room.id === id)
   const publish = (change: Partial<ChatClosing>) => patch({ closing: { ...state().closing, ...change } })
 
@@ -82,6 +83,10 @@ export function createClosing(
       else held.delete(chat.id)
       if (outcome === "failed") again.set(chat.id, chat)
     }
+    keepUnsent = (id) => {
+      const at = waiting.findIndex((chat) => chat.id === id)
+      if (at >= 0) waiting.splice(at, 1).forEach((chat) => settle(chat, "skipped"))
+    }
     publish({ stage: "closing", result: null })
     while (waiting.length) {
       const batch = waiting.splice(0, chatsPerRequest)
@@ -109,6 +114,7 @@ export function createClosing(
         for (const chat of [...batch, ...waiting.splice(0)]) settle(chat, "failed")
       }
     }
+    keepUnsent = null
     reconcile()
     publish({ stage: "choosing", chosen: again, result: { closed, left } })
   }
@@ -118,6 +124,7 @@ export function createClosing(
     close,
     reconcile,
     holds: (id: BufferId) => held.has(id),
+    opened: (id: BufferId) => keepUnsent?.(id),
     snapshot() {
       heard?.()
       heard = null
@@ -128,6 +135,7 @@ export function createClosing(
     reset() {
       turn++
       heard = null
+      keepUnsent = null
       held.clear()
       if (state().closing !== choosing) patch({ closing: choosing })
     },

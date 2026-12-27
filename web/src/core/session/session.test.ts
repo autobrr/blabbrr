@@ -5763,6 +5763,18 @@ describe("closing private chats together", () => {
     expect(session.unfinished(6)).toBeNull()
   })
 
+  it.each(["answered", "refused"] as const)("offers a chat again once its command is %s", async (ending) => {
+    const { built, session } = await managing([])
+    const shown: Array<ReturnType<typeof session.unfinished>> = []
+    const command = session.command(2, "/close").catch(() => {})
+    session.subscribe(() => shown.push(session.unfinished(2)))
+    expect(session.unfinished(2)).toBe("sending")
+    if (ending === "answered") built.sends[0]!.resolve({ status: "sent" } as never)
+    else built.sends[0]!.reject(new ApiError("timeout", "Lost"))
+    await command
+    expect(shown.at(-1)).toBeNull()
+  })
+
   it("refuses new work in a chat until the close is settled", async () => {
     const { built, session, asked, answer } = await managing([2, 3])
     const done = session.closeChats([])
@@ -5808,6 +5820,35 @@ describe("closing private chats together", () => {
     expect(closing().chosen.size).toBe(250)
     void session.closeChats([])
     expect(asked[2]!.ids).toEqual(asked[1]!.ids)
+  })
+
+  it.each(["answered", "refused"] as const)("keeps chats that were opened before their part was sent when the first part is %s", async (ending) => {
+    const many = Array.from({ length: 203 }, (_, index) => chat(index + 10))
+    const { built, session, asked, answer, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([])
+    for (const id of [10, 210, 211]) session.open(id)
+    const refused = ending === "refused"
+    if (refused) asked[0]!.reject(new ApiError("rejected", "no"))
+    else answer(0)
+    await built.flush()
+    expect(asked.slice(1).map(({ ids }) => ids)).toEqual(refused ? [] : [[212]])
+    if (!refused) answer(1)
+    await done
+    const { chosen, result } = closing()
+    expect(result?.closed).toBe(refused ? 0 : 201)
+    expect([210, 211, 212].map((id) => result?.left.get(id))).toEqual(["skipped", "skipped", refused ? "failed" : undefined])
+    expect([210, 211, 212].map((id) => chosen.has(id))).toEqual([false, false, refused])
+  })
+
+  it("lets a chat send as soon as opening it keeps it open", async () => {
+    const many = Array.from({ length: 201 }, (_, index) => chat(index + 10))
+    const { session } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    void session.closeChats([])
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(false)
+    session.open(10)
+    session.open(210)
+    expect(session.send(10, { text: "hello", quote: "auto" })).toBe(false)
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(true)
   })
 
   it.each(["offline", "timeout"] as const)("reads the list again after a lost answer (%s) before it reports", async (failure) => {
