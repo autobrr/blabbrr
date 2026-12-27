@@ -13,6 +13,7 @@ const drags = [
   { id: 3, list: "pinned", index: 2, sent: { ...pins, from: "channels", before: 6 }, order: { pinned: [11, 5, 3, 6, 7], channels: [12, 13] } },
   { id: 6, list: "direct", index: 1, sent: { from: "pinned", to: "direct", view: "direct", visible: [8, 9], before: 9 }, order: { pinned: [11, 5, 3, 7], direct: [8, 10, 6, 9] } },
   { id: 12, list: "network:2", index: 0, notice: "#den belongs to North and cannot move to another network." },
+  { id: 7, list: "muted", index: 0, notice: "lark belongs to East and cannot move to another network." },
   { id: 5, list: "pinned", index: 3, sent: { ...pins, after: 7 }, notice: "The list changed. Try moving the conversation again." },
   { id: 5, list: "network:1", index: 1, sent: { from: "pinned", to: "channels", view: "network", network: 1, after: 12 }, order: { pinned: [11, 3, 7], channels: [12, 5, 13] } },
   { id: 13, list: "pinned", index: 1, cancel: true },
@@ -86,7 +87,7 @@ const lists = () => {
 }
 
 const spot = ({ id, list, index }) => {
-  const zone = document.querySelector(`.sidebar [data-drop-list="${list}"]`)
+  const zone = document.querySelector(list === "muted" ? ".sidebar .muted-head" : `.sidebar [data-drop-list="${list}"]`)
   const box = zone.getBoundingClientRect()
   const others = [...zone.querySelectorAll("[data-row]")].filter(row => row.dataset.row !== String(id)).map(row => row.getBoundingClientRect())
   return others[index] ? others[index].top + 1 : others.length ? others.at(-1).bottom - 2 : box.top + box.height / 2
@@ -96,7 +97,7 @@ const places = () => {
   const area = document.querySelector(".sidebar .network-groups")
   const heads = { pinned: "pinnedClosed", direct: "directClosed", following: "networksClosed" }
   return Object.fromEntries([...area.querySelectorAll(".list-label, .network-row, .muted-head, [data-row]:not([data-lifted])")]
-    .filter(node => node.getBoundingClientRect().height > 1).map(node => {
+    .filter(node => !node.closest("[inert]") && node.getBoundingClientRect().height > 1).map(node => {
       const network = node.matches(".network-row") && node.closest("[data-drop-list]").dataset.dropList.replace(":", "-row-")
       const key = node.dataset.row ? "room-row-" + node.dataset.row
         : network || (node.matches(".muted-head") ? "muted-networks" : heads[node.closest("[data-group]").dataset.group])

@@ -107,7 +107,8 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
   const drawn = row.getBoundingClientRect()
   const y = drawn.top + drawn.height / 2 - area.getBoundingClientRect().top
   const lists = [...area.querySelectorAll<HTMLElement>("[data-drop-list]")]
-    .map((element) => ({ element, rest: restOf(area, element) })).filter(({ rest }) => rest.bottom - rest.top > 1)
+    .filter((element) => !element.closest("[inert]") && element.offsetHeight > 1)
+    .map((element) => ({ element, rest: restOf(area, element) }))
   const over = lists.reduce<typeof lists[number] | null>((best, each) => (best && hits(best.rest, y) <= hits(each.rest, y) ? best : each), null)
   const key = over?.element.dataset["dropList"]
   if (!over || key === undefined) return null

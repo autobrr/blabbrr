@@ -763,6 +763,7 @@ fn dragged_rooms() {
             let rooms = match list {
                 "pinned" => &sidebar.pinned,
                 "direct" => &sidebar.direct,
+                "muted" => return Vec::new(),
                 "network:1" => &sidebar.section(1).unwrap().rooms,
                 _ => &sidebar.section(2).unwrap().rooms,
             };
@@ -801,6 +802,7 @@ fn dragged_rooms() {
         let target = match (others.get(index), others.last()) {
             (Some(row), _) => row[1] + 1.,
             (None, Some(last)) => bottom(last) - 2.,
+            _ if list == "muted" => rt.find("muted-networks").unwrap().1,
             _ => {
                 let zone = rect(&rt, "empty-pinned").expect("Pinned should open for its first row");
                 zone[1] + zone[3] * 0.5
