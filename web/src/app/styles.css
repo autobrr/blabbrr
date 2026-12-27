@@ -1009,7 +1009,7 @@
     rotate: 90deg;
   }
 
-  .list-label:hover {
+  button.list-label:hover {
     background: var(--hover);
   }
 

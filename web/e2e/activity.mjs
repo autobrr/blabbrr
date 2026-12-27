@@ -3476,7 +3476,9 @@ function listStream() {
     emit("conversations-ordered", order)
     for (const buffer of arrivals) emit("buffer", buffer)
     emit("message", { id: head + 1, buffer: 9, nick: "oak", kind: "message", text: "a new line", ts: Date.now() })
-  }, null, emit => emit("snapshot", { ...initial, buffers: [...buffers, ...arrivals], order })]
+  }, null, emit => emit("snapshot", { ...initial, buffers: [...buffers, ...arrivals], order }), emit => {
+    for (const network of networks.filter(network => !network.muted)) emit("network", { ...network, muted: true })
+  }]
   const stream = controlledStream(steps)
   const waiting = [...listCalls]
   const respond = (path, res) => {
@@ -3668,6 +3670,16 @@ async function listOrders(url) {
     await page.locator(".sidebar .room", { hasText: "oak" }).locator(".badge").waitFor({ state: "detached" })
     assert.deepEqual(await shown(), arrived, "a reconnect keeps both orders")
     assert.deepEqual(await page.locator('.sidebar [data-group="pinned"] .room-name').allTextContents(), ["wren"])
+    await advance(url)
+    await page.locator(".sidebar .muted-group .network").first().waitFor({ state: "attached" })
+    await direct.locator(".room").first().waitFor({ state: "detached" })
+    assert.equal(await direct.getByRole("button", { name: "Direct messages", exact: true }).count(), 0)
+    assert.deepEqual(await keyboardMenu(directOptions), directLabels)
+    await choose(sorting(directLabels))
+    await asked()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+    await focused(directOptions)
     assert.equal(await composer.inputValue(), "kept while sorting")
     return { initial, heading, channelMenu, networkLabels, directLabels, channels, chats, moved, sortedChannels, sortedDirect, movedAgain, refusal, arrived }
   } finally {

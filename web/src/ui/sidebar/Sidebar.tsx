@@ -277,10 +277,14 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
               <ul>{pinned.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           )}
-          {direct.length > 0 && (
+          {direct.length > 0 ? (
             <SidebarGroup name="direct" badge={directBadge} head={directHead}>
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
+          ) : directActions.length > 0 && (
+            <section className="sidebar-group" data-group="direct" aria-label={groupLabels.direct}>
+              {directHead(<h2 className="list-label"><span>{groupLabels.direct}</span></h2>)}
+            </section>
           )}
           {sections}
         </div>

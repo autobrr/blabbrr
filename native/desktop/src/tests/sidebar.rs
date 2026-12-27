@@ -747,5 +747,13 @@ fn list_orders() {
         .map(|index| rt.state.chat.channels[*index].id)
         .collect();
     assert_eq!(pins, [16]);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.sidebar.direct.is_empty());
+    assert!(rt.find("directClosed").is_none());
+    click(&mut rt, "manage-direct-trigger");
+    click(&mut rt, "direct-action-Reset");
+    asked(&mut rt, &web["chats"]);
+    click(&mut rt, "cancel-reset");
+    assert_focused(&rt, "manage-direct-trigger");
     assert_eq!(rt.state.draft.text, "kept while sorting");
 }

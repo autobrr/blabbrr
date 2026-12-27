@@ -6,6 +6,9 @@ impl Window {
     pub(super) fn direct_head(&self, title: El) -> El {
         let rem = self.rem();
         let open = matches!(self.overlay, Some(Overlay::Direct(_)));
+        let options = options_button(TRIGGER, layout::GROUP_DIRECT, open, rem, || {
+            Overlay::Direct(None)
+        });
         row()
             .key("direct-row")
             .w_full()
@@ -14,17 +17,20 @@ impl Window {
                 let trigger = tx
                     .focused()
                     .filter(|_| tx.focus_within("direct-row"))
-                    .unwrap_or(DIRECT)
+                    .unwrap_or(if s.chat.sidebar.direct.is_empty() {
+                        TRIGGER
+                    } else {
+                        DIRECT
+                    })
                     .to_owned();
                 s.overlay = Some(Overlay::Direct(Some(NetworkContext { point, trigger })));
             })
             .child(title.grow(1.).min_w(0.))
-            .child(
-                options_button(TRIGGER, layout::GROUP_DIRECT, open, rem, || {
-                    Overlay::Direct(None)
-                })
-                .pin(None, Some(0.), Some(rem + 14.), None),
-            )
+            .child(if self.chat.sidebar.direct.is_empty() {
+                options
+            } else {
+                options.pin(None, Some(0.), Some(rem + 14.), None)
+            })
     }
 
     pub(crate) fn direct_menu(&self, menu: Menu, context: Option<&NetworkContext>) -> Menu {

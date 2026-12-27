@@ -265,27 +265,28 @@ impl Window {
     ) -> El {
         let rem = self.rem();
         let closed = self.settings[key] == true;
-        let mut button = group()
+        let heading = group().h(layout::SIDEROW * rem).px(0.5 * rem).child(
+            text(title.to_uppercase())
+                .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
+                .color(if closed && waiting {
+                    sidebar_colors().unread
+                } else {
+                    sidebar_colors().quiet
+                })
+                .grow(1.),
+        );
+        if key == DIRECT && self.chat.sidebar.direct.is_empty() {
+            return self.direct_head(heading);
+        }
+        let mut button = heading
             .key(key)
             .role("button")
             .label(title)
             .expanded(!closed)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .h(layout::SIDEROW * rem)
-            .px(0.5 * rem)
             .radius(radius_lg(rem))
             .hover(hover())
-            .child(
-                text(title.to_uppercase())
-                    .font(TextStyle::new(0.6875 * rem, 650.).lh(rem))
-                    .color(if closed && waiting {
-                        sidebar_colors().unread
-                    } else {
-                        sidebar_colors().quiet
-                    })
-                    .grow(1.),
-            )
             .on_press(move |s: &mut Window| {
                 s.settings[key] = json!(!closed);
                 s.persist();
@@ -344,7 +345,7 @@ impl Window {
                 sidebar.unread_groups.direct,
             ),
         ] {
-            if !rooms.is_empty() {
+            if !rooms.is_empty() || (key == DIRECT && !sidebar.direct_menu.is_empty()) {
                 list = list.child(self.sidebar_group(key, title, badge.as_ref(), waiting, || {
                     col().w_full().children(
                         rooms
