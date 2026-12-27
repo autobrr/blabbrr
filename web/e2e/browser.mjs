@@ -106,20 +106,29 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   return { browser, context, page, problems }
 }
 
-export function demoNick(page) {
+export function demoNick(page, expected = null) {
   return page.evaluate(
-    () =>
+    (expected) =>
       new Promise((resolve) => {
         const source = new EventSource("api/events")
+        const timer = setTimeout(() => finish(null), expected ? 20_000 : 5_000)
+        let id
+        function finish(nick) {
+          clearTimeout(timer)
+          source.close()
+          resolve(nick)
+        }
         source.addEventListener("snapshot", (event) => {
-          source.close()
-          resolve(JSON.parse(event.data).networks?.[0]?.nick ?? null)
+          const network = JSON.parse(event.data).networks?.[0]
+          id = network?.id
+          if (!expected || network?.nick === expected) finish(network?.nick ?? null)
         })
-        setTimeout(() => {
-          source.close()
-          resolve(null)
-        }, 5_000)
+        source.addEventListener("network", (event) => {
+          const network = JSON.parse(event.data)
+          if (network.id === id && network.nick === expected) finish(network.nick)
+        })
       }),
+    expected,
   )
 }
 
