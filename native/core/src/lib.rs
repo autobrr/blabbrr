@@ -10,20 +10,21 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, BuildVersion, ChannelPanel,
-    Choice, Collapsed, CommandItem, ComposerBody, ComposerPanel, Control, ConversationDrag,
-    ConversationDrop, ConversationForm, DeletionPrompt, Destination, DestinationPanel, DeviceState,
-    DirectControl, DirectDraft, DirectPanel, DropTarget, Edit, EmojiAction, EmojiEdit, EmojiPicker,
-    GateField, GatePanel, GateProblem, GifInput, GifState, ImageViewer, MemberContent, MemberRow,
-    MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList,
-    ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand,
-    NetworkCommandRow, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkSection,
-    NickAction, NickCommand, OutdatedPanel, OutdatedSide, Palette, PaletteGlyph, Pane,
-    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
-    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
-    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
-    ViewerCommand, ViewerNotices,
+    ChatSelection, Choice, ClosePrompt, Collapsed, CommandItem, ComposerBody, ComposerPanel,
+    Control, ConversationDrag, ConversationDrop, ConversationForm, DeletionPrompt, Destination,
+    DestinationPanel, DeviceState, DirectChat, DirectChats, DirectControl, DirectDraft,
+    DirectPanel, DropTarget, Edit, EmojiAction, EmojiEdit, EmojiPicker, GateField, GatePanel,
+    GateProblem, GifInput, GifState, ImageViewer, MemberContent, MemberRow, MentionAction,
+    MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus,
+    ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand, NetworkCommandRow,
+    NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkSection, NickAction,
+    NickCommand, OutdatedPanel, OutdatedSide, Palette, PaletteGlyph, Pane, PasswordCheck,
+    PasswordField, People, PingAction, PingHit, Placed, PreviewCommand, PreviewExceptions,
+    PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody, SearchIcon,
+    SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft, SetupInput,
+    SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel, SojuRow,
+    TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable, ViewerCommand,
+    ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -979,6 +980,15 @@ impl Chat {
     }
     pub fn drop_conversation(&mut self, room: u64, change: &Value) {
         self.apply(json!({"op":"dropConversation","room":room,"move":change}));
+    }
+    pub fn manage_chats(&mut self) {
+        self.apply(json!({"op":"manageChats"}));
+    }
+    pub fn choose_chats(&mut self, rooms: &[u64], chosen: bool) {
+        self.apply(json!({"op":"chooseChats","rooms":rooms,"chosen":chosen}));
+    }
+    pub fn close_chats(&mut self, drafts: &[u64]) {
+        self.apply(json!({"op":"closeChats","drafts":drafts}));
     }
     pub fn mark_mentions_read(&mut self) {
         self.apply(json!({"op":"markMentions"}));

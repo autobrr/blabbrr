@@ -804,6 +804,8 @@ fn dragged_rooms() {
     rt.pointer_up(x, y - 50.);
     rt.frame(0.016);
     assert!(same(&rt.state, &web["older"]));
+    click(&mut rt, "room-9");
+    wait_for(&mut rt, |s| s.chat.active == Some(9));
 }
 
 #[test]
@@ -967,4 +969,196 @@ fn list_orders() {
     click(&mut rt, "cancel-reset");
     assert_focused(&rt, "manage-direct-trigger");
     assert_eq!(rt.state.draft.text, "kept while sorting");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs serves the chats, the refusals and the lost answer"]
+fn manage_chats() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    rt.state.settings["theme"] = json!("meridian");
+    let ready = |rt: &mut Runtime<Window>| {
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+    let chosen = |s: &Window| s.direct_chats().unwrap();
+    let id = |s: &Window, name: &str| {
+        let mut rooms = s.chat.channels.iter();
+        rooms.find(|room| room.name == name).unwrap().id
+    };
+    let choice = |s: &Window, name: &str| format!("chat-choice-{}", id(s, name));
+    let compare = |rt: &mut Runtime<Window>, expected: &Value, width: f32| {
+        rt.update(|_, tx| tx.scroll_to_instant("drawer", 0., 0.));
+        ready(rt);
+        let panel = chosen(&rt.state);
+        assert_eq!(panel.title, string(&expected["title"]));
+        assert_eq!(panel.result, string(&expected["result"]));
+        let elements = rt.elements();
+        let shown = |key: &str| {
+            let mut shown = elements.iter().filter(|e| !e.exiting);
+            shown.find(|e| e.key.as_deref() == Some(key))
+        };
+        assert_eq!(
+            shown("chats-hint").unwrap().text.as_deref(),
+            expected["hint"].as_str()
+        );
+        assert_eq!(
+            shown("chats-result").and_then(|e| e.text.as_deref()),
+            expected["result"].as_str().filter(|text| !text.is_empty())
+        );
+        for (key, button) in [
+            ("choose-read-chats", "all"),
+            ("clear-chats", "clear"),
+            ("close-chats", "action"),
+        ] {
+            let control = shown(key).unwrap();
+            assert_eq!(control.label.as_deref(), expected[button]["label"].as_str());
+            assert_eq!(control.disabled, expected[button]["disabled"], "{key}");
+        }
+        let mut boxes = expected["boxes"].clone();
+        let rows = items(&expected["rows"]);
+        assert_eq!(panel.rows.len(), rows.len());
+        for (index, (chat, expected)) in panel.rows.iter().zip(rows).enumerate() {
+            let detail: Vec<_> = [&chat.network, &chat.detail]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            let key = format!("chat-choice-{}", chat.id);
+            let row = shown(&key).unwrap();
+            assert_eq!(row.role, "checkbox");
+            assert_eq!(
+                json!({"name":chat.name,"detail":detail,"checked":chat.checked,"disabled":row.disabled}),
+                *expected
+            );
+            let bounds = boxes
+                .as_object_mut()
+                .unwrap()
+                .remove(&format!("row-{index}"));
+            boxes[key] = bounds.unwrap();
+        }
+        compare_boxes(rt, &elements, &boxes, width);
+    };
+    let compare_prompt = |rt: &mut Runtime<Window>, expected: &Value, width: f32| {
+        ready(rt);
+        let elements = rt.elements();
+        let shown = |key: &str| {
+            let mut shown = elements.iter().filter(|e| !e.exiting);
+            shown.find(|e| e.key.as_deref() == Some(key)).unwrap()
+        };
+        assert_eq!(shown("close-chats-prompt").role, "alertdialog");
+        for (key, text) in [
+            ("alert-title", "title"),
+            ("alert-warning", "warning"),
+            ("close-chats-counts", "counts"),
+        ] {
+            assert_eq!(shown(key).text.as_deref(), expected[text].as_str());
+        }
+        for (index, key) in ["cancel-close-chats", "confirm-close-chats"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                shown(key).label.as_deref(),
+                expected["buttons"][index].as_str()
+            );
+        }
+        compare_boxes(rt, &elements, &expected["boxes"], width);
+    };
+
+    wait_until(&mut rt, |rt| {
+        rt.find("room-8").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    click(&mut rt, "room-8");
+    wait_for(&mut rt, |s| s.chat.active == Some(8) && !s.chat.loading);
+    click(&mut rt, "composer");
+    rt.key(Key::Text("kept while closing".into()).into());
+    rt.frame(0.016);
+    click(&mut rt, "room-9");
+    wait_for(&mut rt, |s| s.chat.active == Some(9) && !s.chat.loading);
+    click(&mut rt, "manage-direct-trigger");
+    assert_eq!(menu_labels(&rt, "direct-action-")[0], web["entry"]);
+    click(&mut rt, "direct-action-Manage");
+    assert_eq!(rt.state.screen, Screen::Chats);
+    for width in [390., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        compare(&mut rt, &web["initial"][(width as u32).to_string()], width);
+    }
+
+    let press = |rt: &mut Runtime<Window>, name: &str| {
+        let key = choice(&rt.state, name);
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.016);
+        rt.key(Key::Text(" ".into()).into());
+        rt.frame(0.016);
+    };
+    press(&mut rt, "fir");
+    assert_eq!(chosen(&rt.state).clear.rooms, [id(&rt.state, "fir")]);
+    click(&mut rt, "clear-chats");
+    assert!(chosen(&rt.state).disabled);
+    click(&mut rt, "choose-read-chats");
+    press(&mut rt, "ash");
+    press(&mut rt, "alder");
+    compare(&mut rt, &web["selected"], 1280.);
+
+    click(&mut rt, "close-chats");
+    ready(&mut rt);
+    assert_focused(&rt, "cancel-close-chats");
+    for width in [390., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        compare_prompt(&mut rt, &web["asked"][(width as u32).to_string()], width);
+    }
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none());
+    assert_focused(&rt, "close-chats");
+    compare(&mut rt, &web["selected"], 1280.);
+    click(&mut rt, "close-chats");
+    advance_fixture();
+    let unread = |s: &Window| {
+        let elm = id(s, "elm");
+        let mut rooms = s.chat.channels.iter();
+        rooms.find(|room| room.id == elm).unwrap().unread
+    };
+    wait_for(&mut rt, |s| unread(s) == 1);
+    compare_prompt(&mut rt, &web["changed"], 1280.);
+    click(&mut rt, "confirm-close-chats");
+    wait_for(&mut rt, |s| {
+        let panel = chosen(s);
+        !panel.result.is_empty() && !panel.rows.iter().any(|chat| chat.name == "fir")
+    });
+    for width in [390., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        compare(&mut rt, &web["closed"][(width as u32).to_string()], width);
+    }
+    assert_eq!(unread(&rt.state), 1);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::None);
+
+    rt.key(Key::Command('k').into());
+    rt.frame(0.016);
+    rt.key(Key::Text("private chats".into()).into());
+    rt.frame(0.016);
+    rt.key(Key::Enter.into());
+    rt.frame(0.016);
+    assert_eq!(rt.state.screen, Screen::Chats);
+    assert_eq!(string(&web["jump"]), layout::TOOL_MANAGEDIRECT);
+    assert!(chosen(&rt.state).result.is_empty());
+    click(&mut rt, "choose-read-chats");
+    click(&mut rt, "close-chats");
+    click(&mut rt, "confirm-close-chats");
+    wait_for(&mut rt, |s| !chosen(s).result.is_empty());
+    compare(&mut rt, &web["retried"], 1280.);
+    advance_fixture();
+    advance_fixture();
+    wait_for(&mut rt, |s| s.screen == Screen::None);
+    ready(&mut rt);
+    click(&mut rt, "manage-direct-trigger");
+    assert_eq!(menu_labels(&rt, "direct-action-"), web["older"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    click(&mut rt, "room-8");
+    wait_for(&mut rt, |s| {
+        s.chat.active == Some(8) && s.draft.text == "kept while closing"
+    });
 }

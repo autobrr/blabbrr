@@ -68,6 +68,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
     signOut: () => Promise.resolve(undefined),
+    closeChats: () => Promise.reject(new Error("Unexpected close")),
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
@@ -3241,7 +3242,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})
@@ -5775,5 +5776,223 @@ describe("the version check of a native client", () => {
     await built.answer(olderServer)
     await Promise.all([...entering, waiting])
     expect(built.session.getState().auth).toBe("outdated")
+  })
+})
+
+describe("closing private chats together", () => {
+  const chat = (id: number, extra: Partial<Buffer> = {}) => buffer(id, { kind: "query", name: `nick${id}`, newest: 4, readUpTo: 4, historyVersion: 2, readVersion: 3, stateVersion: 5, ...extra })
+  const version = (id: number) => ({ id, newest: 4, historyVersion: 2, readUpTo: 4, readVersion: 3, unread: 0, mentions: 0, pinned: false, stateVersion: 5 })
+  type Answer = Awaited<ReturnType<SessionOptions["api"]["closeChats"]>>
+  const chats = [buffer(1), chat(2), chat(3), chat(4)]
+  const features = ["conversation-close"]
+  const all = { networks: [network], buffers: chats, head: 0, preferences: defaultPreferences, features }
+  const closed = (id: number, stateVersion = 6): StreamEvent => ({ type: "buffer", buffer: chat(id, { closed: true, stateVersion }) })
+  const again = (built: Rig, buffers: Buffer[], extra: Partial<Snapshot> = {}) => {
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: true, snapshot: { ...all, buffers, ...extra } })
+  }
+
+  async function managing(ids: readonly number[], buffers = chats) {
+    const asked: Array<{ ids: number[]; chats: readonly unknown[] } & Deferred<Answer>> = []
+    const built = await started([], { ...all, buffers }, {
+      closeChats: (sent) => new Promise((resolve, reject) => asked.push({ ids: sent.map(({ id }) => id), chats: sent, resolve, reject })),
+    })
+    built.session.manageChats()
+    built.session.chooseChats(ids, true)
+    const answer = (index: number, outcome: Answer[number]["outcome"] = "closed") => asked[index]!.resolve(asked[index]!.ids.map((id) => ({ id, outcome })))
+    return { built, session: built.session, asked, answer, closing: () => built.session.getState().closing }
+  }
+
+  it("sends each chat as it was when it was selected", async () => {
+    const { built, session, asked, answer, closing } = await managing([2, 3])
+    built.emit({ type: "message", message: message(9, { buffer: 2 }) })
+    session.chooseChats([2, 4], true)
+    expect(asked).toEqual([])
+    const done = session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2), version(3), version(4)])
+    expect(closing().stage).toBe("closing")
+    session.chooseChats([3], false)
+    void session.closeChats([])
+    expect(asked).toHaveLength(1)
+    asked[0]!.resolve([{ id: 2, outcome: "changed" }, { id: 3, outcome: "closed" }, { id: 4, outcome: "closed" }])
+    await done
+    expect(closing()).toEqual({ stage: "choosing", chosen: new Map(), result: { closed: 2, left: new Map([[2, "skipped"]]) } })
+    session.chooseChats([2], true)
+    expect(closing().result?.left.get(2)).toBe("skipped")
+    void session.closeChats([])
+    expect(closing().result).toBeNull()
+    answer(0)
+  })
+
+  it("selects only private chats that are open", async () => {
+    const { session, closing } = await managing([1, 2, 3, 9], [buffer(1), chat(2), chat(3, { closed: true })])
+    expect([...closing().chosen.keys()]).toEqual([2])
+    session.chooseChats([2], false)
+    expect(closing().chosen.size).toBe(0)
+  })
+
+  it("asks for nothing when the selection is only chats in use here", async () => {
+    const { built, session, asked, closing } = await managing([2, 3, 4], [...chats, chat(5), chat(6), chat(7)])
+    session.chooseChats([5, 6, 7], true)
+    session.open(2)
+    session.send(3, { text: "waiting", quote: "auto" })
+    session.send(4, { text: "refused", quote: "auto" })
+    built.sends[1]!.reject(new ApiError("rejected", "no"))
+    void session.attach(5, [{ name: "a.png", size: 3, file: null }], () => {})
+    await built.flush()
+    expect([2, 3, 4, 5, 6, 7].map(session.unfinished)).toEqual([null, "sending", "failed", "upload", null, null])
+    const command = session.command(6, "/whois wren")
+    expect(session.unfinished(6)).toBe("sending")
+    await session.closeChats([7])
+    expect(asked).toEqual([])
+    expect(closing().result).toEqual({ closed: 0, left: new Map([2, 3, 4, 5, 6, 7].map((id) => [id, "skipped"])) })
+    built.sends.at(-1)!.resolve({ status: "sent" } as never)
+    await command.catch(() => {})
+    expect(session.unfinished(6)).toBeNull()
+  })
+
+  it.each(["answered", "refused"] as const)("offers a chat again once its command is %s", async (ending) => {
+    const { built, session } = await managing([])
+    const shown: Array<ReturnType<typeof session.unfinished>> = []
+    const command = session.command(2, "/close").catch(() => {})
+    session.subscribe(() => shown.push(session.unfinished(2)))
+    expect(session.unfinished(2)).toBe("sending")
+    if (ending === "answered") built.sends[0]!.resolve({ status: "sent" } as never)
+    else built.sends[0]!.reject(new ApiError("timeout", "Lost"))
+    await command
+    expect(shown.at(-1)).toBeNull()
+  })
+
+  it("refuses new work in a chat until the close is settled", async () => {
+    const { built, session, asked, answer } = await managing([2, 3])
+    const done = session.closeChats([])
+    let released = 0
+    expect(session.send(2, { text: "hello", quote: "auto" })).toBe(false)
+    expect(session.getState().notice).toBe("This chat is closing. Try again in a moment.")
+    await expect(session.command(2, "/me waves")).rejects.toThrow("This chat is closing.")
+    await session.attach(2, [{ name: "a.png", size: 3, file: null, release: () => { released++ } }], () => {})
+    expect(released).toBe(1)
+    expect(session.getState().uploads.size).toBe(0)
+    expect(session.send(4, { text: "hello", quote: "auto" })).toBe(true)
+    expect(asked[0]!.ids).toEqual([2, 3])
+    built.emit(closed(2))
+    asked[0]!.resolve([{ id: 2, outcome: "closed" }, { id: 3, outcome: "changed" }])
+    await done
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(true)
+    built.emit({ type: "buffer", buffer: chat(2, { stateVersion: 7 }) })
+    expect(session.send(2, { text: "hello", quote: "auto" })).toBe(true)
+    answer(0)
+  })
+
+  it("holds a closed chat until its event arrives", async () => {
+    const { built, session, answer } = await managing([2])
+    const done = session.closeChats([])
+    answer(0)
+    await done
+    expect(session.send(2, { text: "early", quote: "auto" })).toBe(false)
+    built.emit(closed(2))
+    built.emit({ type: "buffer", buffer: chat(2, { stateVersion: 7 }) })
+    expect(session.send(2, { text: "later", quote: "auto" })).toBe(true)
+  })
+
+  it("splits a long selection and keeps the results of every part", async () => {
+    const many = Array.from({ length: 450 }, (_, index) => chat(index + 10))
+    const { session, asked, answer, built, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([])
+    answer(0)
+    await built.flush()
+    asked[1]!.reject(new ApiError("rejected", "no"))
+    await done
+    expect(asked.map(({ ids }) => ids.length)).toEqual([200, 200])
+    expect(closing().result).toEqual({ closed: 200, left: new Map(many.slice(200).map(({ id }) => [id, "failed"])) })
+    expect(closing().chosen.size).toBe(250)
+    void session.closeChats([])
+    expect(asked[2]!.ids).toEqual(asked[1]!.ids)
+  })
+
+  it.each(["answered", "refused"] as const)("keeps chats that were opened before their part was sent when the first part is %s", async (ending) => {
+    const many = Array.from({ length: 203 }, (_, index) => chat(index + 10))
+    const { built, session, asked, answer, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([])
+    for (const id of [10, 210, 211]) session.open(id)
+    const refused = ending === "refused"
+    if (refused) asked[0]!.reject(new ApiError("rejected", "no"))
+    else answer(0)
+    await built.flush()
+    expect(asked.slice(1).map(({ ids }) => ids)).toEqual(refused ? [] : [[212]])
+    if (!refused) answer(1)
+    await done
+    const { chosen, result } = closing()
+    expect(result?.closed).toBe(refused ? 0 : 201)
+    expect([210, 211, 212].map((id) => result?.left.get(id))).toEqual(["skipped", "skipped", refused ? "failed" : undefined])
+    expect([210, 211, 212].map((id) => chosen.has(id))).toEqual([false, false, refused])
+  })
+
+  it("lets a chat send as soon as opening it keeps it open", async () => {
+    const many = Array.from({ length: 201 }, (_, index) => chat(index + 10))
+    const { session } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    void session.closeChats([])
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(false)
+    session.open(10)
+    session.open(210)
+    expect(session.send(10, { text: "hello", quote: "auto" })).toBe(false)
+    expect(session.send(210, { text: "hello", quote: "auto" })).toBe(true)
+  })
+
+  it.each(["offline", "timeout"] as const)("reads the list again after a lost answer (%s) before it reports", async (failure) => {
+    const { built, session, asked, closing } = await managing([2, 3, 4])
+    const done = session.closeChats([])
+    asked[0]!.reject(new ApiError(failure, "Lost"))
+    await built.flush()
+    expect(closing()).toMatchObject({ stage: "checking", result: null })
+    expect(built.probes.count).toBeGreaterThan(0)
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(false)
+    again(built, [buffer(1), chat(2, { closed: true, stateVersion: 6 }), chat(3), chat(4, { unread: 1, newest: 9 })])
+    await done
+    expect(asked).toHaveLength(1)
+    expect(closing()).toMatchObject({ stage: "choosing", result: { closed: 1, left: new Map([[3, "failed"], [4, "skipped"]]) } })
+    expect([...closing().chosen]).toEqual([[3, version(3)]])
+    expect(session.send(3, { text: "hello", quote: "auto" })).toBe(true)
+  })
+
+  it.each(["closed and reopened", "pinned and unpinned"])("skips a chat that was %s while the answer was lost", async () => {
+    const { built, session, asked, closing } = await managing([2, 3])
+    const done = session.closeChats([])
+    asked[0]!.reject(new ApiError("offline", "Lost"))
+    await built.flush()
+    again(built, [buffer(1), chat(2, { stateVersion: 7 }), chat(3)])
+    await done
+    expect(closing()).toMatchObject({ result: { closed: 0, left: new Map([[2, "skipped"], [3, "failed"]]) } })
+    expect([...closing().chosen.keys()]).toEqual([3])
+  })
+
+  it("forgets the selection and a late answer after signing out", async () => {
+    const { built, session, answer, closing } = await managing([2, 3])
+    const done = session.closeChats([])
+    await session.signOut()
+    answer(0)
+    await done
+    await built.flush()
+    expect(closing()).toEqual({ stage: "choosing", chosen: new Map(), result: null })
+  })
+
+  it("follows the new state of a chat that was pinned and unpinned", async () => {
+    const { built, session, asked } = await managing([])
+    built.emit({ type: "conversationsOrdered", order: { pinned: [], channels: [], direct: [2, 3, 4], states: [{ id: 3, stateVersion: 8 }] } })
+    session.chooseChats([2, 3], true)
+    void session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2), { ...version(3), stateVersion: 8 }])
+  })
+
+  it("sends nothing to a server that cannot close chats together", async () => {
+    const built = await started([], { ...all, features: [] }, {
+      support: createApi({ exchange: () => Promise.reject(new Error("Unexpected request")) }).support,
+      closeChats: () => Promise.reject(new Error("An older server got the new request")),
+    })
+    built.session.manageChats()
+    built.session.chooseChats([2], true)
+    await built.session.closeChats([])
+    expect(built.session.getState().support["conversation-close"]).toBe(false)
+    expect(built.session.getState().closing.result).toBeNull()
   })
 })

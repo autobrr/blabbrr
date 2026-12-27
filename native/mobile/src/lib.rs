@@ -1161,12 +1161,18 @@ mod tests {
                 sent(moved.load(std::sync::atomic::Ordering::Relaxed)),
             ),
             _ if line.starts_with("PUT /api/buffers/")
-                || line.starts_with("POST /api/conversations/reset ") =>
+                || line.starts_with("POST /api/conversations/") =>
             {
                 let path = line.split(' ').nth(1).unwrap().to_owned();
                 let body = serde_json::from_slice(body).unwrap();
                 requests.lock().unwrap().push((path, body));
                 moved.store(true, std::sync::atomic::Ordering::Relaxed);
+                if line.starts_with("POST /api/conversations/close ") {
+                    return (
+                        "200 OK",
+                        r#"{"chats":[{"id":21,"outcome":"changed"},{"id":14,"outcome":"closed"}]}"#,
+                    );
+                }
                 ("204 No Content", "")
             }
             _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
@@ -1519,6 +1525,66 @@ mod tests {
         let menu = client.ask(json!({"kind":"roomMenu","id":12}));
         assert_eq!(step(&menu, "up").as_deref(), Some("Move up"));
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_phone_closes_only_the_selected_chats_after_it_asks() {
+        let current = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-close"]}"#;
+        let older = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#;
+        for (version, offered) in [(current, true), (older, false)] {
+            let (host, client, asked) = phone_with_pins(version, |_| listed([12, 13], [21, 14]));
+            let first = host.wait("update", |update| {
+                update["view"]["support"]["conversation-close"] == json!(offered)
+                    && update["sidebar"]["direct"]
+                        .as_array()
+                        .is_some_and(|direct| !direct.is_empty())
+            });
+            let menu = json!({"groups":first["sidebar"]["directMenu"]});
+            assert_eq!(step(&menu, "manage").is_some(), offered);
+            let jump = client.ask(json!({"kind":"jump","query":"private chats","docking":null}));
+            assert_eq!(jump.to_string().contains(r#""target":"Chats""#), offered);
+            let panel = || client.ask(json!({"kind":"directChats","drafts":[]}));
+            client.send(json!({"op":"manageChats"}));
+            client.send(json!({"op":"chooseChats","rooms":[21,14],"chosen":true}));
+            if !offered {
+                assert_eq!(panel(), Value::Null);
+                client.send(json!({"op":"closeChats","drafts":[]}));
+                assert_eq!(panel(), Value::Null);
+                assert!(asked.lock().unwrap().is_empty());
+                continue;
+            }
+            let chosen = panel();
+            for text in ["title", "counts", "warning", "cancel", "confirm"] {
+                let text = &chosen["prompt"][text];
+                assert!(text.as_str().is_some_and(|text| !text.is_empty()));
+            }
+            assert!(asked.lock().unwrap().is_empty(), "asking closed a chat");
+            client.send(json!({"op":"closeChats","drafts":[]}));
+            let until = Instant::now() + Duration::from_secs(20);
+            let done = loop {
+                let shown = panel();
+                if shown["result"] != "" {
+                    break shown;
+                }
+                assert!(Instant::now() < until, "the result never came");
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(
+                done["result"],
+                "Closed 1 chat. Skipped 1 chat that changed or is in use."
+            );
+            let mut rows = done["rows"].as_array().unwrap().iter();
+            let skipped = rows.find(|row| row["id"] == 21).unwrap();
+            let detail = skipped["detail"].as_str().unwrap();
+            assert!(detail.starts_with("Skipped"), "{detail}");
+            let [(path, body)] = &asked.lock().unwrap()[..] else {
+                panic!("one request closes the whole selection");
+            };
+            assert_eq!(path, "/api/conversations/close");
+            let sent = body["chats"].as_array().unwrap();
+            let ids: Vec<_> = sent.iter().map(|chat| chat["id"].as_u64()).collect();
+            assert_eq!(ids, [Some(21), Some(14)]);
+        }
     }
 
     #[test]

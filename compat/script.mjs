@@ -420,6 +420,40 @@ export async function play({ root, irc, version }) {
       await members()
     }
 
+    if (state().support["conversation-close"]) {
+      const chat = (name) => state().buffers.find((buffer) => buffer.kind === "query" && buffer.name === name)
+      const results = () => state().closing.result
+      const readAll = async (name) => {
+        await until(() => chat(name).unread, "an unread line in " + name)
+        await api.markRead(chat(name).id, chat(name).newest, chat(name).readVersion ?? 0)
+        await until(() => chat(name).unread === 0, name + " to be read")
+      }
+      session.manageChats()
+      session.chooseChats([chat("ash").id, chat("zeph").id], true)
+      peer.say("one more thing", "silt")
+      await until(() => chat("zeph").unread === 1, "a line that arrives before the confirmation")
+      await session.closeChats([])
+      assert.deepEqual(results(), { closed: 1, left: new Map([[chat("zeph").id, "skipped"]]) }, "Closing did not skip exactly the chat with a new line")
+      await until(() => chat("ash").closed, "the event of a closed chat")
+      assert(!chat("zeph").closed && chat("zeph").unread === 1, "Closing changed the chat that it skipped")
+
+      await readAll("zeph")
+      const version = ({ id, newest, historyVersion = 0, readUpTo, readVersion = 0, unread, mentions, pinned = false, stateVersion = 0 }) =>
+        ({ id, newest, historyVersion, readUpTo, readVersion, unread, mentions, pinned, stateVersion })
+      const stale = version(chat("zeph"))
+      for (const pinned of [true, false]) {
+        session.orderBuffer(chat("zeph").id, pinned)
+        await until(() => !!chat("zeph").pinned === pinned, "a pin before closing")
+      }
+      assert.deepEqual(await api.closeChats([stale]), [{ id: stale.id, outcome: "changed" }], "The server closed a chat that was pinned and unpinned")
+      await until(() => chat("zeph").stateVersion > (stale.stateVersion ?? 0), "the new state after a pin")
+      assert.deepEqual(await api.closeChats([version(chat("zeph"))]), [{ id: stale.id, outcome: "closed" }], "Another device could not close the chat")
+      await until(() => chat("zeph").closed, "a chat that another device closed")
+      peer.say("one last thing", "silt")
+      await until(() => !chat("zeph").closed, "a new line to bring the chat back")
+      await readAll("zeph")
+    }
+
     const emoticons = !state().preferences.emoticons
     session.changePreferences({ emoticons })
     await until(() => state().savedPreferences.emoticons === emoticons, "the saved preference")

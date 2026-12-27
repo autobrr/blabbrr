@@ -369,7 +369,10 @@ impl Window {
     }
 
     pub(super) fn open_room(&mut self, id: u64, tx: &mut Tx) {
-        if tx.press_point().is_none() || !self.room_drag.dragged {
+        if self.chat.sidebar.arrange.is_none()
+            || tx.press_point().is_none()
+            || !self.room_drag.dragged
+        {
             self.open(id, tx);
         }
     }
