@@ -120,6 +120,38 @@ func TestOldRepliesPointAtTheirMessage(t *testing.T) {
 	}
 }
 
+func TestALateReplyInABusyChatPointsAtItsOldMessage(t *testing.T) {
+	b := openReserved(t)
+	room := b.open(t, b.network, "#room")
+	question := line(room, 0, "oak", "question")
+	question.MsgID = "asked"
+	var live []Draft
+	for i := range comparedAtOnce {
+		live = append(live, line(room, 10+i, "zeph", "chatter "+strconv.Itoa(i)))
+	}
+	answer := line(room, 10+comparedAtOnce, "ivy", "answer")
+	answer.Origin.ReplyTo, answer.Reply.MsgID = question.MsgID, question.MsgID
+	b.say(t, append(live, answer)...)
+	b.stage(t, room, "", "end", question)
+	b.settle(t)
+	b.place(t)
+	latest, err := b.reader.Page(t.Context(), room, Latest(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := latest.Messages[0]
+	if reply.Text != answer.Text || reply.Reply == nil || reply.Reply.Snippet != question.Text || reply.Reply.Certainty != domain.ReplyTagged {
+		t.Fatalf("%q points at %+v, want %q", reply.Text, reply.Reply, question.Text)
+	}
+	around, err := b.reader.Page(t.Context(), room, Around(reply.Reply.To), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := around.Messages[0]; first.ID != reply.Reply.To || first.Text != question.Text {
+		t.Fatalf("the reply jumps to %q", first.Text)
+	}
+}
+
 func TestDeletedChatsLeaveTheirOldMessagesOut(t *testing.T) {
 	b := openReserved(t)
 	kept, gone := b.open(t, b.network, "#kept"), b.open(t, b.network, "ivy")
