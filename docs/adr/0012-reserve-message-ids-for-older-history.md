@@ -51,6 +51,10 @@ An earlier version gave each possible way to line up the two sides a score and t
 
 A resumed connection skips the reserved IDs, so it never replays older messages as new ones. They count as read, keep their mentions and send no alerts.
 
+After copying older messages into a network offline, use the offline importer for any more history on that network. The app can only put messages below the first live line. Those copied offline go above the reserved IDs, so the offline importer releases an unused range as soon as it adds a message. A copy that adds nothing keeps it.
+
+Keep a backup from before the upgrade. Once blabbrr has filled a reserved range, an earlier server can replay old messages as new events or ask clients to reload. Restoring the backup also discards messages received since it was taken.
+
 Networks from before this change, and those that an offline importer creates, have no reserved IDs. They keep using the offline importers.
 
 ### The job
