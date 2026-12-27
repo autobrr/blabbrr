@@ -1,4 +1,4 @@
-import { quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomMenu, roomMoves, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -6,7 +6,6 @@ import {
   CornerDownRight,
   GripVertical,
   Palette,
-  Pin,
   Plus,
   Search,
   Settings,
@@ -22,7 +21,7 @@ import { toast } from "../primitives"
 import { SortableItem, SortableList, type Grip } from "../sortable"
 import { PhoneOverview, type OverviewSearch } from "./PhoneOverview"
 import { useSidebar } from "./context"
-import { sectionFolds, useFolds, useMutedOpen } from "./folds"
+import { readCollapsed, sectionFolds, useFolds, useMutedOpen } from "./folds"
 
 type Props = {
   readonly overviewSearch?: OverviewSearch | undefined
@@ -51,7 +50,8 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   const marked = useSessionState((state) => state.preferences.networkIcons)
   const quietMode = useSessionState((state) => !!state.preferences.doNotDisturbUntil)
   const linkPreviews = useSessionState((state) => state.preferences.linkPreviews)
-  const mentionControls = useSessionState((state) => state.support["mention-controls"])
+  const support = useSessionState((state) => state.support)
+  const mentionControls = support["mention-controls"]
   const { open: mutedOpen, setOpen: setMutedOpen } = useMutedOpen()
   const listId = useId()
   const { pinned, direct, following, quiet, pinnedBadge, directBadge, networksBadge, overview } = groups
@@ -65,7 +65,10 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     if (order) session.orderNetworks(order)
   }
 
-  const room = ({ buffer, network, peers, index }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => (
+  const inTabs = !!overviewSearch
+  const neighbors = roomNeighbors(roomLists({ networks, buffers, active, preferences: { gatherMuted: gather }, support }, { overview: inTabs, networks: [...folded] }, groups))
+
+  const room = ({ buffer, network }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => (
     <Room
       key={buffer.id}
       buffer={buffer}
@@ -76,7 +79,9 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       active={buffer.id === active}
       linkPreviews={linkPreviews}
       mentionControls={mentionControls}
-      {...roomMoves(buffer, peers, index)}
+      up={neighbors.get(buffer.id)?.up}
+      down={neighbors.get(buffer.id)?.down}
+      inTabs={inTabs}
       onPick={onPick}
       onLeave={onLeave}
       onQuiet={onQuiet}
@@ -282,7 +287,10 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   )
 }
 
-type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettings" | "onDelete"> & ReturnType<typeof roomMoves> & {
+type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettings" | "onDelete"> & {
+  readonly up: BufferId | undefined
+  readonly down: BufferId | undefined
+  readonly inTabs: boolean
   readonly buffer: Buffer
   readonly network: NetworkStatus
   readonly grouped: boolean
@@ -293,9 +301,13 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly mentionControls: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, inTabs, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
-  const { groups, mute, preview, pinned } = roomMenu(buffer, network, { linkPreviews }, { up, down, mentionControls })
+  const { groups, mute, preview } = roomMenu(buffer, network, { linkPreviews }, { up, down, mentionControls })
+  const shift = (step: "up" | "down") => {
+    const move = roomMoves(session.getState(), buffer.id, readCollapsed(inTabs))[step]
+    if (move) session.moveConversation(buffer.id, move)
+  }
   const toggleMute = () => session.mute(mute.target, mute.muted)
   const togglePreviews = () => {
     session.choosePreviews(buffer.id, preview.choice)
@@ -305,8 +317,8 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
     pause: () => onQuiet(buffer.id),
     pin: () => session.orderBuffer(buffer.id, true),
     unpin: () => session.orderBuffer(buffer.id, false),
-    up: () => session.orderBuffer(buffer.id, pinned, up),
-    down: () => session.orderBuffer(buffer.id, pinned, down),
+    up: () => shift("up"),
+    down: () => shift("down"),
     read: () => session.markRead(buffer.id),
     mute: toggleMute,
     unmute: toggleMute,
@@ -338,7 +350,6 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
           >
             {buffer.kind === "query" && <MessageSquare className="room-icon" size={15} aria-hidden />}
             <span className="room-name">{buffer.name}</span>
-            {!grouped && buffer.pinned && <Pin size={13} aria-label="Pinned" />}
             {muted && <BellOff size={13} aria-label="Muted" />}
             <Badge value={badge} />
             {grouped && <span className="room-network" title={network.name}>{network.name}</span>}

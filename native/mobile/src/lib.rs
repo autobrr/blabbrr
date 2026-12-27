@@ -746,6 +746,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
         thread::spawn(move || {
+            let mut live = Vec::new();
             for mut stream in listener.incoming().flatten() {
                 let mut request = Vec::new();
                 let mut buf = [0; 4096];
@@ -777,6 +778,17 @@ mod tests {
                 }
                 let line = head.lines().next().unwrap_or_default();
                 let (status, body) = answer(line, &request[head.len()..]);
+                if line.starts_with("GET /api/events") && status == "200 OK" {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n\r\n{body}"
+                    );
+                    live.push(stream);
+                    continue;
+                }
+                if line.starts_with("PUT /api/buffers/") {
+                    live.clear();
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -908,6 +920,160 @@ mod tests {
         current.store(true, std::sync::atomic::Ordering::Relaxed);
         client.send(json!({"op":"recheck"}));
         host.wait("update", |update| update["view"]["auth"] == "open");
+    }
+
+    type Requests = Arc<Mutex<Vec<(String, Value)>>>;
+
+    fn phone_with_pins(
+        features: &'static str,
+        sent: fn(bool) -> &'static str,
+    ) -> (Recorder, Client, Requests) {
+        let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let requests = asked.clone();
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/version ") => ("200 OK", features),
+            _ if line.starts_with("GET /api/events") => (
+                "200 OK",
+                sent(moved.load(std::sync::atomic::Ordering::Relaxed)),
+            ),
+            _ if line.starts_with("PUT /api/buffers/") => {
+                let path = line.split(' ').nth(1).unwrap().to_owned();
+                let body = serde_json::from_slice(body).unwrap();
+                requests.lock().unwrap().push((path, body));
+                moved.store(true, std::sync::atomic::Ordering::Relaxed);
+                ("204 No Content", "")
+            }
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let host = Recorder::default();
+        let build = Build::stamped("1.5.0", "1.0.0");
+        let client = Client::start_build(host.clone(), std::env::temp_dir(), build);
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        host.wait("update", |update| {
+            update["sidebar"]["pinned"]
+                .as_array()
+                .is_some_and(|pins| !pins.is_empty())
+        });
+        (host, client, asked)
+    }
+
+    fn pinned(update: &Value) -> Vec<&str> {
+        let Some(pins) = update["sidebar"]["pinned"].as_array() else {
+            return vec![];
+        };
+        pins.iter()
+            .filter_map(|pin| update["channels"][pin.as_u64()? as usize]["name"].as_str())
+            .collect()
+    }
+
+    fn step(menu: &Value, command: &str) -> Option<String> {
+        let groups = menu["groups"].as_array()?;
+        let mut items = groups.iter().filter_map(Value::as_array).flatten();
+        let item = items.find(|item| item["command"] == command)?;
+        item["label"].as_str().map(str::to_owned)
+    }
+
+    macro_rules! pinned_rooms {
+        ($order:literal) => {
+            concat!(
+                "event: snapshot\ndata: ",
+                r##"{"head":0,"networks":[
+                    {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1},
+                    {"id":2,"name":"South","nick":"fox","phase":"ready","muted":true,"revision":1}],
+                "buffers":[
+                    {"id":11,"network":1,"kind":"channel","name":"#lounge","pinned":true,"position":1,"readUpTo":0,"newest":0,"unread":0,"mentions":0},
+                    {"id":12,"network":1,"kind":"channel","name":"#help","pinned":true,"position":2,"readUpTo":0,"newest":0,"unread":0,"mentions":0},
+                    {"id":21,"network":2,"kind":"query","name":"wren","pinned":true,"position":1,"readUpTo":0,"newest":9,"unread":3,"mentions":0}]"##,
+                $order,
+                "}\n\n"
+            )
+        };
+    }
+
+    fn one_line(raw: String) -> &'static str {
+        let (head, body) = raw.split_once("data: ").unwrap();
+        let body: String = body.trim_end().split('\n').map(str::trim).collect();
+        Box::leak(format!("{head}data: {body}\n\n").into_boxed_str())
+    }
+
+    #[test]
+    fn the_phone_moves_a_private_chat_between_pins_of_other_networks() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,
+            |moved| {
+                one_line(if moved {
+                    pinned_rooms!(r#","order":{"pinned":[11,21,12],"channels":[],"direct":[]}"#)
+                        .into()
+                } else {
+                    pinned_rooms!(r#","order":{"pinned":[11,12,21],"channels":[],"direct":[]}"#)
+                        .into()
+                })
+            },
+        );
+        let first = host.wait("update", |update| pinned(update).len() == 3);
+        assert_eq!(pinned(&first), ["#lounge", "#help", "wren"]);
+        let quiet = &first["channels"][2];
+        assert_eq!(
+            (
+                &quiet["muted"],
+                &quiet["badge"],
+                &first["sidebar"]["pinnedBadge"]
+            ),
+            (&json!(true), &Value::Null, &Value::Null)
+        );
+
+        let menu = client.ask(json!({"kind":"roomMenu","id":21}));
+        assert_eq!(step(&menu, "up").as_deref(), Some("Move up"));
+        assert_eq!(step(&menu, "down"), None);
+        assert_eq!(
+            menu["up"],
+            json!({"from":"pinned","to":"pinned","view":"mixed","before":12})
+        );
+        let tabs = client
+            .ask(json!({"kind":"roomMenu","id":12,"collapsed":{"overview":true,"networks":[]}}));
+        assert_eq!(
+            tabs["up"],
+            json!({"from":"pinned","to":"pinned","view":"channels","before":11})
+        );
+
+        client.send(json!({"op":"orderBuffer","room":21,"pinned":true,"over":menu["up"]}));
+        host.wait("update", |update| {
+            update["sidebar"]["pinned"] == json!([0, 2, 1])
+        });
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [("/api/buffers/21/place".to_owned(), menu["up"].clone())]
+        );
+    }
+
+    #[test]
+    fn the_phone_keeps_the_older_moves_on_an_older_server() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.4.0","minimumClientVersion":"1.0.0","features":[]}"#,
+            |_| one_line(pinned_rooms!("").into()),
+        );
+        host.wait("update", |update| {
+            pinned(update) == ["#lounge", "#help", "wren"]
+        });
+        let private = client.ask(json!({"kind":"roomMenu","id":21}));
+        assert_eq!((step(&private, "up"), step(&private, "down")), (None, None));
+        let menu = client.ask(json!({"kind":"roomMenu","id":12}));
+        assert_eq!(step(&menu, "down"), None);
+        client.send(json!({"op":"orderBuffer","room":12,"pinned":true,"over":menu["up"]}));
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked.lock().unwrap().is_empty() {
+            assert!(Instant::now() < until, "the older move was never sent");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(
+                "/api/buffers/12/order".to_owned(),
+                json!({"buffers":[12,11],"pinned":true})
+            )]
+        );
     }
 
     #[test]

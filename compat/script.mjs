@@ -314,6 +314,34 @@ export async function play({ root, irc, version }) {
       assert.equal(alerts.length, 2, "A message outside Mentions sent an alert")
     }
 
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, true)
+      await until(() => pinned().pinned, "a pinned conversation")
+    }
+    const pinsSwapped = () => conversation().place > room().place
+    if (state().support["conversation-order"]) {
+      assert(!pinsSwapped(), "The newest pin did not go first")
+      const past = { from: "pinned", to: "pinned", view: "mixed", after: room().id }
+      session.moveConversation(conversation().id, past)
+      await until(pinsSwapped, "a private chat to move below a channel")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", visible: [room().id, conversation().id], before: room().id })
+      await until(() => !pinsSwapped(), "a move that another device made")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", edge: "end" })
+      await until(pinsSwapped, "a move to the end")
+      await until(() => answers["event conversations-ordered"] && answers["event buffers-ordered"], "the orders for newer and older clients")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert(pinsSwapped(), "The order was lost on the way back")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the move")
+      await members()
+    }
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, false)
+      await until(() => !pinned().pinned, "an unpinned conversation")
+    }
+
     const emoticons = !state().preferences.emoticons
     session.changePreferences({ emoticons })
     await until(() => state().savedPreferences.emoticons === emoticons, "the saved preference")

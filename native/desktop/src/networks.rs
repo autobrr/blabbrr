@@ -616,7 +616,6 @@ impl Window {
             &c.kind,
             c.waiting,
             c.muted,
-            c.pinned,
             &c.badge,
             grouped,
             network,
@@ -675,13 +674,6 @@ impl Window {
             );
             if !selected {
                 button = button.hover(colors.room_hover);
-            }
-            if !grouped && c.pinned {
-                button = button.child(
-                    rune::icon(chrome::room_icon(blabbrr_core::RoomCommand::Pin), 13.)
-                        .label("Pinned")
-                        .color(detail),
-                );
             }
             if c.muted {
                 button = button.child(rune::icon(&chrome::MUTE, 14.).color(detail))

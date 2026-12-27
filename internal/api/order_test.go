@@ -1,0 +1,249 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+func place(room domain.BufferID) string {
+	return "buffers/" + strconv.FormatInt(int64(room), 10) + "/place"
+}
+
+func (s stream) heard(t *testing.T, want domain.ConversationsOrdered, groups ...domain.BuffersOrdered) {
+	t.Helper()
+	var order domain.ConversationsOrdered
+	if err := json.Unmarshal([]byte(s.next(t, "conversations-ordered").data), &order); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order.Pinned, want.Pinned) || !slices.Equal(order.Channels, want.Channels) || !slices.Equal(order.Direct, want.Direct) {
+		t.Fatalf("the other device heard %+v, want %+v", order, want)
+	}
+	for _, group := range groups {
+		var legacy domain.BuffersOrdered
+		if err := json.Unmarshal([]byte(s.next(t, "buffers-ordered").data), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if legacy.Pinned != group.Pinned || !slices.Equal(legacy.Buffers, group.Buffers) {
+			t.Fatalf("an older client heard %+v, want %+v", legacy, group)
+		}
+	}
+}
+
+func roomsOf(t *testing.T, started rig) map[string]domain.BufferID {
+	t.Helper()
+	snapshot, err := started.chat.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rooms := map[string]domain.BufferID{}
+	for _, room := range snapshot.Buffers {
+		rooms[room.Name] = room.ID
+	}
+	return rooms
+}
+
+func chattingRig(t *testing.T) (rig, *httptest.Server, map[string]domain.BufferID) {
+	t.Helper()
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	watching := openStream(t, server, "")
+	watching.next(t, "snapshot")
+	for _, nick := range []string{"wren", "zeph"} {
+		started.irc.Say(nick, "reader", "hello from "+nick)
+		watching.lineIDs(t, "hello from "+nick)
+	}
+	return started, server, roomsOf(t, started)
+}
+
+func TestAMovedConversationReachesNewAndOlderClients(t *testing.T) {
+	started, server, rooms := chattingRig(t)
+	lounge, wren, zeph := rooms["#lounge"], rooms["wren"], rooms["zeph"]
+	phone := newBrowser(t, server, "/api/")
+	laptop := openStream(t, server, "")
+	laptop.next(t, "snapshot")
+
+	pin := func(room domain.BufferID, order ...domain.BufferID) {
+		t.Helper()
+		body, err := json.Marshal(domain.BuffersOrdered{Buffers: order, Pinned: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		phone.expect("an older client pins", http.MethodPut, "buffers/"+strconv.FormatInt(int64(room), 10)+"/order", string(body), http.StatusNoContent)
+	}
+	pin(lounge, lounge)
+	laptop.heard(t, domain.ConversationsOrdered{Pinned: []domain.BufferID{lounge}, Direct: []domain.BufferID{wren, zeph}},
+		domain.BuffersOrdered{Buffers: []domain.BufferID{lounge}, Pinned: true})
+	pin(wren, wren)
+	laptop.heard(t, domain.ConversationsOrdered{Pinned: []domain.BufferID{wren, lounge}, Direct: []domain.BufferID{zeph}},
+		domain.BuffersOrdered{Buffers: []domain.BufferID{wren}, Pinned: true})
+
+	phone.expect("moving a private chat below a channel", http.MethodPut, place(wren),
+		fmt.Sprintf(`{"from":"pinned","to":"pinned","view":"mixed","after":%d}`, lounge), http.StatusNoContent)
+	want := domain.ConversationsOrdered{Pinned: []domain.BufferID{lounge, wren}, Direct: []domain.BufferID{zeph}}
+	laptop.heard(t, want, domain.BuffersOrdered{Buffers: []domain.BufferID{wren}, Pinned: true})
+
+	var snapshot struct {
+		Order domain.ConversationsOrdered `json:"order"`
+	}
+	if err := json.Unmarshal([]byte(openStream(t, server, "").next(t, "snapshot").data), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snapshot.Order.Pinned, want.Pinned) || !slices.Equal(snapshot.Order.Direct, want.Direct) {
+		t.Fatalf("a reconnect shows %+v, want %+v", snapshot.Order, want)
+	}
+
+	started.irc.Say("abby", "reader", "a new face")
+	abby := domain.Buffer{}
+	order := laptop.next(t, "conversations-ordered")
+	if err := json.Unmarshal([]byte(laptop.next(t, "buffer").data), &abby); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(order.data, fmt.Sprintf(`"direct":[%d,%d]`, abby.ID, zeph)) {
+		t.Fatalf("a new private chat %d came with the order %s, want it ahead of zeph %d", abby.ID, order.data, zeph)
+	}
+}
+
+func TestAMoveThatNoLongerFitsIsRefusedWithoutChangingTheOrder(t *testing.T) {
+	started, server, rooms := chattingRig(t)
+	lounge, wren, zeph := rooms["#lounge"], rooms["wren"], rooms["zeph"]
+	phone := newBrowser(t, server, "/api/")
+	saved := func() domain.ConversationsOrdered {
+		t.Helper()
+		snapshot, err := started.chat.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.Order
+	}
+	before := saved()
+	for name, each := range map[string]struct {
+		body string
+		want int
+	}{
+		"a conversation that is not pinned":       {`{"from":"pinned","to":"pinned","view":"mixed","edge":"start"}`, http.StatusConflict},
+		"a neighbor in another list":              {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d}`, lounge), http.StatusConflict},
+		"a neighbor that does not exist":          {`{"from":"direct","to":"direct","view":"direct","before":999}`, http.StatusConflict},
+		"itself as the neighbor":                  {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","after":%d}`, zeph), http.StatusConflict},
+		"a filter that repeats a conversation":    {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d,"visible":[%d,%d,%d]}`, wren, wren, wren, zeph), http.StatusConflict},
+		"a filter that hides the neighbor":        {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d,"visible":[%d]}`, wren, zeph), http.StatusConflict},
+		"a filter with a row the view leaves out": {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d,"visible":[%d,%d,%d]}`, wren, wren, zeph, lounge), http.StatusConflict},
+		"no target":                        {`{"from":"direct","to":"direct","view":"direct"}`, http.StatusBadRequest},
+		"two targets":                      {fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d,"edge":"end"}`, wren), http.StatusBadRequest},
+		"an unknown view":                  {`{"from":"direct","to":"direct","view":"later","edge":"end"}`, http.StatusBadRequest},
+		"a network view without a network": {`{"from":"direct","to":"direct","view":"network","edge":"end"}`, http.StatusBadRequest},
+		"a different destination":          {`{"from":"direct","to":"pinned","view":"mixed","edge":"end"}`, http.StatusBadRequest},
+	} {
+		phone.expect(name, http.MethodPut, place(zeph), each.body, each.want)
+	}
+	phone.expect("a conversation that does not exist", http.MethodPut, "buffers/999/place", `{"from":"direct","to":"direct","view":"direct","edge":"end"}`, http.StatusConflict)
+	if after := saved(); !slices.Equal(after.Direct, before.Direct) || !slices.Equal(after.Pinned, before.Pinned) || !slices.Equal(after.Channels, before.Channels) {
+		t.Fatalf("refused moves changed the order from %+v to %+v", before, after)
+	}
+}
+
+func TestTwoDevicesMoveWhileTheTargetLeaves(t *testing.T) {
+	started, server, rooms := chattingRig(t)
+	wren, zeph := rooms["wren"], rooms["zeph"]
+	started.irc.Say("abby", "reader", "me too")
+	watching := openStream(t, server, "")
+	watching.next(t, "snapshot")
+	for roomsOf(t, started)["abby"] == 0 {
+		watching.next(t, "buffer")
+	}
+	abby := roomsOf(t, started)["abby"]
+
+	phone, laptop := newBrowser(t, server, "/api/"), newBrowser(t, server, "/api/")
+	var racing errgroup.Group
+	var moved, unrelated answer
+	racing.Go(func() (err error) {
+		moved, err = phone.send(http.MethodPut, place(zeph), fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d}`, abby))
+		return err
+	})
+	racing.Go(func() error {
+		pinned, err := laptop.send(http.MethodPut, "buffers/"+strconv.FormatInt(int64(abby), 10)+"/order", fmt.Sprintf(`{"pinned":true,"buffers":[%d]}`, abby))
+		if err == nil && pinned.status != http.StatusNoContent {
+			err = errors.New("pinning the target answered " + pinned.body)
+		}
+		return err
+	})
+	racing.Go(func() (err error) {
+		unrelated, err = laptop.send(http.MethodPut, "buffers/"+strconv.FormatInt(int64(wren), 10)+"/muted", `{"muted":true}`)
+		return err
+	})
+	if err := racing.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := started.chat.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.BufferID{wren, zeph}
+	if moved.status == http.StatusNoContent {
+		want = []domain.BufferID{zeph, wren}
+	} else if moved.status != http.StatusConflict || !strings.Contains(moved.body, "changed") {
+		t.Errorf("the move past a leaving chat answered %d %s, want 204 or an explained 409", moved.status, moved.body)
+	}
+	if unrelated.status != http.StatusOK {
+		t.Errorf("an unrelated mute answered %d %s", unrelated.status, unrelated.body)
+	}
+	if !slices.Equal(snapshot.Order.Pinned, []domain.BufferID{abby}) || !slices.Equal(snapshot.Order.Direct, want) {
+		t.Errorf("after the race the order is %+v, want abby %d pinned and %v below", snapshot.Order, abby, want)
+	}
+	phone.expect("a move past the chat that left", http.MethodPut, place(zeph), fmt.Sprintf(`{"from":"direct","to":"direct","view":"direct","before":%d}`, abby), http.StatusConflict)
+	phone.expect("a move after an unrelated change", http.MethodPut, place(wren), `{"from":"direct","to":"direct","view":"direct","edge":"start"}`, http.StatusNoContent)
+}
+
+func TestAMoveStaysWithItsUser(t *testing.T) {
+	users := startTwoUsers(t)
+	irc, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Channels: []simnet.ChannelOptions{{Name: "#lounge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := map[string]domain.ConversationsOrdered{}
+	read := func(id string) domain.ConversationsOrdered {
+		t.Helper()
+		snapshot, err := users.tenant(t, id).Chat.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.Order
+	}
+	for id, account := range map[string]struct {
+		nick    string
+		browser browser
+	}{users.adaID: {"ada", users.ada}, users.brynID: {"bryn", users.bryn}} {
+		joinNetwork(t, users.tenant(t, id).Chat, irc, account.nick)
+		events := streamWith(t, &http.Client{Jar: account.browser.client.Jar}, users.server.URL+"/api/events")
+		events.next(t, "snapshot")
+		for _, nick := range []string{"wren", "zeph"} {
+			irc.Say(nick, account.nick, "hello from "+nick)
+			events.lineIDs(t, "hello from "+nick)
+		}
+		order[id] = read(id)
+	}
+	ada, bryn := order[users.adaID], order[users.brynID]
+	if !slices.Equal(ada.Direct, bryn.Direct) {
+		t.Fatalf("the two users hold %v and %v, want the same numbers so a leak would show", ada.Direct, bryn.Direct)
+	}
+	users.ada.expect("ada moves a chat", http.MethodPut, "api/"+place(ada.Direct[1]), `{"from":"direct","to":"direct","view":"direct","edge":"start"}`, http.StatusNoContent)
+	if got := read(users.adaID).Direct; !slices.Equal(got, []domain.BufferID{ada.Direct[1], ada.Direct[0]}) {
+		t.Errorf("ada's private chats are %v after the move", got)
+	}
+	if got := read(users.brynID).Direct; !slices.Equal(got, bryn.Direct) {
+		t.Errorf("ada's move changed bryn's private chats to %v", got)
+	}
+}

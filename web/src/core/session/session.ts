@@ -8,6 +8,8 @@ import {
   type AutobrrPrompt,
   type Buffer,
   type BufferId,
+  type ConversationMove,
+  type ConversationOrder,
   type Message,
   type MessageId,
   type Moderated,
@@ -160,6 +162,7 @@ export type SessionOptions = {
     | "moderate"
     | "muteNetwork"
     | "orderBuffers"
+    | "moveConversation"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -255,6 +258,7 @@ export type Session = {
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
   readonly excludeMentions: (buffer: BufferId, excluded: boolean) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
+  readonly moveConversation: (room: BufferId, move: ConversationMove) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -284,7 +288,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -317,8 +321,16 @@ const kindOrder = { server: 0, channel: 1, query: 2 } as const
 function inSidebarOrder(left: Buffer, right: Buffer): number {
   return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] ||
     Number(!!right.pinned) - Number(!!left.pinned) ||
+    (left.place ?? Number.MAX_SAFE_INTEGER) - (right.place ?? Number.MAX_SAFE_INTEGER) ||
     (left.position || Number.MAX_SAFE_INTEGER) - (right.position || Number.MAX_SAFE_INTEGER) ||
     left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+}
+
+type Place = Pick<Buffer, "pinned" | "place">
+
+function placesOf({ pinned, channels, direct }: ConversationOrder): ReadonlyMap<BufferId, Place> {
+  const places = (rooms: readonly BufferId[], pinned: boolean) => rooms.map((id, place) => [id, { pinned, place }] as const)
+  return new Map([...places(pinned, true), ...places(channels, false), ...places(direct, false)])
 }
 
 function arranged<T extends { id: number }>(items: readonly T[], order: readonly number[]): T[] {
@@ -463,6 +475,11 @@ export function createSession(options: SessionOptions): Session {
   type OrderSave = { requested: readonly NetworkId[] }
   let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
+  let places: ReadonlyMap<BufferId, Place> | null = null
+  const inOrder = (buffers: readonly Buffer[]): Buffer[] => buffers.map((entry) => {
+    const place = places?.get(entry.id)
+    return !place || (entry.place === place.place && !!entry.pinned === place.pinned) ? entry : { ...entry, ...place }
+  }).sort(inSidebarOrder)
 
   const requestFailure = () => {
     const version = credentialVersion
@@ -508,6 +525,24 @@ export function createSession(options: SessionOptions): Session {
       orderSave = null
       patch({ networks: arranged(state.networks, confirmedOrder) })
     }
+  }
+
+  const orderBuffer: Session["orderBuffer"] = (room, pinned, over) => {
+    const current = bufferOf(room)
+    if (!current || current.closed || current.kind === "server" || over === room) return
+    const group = state.buffers.filter((entry) =>
+      !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
+    ).map((entry) => entry.id)
+    const to = over === undefined ? 0 : group.indexOf(over)
+    if (to < 0) return
+    const order = group.filter((id) => id !== room)
+    order.splice(to, 0, room)
+    if (sameOrder(order, group)) return
+    const connection = stream
+    const refused = requestFailure()
+    api.orderBuffers(room, order, pinned).catch((error: unknown) => {
+      if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+    })
   }
 
   let quietTimer: Cancel | null = null
@@ -654,6 +689,7 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
+    places = null
     patch({ ...initial, auth: "locked", access: state.access, support: state.support })
   }
 
@@ -1074,7 +1110,7 @@ export function createSession(options: SessionOptions): Session {
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
       buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, readMentions: was.readMentions, unread: was.unread, mentions: was.mentions }
     }
-    patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
+    patch({ buffers: inOrder(upserted(state.buffers, withPendingChoice(buffer))) })
     refreshHistory(was, buffer, countedUpTo)
     if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
@@ -1157,12 +1193,14 @@ export function createSession(options: SessionOptions): Session {
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
+        places = event.snapshot.order ? placesOf(event.snapshot.order) : null
         patch({
           synced: true,
+          support: options.build ? state.support : { ...state.support, "conversation-order": places !== null },
           roster: roster.clear(),
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
-          buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
+          buffers: inOrder(event.snapshot.buffers.map(withPendingChoice)),
           preferences: shown(book),
           savedPreferences: book.saved,
         })
@@ -1228,13 +1266,18 @@ export function createSession(options: SessionOptions): Session {
       case "bufferRemoved":
         if (bufferOf(event.buffer)) drop(new Set([event.buffer]), event.network)
         return
+      case "conversationsOrdered":
+        places = placesOf(event.order)
+        patch({ buffers: inOrder(state.buffers) })
+        return
       case "buffersOrdered": {
+        if (places) return
         const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
         const buffers = state.buffers.map((entry) => {
           const position = positions.get(entry.id)
           return position === undefined ? entry : { ...entry, pinned: event.pinned, position }
         })
-        patch({ buffers: buffers.sort(inSidebarOrder) })
+        patch({ buffers: inOrder(buffers) })
         return
       }
       case "networksOrdered":
@@ -1859,21 +1902,18 @@ export function createSession(options: SessionOptions): Session {
         considerRead(state.active)
       }
     },
-    orderBuffer(room, pinned, over) {
-      const current = bufferOf(room)
-      if (!current || current.closed || current.kind === "server" || over === room) return
-      const group = state.buffers.filter((entry) =>
-        !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
-      ).map((entry) => entry.id)
-      const to = over === undefined ? 0 : group.indexOf(over)
-      if (to < 0) return
-      const order = group.filter((id) => id !== room)
-      order.splice(to, 0, room)
-      if (sameOrder(order, group)) return
+    orderBuffer,
+    moveConversation(room, move) {
+      if (!state.support["conversation-order"]) {
+        orderBuffer(room, move.to === "pinned", move.before ?? move.after)
+        return
+      }
       const connection = stream
       const refused = requestFailure()
-      api.orderBuffers(room, order, pinned).catch((error: unknown) => {
-        if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+      api.moveConversation(room, move).catch((error: unknown) => {
+        if (connection !== stream || refused(error)) return
+        const stale = error instanceof ApiError && error.failure === "rejected"
+        patch({ notice: stale ? "The list changed. Try moving the conversation again." : "Could not move that conversation. Check your connection and try again." })
       })
     },
     bookmark(message, saved) {

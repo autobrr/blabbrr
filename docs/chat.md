@@ -9,6 +9,12 @@ To close a private chat, choose **×** in the header or type `/close`. This clea
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 
+## Arrange your pins
+
+Open a conversation’s menu in **Pinned** and choose **Move up** or **Move down**. You can put a private chat between channels from different networks. Moving a network leaves your pins in place. A muted pin stays visible and quiet.
+
+The server saves the order for all your devices. An older app may still group pins by network.
+
 ## Choose what appears in Mentions
 
 **Network notices** such as sign-in confirmations stay out of **Mentions** by default. Find them in **Open server messages** or search **Everywhere**. To see notices that match your nick or a saved word or phrase, open that network’s menu and choose **Include network notices in Mentions**. Personal invitations always count. Invitations blabbrr requests automatically stay quiet.

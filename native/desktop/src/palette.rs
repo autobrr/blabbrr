@@ -18,16 +18,19 @@ impl Window {
         if tx.key_repeat() {
             return;
         }
+        if let Some(room) = self.chat.conversation_target(&self.collapsed(), backwards) {
+            self.open(room, tx);
+        }
+    }
+
+    pub(super) fn collapsed(&self) -> Collapsed {
         let closed = |key: &str| self.settings[key] == true;
-        let collapsed = Collapsed {
+        Collapsed {
             pinned: closed("pinnedClosed"),
             direct: closed("directClosed"),
             following: closed("networksClosed"),
             muted: !closed("showMuted"),
             networks: self.folded.iter().copied().collect(),
-        };
-        if let Some(room) = self.chat.conversation_target(&collapsed, backwards) {
-            self.open(room, tx);
         }
     }
 

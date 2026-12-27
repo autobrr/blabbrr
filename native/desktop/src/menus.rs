@@ -243,7 +243,7 @@ impl Window {
             }
             Some(Overlay::Room { id, point }) => {
                 let id = *id;
-                let Some(actions) = self.chat.room_menu(id) else {
+                let Some(actions) = self.chat.room_menu(id, &self.collapsed()) else {
                     return frame(root);
                 };
                 commands(

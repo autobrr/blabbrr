@@ -350,7 +350,10 @@ type MessageAppended struct{ Message Message }
 // live IRC clients follow it, so they keep up with the channels.
 type ActivityUnlogged struct{ Message Message }
 
-type BufferChanged struct{ Buffer Buffer }
+type BufferChanged struct {
+	Buffer Buffer
+	Order  *ConversationsOrdered
+}
 
 type ReadChanged struct{ State ReadState }
 
@@ -370,6 +373,85 @@ type BuffersOrdered struct {
 }
 
 type NetworksOrdered struct{ Networks []NetworkID }
+
+type ConversationsOrdered struct {
+	Pinned   []BufferID `json:"pinned"`
+	Channels []BufferID `json:"channels"`
+	Direct   []BufferID `json:"direct"`
+}
+
+type ConversationList string
+
+const (
+	ListPinned   ConversationList = "pinned"
+	ListChannels ConversationList = "channels"
+	ListDirect   ConversationList = "direct"
+)
+
+type ConversationView string
+
+const (
+	ViewMixed    ConversationView = "mixed"
+	ViewChannels ConversationView = "channels"
+	ViewDirect   ConversationView = "direct"
+	ViewNetwork  ConversationView = "network"
+)
+
+type ViewEdge string
+
+const (
+	EdgeStart ViewEdge = "start"
+	EdgeEnd   ViewEdge = "end"
+)
+
+type ConversationMove struct {
+	From    ConversationList `json:"from"`
+	To      ConversationList `json:"to"`
+	View    ConversationView `json:"view"`
+	Network NetworkID        `json:"network,omitzero"`
+	Visible []BufferID       `json:"visible,omitempty"`
+	Before  BufferID         `json:"before,omitzero"`
+	After   BufferID         `json:"after,omitzero"`
+	Edge    ViewEdge         `json:"edge,omitempty"`
+}
+
+func (m ConversationMove) Valid() bool {
+	targets := 0
+	for _, given := range []bool{m.Before != 0, m.After != 0, m.Edge != ""} {
+		if given {
+			targets++
+		}
+	}
+	if targets != 1 || m.From != m.To || (m.View == ViewNetwork) != (m.Network != 0) {
+		return false
+	}
+	if m.Edge != "" && m.Edge != EdgeStart && m.Edge != EdgeEnd {
+		return false
+	}
+	switch m.From {
+	case ListPinned:
+		return m.View == ViewMixed || m.View == ViewChannels || m.View == ViewDirect || m.View == ViewNetwork
+	case ListChannels:
+		return m.View == ViewNetwork
+	case ListDirect:
+		return m.View == ViewDirect || m.View == ViewNetwork
+	}
+	return false
+}
+
+func (m ConversationMove) Shows(network NetworkID, kind BufferKind) bool {
+	switch m.View {
+	case ViewMixed:
+		return true
+	case ViewChannels:
+		return kind == BufferChannel
+	case ViewDirect:
+		return kind == BufferQuery
+	case ViewNetwork:
+		return network == m.Network
+	}
+	return false
+}
 
 type NickChange struct {
 	Added   string  `json:"added,omitempty"`
@@ -519,6 +601,7 @@ func (NetworkRemoved) event()            {}
 func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
 func (NetworksOrdered) event()           {}
+func (ConversationsOrdered) event()      {}
 func (MembersChanged) event()            {}
 func (PersonChanged) event()             {}
 func (MessagesRevised) event()           {}
