@@ -1211,8 +1211,10 @@ mod tests {
             *asked.lock().unwrap(),
             [json!({"changeAppearance":{"userId":"f1","choices":{"theme":"dracula"}}})]
         );
+        host.0.lock().unwrap().clear();
         client.send(json!({"op":"scopeAppearance","setting":"size","scope":"shared"}));
-        host.wait("update", |update| worn(update)["size"] == "small");
+        let update = host.wait("update", |update| worn(update)["size"] == "small");
+        assert_eq!(worn(&update)["scopes"]["size"]["scope"], "shared");
         drop(client);
         std::fs::remove_dir_all(folder).unwrap();
         assert_eq!(asked.lock().unwrap().len(), 1);
