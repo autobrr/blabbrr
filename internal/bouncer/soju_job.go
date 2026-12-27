@@ -173,9 +173,9 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 	case errors.Is(err, history.ErrTooManyMessages):
 		return domain.SojuFailed, "soju has more old messages than blabbrr can add to one network.", true
 	case errors.Is(err, ircconn.ErrHistoryFailed) && w.chat != "":
-		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved. Check that soju can read them and try again.", w.chat), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved. Check soju’s server logs and try again.", w.chat), false
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, "soju could not list chats with old messages. Check that soju can read them and try again.", false
+		return domain.SojuFailed, "soju could not list chats with old messages. Check soju’s server logs and try again.", false
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return domain.SojuFailed, "This network is not connected right now. Try again once it connects.", false
 	case errors.Is(err, ircconn.ErrHistoryLost):
