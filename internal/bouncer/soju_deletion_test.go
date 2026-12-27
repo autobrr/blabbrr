@@ -183,7 +183,8 @@ func TestYourOwnMessageWithoutAnEchoGoesWithItsChat(t *testing.T) {
 			}
 			s.stop()
 			s.server.ReleaseAnswers()
-			s.archive.Chats["wren"][1].At = time.UnixMilli(int64(sent.Time)).Add(300 * time.Millisecond)
+			answered := time.UnixMilli(int64(sent.Time)).Add(300 * time.Millisecond)
+			s.archive.Chats["wren"][1].At = answered
 			if reconnected {
 				s.start(t)
 				s.catchesUp(t)
@@ -194,6 +195,7 @@ func TestYourOwnMessageWithoutAnEchoGoesWithItsChat(t *testing.T) {
 			s.deletes(t, "wren")
 			s.stop()
 			s.server.ReleaseArchive()
+			rest(t.Context(), time.Until(answered.Truncate(time.Second).Add(time.Second)))
 			s.server.Say("wren", "silt", "good to see you")
 			s.start(t)
 			s.catchesUp(t)
