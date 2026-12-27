@@ -98,7 +98,7 @@ Live lines from soju wait until the missed ones before them are in place, for at
 
 What live chat would not show stays out: people who are ignored here or blocked in soju, the invite commands and other commands that blabbrr sends when it signs in, and messages that were deleted here or removed by the history limit. On reconnect, blabbrr leaves detached channels hidden, as soju does. Importing history or moving off soju also fetches their messages without opening the channels. Commands are recognized without their text, by time and length. In the text logs of soju before 0.6.0, which cut the time that live chat got, the second has to match. Pointing the network at another soju network starts a new mark. Leaving soju removes it.
 
-The history limit saves the time of the newest message that it removes from a conversation, in the same step and never past the mark. Your own messages stay, so the oldest one that is left says nothing about what was removed.
+The history limit saves the time of the newest message that it removes from a conversation, in the same step and never past the mark. Your own messages stay, so the oldest one that is left says nothing about what was removed. While blabbrr is still catching up, the limit leaves messages after the mark alone for up to an hour. After that they go as usual, and come back once when soju hands them out again.
 
 Only text logs can name `#a/b` as `#a-b`. blabbrr treats the two as one conversation only while everything soju hands over has whole seconds and no host names or message IDs. In text logs, deleting one of them also keeps out what the other missed before that moment.
 
