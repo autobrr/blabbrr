@@ -545,16 +545,16 @@ func importOffline(t *testing.T, path string, into domain.NetworkID) string {
 		t.Fatal(err)
 	}
 	// The copy needs the key file next to the original.
-	target := filepath.Join(filepath.Dir(path), "copy.db")
+	target := path + ".copy"
 	if _, err := plan.Write(t.Context(), history.CopyOptions{Target: target}); err != nil {
 		t.Fatal(err)
 	}
 	return target
 }
 
-func TestAWaitingJobEndsAtOnceAfterAnOfflineImport(t *testing.T) {
+func TestAnOfflineImportEndsAJobThatWaitsOrFailed(t *testing.T) {
 	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#busy": oldLines(3, "zeph", time.Now().Add(-90*24*time.Hour), "old %d")}}
-	_, login, names := startSojuWith(t, archive, archive)
+	_, login, names := startSojuWith(t, archive, archive, archive)
 	path := filepath.Join(t.TempDir(), "chat.db")
 	running := func(path string, use func(chat)) {
 		store, err := history.Open(t.Context(), path)
@@ -580,7 +580,7 @@ func TestAWaitingJobEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		networks = []domain.NetworkID{statuses[0].ID, statuses[1].ID}
+		networks = []domain.NetworkID{statuses[0].ID, statuses[1].ID, statuses[2].ID}
 	})
 	store, err := history.Open(t.Context(), path)
 	if err != nil {
@@ -591,27 +591,36 @@ func TestAWaitingJobEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := store.SetSojuJob(t.Context(), networks[1], domain.SojuFailed, "The connection to soju dropped. Progress is saved."); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	running(importOffline(t, path, networks[0]), func(c chat) {
-		c.waitForJob(t, networks[1], domain.SojuDone)
-		job, err := c.reader.SojuJob(t.Context(), networks[0])
-		if err != nil || job.State != domain.SojuFailed || !strings.Contains(job.Reason, "blabbrr import-soju") {
-			t.Errorf("the job of the network with an offline import is %+v: %v", job, err)
+	running(importOffline(t, importOffline(t, path, networks[0]), networks[1]), func(c chat) {
+		c.waitForJob(t, networks[2], domain.SojuDone)
+		snapshot, err := c.bouncer.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
 		}
-		if said := textsOf(wholeRoom(t, c.bouncer, c.room(t, networks[0], "#busy").ID)); !slices.Equal(said, []string{"added offline"}) {
-			t.Errorf("the network with an offline import has %q", said)
-		}
-		if _, err := c.bouncer.BringOldMessages(t.Context(), networks[0]); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "blabbrr import-soju") {
-			t.Errorf("trying again answered %v", err)
+		for _, network := range networks[:2] {
+			at := slices.IndexFunc(snapshot.SojuJobs, func(job domain.SojuJob) bool { return job.Network == network })
+			if job := snapshot.SojuJobs[at]; job.State != domain.SojuUnavailable || !strings.Contains(job.Reason, "blabbrr import-soju") {
+				t.Errorf("the job of a network with an offline import is %+v", job)
+			}
+			if said := textsOf(wholeRoom(t, c.bouncer, c.room(t, network, "#busy").ID)); !slices.Equal(said, []string{"added offline"}) {
+				t.Errorf("the network with an offline import has %q", said)
+			}
+			if _, err := c.bouncer.BringOldMessages(t.Context(), network); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "blabbrr import-soju") {
+				t.Errorf("trying again answered %v", err)
+			}
 		}
 	})
 }
 
 func TestReasonsNeverNameTheLogin(t *testing.T) {
 	work := &sojuImport{chat: "#lounge"}
-	for _, err := range []error{ircconn.ErrNoHistory, ircconn.ErrLoginRefused, ircconn.ErrHistoryFailed, ircconn.ErrHistoryLost, ErrOffline, errSojuLeft, errSojuDisabled, history.ErrTooManyMessages, history.ErrNothingReserved, context.DeadlineExceeded} {
+	for _, err := range []error{ircconn.ErrNoHistory, ircconn.ErrLoginRefused, ircconn.ErrHistoryFailed, ircconn.ErrHistoryLost, ErrOffline, errSojuLeft, errSojuDisabled, history.ErrTooManyMessages, context.DeadlineExceeded} {
 		if state, reason, _ := work.ending(fmt.Errorf("silt/net0 hunter2: %w", err)); (domain.SojuJob{State: state}).Active() || reason == "" || strings.Contains(reason, "hunter2") {
 			t.Errorf("%v ends as %q with %q", err, state, reason)
 		}

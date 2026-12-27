@@ -134,9 +134,9 @@ func (s Support) Fold(name string) string {
 }
 
 type Line struct {
-	Received   time.Time
-	LiveText   string
-	Joined     *Support
+	Received   time.Time `json:"-"`
+	LiveText   string    `json:"-"`
+	Joined     *Support  `json:"-"`
 	Left       bool
 	InviteOnly bool
 	BadKey     bool
@@ -171,8 +171,8 @@ type Line struct {
 	Realname string
 	// Command is the IRC command the line arrived as.
 	Command string
-	Settled func(saved bool)
-	Queued  func()
+	Settled func(saved bool) `json:"-"`
+	Queued  func()           `json:"-"`
 	// Aside is where a line went when it is kept somewhere else, as
 	// "nick: text" in the server buffer or "@#chan: text" in the channel.
 	Aside string

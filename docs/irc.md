@@ -24,6 +24,7 @@ Imported messages go above newer ones in each chat. They count as read, send no 
 
 - blabbrr can read both databases and text logs through soju. If soju keeps messages only in memory, the screen tells you there’s no history to bring over.
 - soju’s text logs leave out who could read a channel message. A line meant for operators can look like one sent to everyone. You can read these lines, but blabbrr blocks **Reply** to avoid quoting them to the whole channel. Close the reply bar to send a new message. Private chats still work as usual.
+- Keep the original modification times when you restore soju’s text logs, for example with `cp -a`. If more than 1,000 chats have the same timestamp, soju can leave some of them out of the list it sends to blabbrr.
 - soju never stores NickServ messages, so they cannot be imported.
 - A message that arrives during the import can still appear twice if the network doesn’t confirm delivery. The original messages stay in soju.
 - Networks added before blabbrr had this feature, or brought in with an offline importer, cannot pull old messages while blabbrr runs, and the list says so. For those, use [`blabbrr import-soju`](migration.md#copy-saved-history-from-soju) offline; it reads a SQLite backup only.

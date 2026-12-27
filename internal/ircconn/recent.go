@@ -31,45 +31,17 @@ func Since(at domain.UnixMilli) (string, error) {
 	return string(encoded), nil
 }
 
-// RecentPage lists chats, those that went quiet first. Next is the time to go
-// on from, unless this was the last page.
-type RecentPage struct {
-	Chats []OldChat
-	Next  domain.UnixMilli
-	Last  bool
-}
-
-// Recent lists chats with a message since a time. soju counts detached channels
-// and leaves them out, so a short page can be a full one.
-func (o *OldChats) Recent(ctx context.Context, since domain.UnixMilli) (RecentPage, error) {
-	chats, err := o.targets(ctx, since)
-	if err != nil {
-		return RecentPage{}, err
-	}
-	page := RecentPage{Chats: chats, Next: since + 1, Last: len(chats) < max(1, o.page/10)}
-	for _, chat := range chats {
-		page.Next = max(page.Next, chat.Latest)
-	}
-	return page, nil
-}
-
 func (o *OldChats) Edge(ctx context.Context) (Edge, error) {
 	now := time.Now()
 	ahead := domain.UnixMilli(now.Add(futureAfter).UnixMilli())
 	latest := make(map[string]domain.UnixMilli)
-	for since, same := historyStart, 0; since <= ahead && same < 2; {
-		page, err := o.Recent(ctx, since)
+	for list := o.ChatsSince(historyStart); !list.Last && list.since <= ahead; {
+		chats, err := list.More(ctx)
 		if err != nil {
 			return Edge{}, err
 		}
-		known := len(latest)
-		for _, chat := range page.Chats {
+		for _, chat := range chats {
 			latest[chat.Name] = chat.Latest
-		}
-		if since = page.Next; page.Last && len(latest) == known {
-			same++
-		} else {
-			same = 0
 		}
 	}
 	var newest domain.UnixMilli

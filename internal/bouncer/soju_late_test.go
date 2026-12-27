@@ -18,8 +18,10 @@ type awayMove struct {
 	irc *simnet.Server
 	// signsIn runs when the direct connection begins.
 	signsIn func()
-	nick    string
-	old     bool
+	// joins runs when it asks to be let into the channels.
+	joins func()
+	nick  string
+	old   bool
 }
 
 func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, channels ...string) *awayMove {
@@ -36,6 +38,9 @@ func startAway(t *testing.T, archive *simnet.Archive, patience time.Duration, ch
 	m.irc, err = simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{Receipts: true, Registration: func(command string, _ []string) {
 		if command == "USER" && m.signsIn != nil {
 			m.signsIn()
+		}
+		if command == "JOIN" && m.joins != nil {
+			m.joins()
 		}
 	}})
 	if err != nil {
@@ -389,7 +394,7 @@ func TestAMoveWithOldMessagesEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 	refuses.Store(false)
 	m.path = importOffline(t, m.path, m.id)
 	m.start(t)
-	if ended := m.ends(t); ended.State != domain.MoveFailed || ended.Paused || !strings.Contains(ended.Reason, "blabbrr import-soju") {
+	if ended := m.ends(t); ended.State != domain.MoveFailed || ended.Paused || ended.Reason != "The network did not move because blabbrr cannot add its old messages while it runs. You can still move it without them." {
 		t.Fatalf("the move ended as %+v", ended)
 	}
 	m.old = false

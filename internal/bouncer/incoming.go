@@ -30,7 +30,9 @@ type operation struct {
 	line       *ircconn.Line
 	// direct is your nick on the direct connection that a line came from while
 	// the network can still go back to soju.
-	direct   string
+	direct string
+	// waiting is the row that the line waited in until now.
+	waiting  int64
 	released bool
 	members  *membership
 }
@@ -140,7 +142,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 			}
 			if !forgotten && err == nil {
 				draft, err = b.draft(incoming, running, *op.line, op.direct, 0, flush)
-				draft.Direct = op.direct != ""
+				draft.Direct, draft.Waiting = op.direct != "", op.waiting
 			}
 			switch {
 			case forgotten:

@@ -234,22 +234,6 @@ func (w *sojuMove) completeUntil(ctx context.Context, name string) (domain.UnixM
 	return cmp.Or(running.catchUp.mark.Chats.Began, running.catchUp.mark.Floor), nil
 }
 
-// receive saves a message from the direct connection before the next one is
-// read. It stays here, even if the network goes back to soju.
-func (w *sojuMove) receive(ctx context.Context, line ircconn.Line) {
-	_, err := finish(context.WithoutCancel(ctx), w.bouncer, func(context.Context) (struct{}, error) {
-		running, err := w.bouncer.running(w.network)
-		if err == nil {
-			w.bouncer.intake.receive(operation{network: w.network, generation: running.generation, line: &line, direct: w.plan.Config.Nick, released: true})
-			w.bouncer.intake.flush()
-		}
-		return struct{}{}, err
-	})
-	if err != nil {
-		w.log.Error().Err(err).Msg("could not take in a message from the direct connection")
-	}
-}
-
 // placeDetached adds a page without showing the channel, because the person
 // left it out of their chats in soju.
 func (w *sojuMove) placeDetached(ctx context.Context, chat *missedChat, page missedPage) (finished bool, err error) {

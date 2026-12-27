@@ -259,9 +259,9 @@ func (a *Archive) targets(from, to time.Time, limit int) []Archived {
 		if len(lines) == 0 {
 			continue
 		}
-		latest := slices.MaxFunc(lines, func(x, y Archived) int { return x.At.Compare(y.At) }).At
+		latest := a.kept(slices.MaxFunc(lines, func(x, y Archived) int { return x.At.Compare(y.At) }).At)
 		if latest.After(from) && latest.Before(to) {
-			targets = append(targets, Archived{Nick: name, At: a.kept(latest)})
+			targets = append(targets, Archived{Nick: name, At: latest})
 		}
 	}
 	slices.SortFunc(targets, func(x, y Archived) int { return cmp.Or(x.At.Compare(y.At), cmp.Compare(x.Nick, y.Nick)) })

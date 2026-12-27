@@ -289,6 +289,34 @@ func (r *sojuRig) checkMoved(t *testing.T, chat *Bouncer, network domain.Network
 	t.Logf("%d messages, %d said while nobody was connected, %d twice", len(r.talk.said), len(missing), twice)
 }
 
+// checkOrder expects what others said only on the direct connection below
+// everything that they said while soju had the network.
+func (r *sojuRig) checkOrder(t *testing.T, chat *Bouncer, network domain.NetworkID) {
+	t.Helper()
+	for _, name := range []string{"#lounge", "zephyr"} {
+		inSoju := make(map[string]bool)
+		for _, line := range r.soju.Said(t, name) {
+			inSoju[line.String()] = true
+		}
+		room, err := chat.reader.BufferNamed(t.Context(), network, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct := ""
+		for _, message := range wholeRoom(t, chat, room.ID) {
+			line := spoken{Nick: message.Nick, Text: message.Text, Kind: message.Kind}.String()
+			switch {
+			case !strings.HasPrefix(message.Text, "live "):
+			case !inSoju[line]:
+				direct = line
+			case direct != "":
+				t.Errorf("%s shows %q from soju below %q from the direct connection", name, line, direct)
+				return
+			}
+		}
+	}
+}
+
 func TestANetworkMovesOffSojuWithoutLosingAMessage(t *testing.T) {
 	t.Parallel()
 	for _, soju := range []struct{ version, store string }{{"v0.8.2", "db"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.6.0", "db"}, {"v0.6.0", "fs"}} {
@@ -365,6 +393,7 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 		mostTwice = 100
 	}
 	rig.checkMoved(t, reader.chat, network, own, mostTwice)
+	rig.checkOrder(t, reader.chat, network)
 	quiet, err := reader.chat.reader.BufferNamed(t.Context(), network, "#quiet")
 	if err != nil || !quiet.Closed || quiet.Unread != 0 {
 		t.Errorf("the detached channel is %+v: %v", quiet, err)

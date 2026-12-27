@@ -23,6 +23,12 @@ func openOldChats(t *testing.T, archive *simnet.Archive, channels ...string) *ir
 
 func openOldChatsOn(t *testing.T, options simnet.Options) *ircconn.OldChats {
 	t.Helper()
+	_, chats := oldChatsAndServer(t, options)
+	return chats
+}
+
+func oldChatsAndServer(t *testing.T, options simnet.Options) (*simnet.Server, *ircconn.OldChats) {
+	t.Helper()
 	options.Accounts = map[string]string{"silt": "disposable"}
 	server := startNetwork(t, options)
 	chats, err := ircconn.OpenOldChats(t.Context(), ircconn.HistoryLogin{Address: server.Addr(), Account: "silt/sim@blabbrr-history", Password: "disposable", Nick: "silt", Network: "sim"})
@@ -30,7 +36,7 @@ func openOldChatsOn(t *testing.T, options simnet.Options) *ircconn.OldChats {
 		t.Fatal(err)
 	}
 	t.Cleanup(chats.Close)
-	return chats
+	return server, chats
 }
 
 func wholeChat(t *testing.T, chats *ircconn.OldChats, name string) (lines []ircconn.Line, pages int) {
