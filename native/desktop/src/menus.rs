@@ -116,7 +116,7 @@ impl Window {
             Some(Overlay::Network { id, .. }) => self.chat.sidebar.section(*id).is_none(),
             Some(Overlay::Direct(_)) => self.chat.sidebar.direct_menu.is_empty(),
             Some(Overlay::Reset { channels_of, .. }) => {
-                self.form.busy.is_none() && self.chat.order_reset(*channels_of).is_none()
+                self.chat.order_reset(*channels_of).is_none()
             }
             Some(Overlay::Room { id, .. }) => {
                 !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)

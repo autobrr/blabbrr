@@ -12,7 +12,7 @@ mod setup;
 mod soju;
 use blabbrr_core::{NetworkCommand, NetworkSection};
 use menus::{NetworkContext, Overlay};
-use rune_kit_core::{Kit, Menu, SortableItem, SortableKeyboardMode, SortableList};
+use rune_kit_core::{Kit, Menu, Placement, SortableItem, SortableKeyboardMode, SortableList};
 
 const FOLLOWING: &str = "following-networks";
 const QUIET: &str = "quiet-networks";
@@ -77,14 +77,12 @@ fn certificate_notice(value: &str, rem: f32, size: f32, color: Color) -> El {
         .child(fingerprint(pin, pin_size).key("certificate-pin"))
 }
 
-fn placed(menu: Menu, context: Option<&NetworkContext>) -> Menu {
+fn placed(menu: Menu, context: Option<&NetworkContext>, placement: Placement) -> Menu {
     match context {
         Some(context) => menu
             .at(context.point.x, context.point.y)
             .focus_return(&context.trigger),
-        None => menu
-            .placement(rune_kit_core::Placement::BottomStart)
-            .gutter(4.),
+        None => menu.placement(placement).gutter(4.),
     }
 }
 
@@ -137,7 +135,7 @@ impl Window {
     }
     pub fn network_menu(&self, menu: Menu, id: u64, context: Option<&NetworkContext>) -> Menu {
         menus::commands(
-            placed(menu, context),
+            placed(menu, context, Placement::BottomStart),
             "network",
             self.chat.network_menu(id, self.folded.contains(&id)),
             chrome::network_icon,
@@ -302,11 +300,11 @@ impl Window {
         } else {
             &chrome::DOWN
         };
-        let button = button.child(rune::icon(arrow, 14.).color(sidebar_colors().quiet));
-        let head = if key == DIRECT {
-            self.direct_head(button)
+        let arrow = rune::icon(arrow, 14.).color(sidebar_colors().quiet);
+        let head = if key == DIRECT && !self.chat.sidebar.direct_menu.is_empty() {
+            self.direct_head(button.child(arrow.ml(layout::SIDEROW * rem)))
         } else {
-            button
+            button.child(arrow)
         };
         let mut group = col()
             .key(format!("sidebar-group-{key}"))

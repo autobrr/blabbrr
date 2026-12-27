@@ -4,16 +4,12 @@ const TRIGGER: &str = "manage-direct-trigger";
 
 impl Window {
     pub(super) fn direct_head(&self, title: El) -> El {
-        if self.chat.sidebar.direct_menu.is_empty() {
-            return title;
-        }
         let rem = self.rem();
         let open = matches!(self.overlay, Some(Overlay::Direct(_)));
         row()
             .key("direct-row")
             .w_full()
             .center_y()
-            .gap(0.125 * rem)
             .on_secondary_press(|s: &mut Window, point, tx| {
                 let trigger = tx
                     .focused()
@@ -23,13 +19,12 @@ impl Window {
                 s.overlay = Some(Overlay::Direct(Some(NetworkContext { point, trigger })));
             })
             .child(title.grow(1.).min_w(0.))
-            .child(options_button(
-                TRIGGER,
-                layout::GROUP_DIRECT,
-                open,
-                rem,
-                || Overlay::Direct(None),
-            ))
+            .child(
+                options_button(TRIGGER, layout::GROUP_DIRECT, open, rem, || {
+                    Overlay::Direct(None)
+                })
+                .pin(None, Some(0.), Some(rem + 14.), None),
+            )
     }
 
     pub(crate) fn direct_menu(&self, menu: Menu, context: Option<&NetworkContext>) -> Menu {
@@ -37,7 +32,7 @@ impl Window {
             .map_or(TRIGGER, |context| &context.trigger)
             .to_owned();
         menus::commands(
-            placed(menu, context),
+            placed(menu, context, Placement::BottomEnd),
             "direct",
             self.chat.sidebar.direct_menu.clone(),
             chrome::network_icon,

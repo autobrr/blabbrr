@@ -17,7 +17,7 @@ Open a conversation’s menu and choose **Move up** or **Move down**. Each netwo
 
 Once you move a conversation, new ones go to the bottom of that list. Incoming messages leave each conversation in place. The server saves the order for all your devices.
 
-To go back to alphabetical order, choose **Sort channels alphabetically…** from a network’s menu or **Sort alphabetically…** from the menu beside **Direct messages**. Choose **Sort** to confirm. Only that list changes. New conversations in it will appear in alphabetical order too.
+To go back to alphabetical order, choose **Sort channels alphabetically** from a network’s menu or **Sort alphabetically** from the menu beside **Direct messages**. Choose **Sort** to confirm. Only that list changes. New conversations in it will appear in alphabetical order too.
 
 ## Arrange your pins
 

@@ -13,7 +13,7 @@ export function orderReset({ networks, buffers, support }: State, channelsOf: Ne
   if (!support["conversation-reset"] || !listed) return null
   return {
     title: network ? `Sort channels on ${network.name} alphabetically?` : "Sort direct messages alphabetically?",
-    warning: `New ${network ? "channels" : "chats"} will appear in alphabetical order too. Pinned conversations stay where they are.`,
+    warning: `New ${network ? "channels" : "chats"} will follow this order too. Your pins stay in place.`,
     cancel: "Cancel",
     confirm: { label: "Sort", pending: "Sorting" },
   }

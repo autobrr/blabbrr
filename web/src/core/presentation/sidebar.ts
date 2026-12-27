@@ -320,7 +320,7 @@ export function networkControls(network: NetworkStatus) {
 export type NetworkCommand = "join" | "chat" | "server" | "expand" | "collapse" | "read" | "mute" | "unmute" | "notices" | "up" | "down" | "reset" | "edit" | "connect" | "disconnect" | "remove"
 
 export function directMenu(rooms: number, canReset: boolean) {
-  return canReset && rooms > 0 ? [[networkItem("reset", "Sort alphabetically…")]] : []
+  return canReset && rooms > 0 ? [[networkItem("reset", "Sort alphabetically")]] : []
 }
 
 export function networkMenu({ network, server, rooms, unread, up, down }: NetworkSection, folded: boolean, mentionControls = false, canReset = false) {
@@ -336,7 +336,7 @@ export function networkMenu({ network, server, rooms, unread, up, down }: Networ
     [
       ...(up === undefined ? [] : [networkItem("up", "Move up")]),
       ...(down === undefined ? [] : [networkItem("down", "Move down")]),
-      ...(canReset && rooms.some(({ buffer }) => buffer.kind === "channel") ? [networkItem("reset", "Sort channels alphabetically…")] : []),
+      ...(canReset && rooms.some(({ buffer }) => buffer.kind === "channel") ? [networkItem("reset", "Sort channels alphabetically")] : []),
     ],
     [
       networkItem("edit", "Edit network"),

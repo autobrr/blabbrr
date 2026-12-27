@@ -21,7 +21,7 @@ it("names the one list that it sorts and says that pins stay", () => {
   const direct = orderReset(state, null)
   expect(channels?.title).toContain("channels on North")
   expect(direct?.title).toContain("direct messages")
-  for (const prompt of [channels, direct]) expect(prompt?.warning).toContain("Pinned conversations stay")
+  for (const prompt of [channels, direct]) expect(prompt?.warning).toContain("Your pins stay in place")
 })
 
 it("asks nothing when the list has no open conversation outside Pinned", () => {

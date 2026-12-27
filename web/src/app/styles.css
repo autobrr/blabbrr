@@ -694,6 +694,16 @@
     min-inline-size: 0;
   }
 
+  .direct-row button.list-label > svg {
+    flex: none;
+    margin-inline-start: max(2rem, var(--side-row));
+  }
+
+  .direct-row button.list-label + .direct-options {
+    position: absolute;
+    inset-inline-end: calc(1rem + 14px);
+  }
+
   .network-menu,
   .direct-options {
     display: grid;
@@ -800,6 +810,15 @@
     .network-menu,
     .direct-options {
       inline-size: 2.75rem;
+    }
+
+    .direct-row button.list-label > svg {
+      margin-inline-start: 2.75rem;
+    }
+
+    .direct-row .direct-options {
+      padding: 0.375rem;
+      background-clip: content-box;
     }
 
     .network-menu,

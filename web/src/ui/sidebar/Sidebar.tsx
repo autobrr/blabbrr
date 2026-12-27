@@ -209,7 +209,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     <ActionMenu actions={directActions}>
       <div className="direct-row">
         {label}
-        <ActionMenuButton actions={directActions} label={`${groupLabels.direct} options`} className="direct-options" waitForTap align="start" edgeGap={8} />
+        <ActionMenuButton actions={directActions} label={`${groupLabels.direct} options`} className="direct-options" waitForTap edgeGap={8} />
       </div>
     </ActionMenu>
   )
