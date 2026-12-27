@@ -36,6 +36,10 @@ In a wide chat, a small icon now marks a name that comes through a relay, so “
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
 
+### Keep your appearance on a shared computer
+
+On an updated server, the web and desktop apps remember your colors and text settings separately for each account. If you’ve customized blabbrr, [choose whether to keep those settings](chat.md#keep-your-appearance-after-an-update) the next time chat opens.
+
 ### Choose a font for chat
 
 You can now [preview a chat font](chat.md#choose-a-chat-font) in **Settings → Appearance** and keep it when you switch themes. Your sidebar and menus keep the theme’s font. **Text size** moved here from **Interface**.

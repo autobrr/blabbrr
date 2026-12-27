@@ -7,7 +7,7 @@ use blabbrr_core::{
 };
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, mpsc},
     thread,
 };
@@ -130,6 +130,7 @@ impl Client {
                 build,
                 provider: None,
                 attempts: 0,
+                appearance_readable: true,
             };
             for job in inbox {
                 match job {
@@ -185,11 +186,32 @@ pub fn catalog() -> String {
         .map(|(id, family)| json!({"id":id, "family":family}))
         .collect();
     format!(
-        r#"{{"themes":{},"textSizes":{},"chatFonts":{}}}"#,
+        r#"{{"themes":{},"textSizes":{},"textSizeIds":{},"chatFonts":{}}}"#,
         layout::THEMES,
         json!(layout::SIZES),
+        json!(layout::SIZE_IDS),
         json!(fonts)
     )
+}
+
+const APPEARANCE: &str = "appearance.json";
+
+fn read_record(path: &Path) -> std::io::Result<Option<Value>> {
+    let bytes = match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        read => read?,
+    };
+    let record: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
+    Ok(Some(record.into()))
+}
+
+fn write_record(path: &Path, record: &Value) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let draft = path.with_extension("json.tmp");
+    std::fs::write(&draft, record.to_string())?;
+    std::fs::rename(draft, path)
 }
 
 struct Worker {
@@ -201,6 +223,7 @@ struct Worker {
     build: Build,
     provider: Option<Waiting>,
     attempts: u64,
+    appearance_readable: bool,
 }
 
 struct Waiting {
@@ -229,6 +252,38 @@ impl Worker {
             let text = std::mem::take(&mut self.chat.problem);
             self.emit(json!({"kind":"notice","text":text}));
         }
+        if let Some(record) = self.chat.take_appearance_record()
+            && self.appearance_readable
+            && write_record(&self.data.join(APPEARANCE), &record).is_err()
+        {
+            self.emit(
+                json!({"kind":"notice","text":"Couldn’t save your appearance settings on this device."}),
+            );
+        }
+    }
+
+    fn saved_appearance(&mut self, asked: &Value) -> Option<Value> {
+        let asked = asked.as_object()?;
+        let saved = read_record(&self.data.join(APPEARANCE));
+        self.appearance_readable = saved.is_ok();
+        match saved {
+            Ok(Some(record)) => return Some(record),
+            Ok(None) => {}
+            Err(_) => {
+                self.emit(
+                    json!({"kind":"notice","text":"Couldn’t load your appearance settings on this device."}),
+                );
+                return Some(json!({}));
+            }
+        }
+        let Some(legacy) = asked.get("legacy") else {
+            return Some(json!({}));
+        };
+        let mut legacy = legacy.clone();
+        if let Some(site) = legacy["server"].as_str().and_then(blabbrr_core::site_of) {
+            legacy["server"] = json!(site);
+        }
+        Some(json!({"legacy":legacy}))
     }
 
     fn receive(&mut self, event: Event) {
@@ -255,6 +310,7 @@ impl Worker {
             store: self.store(command),
             preferred: command["preferred"].as_u64(),
             build: self.build.clone(),
+            appearance: self.saved_appearance(&command["appearance"]),
         };
         self.session += 1;
         let (session, jobs) = (self.session, self.jobs.clone());
@@ -908,6 +964,166 @@ mod tests {
         current.store(true, std::sync::atomic::Ordering::Relaxed);
         client.send(json!({"op":"recheck"}));
         host.wait("update", |update| update["view"]["auth"] == "open");
+    }
+
+    fn identified_server() -> String {
+        fixture(|line, _| match line {
+            _ if line.starts_with("GET /api/auth/me ") => {
+                ("200 OK", r#"{"username":"fox","userId":"f1"}"#)
+            }
+            _ if line.starts_with("GET /api/version ") => (
+                "200 OK",
+                r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["user-identity"]}"#,
+            ),
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        })
+    }
+
+    #[test]
+    fn a_phone_that_asks_gets_the_previous_appearance_offered_and_keeps_its_choices() {
+        let folder = tempdir("appearance");
+        let server = identified_server();
+        let build = || Build::stamped("1.5.0", "1.2.0");
+        let worn = |update: &Value| update["view"]["appearance"].clone();
+        let legacy = json!({"server":format!("{server}/"),"username":"fox","previous":{"theme":"darcula","mode":"dark","size":2,"font":"theme"}});
+        let connect =
+            json!({"op":"connect","server":server,"remember":false,"appearance":{"legacy":legacy}});
+
+        let host = Recorder::default();
+        let client = Client::start_build(host.clone(), folder.clone(), build());
+        client.send(connect.clone());
+        let update = host.wait("update", |update| update["view"]["auth"] == "open");
+        let offer = &worn(&update)["offer"];
+        assert_eq!(offer["gate"], true);
+        assert!(offer["title"].is_string() && offer["hint"].is_string());
+        let answers: Vec<_> = offer["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["answer"].clone())
+            .collect();
+        assert_eq!(answers, ["keep", "later", "decline"]);
+        assert_eq!(worn(&update)["theme"], "blabbrr");
+        assert!(!update.to_string().contains("darcula"));
+
+        client.send(json!({"op":"answerAppearance","answer":"keep"}));
+        let kept = host.wait("update", |update| worn(update)["theme"] == "darcula");
+        assert_eq!(worn(&kept)["mode"], "dark");
+        assert_eq!(worn(&kept)["size"], "large");
+        assert_eq!(worn(&kept)["offer"], Value::Null);
+        client.send(json!({"op":"chooseAppearance","change":{"font":"inter"}}));
+        host.wait("update", |update| worn(update)["font"] == "inter");
+        drop(client);
+
+        let host = Recorder::default();
+        let client = Client::start_build(host.clone(), folder.clone(), build());
+        client.send(connect);
+        let update = host.wait("update", |update| update["view"]["auth"] == "open");
+        assert_eq!(
+            [
+                &worn(&update)["theme"],
+                &worn(&update)["font"],
+                &worn(&update)["offer"]
+            ],
+            [&json!("darcula"), &json!("inter"), &Value::Null]
+        );
+        drop(client);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_phone_finds_the_owner_of_a_previous_appearance_by_server_address() {
+        let server = identified_server();
+        for (index, (address, offered)) in [
+            (server.clone(), true),
+            (format!(" {} ", server.replace("http", "HTTP")), true),
+            (format!("{server}/irc"), false),
+            ("not an address".into(), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let folder = tempdir(&format!("appearance-{index}"));
+            let host = Recorder::default();
+            let build = Build::stamped("1.5.0", "1.2.0");
+            let client = Client::start_build(host.clone(), folder.clone(), build);
+            let legacy = json!({"server":address,"username":"fox","previous":{"theme":"darcula"}});
+            client.send(json!({
+                "op":"connect","server":server,"remember":false,"appearance":{"legacy":legacy},
+            }));
+            let update = host.wait("update", |update| update["view"]["auth"] == "open");
+            assert_eq!(
+                update["view"]["appearance"]["offer"].is_object(),
+                offered,
+                "{address}"
+            );
+            drop(client);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_phone_leaves_an_appearance_it_cannot_read_alone() {
+        let server = identified_server();
+        for damaged in [Some("{\"user:"), Some("7"), None] {
+            let folder = tempdir("unreadable");
+            let path = folder.join(APPEARANCE);
+            match damaged {
+                Some(text) => std::fs::write(&path, text).unwrap(),
+                None => std::fs::create_dir_all(&path).unwrap(),
+            }
+            let host = Recorder::default();
+            let build = Build::stamped("1.5.0", "1.2.0");
+            let client = Client::start_build(host.clone(), folder.clone(), build);
+            client.send(json!({
+                "op":"connect","server":server,"remember":false,
+                "appearance":{"legacy":{"previous":{"theme":"darcula"}}},
+            }));
+            let update = host.wait("update", |update| update["view"]["auth"] == "open");
+            assert_eq!(update["view"]["appearance"]["offer"], Value::Null);
+            host.wait("event", |event| {
+                event["text"] == "Couldn’t load your appearance settings on this device."
+            });
+            client.send(json!({"op":"chooseAppearance","change":{"theme":"nord"}}));
+            host.wait("update", |update| {
+                update["view"]["appearance"]["theme"] == "nord"
+            });
+            drop(client);
+            match damaged {
+                Some(text) => assert_eq!(std::fs::read_to_string(&path).unwrap(), text),
+                None => assert!(path.is_dir()),
+            }
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_phone_that_does_not_ask_never_waits_for_an_answer() {
+        let folder = tempdir("no-appearance");
+        let host = Recorder::default();
+        let client = Client::start_build(
+            host.clone(),
+            folder.clone(),
+            Build::stamped("1.5.0", "1.2.0"),
+        );
+        client.send(json!({"op":"connect","server":identified_server(),"remember":false}));
+        let update = host.wait("update", |update| update["view"]["auth"] == "open");
+        assert_eq!(update["view"]["appearance"]["offer"], Value::Null);
+        assert_eq!(
+            client.ask(
+                json!({"kind":"sameServer","left":"https://a.test","right":"https://a.test/"})
+            ),
+            true
+        );
+        assert!(!folder.join(APPEARANCE).exists());
+        drop(client);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn tempdir(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("blabbrr-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
     }
 
     #[test]

@@ -96,6 +96,7 @@ func (s *Server) methods(mode auth.SignInMode) signInReply {
 
 type holderReply struct {
 	signInReply
+	UserID       string              `json:"userId"`
 	Method       domain.SignInMethod `json:"method"`
 	Username     string              `json:"username"`
 	Role         control.Role        `json:"role"`
@@ -104,7 +105,7 @@ type holderReply struct {
 }
 
 func (s *Server) holder(holder auth.Holder, method domain.SignInMethod) holderReply {
-	result := holderReply{Username: holder.Username, Role: holder.Role, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
+	result := holderReply{UserID: holder.UserID, Username: holder.Username, Role: holder.Role, Method: method, signInReply: s.methods(s.accounts.Mode(holder.HasPassword))}
 	result.LocalHosting = s.hosting()
 	result.UploadLimit = result.LocalHosting.Limit
 	return result

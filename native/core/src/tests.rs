@@ -1175,6 +1175,134 @@ fn a_search_names_the_time_zone_of_this_computer() {
     }
 }
 
+fn resuming(features: Value, records: Value) -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({
+        "op":"start","preferred":3,"site":"http://127.0.0.1/","signedIn":true,
+        "build":Build::stamped("1.5.0", "1.2.0"),"appearance":records,
+    }));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","userId":"user-fox"}));
+    let version = chat.http("/version");
+    let mut server = running("1.4.0");
+    server["features"] = features;
+    chat.response(version, server);
+    chat
+}
+
+#[test]
+fn an_earlier_look_waits_for_an_answer_and_is_saved_for_its_user() {
+    let legacy = json!({"legacy":{"username":"fox","previous":{
+        "theme":"nord","mode":"dark","variations":{},"font":"theme","size":2,
+    }}});
+    for (features, home) in [
+        (json!(["user-identity"]), "user:http://127.0.0.1/#user-fox"),
+        (json!([]), "local:http://127.0.0.1/#fox"),
+    ] {
+        let mut chat = resuming(features, legacy.clone());
+        let offer = chat.appearance.offer.clone().unwrap();
+        assert!(offer.gate);
+        assert_eq!(chat.appearance.theme, "blabbrr");
+        let answers: Vec<_> = offer.actions.iter().map(|action| action.answer).collect();
+        assert_eq!(
+            answers,
+            [
+                AppearanceAnswer::Keep,
+                AppearanceAnswer::Later,
+                AppearanceAnswer::Decline
+            ]
+        );
+        chat.answer_appearance(AppearanceAnswer::Keep);
+        assert!(chat.appearance.offer.is_none());
+        assert_eq!(
+            (
+                chat.appearance.theme.as_str(),
+                chat.appearance.size.as_str()
+            ),
+            ("nord", "large")
+        );
+        chat.choose_appearance(json!({"font":"inter"}));
+        assert_eq!(chat.appearance.font, "inter");
+        let record = chat.take_appearance_record().unwrap();
+        assert_eq!(record["legacy"], "retired");
+        assert_eq!(
+            record[home]["choices"],
+            json!({"theme":"nord","mode":"dark","size":"large","font":"inter"})
+        );
+        assert!(chat.take_appearance_record().is_none());
+        assert!(!asks_for(&chat, "/preferences"));
+
+        let resumed = resuming(json!([]), record);
+        assert_eq!(resumed.appearance.offer, None);
+        assert_eq!(resumed.appearance.theme, "nord");
+    }
+}
+
+#[test]
+fn edits_from_an_earlier_version_are_offered_on_top_of_the_saved_look() {
+    let saved = json!({"theme":"meridian","mode":"dark","font":"jetbrains-mono","size":"larger"});
+    for (features, id, home) in [
+        (
+            json!(["user-identity"]),
+            json!("user-fox"),
+            "user:http://127.0.0.1/#user-fox",
+        ),
+        (json!([]), Value::Null, "local:http://127.0.0.1/#fox"),
+    ] {
+        for (previous, answer, expected) in [
+            (
+                json!({"theme":null,"mode":"light","variations":null,"font":null,"size":0}),
+                Some(AppearanceAnswer::Keep),
+                ("light", "small"),
+            ),
+            (
+                json!({"theme":null,"mode":"light","variations":null,"font":null,"size":0}),
+                Some(AppearanceAnswer::Decline),
+                ("dark", "larger"),
+            ),
+            (
+                json!({"theme":"blabbrr","mode":"system","variations":{},"font":null,"size":null}),
+                None,
+                ("dark", "larger"),
+            ),
+        ] {
+            let mut records = json!({
+                "legacy":"retired",
+                "resume:http://127.0.0.1/":{"tag":"a","username":"fox","id":id,"choices":saved},
+                "rolledBack":{"server":"http://127.0.0.1/","username":"fox","previous":previous},
+            });
+            records[home] = json!({"choices":saved,"held":{},"deferred":false});
+            let mut chat = resuming(features.clone(), records);
+            let worn = |chat: &Chat| {
+                assert_eq!(chat.appearance.theme, "meridian");
+                assert_eq!(chat.appearance.font, "jetbrains-mono");
+                (chat.appearance.mode.clone(), chat.appearance.size.clone())
+            };
+            assert_eq!(worn(&chat), ("dark".into(), "larger".into()));
+            assert_eq!(chat.appearance.offer.is_some(), answer.is_some());
+            if let Some(answer) = answer {
+                chat.answer_appearance(answer);
+            }
+            assert!(chat.appearance.offer.is_none());
+            assert_eq!(worn(&chat), (expected.0.into(), expected.1.into()));
+            let record = chat.take_appearance_record().unwrap();
+            assert_eq!(record.get("rolledBack"), None);
+            assert_eq!(record["legacy"], "retired");
+            assert_eq!(
+                record[home],
+                json!({
+                    "choices":{"theme":"meridian","mode":expected.0,"font":"jetbrains-mono","size":expected.1},
+                    "held":{},"deferred":false,
+                })
+            );
+            assert_eq!(resuming(features.clone(), record).appearance.offer, None);
+        }
+    }
+}
+
 #[test]
 fn mention_choices_show_only_when_the_server_lists_and_sends_them() {
     for (features, sent, offered) in [
@@ -1789,6 +1917,7 @@ fn check_session_storage(writable: bool) {
                 store: Some(store.clone()),
                 preferred: None,
                 build: Build::default(),
+                appearance: None,
             },
             move |event| {
                 let _ = tx.send(event);

@@ -30,8 +30,8 @@ fn room_contrast() {
 fn direct_names() {
     let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
     let mut rt = focused_window((1280., 800.));
-    rt.state.settings["theme"] = json!("meridian");
-    rt.state.settings["light"] = json!(false);
+    rt.state.look["theme"] = json!("meridian");
+    rt.state.look["light"] = json!(false);
     for sample in measured_cases(&web, &["CopperComet", "Spruce"].map(Value::from), |v| {
         v["recipient"].clone()
     }) {
@@ -190,8 +190,8 @@ fn unread_badges() {
                     .any(|c| c.id == 4 && c.badge.as_ref().is_some_and(|b| b.mention == mention))
             });
         }
-        rt.state.settings["theme"] = sample["theme"].clone();
-        rt.state.settings["light"] = json!(sample["scheme"] == "light");
+        rt.state.look["theme"] = sample["theme"].clone();
+        rt.state.look["light"] = json!(sample["scheme"] == "light");
         rt.state.version += 1;
         rt.frame(0.016);
         rt.settle_all();
@@ -419,8 +419,8 @@ fn network_problem_dots() {
         }
     };
     for sample in measured_cases(&web, &expected, |v| json!([v["theme"], v["scheme"]])) {
-        rt.state.settings["theme"] = sample["theme"].clone();
-        rt.state.settings["light"] = json!(sample["scheme"] == "light");
+        rt.state.look["theme"] = sample["theme"].clone();
+        rt.state.look["light"] = json!(sample["scheme"] == "light");
         rt.state.version += 1;
         rt.frame(0.016);
         rt.settle_all();

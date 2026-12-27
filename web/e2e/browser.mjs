@@ -34,6 +34,35 @@ export async function renderedFonts(page) {
   return { family, close: () => session.detach() }
 }
 
+function lookTools() {
+  const prefix = "blabbrr.appearance:"
+  const home = () => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith(prefix + "resume:"))
+    const { id, username } = JSON.parse(localStorage.getItem(key))
+    const site = key.slice((prefix + "resume:").length)
+    return prefix + (id === null ? `local:${site}#${username}` : `user:${site}#${id}`)
+  }
+  window.keptLook = () => JSON.parse(localStorage.getItem(home()))?.choices ?? {}
+  window.wearLook = (change) => {
+    const key = home()
+    localStorage.setItem(key, JSON.stringify({ choices: { ...window.keptLook(), ...change }, held: {}, deferred: false }))
+    window.dispatchEvent(new StorageEvent("storage", { key }))
+  }
+}
+
+function seedLook({ site, username, id, choices }) {
+  const prefix = "blabbrr.appearance:"
+  if (localStorage.getItem(prefix + "resume:" + site) !== null) return
+  localStorage.setItem(prefix + (id === null ? `local:${site}#${username}` : `user:${site}#${id}`), JSON.stringify({ choices, held: {}, deferred: false }))
+  localStorage.setItem(prefix + "resume:" + site, JSON.stringify({ tag: "e2e", username, id, choices }))
+}
+
+export const plainLook = { theme: "meridian", mode: "dark" }
+
+export const wear = (page, change) => page.evaluate((change) => window.wearLook(change), change)
+
+export const kept = (page) => page.evaluate(() => window.keptLook())
+
 export async function signIn(context, url = baseUrl) {
   const site = new URL(".", url)
   const setup = await context.request.get(new URL("api/auth/check-setup", site).href, { maxRedirects: 0 })
@@ -46,9 +75,11 @@ export async function signIn(context, url = baseUrl) {
   if (!answer.ok()) {
     throw new Error(`${route} answered ${answer.status()} ${await answer.text()}; set BLABBRR__E2E_USER and BLABBRR__E2E_PASSWORD to this blabbrr's account`)
   }
+  const { username, userId = null } = await answer.json()
+  return { username, id: userId }
 }
 
-export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, signedIn = true, engine = chromium } = {}) {
+export async function openPage(viewport = { width: 1280, height: 800 }, options = {}, { url = baseUrl, ready = ".row[data-row]", prepare, look, account, signedIn = true, engine = chromium } = {}) {
   const executablePath = engine === chromium ? candidates.find((candidate) => existsSync(candidate)) : process.env.BLABBRR__WEBKIT ?? engine.executablePath()
   if (executablePath === undefined) {
     throw new Error("no Chromium found: set BLABBRR__CHROMIUM to a Chromium or Chrome binary")
@@ -56,9 +87,9 @@ export async function openPage(viewport = { width: 1280, height: 800 }, options 
   const args = engine === chromium && options.serviceWorkers === "allow" ? ["--disable-features=NativeNotifications"] : []
   const browser = await engine.launch({ executablePath, args })
   const context = await browser.newContext({ viewport, colorScheme: "dark", serviceWorkers: "block", ...options })
-  if (signedIn) {
-    await signIn(context, url)
-  }
+  const holder = signedIn ? await signIn(context, url) : account
+  await context.addInitScript(lookTools)
+  if (look !== undefined) await context.addInitScript(seedLook, { site: new URL(".", url).href, ...holder, choices: look })
   if (prepare !== undefined) {
     await prepare(context)
   }

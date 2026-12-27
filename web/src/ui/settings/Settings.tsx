@@ -16,8 +16,8 @@ import { Destinations } from "./Destinations"
 import { PreferenceControls } from "./PreferenceControls"
 import { AppearanceSettings } from "./AppearanceSettings"
 import { sections, type SettingsSection } from "./sections"
-import { textSize } from "./text"
 import { StorageSettings } from "./StorageSettings"
+import { useTextSize } from "./text"
 
 type Actions = {
   readonly onJump: (buffer: BufferId, message: MessageId) => void
@@ -195,6 +195,6 @@ function useSummaries(editor: PingEditor) {
   const preferences = useSessionState((state) => state.preferences)
   const networks = useSessionState((state) => state.networks)
   const username = useSessionState((state) => state.username)
-  const look = { theme: useThemeState().chosen.name, font: useChatFont().saved, size: textSize.useValue() }
+  const look = { theme: useThemeState().chosen.name, font: useChatFont().saved, size: useTextSize() }
   return settingsSummaries({ preferences, networks, username }, look, count, useDeviceStatus())
 }

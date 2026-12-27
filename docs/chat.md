@@ -19,6 +19,16 @@ Both choices apply to saved and new messages on all your devices. They leave cha
 
 See [Phone notifications](push.md) for closed-app alerts, the free limits shared by your phones and what the push relay keeps.
 
+## Keep your appearance after an update
+
+If you customized blabbrr before updating, you may see **Keep previous appearance on this device?** before chat opens. On a shared computer, choose **Keep** only if the previous settings are yours.
+
+- **Keep** uses the saved colors, chat font and text size for your account here.
+- **Not now** opens chat and leaves the choice in **Settings → Appearance**. Pressing **Escape** does the same.
+- **Don’t keep** dismisses the offer for good. You can still change your appearance in Settings.
+
+Your choices stay in this browser or app. If the server updates while chat is open, look in **Settings → Appearance**. Older servers can’t confirm which account owns the settings, so blabbrr asks again when you sign back in or the server updates.
+
 ## Choose a chat font
 
 Open **Settings → Appearance** and try a font in **Chat font**. The preview uses messages from the conversation you have open. If there are no messages, it uses examples.

@@ -25,8 +25,8 @@ impl Picker {
 
 impl Window {
     pub fn open_picker(&mut self, tx: &mut Tx) {
-        let id = string(&selected(&self.settings)["id"]);
-        self.form.picker.font = Typeface::selected(&self.settings);
+        let id = string(&selected(&self.look)["id"]);
+        self.form.picker.font = Typeface::selected(&self.look);
         self.form.picker.matches = catalog().iter().collect();
         self.form.picker.highlighted = Some(id);
         tx.focus("filter", false);
@@ -56,9 +56,7 @@ impl Window {
     }
 
     fn choose_theme(&mut self, id: &str, tx: &mut Tx) {
-        self.settings["theme"] = json!(id);
-        self.version += 1;
-        self.persist();
+        self.wear(json!({"theme": id}));
         self.show(Screen::None, tx);
     }
 
@@ -218,19 +216,14 @@ impl Picker {
             .w_full()
             .h(8. * layout::SPACING * rem);
         for (i, button) in modes.buttons.iter().enumerate() {
-            let (key, icon, value, grow) = match button.id {
-                ThemeMode::System => (
-                    "system",
-                    &chrome::SYSTEM,
-                    Value::Null,
-                    if small { 2.25 } else { 1.5 },
-                ),
-                ThemeMode::Light => ("light", &chrome::LIGHT, json!(true), 1.),
-                ThemeMode::Dark => ("dark", &chrome::DARK, json!(false), 1.),
+            let (mode, icon, grow) = match button.id {
+                ThemeMode::System => ("system", &chrome::SYSTEM, if small { 2.25 } else { 1.5 }),
+                ThemeMode::Light => ("light", &chrome::LIGHT, 1.),
+                ThemeMode::Dark => ("dark", &chrome::DARK, 1.),
             };
             let active = modes.selected == button.id;
             let mut item = chrome::Segment::Scheme(icon, self.font)
-                .render(key, &button.label, active, rem, i, modes.buttons.len())
+                .render(mode, &button.label, active, rem, i, modes.buttons.len())
                 .disabled(modes.locked)
                 .grow(grow);
             if small {
@@ -238,9 +231,7 @@ impl Picker {
             }
             if !modes.locked {
                 item = item.on_press(move |s: &mut Window| {
-                    s.settings["light"] = value.clone();
-                    s.version += 1;
-                    s.persist();
+                    s.wear(json!({"mode": mode}));
                 });
             }
             row = row.child(item);
@@ -281,13 +272,12 @@ impl Picker {
                     if active {
                         return;
                     }
-                    s.settings["theme"] = json!(id);
-                    if !s.settings["variations"].is_object() {
-                        s.settings["variations"] = json!({});
+                    let accent = json!({ (id): variation });
+                    if selected(&s.look)["id"] == id {
+                        s.wear(json!({"variations": accent}));
+                    } else {
+                        s.wear(json!({"theme": id, "variations": accent}));
                     }
-                    s.settings["variations"][id] = json!(variation);
-                    s.version += 1;
-                    s.persist();
                 });
             if active {
                 for (spread, ink) in [(2., bg()), (4., ring())] {

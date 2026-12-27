@@ -1,17 +1,14 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage, openSettings, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
+import { baseUrl, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
 async function prepare(context) {
   await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-  await context.addInitScript(() => {
-    localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-  })
 }
 
-const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, { prepare })
+const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, { prepare, look: plainLook })
 
 const dialogs = {}
 const conversations = {}
@@ -27,7 +24,7 @@ async function menuFor(name) {
 
 async function touchMenus(url) {
   const phone = await openPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, reducedMotion: "reduce" }, {
-    prepare, url, ready: ".row[data-flash]",
+    prepare, url, look: plainLook, ready: ".row[data-flash]",
   })
   try {
     const { page, context } = phone

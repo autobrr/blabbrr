@@ -120,6 +120,8 @@ struct Window {
     viewer_openings: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ticket: u64,
     settings: Value,
+    look: Value,
+    session_look: Option<(u64, Value)>,
     folded: std::collections::HashSet<u64>,
     network_drag: networks::NetworkDrag,
     following_sort: rune_kit_core::SortableState,
@@ -157,7 +159,21 @@ impl Window {
     }
 
     fn attending(&self) -> bool {
-        self.focused && !self.hidden
+        self.focused && !self.hidden && !self.asking()
+    }
+
+    fn asking(&self) -> bool {
+        self.chat.auth == Auth::Open
+            && self
+                .chat
+                .appearance
+                .offer
+                .as_ref()
+                .is_some_and(|offer| offer.gate)
+    }
+
+    fn chatting(&self) -> bool {
+        self.chat.auth == Auth::Open && !self.asking()
     }
 
     fn read(&mut self) {
@@ -222,10 +238,12 @@ impl Window {
         let signing_in_operator = self.chat.operator.as_ref().is_some_and(|form| form.busy);
         let synced = self.chat.synced;
         let was_live = self.chat.link == blabbrr_core::Link::Live;
+        let asking = self.asking();
         let searched = matches!(self.screen, Screen::Search).then(|| self.search_revision());
         let Some(change) = self.chat.apply(input) else {
             return;
         };
+        self.follow_appearance();
         if auth != self.chat.auth {
             self.auth_changed(auth, tx);
         }
@@ -237,6 +255,16 @@ impl Window {
         }
         if self.chat.auth != Auth::Open {
             return;
+        }
+        if asking != self.asking() {
+            tx.focus(
+                if asking {
+                    "composer"
+                } else {
+                    "appearance-keep"
+                },
+                false,
+            );
         }
         if !had_autobrr && self.chat.autobrr.is_some() {
             tx.focus("autobrr-cancel", false);
@@ -404,7 +432,7 @@ impl Window {
     }
     /// Dialogs, menus and upload prompts keep the conversation where it is.
     fn travels(&self) -> bool {
-        self.chat.auth == Auth::Open
+        self.chatting()
             && self.screen == Screen::None
             && self.overlay.is_none()
             && self.viewer.is_none()
@@ -784,10 +812,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let appearance = (s.screen == Screen::Themes)
         .then(|| {
             s.chat
-                .appearance(&s.settings, s.form.picker.preview, cx.system_dark())
+                .appearance(&s.look, s.form.picker.preview, cx.system_dark())
         })
         .flatten();
-    let fonts = theme::use_theme(&s.settings, cx.system_dark(), appearance.as_ref());
+    let fonts = theme::use_theme(&s.look, cx.system_dark(), appearance.as_ref());
     // Rune reports a height only where its frame replaced the desktop's title bar.
     let bar = cx.chrome_insets();
     let strip = bar.height > 0.;
@@ -812,7 +840,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             frame
         }
     };
-    if s.chat.auth != Auth::Open {
+    if !s.chatting() {
         return framed(s.gate((width, height)).h(height)).child(fonts);
     }
     let drawer = s.screen != Screen::None;

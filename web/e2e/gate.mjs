@@ -8,9 +8,6 @@ const { browser, page } = await openPage(undefined, {}, {
   ready: ".gate-card",
   prepare: async (context) => {
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => {
-      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-    })
   },
 })
 

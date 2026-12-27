@@ -376,6 +376,7 @@ const localHosting = strict(z.discriminatedUnion("status", [
 export const account = z.object({
   ...signInPolicy,
   method: known(["password", "oidc"], "unknown").optional(),
+  userId: z.string().min(1).optional().catch(undefined),
   username: z.string().min(1),
   uploadLimit: z.number().int().nonnegative().catch(0),
   localHosting: localHosting.optional().catch({ status: "unknown", limit: 0 }),

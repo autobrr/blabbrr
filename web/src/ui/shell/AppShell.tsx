@@ -5,7 +5,7 @@ import { autobrrDialog, closePrivateChat, composerPanel, conversationTarget, nic
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
-import { Gate } from "../account"
+import { AppearanceOffer, Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState, uploadAccess } from "../kit"
@@ -18,7 +18,7 @@ import { SearchBody, SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
 import { PhoneMenu, readCollapsed, Sidebar, SidebarProvider } from "../sidebar"
-import { ThemePicker } from "../theme"
+import { ThemePicker, useThemeState } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
 import { columns } from "./columns"
@@ -88,6 +88,11 @@ export function AppShell() {
 function AccountView() {
   const session = useSession()
   const auth = useSessionState((state) => state.auth)
+  const offered = useSessionState((state) => state.appearance.offer?.gate === true)
+  const dressing = useThemeState().loading !== null
+  const [entered, setEntered] = useState(false)
+  if (entered && auth !== "open") setEntered(false)
+  if (!entered && auth === "open" && !offered && !dressing) setEntered(true)
   const [drafts] = useState(() => createDrafts(session))
   useEffect(() => session.guard(() => drafts.unsent(session.getState().buffers)), [session, drafts])
   switch (auth) {
@@ -110,6 +115,8 @@ function AccountView() {
         </main>
       )
     case "open":
+      if (offered) return <AppearanceOffer />
+      if (!entered && dressing) return <main className="gate" aria-busy="true" />
       return <SidebarProvider><Chat drafts={drafts} /><AutobrrDialog /></SidebarProvider>
     default:
       return auth satisfies never
