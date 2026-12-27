@@ -72,7 +72,7 @@ A lost connection is tried again for five minutes. After that the job fails with
 
 The job remembers which soju network it reads. When someone points the network at another one before the messages are added, the job drops what it fetched, with the empty conversations it made and nobody changed, and starts over, so the two never mix. The job checks this one last time in the step that starts the adding. A restart after that step goes on without soju. A soju that moves to another kind of message store between a failure and Try again looks the same, and messages from exactly 00:00:00 or behind a gap of 100 days can then stay behind.
 
-soju hands out at most 1,000 messages from one second. If a conversation holds more, the rest stays in soju and the job says that some messages could not be fetched.
+soju sends at most 1,000 messages per request. When one timestamp fills a page, blabbrr asks from both ends. If it can’t tell whether the replies cover every message, it keeps what it received and reports a possible gap.
 
 Adding rests four times as long as each step took, so live chat keeps most of the database.
 
@@ -108,7 +108,7 @@ Some messages can still show twice or stay in soju:
 - If a connection drops within the first second after a network is added, a few messages from that second of the text log can show twice or out of order.
 - soju names at most 1,000 conversations per request, and counts detached channels that it then leaves out. blabbrr compares each page with the number of channels that BouncerServ knows and asks on until a page had room for all of them. When 1,000 detached channels have something new before anything else does, soju names nothing, and a missed conversation can stay off the list. blabbrr writes one warning to its log.
 - When more than 1,000 conversations have the same time, soju picks some of them and no request returns the others. That happens after its text logs are restored without their modification times. blabbrr writes one warning to its log. Missed messages then stay in soju if they are in a conversation that soju already had and blabbrr has never shown.
-- The limit of 1,000 messages from one second applies here too. The log of blabbrr names the conversation.
+- soju sends at most 1,000 messages per request. When one timestamp fills a page, blabbrr asks from both ends. If it can’t tell whether the replies cover every message, it keeps what it received and reports a possible gap. The log of blabbrr names the conversation.
 
 After these last three, blabbrr keeps checking for newer messages. It saves where each gap began, even across a restart. It clears a gap only after soju returns everything from that point.
 

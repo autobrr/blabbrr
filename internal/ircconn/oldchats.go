@@ -445,14 +445,11 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	}
 	switch {
 	case read.crowded && len(fresh) == 0:
-		next = historyPlace{At: place.At + 1, End: place.End}
-		if place.At%1000 == 0 && !read.exact {
-			next.At = place.At + 1000
-		}
+		next = historyPlace{At: read.past(place.At), End: place.End}
 	case read.more:
 		covered := read.through
 		if covered == place.At {
-			covered += 1000
+			covered = read.past(place.At)
 		}
 		if len(fresh) == 0 && (place.End == 0 || covered < place.End) {
 			next = historyPlace{At: covered, End: place.End}
@@ -554,6 +551,13 @@ type historyRead struct {
 	crowded bool
 }
 
+func (r historyRead) past(at domain.UnixMilli) domain.UnixMilli {
+	if r.exact {
+		return at + 1
+	}
+	return at + 1000
+}
+
 func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli) (historyRead, error) {
 	limit := max(1, o.page*9/10)
 	forward, err := o.between(ctx, chat, since-1, historyEnd, limit)
@@ -566,8 +570,15 @@ func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli
 	}
 	read := historyRead{lines: forward, through: newest, exact: since%1000 != 0 || slices.ContainsFunc(forward, inMilliseconds), more: len(forward) >= limit}
 	read.crowded = read.more && newest == since
-	if read.exact || len(forward) == 0 && since == historyStart {
+	if !read.crowded && (read.exact || len(forward) == 0 && since == historyStart) {
 		return read, nil
+	}
+	if read.crowded && !read.exact {
+		later, err := o.between(ctx, chat, since, since+1000, 1)
+		if err != nil {
+			return historyRead{}, err
+		}
+		read.exact = len(later) > 0
 	}
 	if !read.more {
 		read.through += domain.UnixMilli(quietStretch.Milliseconds())
@@ -580,21 +591,33 @@ func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli
 		read.lines = slices.DeleteFunc(slices.Clone(forward), func(line oldLine) bool { return line.at > read.through })
 		if len(backward) < o.page {
 			read.crowded = false
-			if !slices.ContainsFunc(backward, inMilliseconds) && !sameLines(read.lines, backward) {
+			if read.through == since || !slices.ContainsFunc(backward, inMilliseconds) && !sameLines(read.lines, backward) {
 				read.lines = backward
 			}
 			return read, nil
 		}
 		read.more = true
 		if read.through == since {
-			read.crowded = true
-			if len(backward) > len(read.lines) {
-				read.lines = backward
-			}
+			read.lines, read.crowded = joinMoment(read.lines, backward)
 			return read, nil
 		}
 		read.through = nearer(since, read.through, newest, read.lines)
 	}
+}
+
+// joinMoment puts both ends of a crowded moment together, with what they share
+// once. Only an ID shows that they meet, since people can repeat a text.
+func joinMoment(first, last []oldLine) (lines []oldLine, unsure bool) {
+	shared := min(len(first), len(last))
+	for !slices.EqualFunc(first[len(first)-shared:], last[:shared], func(a, b oldLine) bool { return a.sum == b.sum }) {
+		shared--
+	}
+	return slices.Concat(first, last[shared:]), !slices.ContainsFunc(last[:shared], hasID)
+}
+
+func hasID(line oldLine) bool {
+	present, id := line.message.GetTag("msgid")
+	return present && id != ""
 }
 
 func nearer(since, through, newest domain.UnixMilli, lines []oldLine) domain.UnixMilli {

@@ -245,7 +245,7 @@ func TestACatchUpKnowsWhenSojuCannotNameEveryChat(t *testing.T) {
 }
 
 func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
-	for _, tied := range []int{90, 150} {
+	for _, tied := range []int{90, 150, 250} {
 		inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 			archive.Page = 100
 			s := sojuThatKeeps(t, archive, nil)
@@ -259,9 +259,13 @@ func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
 			s.server.Keep("#lounge", simnet.Archived{At: moment.Add(time.Second), Nick: "zeph", Text: "after"})
 			s.start(t)
 			s.catchesUp(t)
-			if texts := textsOf(s.room(t, "#lounge")); len(texts) == 0 || texts[len(texts)-1] != "after" {
-				t.Errorf("#lounge does not end with the message after the full second")
+			want := make([]string, 0, tied+1)
+			for i := range tied {
+				if tied <= 190 || i < 90 || i >= tied-100 {
+					want = append(want, strconv.Itoa(i))
+				}
 			}
+			s.reads(t, "#lounge", append(want, "after")...)
 			s.lacks(t, "#lounge", tied > archive.Page)
 		})
 	}
