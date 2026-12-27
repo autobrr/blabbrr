@@ -330,20 +330,30 @@ func (c *catchUp) saved(line *ircconn.Line, kept bool) {
 	}
 }
 
-// lost makes sure that a message is fetched which could not be saved while
-// blabbrr did not know yet where the older ones end.
+// lost makes sure that a message is fetched which could not be saved. Usually
+// it is newer than the mark.
 func (c *catchUp) lost(line *ircconn.Line) {
-	if c.marked && c.unbased != c.registration || !line.Kind.Conversational() || line.Unconfirmed || line.Refused {
+	if !line.Kind.Conversational() || line.Unconfirmed || line.Refused {
 		return
 	}
 	at := ircconn.Trusted(domain.UnixMilli(line.Time.UnixMilli()), time.Now())
+	// In its text logs, soju has the message at the whole second.
+	before := at - at%1000 - 1
+	if c.marked && c.unbased != c.registration {
+		// Further back, soju is not asked again after a step of its clock.
+		if before < c.mark.At && at > c.newest-catchUpOverlap {
+			c.mark.At = before
+			c.write()
+		}
+		return
+	}
 	if !c.marked {
 		c.mark.At, c.mark.Floor, c.marked = at, at, true
 	}
 	if at <= c.mark.Floor {
 		c.mark.Floor, c.mark.Chats.First = at, nil
 	}
-	c.mark.At, c.unbased = min(c.mark.At, at), 0
+	c.mark.At, c.unbased = min(c.mark.At, before), 0
 	c.write()
 }
 
