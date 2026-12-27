@@ -599,30 +599,45 @@ func TestARefusedMessageOfADetachedChannelIsFetchedAgain(t *testing.T) {
 
 func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
 	for _, chat := range []string{"#lounge", "#quiet"} {
-		for _, crowd := range []int{1000, 1001} {
-			t.Run(fmt.Sprint(chat, " ", crowd), func(t *testing.T) {
+		for name, crowd := range map[string]struct {
+			said, kept int
+			ids, moves bool
+		}{
+			"a short answer":      {said: 999, kept: 999, moves: true},
+			"proven by IDs":       {said: 1001, kept: 1001, ids: true, moves: true},
+			"nothing to prove it": {said: 1000, kept: 1000},
+			"too many with IDs":   {said: 2500, kept: 1900, ids: true},
+		} {
+			t.Run(chat[1:]+" "+name, func(t *testing.T) {
 				t.Parallel()
-				m := startAway(t, &simnet.Archive{TextLogs: true}, waitLimit, "#quiet")
+				m := startAway(t, &simnet.Archive{TextLogs: !crowd.ids}, waitLimit, "#quiet")
 				m.server.Detach("#quiet")
 				var once sync.Once
 				m.signsIn = func() {
 					once.Do(func() {
 						at := time.Now().Truncate(time.Second)
-						for i := range crowd {
-							m.server.Keep(chat, simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)})
+						for i := range crowd.said {
+							said := simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
+							if crowd.ids {
+								said.MsgID = "crowd" + said.Text
+							}
+							m.server.Keep(chat, said)
 						}
 					})
 				}
 				m.move(t)
 				ended := m.ends(t)
-				if crowd > 1000 {
+				if !crowd.moves {
 					m.keepsRefusing(t, ended, "more messages from one second in "+chat)
+				} else if ended.State != domain.MoveMoved {
+					t.Errorf("the move ended as %+v", ended)
+				}
+				if texts := textsOf(m.room(t, chat)); len(texts) != crowd.kept || texts[0] != "0" || texts[len(texts)-1] != strconv.Itoa(crowd.said-1) {
+					t.Errorf("%s has %d messages, want %d with both ends", chat, len(texts), crowd.kept)
+				}
+				if !crowd.moves {
 					m.deletes(t, chat)
 					m.moves(t)
-					return
-				}
-				if said := m.room(t, chat); ended.State != domain.MoveMoved || len(said) != crowd {
-					t.Errorf("the move ended as %+v with %d messages", ended, len(said))
 				}
 			})
 		}

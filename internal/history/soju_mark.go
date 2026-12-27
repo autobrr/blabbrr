@@ -31,12 +31,22 @@ type SojuMark struct {
 	Chats MarkedChats
 }
 
+// MessageSpan has the messages after one up to another. Without Through, it is
+// still open.
+type MessageSpan struct {
+	After   domain.MessageID `json:"after,omitzero"`
+	Through domain.MessageID `json:"through,omitzero"`
+}
+
 type MarkedChats struct {
 	// Began is when blabbrr first looked, on the clock of this computer.
 	Began domain.UnixMilli `json:"began,omitzero"`
 	// First names the chats that live chat had heard from when Floor was only
 	// the time of the first live message. What soju has before is old.
 	First []string `json:"first,omitempty"`
+	// Elsewhere has the messages from while the network was on another soju.
+	// Their times say nothing about this one.
+	Elsewhere []MessageSpan `json:"elsewhere,omitempty"`
 	// Seen counts the messages of each chat from the very time of Floor that soju
 	// had when blabbrr first looked.
 	Seen map[string]int `json:"seen,omitempty"`
@@ -44,6 +54,10 @@ type MarkedChats struct {
 	Gone map[string]domain.UnixMilli `json:"gone,omitempty"`
 	// Hidden has the own messages that live chat hides.
 	Hidden map[string][]HiddenMessage `json:"hidden,omitempty"`
+	// Doubt is set by an upgrade when messages were removed here before
+	// blabbrr noted from which chat. A message up to then can be one of them,
+	// unless its chat still has an older one.
+	Doubt domain.UnixMilli `json:"doubt,omitzero"`
 	// Short has the chats that soju could not hand out completely, with the time
 	// from which it was asked. The empty name stands for chats it did not list.
 	Short map[string]domain.UnixMilli `json:"short,omitempty"`
@@ -94,6 +108,49 @@ func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
 	}
 }
 
+// EnterSoju returns how far a network is caught up with the soju it connects
+// to, and whether that is known. While it is on another soju, the mark of the
+// first one stays, with the messages that came in the meantime.
+func (s *Store) EnterSoju(ctx context.Context, network domain.NetworkID, source string) (mark SojuMark, marked bool, err error) {
+	mark, err = sojuMark(ctx, s.writer, network)
+	if errors.Is(err, ErrNotFound) {
+		return SojuMark{Source: source}, false, nil
+	}
+	if err != nil {
+		return SojuMark{}, false, err
+	}
+	head, err := appendHead(ctx, s.writer)
+	if err != nil {
+		return SojuMark{}, false, err
+	}
+	if marked = mark.Source == "" || mark.Source == source; marked {
+		mark.Source = source
+	}
+	last := len(mark.Chats.Elsewhere) - 1
+	away := last >= 0 && mark.Chats.Elsewhere[last].Through == 0
+	switch {
+	case !marked && !away:
+		mark.Chats.Elsewhere = append(mark.Chats.Elsewhere, MessageSpan{After: head})
+	case marked && away && mark.Chats.Elsewhere[last].After == head:
+		mark.Chats.Elsewhere = mark.Chats.Elsewhere[:last]
+	case marked && away:
+		mark.Chats.Elsewhere[last].Through = head
+	}
+	if marked == away {
+		if err := saveSojuMark(ctx, s.writer, network, mark); err != nil {
+			return SojuMark{}, false, err
+		}
+	}
+	if marked {
+		return mark, true, nil
+	}
+	mark = SojuMark{Source: source}
+	if head > 0 {
+		mark.Chats.Elsewhere = []MessageSpan{{Through: head}}
+	}
+	return mark, false, nil
+}
+
 func (r *Reader) SojuMark(ctx context.Context, network domain.NetworkID) (SojuMark, error) {
 	return sojuMark(ctx, r.db, network)
 }
@@ -113,6 +170,19 @@ func sojuMark(ctx context.Context, db queryer, network domain.NetworkID) (SojuMa
 		return SojuMark{}, fmt.Errorf("read how far network %d is caught up: %w", network, err)
 	}
 	return mark, nil
+}
+
+// KeptSince reports whether a conversation certainly still has every message
+// it got from a time on. Only the history limit removes any from the server
+// conversation.
+func (r *Reader) KeptSince(ctx context.Context, room domain.BufferID, at domain.UnixMilli) (bool, error) {
+	var kept bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buffers b WHERE b.id=?1 AND (b.kind=?3 AND b.expired_through=0
+ OR EXISTS (SELECT 1 FROM message_log WHERE buffer_id=?1 AND ts<?2 AND id>b.expired_through ORDER BY ts DESC LIMIT 1)))`, room, at, string(domain.BufferServer)).Scan(&kept)
+	if err != nil {
+		return false, fmt.Errorf("look for older messages in conversation %d: %w", room, err)
+	}
+	return kept, nil
 }
 
 func (s *Store) SaveSojuMark(ctx context.Context, network domain.NetworkID, mark SojuMark) error {
@@ -139,7 +209,40 @@ func (s *Store) ForgetSojuMark(ctx context.Context, network domain.NetworkID) er
 	return nil
 }
 
-func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until domain.UnixMilli) (SojuDeletion, error) {
+const notElsewhere = ` AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE m.id>coalesce(value->>'after',0) AND (value->>'through' IS NULL OR m.id<=value->>'through'))`
+
+// deleteFromSoju records what leaves with a conversation, for the soju that the
+// network looks at now and for the one whose mark is saved. Each of them only
+// leaves out what came from it. until is the newest message from the first.
+func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, now SojuMark, until domain.UnixMilli) (SojuDeletion, error) {
+	deleted, err := now.deletionOf(ctx, tx, buffer, until)
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	saved, err := sojuMark(ctx, tx, buffer.Network)
+	if errors.Is(err, ErrNotFound) {
+		return deleted, nil
+	}
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	left := deleted
+	if saved.Source != now.Source {
+		if left, err = saved.deletionOf(ctx, tx, buffer, 0); err != nil {
+			return SojuDeletion{}, err
+		}
+	}
+	saved.Chats.Delete(buffer.Name, left)
+	// Nothing of it is missing any more.
+	delete(saved.Chats.Short, domain.Fold(buffer.Name))
+	return deleted, saveSojuMark(ctx, tx, buffer.Network, saved)
+}
+
+func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until domain.UnixMilli) (SojuDeletion, error) {
+	elsewhere, err := json.Marshal(m.Chats.Elsewhere)
+	if err != nil {
+		return SojuDeletion{}, fmt.Errorf("encode when network %d was elsewhere: %w", buffer.Network, err)
+	}
 	// Your own message has your time until its answer comes, so it says
 	// nothing about the ones that soju stored around it.
 	seen := ` AND echoed_ts IS NULL AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
@@ -148,20 +251,12 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 	}
 	var newest domain.UnixMilli
 	ahead := time.Now().Add(clockAhead).UnixMilli()
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND ts<=?`+seen+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead).Scan(&newest); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT m.ts FROM message_log m WHERE m.buffer_id=? AND m.ts<=?`+seen+notElsewhere+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead, string(elsewhere)).Scan(&newest); err != nil {
 		return SojuDeletion{}, fmt.Errorf("find the newest message of conversation %d: %w", buffer.ID, err)
 	}
-	deleted := SojuDeletion{Until: max(until, newest)}
-	mark, err := sojuMark(ctx, tx, buffer.Network)
-	if errors.Is(err, ErrNotFound) {
-		return deleted, nil
-	}
-	if err != nil {
-		return SojuDeletion{}, err
-	}
-	deleted.Until = max(deleted.Until, mark.At)
-	unechoed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.flags&?=?`,
-		buffer.ID, mark.From()-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed)
+	deleted := SojuDeletion{Until: max(until, newest, m.At)}
+	unechoed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.flags&?=?`+notElsewhere,
+		buffer.ID, m.From()-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed, string(elsewhere))
 	if err != nil {
 		return SojuDeletion{}, err
 	}
@@ -178,17 +273,14 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 		sentTo(message, message.Time)
 	}
 	// soju has it at the time of the answer.
-	answered, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.echoed_ts>?`, buffer.ID, deleted.Until-confirmWithin, deleted.Until)
+	answered, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.echoed_ts>?`+notElsewhere, buffer.ID, deleted.Until-confirmWithin, deleted.Until, string(elsewhere))
 	if err != nil {
 		return SojuDeletion{}, err
 	}
 	for _, message := range answered {
 		sentTo(message, message.Echoed.At)
 	}
-	mark.Chats.Delete(buffer.Name, deleted)
-	// Nothing of it is missing any more.
-	delete(mark.Chats.Short, folded)
-	return deleted, saveSojuMark(ctx, tx, buffer.Network, mark)
+	return deleted, nil
 }
 
 func expireFromSoju(ctx context.Context, tx *sql.Tx, room domain.BufferID, where string, args []any) (domain.UnixMilli, error) {

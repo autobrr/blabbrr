@@ -86,8 +86,9 @@ type Deletion struct {
 
 // BeginDeletion takes a hidden conversation out of every list and frees its
 // name, so a later join or message starts a new, empty conversation.
-// DeleteStep then removes its history in small batches.
-func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID, until domain.UnixMilli) (Deletion, error) {
+// DeleteStep then removes its history in small batches. until is the newest
+// message that the soju of now sent for it, even one that is not saved yet.
+func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID, now SojuMark, until domain.UnixMilli) (Deletion, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return Deletion{}, fmt.Errorf("begin conversation delete: %w", err)
@@ -125,7 +126,7 @@ func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID, until dom
 	if _, err := tx.ExecContext(ctx, `UPDATE buffers SET deleting=1, folded=char(0)||id WHERE id=?`, id); err != nil {
 		return Deletion{}, fmt.Errorf("hide conversation %d for deletion: %w", id, err)
 	}
-	soju, err := deleteFromSoju(ctx, tx, buffer, until)
+	soju, err := deleteFromSoju(ctx, tx, buffer, now, until)
 	if err != nil {
 		return Deletion{}, err
 	}

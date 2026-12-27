@@ -68,7 +68,7 @@ func chatOf(line *ircconn.Line) string {
 }
 
 func sameChat(files bool, name, listed string) bool {
-	return domain.Fold(name) == domain.Fold(listed) || files && ircconn.SameChat(name, listed)
+	return domain.Fold(name) == domain.Fold(listed) || files && ircconn.SameFile(name, listed)
 }
 
 func partOf(files bool, target, channel string) bool {
@@ -128,12 +128,12 @@ func (c *catchUp) keep(op operation, chat string) {
 // one that could not be saved. A missed one is fetched again with it.
 func (b *Bouncer) holdsAfterAll(op operation) bool {
 	running := b.currentNetwork(op.network, op.generation)
-	if op.released && !op.missed || running == nil || running.catchUp == nil {
+	if running == nil || running.catchUp == nil {
 		return false
 	}
 	c, chat := running.catchUp, chatOf(op.line)
 	switch {
-	case c.hold == nil || !c.hold.covers(chat), op.missed && !c.broken:
+	case c.hold == nil || !c.hold.covers(chat), op.released && !c.broken:
 		return false
 	case op.missed:
 		op.line.Settle(false)
@@ -201,9 +201,19 @@ func (c *catchUp) holdAfter(line *ircconn.Line) {
 	if c.hold == nil && c.current && !c.closed && c.soon() {
 		c.startHold()
 		c.hold.only = []string{chat}
-	} else if c.hold != nil && c.hold.only != nil {
-		c.hold.listed, c.hold.only = false, append(c.hold.only, chat)
+	} else if c.hold != nil {
+		c.hold.reopen(chat)
 	}
+}
+
+// reopen holds a chat again that was let go, until the hold ends.
+func (h *hold) reopen(chat string) {
+	if h.only != nil {
+		h.listed, h.only = false, append(h.only, chat)
+		return
+	}
+	h.done = slices.DeleteFunc(h.done, func(each string) bool { return sameChat(h.files, chat, each) })
+	h.waiting = append(h.waiting, chat)
 }
 
 // giveUp lets everything go that is held.
@@ -308,16 +318,44 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 }
 
 // release lets the held lines of a chat go up to an entry. What soju keeps no
-// copy of, such as a join, stays in its place that way.
+// copy of, such as a join, stays in its place that way. The entry itself is in
+// soju, so it can be fetched again if one before it cannot be saved.
 func (c *catchUp) release(entry heldEntry, chat string) {
 	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool {
 		before := each.number < entry.number && !each.line.Kind.Conversational() && sameChat(c.hold.files, each.chat, chat)
 		if before || each.number == entry.number {
+			each.missed = each.number == entry.number && each.run == nil
 			c.hand(each)
 			return true
 		}
 		return false
 	})
+}
+
+// saveSent saves your own messages to a chat that still wait for their place,
+// so they can be deleted with it.
+func (c *catchUp) saveSent(chat string) (sent bool, err error) {
+	if c == nil || c.hold == nil {
+		return false, nil
+	}
+	var own, stay []heldEntry
+	for _, each := range c.hold.entries {
+		if each.run != nil && domain.Fold(each.line.Target) == domain.Fold(chat) {
+			own = append(own, each)
+		} else {
+			stay = append(stay, each)
+		}
+	}
+	c.hold.entries = stay
+	for _, each := range own {
+		each.line.Settled = func(kept bool) {
+			if !kept {
+				err = errUnsaved
+			}
+		}
+		c.hand(each)
+	}
+	return len(own) > 0, err
 }
 
 // drop forgets a held line that stays in soju.

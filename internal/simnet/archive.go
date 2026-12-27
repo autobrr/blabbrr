@@ -37,6 +37,9 @@ type Archive struct {
 	// AddsYou puts your address on your own lines from text logs, as soju did
 	// before 0.6.0.
 	AddsYou bool
+	// Turned moves the messages of one moment by this many places when they are
+	// asked for backward, as PostgreSQL can.
+	Turned  int
 	Page    int
 	Asked   func(request []string)
 	Refuses func(request []string) string
@@ -274,6 +277,21 @@ func (a *Archive) targets(from, to time.Time, limit int) []Archived {
 	return slices.DeleteFunc(targets, func(t Archived) bool { return slices.Contains(a.Detached, t.Nick) })
 }
 
+func (a *Archive) turn(lines []Archived) {
+	if a.Turned == 0 {
+		return
+	}
+	for len(lines) > 0 {
+		end := slices.IndexFunc(lines, func(l Archived) bool { return !l.At.Equal(lines[0].At) })
+		if end < 0 {
+			end = len(lines)
+		}
+		by := a.Turned % end
+		copy(lines, slices.Concat(lines[by:end], lines[:by]))
+		lines = lines[end:]
+	}
+}
+
 func (l Archived) joins() bool { return l.Command == "JOIN" }
 
 func (a *Archive) kept(at time.Time) time.Time {
@@ -306,6 +324,7 @@ func (a *Archive) between(chat string, from, to time.Time, limit int) []Archived
 		return midnight || !line.At.After(from) || !line.At.Before(to)
 	})
 	if !forward {
+		a.turn(lines)
 		slices.Reverse(lines)
 	}
 	if a.TextLogs {

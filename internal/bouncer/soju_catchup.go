@@ -113,19 +113,12 @@ func (b *Bouncer) catchUpWith(ctx context.Context, running *network, config doma
 		b.leaveSoju(ctx, running.id)
 		return nil
 	}
-	c := &catchUp{bouncer: b, network: running.id, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
-	source := sourceOf(config)
-	mark, err := b.reader.SojuMark(ctx, running.id)
-	switch {
-	case errors.Is(err, history.ErrNotFound), err == nil && mark.Source != "" && mark.Source != source:
-		c.mark.Source = source
-	case err != nil:
-		c.log.Error().Err(err).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
+	mark, marked, err := b.store.EnterSoju(ctx, running.id, sourceOf(config))
+	if err != nil {
+		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not read how far the network is caught up with soju, so missed messages stay there for now")
 		return nil
-	default:
-		c.mark, c.marked, c.newest = mark, true, mark.At
-		c.mark.Source = source
 	}
+	c := &catchUp{bouncer: b, network: running.id, mark: mark, marked: marked, newest: mark.At, wake: make(chan struct{}, 1), done: make(chan struct{}), log: b.log.With().Int64("network", int64(running.id)).Logger()}
 	c.ctx, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	running.catchUp = c
 	b.catchUps.Go(c.run)
@@ -350,6 +343,9 @@ func (c *catchUp) write() {
 	if c.mark.Floor < old {
 		c.mark.Chats.Seen, c.mark.Chats.First = nil, nil
 	}
+	if c.mark.Chats.Doubt < old {
+		c.mark.Chats.Doubt = 0
+	}
 	maps.DeleteFunc(c.mark.Chats.Gone, func(_ string, until domain.UnixMilli) bool { return until < old })
 	maps.DeleteFunc(c.mark.Chats.Hidden, func(chat string, all []history.HiddenMessage) bool {
 		c.mark.Chats.Hidden[chat] = slices.DeleteFunc(all, func(each history.HiddenMessage) bool { return each.At < old })
@@ -374,6 +370,13 @@ func (c *catchUp) hides(target string, hidden history.HiddenMessage) {
 	chat := domain.Fold(target)
 	c.mark.Chats.Hidden[chat] = append(c.mark.Chats.Hidden[chat], hidden)
 	c.write()
+}
+
+func (c *catchUp) looksAt() history.SojuMark {
+	if c == nil {
+		return history.SojuMark{}
+	}
+	return c.mark
 }
 
 func (c *catchUp) arrived(chat string) domain.UnixMilli {
@@ -467,6 +470,28 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 	return false
 }
 
+// doubts reports whether a message can be one that was removed before blabbrr
+// noted from which chat. soju sends what blabbrr never got on its own.
+func (c *catchUp) doubts(running *network, chat string, line ircconn.Line, files bool) (bool, error) {
+	at := domain.UnixMilli(line.Time.UnixMilli())
+	if at > c.mark.Chats.Doubt {
+		return false, nil
+	}
+	rooms := []domain.BufferID{running.buffers[domain.Fold(domain.ServerBufferName)]}
+	if line.Kind != domain.KindNotice || domain.IsChannelName(chat) {
+		var err error
+		if rooms, err = c.roomsOf(running, chat, files); err != nil {
+			return false, err
+		}
+	}
+	for _, room := range rooms {
+		if kept, err := c.bouncer.reader.KeptSince(c.ctx, room, at); kept || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // hidesRepeat reports whether something that soju sent again stays out. It can
 // lack what live chat needs to tell, such as the host of an ignored person.
 func (c *catchUp) hidesRepeat(chat string, line ircconn.Line, blocked map[string]bool, files bool) bool {
@@ -493,6 +518,7 @@ func (c *catchUp) stop() {
 		return
 	}
 	c.close()
+	c.bouncer.intake.flush()
 	if c.current && !c.broken {
 		c.write()
 	}
@@ -600,8 +626,12 @@ func (c *catchUp) attempt(ctx context.Context, plan catchUpPlan) error {
 		return err
 	}
 	_, err = step(ctx, c, plan, func(context.Context) (struct{}, error) {
-		c.giveUp()
+		if c.hold != nil {
+			c.finishChats(func(string) bool { return true })
+		}
+		c.sift()
 		if c.bouncer.intake.flush(); !c.broken {
+			c.giveUp()
 			c.caughtUp()
 		}
 		return struct{}{}, nil
@@ -724,7 +754,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 	if list.Crowded {
 		c.log.Warn().Msg("soju can have missed messages in more chats than it lists. This can happen with 1,000 detached channels, or after soju's text logs are restored without their modification times")
 	} else if list.Unsure {
-		c.log.Debug().Msg("soju did not say which channels are detached, so it can have missed messages in chats that it did not list")
+		c.log.Debug().Msg("soju can have missed messages in chats that it did not list, because of detached channels")
 	}
 	return nil
 }
@@ -758,6 +788,23 @@ func (c *catchUp) narrow(waiting []*missedChat, listed bool) {
 	c.finishChats(func(chat string) bool { return !c.hold.covers(chat) })
 }
 
+func (c *catchUp) roomsOf(running *network, chat string, files bool) ([]domain.BufferID, error) {
+	var rooms []domain.BufferID
+	room, err := c.bouncer.reader.BufferNamed(c.ctx, c.network, chat)
+	switch {
+	case err == nil:
+		rooms = append(rooms, room.ID)
+	case !errors.Is(err, history.ErrNotFound):
+		return nil, err
+	}
+	for name, id := range running.buffers {
+		if sameChat(files, name, chat) && !slices.Contains(rooms, id) {
+			rooms = append(rooms, id)
+		}
+	}
+	return rooms, nil
+}
+
 func (c *catchUp) since() domain.UnixMilli {
 	since := c.mark.At - catchUpOverlap
 	if c.full {
@@ -787,17 +834,8 @@ func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*histor
 	if !domain.IsChannelName(chat) {
 		search.Person = chat
 	}
-	room, err := b.reader.BufferNamed(c.ctx, c.network, chat)
-	switch {
-	case err == nil:
-		search.Rooms = append(search.Rooms, room.ID)
-	case !errors.Is(err, history.ErrNotFound):
+	if search.Rooms, err = c.roomsOf(running, chat, whole); err != nil {
 		return nil, err
-	}
-	for name, id := range running.buffers {
-		if sameChat(whole, name, chat) && !slices.Contains(search.Rooms, id) {
-			search.Rooms = append(search.Rooms, id)
-		}
 	}
 	for i, line := range lines {
 		at := domain.UnixMilli(line.Time.UnixMilli())
@@ -965,11 +1003,12 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 // stay where they are then, and while there is a hold, the missed ones stay in
 // soju.
 func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) bool {
-	b, added, flushed := c.bouncer, 0, 0
+	b, added, doubted := c.bouncer, 0, 0
+	adding, releasing := false, false
 	saved := func() bool {
-		if added > flushed {
+		if adding || releasing {
 			b.intake.flush()
-			flushed = added
+			adding, releasing = false, false
 		}
 		return page.quiet != nil || !c.broken
 	}
@@ -983,9 +1022,11 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 			c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		}
 		if next.held != nil {
-			if !saved() {
+			// A message of your own cannot be fetched again with the others.
+			if (adding || next.held.run != nil) && !saved() || c.broken && page.quiet == nil {
 				return false
 			}
+			releasing = true
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked, page.whole) {
 				c.drop(*next.held)
 			} else {
@@ -997,6 +1038,15 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 			return false
 		}
 		if c.leavesOut(name, line, page.blocked, page.whole) {
+			continue
+		}
+		doubt, err := c.doubts(running, name, line, page.whole)
+		if err != nil {
+			c.log.Error().Err(err).Msg("could not tell whether a missed message was deleted before the upgrade")
+			return false
+		}
+		if doubt {
+			doubted++
 			continue
 		}
 		line.Target = name
@@ -1012,10 +1062,13 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 			c.follow(&line)
 		}
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true, missed: page.quiet == nil})
-		added++
+		added, adding = added+1, true
 	}
 	if !saved() {
 		return false
+	}
+	if doubted > 0 {
+		c.log.Info().Int("messages", doubted).Msg("left messages in soju that could have been deleted here before the upgrade")
 	}
 	if added > 0 {
 		c.log.Info().Str("chat", name).Int("messages", added).Msg("added messages that were missed")

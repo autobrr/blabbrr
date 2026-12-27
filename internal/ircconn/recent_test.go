@@ -249,11 +249,12 @@ func TestAListEndsWhileItsChatsKeepChanging(t *testing.T) {
 	}
 	options := upstreamWith(archive)
 	server, chats := oldChatsAndServer(t, options)
-	got := everyChat(t, chats.ChatsSince(domain.UnixMilli(at.UnixMilli())), 5, func(page int) {
+	list := chats.ChatsSince(domain.UnixMilli(at.UnixMilli()))
+	got := everyChat(t, list, 5, func(page int) {
 		server.Keep("#busy", simnet.Archived{At: at.Add(time.Duration(page+1) * time.Second), Nick: "zeph", Text: "more"})
 	})
-	if !slices.Equal(got, []string{"#busy"}) {
-		t.Errorf("it lists %q", got)
+	if !slices.Equal(got, []string{"#busy"}) || !list.Unsure {
+		t.Errorf("it lists %q, unsure: %v", got, list.Unsure)
 	}
 }
 

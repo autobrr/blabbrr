@@ -245,7 +245,7 @@ func TestACatchUpKnowsWhenSojuCannotNameEveryChat(t *testing.T) {
 }
 
 func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
-	for _, tied := range []int{90, 150} {
+	for _, tied := range []int{90, 150, 250} {
 		inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
 			archive.Page = 100
 			s := sojuThatKeeps(t, archive, nil)
@@ -259,9 +259,13 @@ func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
 			s.server.Keep("#lounge", simnet.Archived{At: moment.Add(time.Second), Nick: "zeph", Text: "after"})
 			s.start(t)
 			s.catchesUp(t)
-			if texts := textsOf(s.room(t, "#lounge")); len(texts) == 0 || texts[len(texts)-1] != "after" {
-				t.Errorf("#lounge does not end with the message after the full second")
+			want := make([]string, 0, tied+1)
+			for i := range tied {
+				if tied <= 190 || i < 90 || i >= tied-100 {
+					want = append(want, strconv.Itoa(i))
+				}
 			}
+			s.reads(t, "#lounge", append(want, "after")...)
 			s.lacks(t, "#lounge", tied > archive.Page)
 		})
 	}
@@ -282,4 +286,55 @@ func TestTextLogsWithYourAddressBringNothingTwice(t *testing.T) {
 	s.start(t)
 	s.catchesUp(t)
 	s.reads(t, "#lounge", "theirs", "yours", "missed")
+}
+
+func TestADeletedChannelStaysOutOfTheOneWithTheSameFileName(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		s := sojuThatKeeps(t, archive, inChannels("#a/b", "#a-b"))
+		for _, name := range []string{"#a/b", "#a-b"} {
+			s.server.Join("wren", name)
+		}
+		s.start(t)
+		s.catchesUp(t)
+		s.isIn(t, "#a/b", "#a-b")
+		s.server.Say("wren", "#a/b", "slash")
+		s.server.Say("wren", "#a-b", "dash")
+		s.reads(t, "#a/b", "slash")
+		s.reads(t, "#a-b", "dash")
+		said := make(map[string]time.Time)
+		for _, name := range []string{"#a/b", "#a-b"} {
+			for _, message := range s.room(t, name) {
+				said[message.Text] = time.UnixMilli(int64(message.Time)).Truncate(time.Second)
+			}
+		}
+		if _, err := s.b.Send(t.Context(), SendRequest{Buffer: s.buffer(t, "#a/b").ID, Text: "/quote PRIVMSG @#a-b :a secret", ClientTag: "raw"}); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, "the hidden message", func() (hidden bool) {
+			s.do(t, func(c *catchUp) { hidden = len(c.mark.Chats.Hidden) > 0 })
+			return hidden
+		})
+		s.deletes(t, "#a-b")
+		for range 2 {
+			s.stop()
+			s.server.HoldArchive()
+			s.start(t)
+			s.signsIn(t)
+			if archive.TextLogs {
+				for text, at := range said {
+					s.server.SayBare(simnet.Bare{Source: "wren", Target: "#a/b", Text: text, At: at, Replayed: true})
+				}
+			}
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#a/b", "slash")
+			s.hasNo(t, "#a-b")
+		}
+		rest(t.Context(), 1100*time.Millisecond)
+		s.stop()
+		s.server.Say("wren", "#a/b", "missed")
+		s.start(t)
+		s.catchesUp(t)
+		s.reads(t, "#a/b", "slash", "missed")
+	})
 }

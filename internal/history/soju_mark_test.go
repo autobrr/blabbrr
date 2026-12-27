@@ -227,10 +227,11 @@ func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
 	if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SaveSojuMark(t.Context(), room.Network, SojuMark{At: theirs.Time}); err != nil {
+	mark := SojuMark{At: theirs.Time}
+	if err := r.store.SaveSojuMark(t.Context(), room.Network, mark); err != nil {
 		t.Fatal(err)
 	}
-	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, 0)
+	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, mark, 0)
 	want := SojuDeletion{Until: theirs.Time, Unechoed: map[string][]HiddenMessage{"wren": {UnechoedMessage(answered, "bye")}}}
 	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
 		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
@@ -301,7 +302,7 @@ func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON soju_marks BEGIN SELECT RAISE(ABORT,'disk full'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err == nil {
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, SojuMark{}, 0); err == nil {
 		t.Error("the deletion succeeded without its mark")
 	}
 	if left, err := r.reader.BufferNamed(ctx, room.Network, "wren"); err != nil || left.ID != chat.ID {
@@ -310,7 +311,7 @@ func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err != nil {
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, SojuMark{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	mark, err := r.reader.SojuMark(ctx, room.Network)
