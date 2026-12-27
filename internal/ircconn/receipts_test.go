@@ -2,6 +2,7 @@ package ircconn_test
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -288,4 +289,50 @@ func TestAStopDoesNotWaitForAMessageThatIsStillBeingSaved(t *testing.T) {
 	if took := time.Since(started); took >= fastTiming.StopWait {
 		t.Fatalf("the stop took %s", took)
 	}
+}
+
+func TestAFailedSaveHoldsBackOnlyTheChatItBelongsTo(t *testing.T) {
+	server, session, sink, saved := throughSoju(t, "batch")
+	server.Hold("chat")
+	second := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	say := func(target, text string, tags map[string]string) {
+		all := map[string]string{"time": second.Format("2006-01-02T15:04:05.000Z")}
+		maps.Copy(all, tags)
+		server.SayTagged("chat", target, text, all)
+	}
+	say("#chat", "failed", nil)
+	eventually(t, "the message to the channel", saved.holds(1))
+	saved.settle(false)
+	say("@#chat", "to the ops", nil)
+	say("silt", "in private", nil)
+	server.SayBare(simnet.Bare{Source: "chat!chat@simnet", Target: "&chat", Text: "in the other channel", At: second})
+	eventually(t, "the next messages", saved.holds(3))
+	saved.save()
+	eventually(t, "the receipts of the other chats", confirms(server, "in private", "in the other channel"))
+	if _, err := session.Say(t.Context(), "chat", "answer", savedBy(func() (func(ircconn.Line), error) { return nil, nil })); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the receipt of your private message", confirms(server, "in private", "in the other channel", "answer"))
+	reconnected(t, server, session, sink)
+	eventually(t, "the channel again", func() bool { return slices.Contains(server.Members("#chat"), "silt") })
+	say("#chat", "failed", map[string]string{"batch": "1"})
+	say("@#chat", "to the ops", map[string]string{"batch": "1"})
+	say("#chat", "missed", map[string]string{"batch": "1"})
+	eventually(t, "the repeat", func() bool {
+		return slices.Equal(heardFrom(sink, "chat"), []string{"failed", "@#chat: to the ops", "in private", "in the other channel", "failed", "missed"})
+	})
+}
+
+func TestYourOwnPrivateMessageThatWasNotSavedHoldsBackThatPersonOnly(t *testing.T) {
+	server, session, _, saved := throughSoju(t)
+	server.Hold("chat")
+	refused := errors.New("disk full")
+	if _, err := session.Say(t.Context(), "chat", "mine", savedBy(func() (func(ircconn.Line), error) { return nil, refused })); !errors.Is(err, refused) {
+		t.Fatalf("got %v", err)
+	}
+	server.Say("chat", "silt", "in private")
+	server.Say("chat", "#chat", "in the channel")
+	eventually(t, "the next messages", saved.holds(2))
+	saved.save()
+	eventually(t, "the receipt of the channel", confirms(server, "in the channel"))
 }

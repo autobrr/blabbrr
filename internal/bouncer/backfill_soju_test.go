@@ -46,6 +46,7 @@ type sojuTrouble struct {
 }
 
 func TestOldMessagesFromSojuEndUpBelowLiveChat(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.6.0", "v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			for _, upstream := range []string{"with message IDs", "without message IDs"} {

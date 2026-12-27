@@ -160,6 +160,7 @@ func TestAMoveTakesARoomThatLetsYouInOnlyWhileItWaits(t *testing.T) {
 }
 
 func TestAMoveOffRealSojuTakesARoomThatLetsYouInOnlyWhileItWaits(t *testing.T) {
+	t.Parallel()
 	for _, soju := range [][2]string{{"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.8.2", "db"}} {
 		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
 			t.Parallel()
@@ -196,6 +197,7 @@ func TestAMoveOffRealSojuTakesARoomThatLetsYouInOnlyWhileItWaits(t *testing.T) {
 }
 
 func TestAMoveOffRealSojuLeavesOutAnImportedChannelThatYouLeft(t *testing.T) {
+	t.Parallel()
 	for _, soju := range [][2]string{{"v0.11.1", "db"}, {"v0.8.2", "fs"}} {
 		for _, stops := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s %s stops %v", soju[0], soju[1], stops), func(t *testing.T) {

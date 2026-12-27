@@ -140,6 +140,8 @@ func (w *sojuMove) fetchDetached(ctx context.Context, patience time.Duration) er
 	return w.insist(ctx, patience, sojuRetryFirst, sojuRetryLast, func() error { return w.tryDetached(ctx) })
 }
 
+var errDetachedUnknown = errors.New("bouncer: soju did not say which channels are detached")
+
 func (w *sojuMove) tryDetached(ctx context.Context) error {
 	running, err := w.unchanged()
 	if err != nil {
@@ -154,11 +156,13 @@ func (w *sojuMove) tryDetached(ctx context.Context) error {
 	}
 	defer old.Close()
 	detached, complete, err := old.Detached(ctx)
-	if !complete {
-		w.log.Warn().Err(err).Msg("could not read the names of all channels in soju")
-	}
-	if err != nil || len(detached) == 0 {
+	switch {
+	case errors.Is(err, ircconn.ErrNoAnswer), err == nil && !complete:
+		return errDetachedUnknown
+	case err != nil:
 		return err
+	case len(detached) == 0:
+		return nil
 	}
 	blocked, err := old.Blocked(ctx)
 	if err != nil {

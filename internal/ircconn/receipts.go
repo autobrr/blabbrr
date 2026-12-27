@@ -133,9 +133,12 @@ func (s *Session) onPing(message ircmsg.Message) {
 }
 
 func (s *Session) chatOf(said utterance) string {
-	name := strings.TrimLeft(said.target, "#&!+~@%")
-	if name != said.target || s.isSelf(said.nick) {
-		return domain.Fold(name)
+	target := strings.TrimLeft(said.target, "~@%")
+	if channel := strings.TrimLeft(target, s.Ranks()); domain.IsChannelName(channel) {
+		target = channel
+	}
+	if domain.IsChannelName(target) || s.isSelf(said.nick) {
+		return domain.Fold(target)
 	}
 	return domain.Fold(said.nick)
 }

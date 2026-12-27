@@ -40,6 +40,7 @@ func (r *sojuReader) catchesUp(t *testing.T, network domain.NetworkID) {
 }
 
 func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			t.Run(version+" "+store, func(t *testing.T) {
@@ -114,6 +115,7 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 }
 
 func TestAPasteAcrossALostConnectionArrivesOnceAndInOrder(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			for _, receipt := range []string{"lost", "arrived"} {

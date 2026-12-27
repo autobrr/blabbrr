@@ -71,7 +71,11 @@ func (s *Server) serviceAnswerLocked(c *client, command string) []string {
 			if upstream.HidesChannels != nil && upstream.HidesChannels() {
 				return nil
 			}
-			return channelStatus(upstream)
+			lines := channelStatus(upstream)
+			if upstream.ChattersOverChannels != nil && upstream.ChattersOverChannels() {
+				lines[len(lines)-1] = "message in #away: <fern> over here"
+			}
+			return lines
 		}
 	}
 	bound, ok := s.boundLocked(c)
