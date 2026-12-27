@@ -619,9 +619,10 @@ func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
 				m := startAway(t, &simnet.Archive{TextLogs: !crowd.ids}, waitLimit, "#quiet")
 				m.server.Detach("#quiet")
 				var once sync.Once
+				var at time.Time
 				m.signsIn = func() {
 					once.Do(func() {
-						at := time.Now().Truncate(time.Second)
+						at = time.Now().Truncate(time.Second)
 						for i := range crowd.said {
 							said := simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
 							if crowd.ids {
@@ -642,6 +643,8 @@ func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
 					t.Errorf("%s has %d messages, want %d with both ends", chat, len(texts), crowd.kept)
 				}
 				if !crowd.moves {
+					// Until that second is over, soju can still get more messages in it.
+					rest(t.Context(), time.Until(at.Add(time.Second)))
 					m.deletes(t, chat)
 					m.moves(t)
 				}
