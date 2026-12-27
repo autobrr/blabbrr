@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { setTimeout as pause } from "node:timers/promises"
 
-import { baseUrl, openPage, owner, writeHeaders } from "./browser.mjs"
+import { baseUrl, openPage, owner, replyKey, writeHeaders } from "./browser.mjs"
 import { workerOf } from "./push.mjs"
 
 async function discovery(online) {
@@ -58,8 +58,8 @@ async function device(name, { remember, cancelFirst, target }) {
 
 async function recover(page, target) {
   const draft = page.locator(".composer textarea")
+  await draft.press(replyKey("Up"))
   await draft.fill("unfinished reply")
-  await draft.press("Alt+ArrowUp")
   const reply = page.locator(".reply-bar-target")
   const original = await reply.textContent()
   const quote = page.locator(".reply-bar-quote").getByText("Quote", { exact: true })

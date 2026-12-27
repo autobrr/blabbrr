@@ -21,6 +21,12 @@ it("reads an unknown value as the safest one this client has", () => {
   expect(member.parse({ nick: "ivy", role: "helper" })).toEqual({ nick: "ivy" })
 })
 
+it("reads a user ID only where the server sends a usable one", () => {
+  const answer = { username: "silt", uploadLimit: 0 }
+  expect(account.parse({ ...answer, userId: "9f1c" }).userId).toBe("9f1c")
+  for (const userId of [undefined, null, "", 7, { id: "9f1c" }]) expect(account.parse({ ...answer, userId }).userId).toBeUndefined()
+})
+
 it("leaves out an item only when its kind is unknown", () => {
   const item = recognized(z.object({ kind: strict(z.enum(["a", "b"])), size: z.number() }))
   expect(item.parse({ kind: "a", size: 1 })).toEqual({ kind: "a", size: 1 })

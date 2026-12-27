@@ -87,7 +87,11 @@ pub fn view(s: &Window, p: &Pending, compact: bool) -> El {
     body = body.child(
         text(p.text.clone())
             .key(format!("pending-text-{tag}"))
-            .font(TextStyle::new(size, 400.).lh((size * layout::LINEHEIGHT).round()))
+            .font(
+                theme::chat_font()
+                    .style(size, 400.)
+                    .lh((size * layout::LINEHEIGHT).round()),
+            )
             .color(foreground())
             .opacity(if muted { 0.62 } else { 1. })
             .selectable_text(true)

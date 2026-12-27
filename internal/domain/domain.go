@@ -265,14 +265,25 @@ type Buffer struct {
 	Position       int           `json:"position,omitzero"`
 	Closed         bool          `json:"closed,omitzero"`
 	ReadVersion    int64         `json:"readVersion,omitzero"`
+	StateVersion   int64         `json:"stateVersion,omitzero"`
 	MentionsUpTo   MessageID     `json:"mentionsUpTo,omitzero"`
 	ReadMentions   []MessageID   `json:"readMentions,omitempty"`
 	ReadUpTo       MessageID     `json:"readUpTo"`
 	Newest         MessageID     `json:"newest"`
+	NewestAt       UnixMilli     `json:"newestAt,omitzero"`
 	Unread         int           `json:"unread"`
 	Mentions       int           `json:"mentions"`
 	Topic          Topic         `json:"topic,omitzero"`
 	Previews       PreviewChoice `json:"previews,omitzero"`
+
+	MentionsExcluded bool      `json:"mentionsExcluded"`
+	MentionsVersion  int64     `json:"mentionsVersion,omitzero"`
+	MentionsThrough  MessageID `json:"-"`
+	RemovedThrough   MessageID `json:"removedThrough,omitzero"`
+}
+
+func (b Buffer) MayAlert(line Message) bool {
+	return line.Origin.Command == "INVITE" || !b.MentionsExcluded && line.ID > b.MentionsThrough
 }
 
 type Topic struct {
@@ -345,7 +356,10 @@ type MessageAppended struct{ Message Message }
 // live IRC clients follow it, so they keep up with the channels.
 type ActivityUnlogged struct{ Message Message }
 
-type BufferChanged struct{ Buffer Buffer }
+type BufferChanged struct {
+	Buffer Buffer
+	Order  *ConversationsOrdered
+}
 
 type ReadChanged struct{ State ReadState }
 
@@ -395,6 +409,144 @@ func (j SojuJob) Active() bool {
 }
 
 type SojuJobChanged struct{ Job SojuJob }
+type ConversationsOrdered struct {
+	Pinned   []BufferID          `json:"pinned"`
+	Channels []BufferID          `json:"channels"`
+	Direct   []BufferID          `json:"direct"`
+	States   []ConversationState `json:"states,omitempty"`
+}
+
+type ConversationState struct {
+	ID           BufferID `json:"id"`
+	StateVersion int64    `json:"stateVersion"`
+}
+
+type ConversationList string
+
+const (
+	ListPinned   ConversationList = "pinned"
+	ListChannels ConversationList = "channels"
+	ListDirect   ConversationList = "direct"
+)
+
+type ConversationView string
+
+const (
+	ViewMixed    ConversationView = "mixed"
+	ViewChannels ConversationView = "channels"
+	ViewDirect   ConversationView = "direct"
+	ViewNetwork  ConversationView = "network"
+)
+
+type ViewEdge string
+
+const (
+	EdgeStart ViewEdge = "start"
+	EdgeEnd   ViewEdge = "end"
+)
+
+type ConversationMove struct {
+	From    ConversationList `json:"from"`
+	To      ConversationList `json:"to"`
+	View    ConversationView `json:"view"`
+	Network NetworkID        `json:"network,omitzero"`
+	Visible []BufferID       `json:"visible,omitempty"`
+	Before  BufferID         `json:"before,omitzero"`
+	After   BufferID         `json:"after,omitzero"`
+	Edge    ViewEdge         `json:"edge,omitempty"`
+	Restore bool             `json:"restore,omitzero"`
+}
+
+func (l ConversationList) known() bool {
+	return l == ListPinned || l == ListChannels || l == ListDirect
+}
+
+func (m ConversationMove) ChangesPin() bool {
+	return m.From.known() && m.To.known() && (m.From == ListPinned) != (m.To == ListPinned)
+}
+
+func (m ConversationMove) Valid() bool {
+	targets := 0
+	for _, given := range []bool{m.Before != 0, m.After != 0, m.Edge != ""} {
+		if given {
+			targets++
+		}
+	}
+	if m.Restore {
+		return m.ChangesPin() && targets == 0 && m.View == "" && m.Network == 0 && m.Visible == nil
+	}
+	if targets != 1 || (m.From != m.To && !m.ChangesPin()) || (m.View == ViewNetwork) != (m.Network != 0) {
+		return false
+	}
+	if m.Edge != "" && m.Edge != EdgeStart && m.Edge != EdgeEnd {
+		return false
+	}
+	switch m.To {
+	case ListPinned:
+		return m.View == ViewMixed || m.View == ViewChannels || m.View == ViewDirect || m.View == ViewNetwork
+	case ListChannels:
+		return m.View == ViewNetwork
+	case ListDirect:
+		return m.View == ViewDirect || m.View == ViewNetwork
+	}
+	return false
+}
+
+func (m ConversationMove) Shows(network NetworkID, kind BufferKind) bool {
+	switch m.View {
+	case ViewMixed:
+		return true
+	case ViewChannels:
+		return kind == BufferChannel
+	case ViewDirect:
+		return kind == BufferQuery
+	case ViewNetwork:
+		return network == m.Network
+	}
+	return false
+}
+
+type ConversationReset struct {
+	List    ConversationList `json:"list"`
+	Network NetworkID        `json:"network,omitzero"`
+}
+
+func (r ConversationReset) Valid() bool {
+	return r.List == ListDirect && r.Network == 0 || r.List == ListChannels && r.Network > 0
+}
+
+type ChatState struct {
+	ID             BufferID  `json:"id"`
+	Newest         MessageID `json:"newest"`
+	HistoryVersion int64     `json:"historyVersion"`
+	ReadUpTo       MessageID `json:"readUpTo"`
+	ReadVersion    int64     `json:"readVersion"`
+	Unread         int       `json:"unread"`
+	Mentions       int       `json:"mentions"`
+	Pinned         bool      `json:"pinned"`
+	StateVersion   int64     `json:"stateVersion"`
+}
+
+func (b Buffer) ChatState() ChatState {
+	return ChatState{
+		ID: b.ID, Newest: b.Newest, HistoryVersion: b.HistoryVersion, ReadUpTo: b.ReadUpTo, ReadVersion: b.ReadVersion,
+		Unread: b.Unread, Mentions: b.Mentions, Pinned: b.Pinned, StateVersion: b.StateVersion,
+	}
+}
+
+type CloseOutcome string
+
+const (
+	CloseDone    CloseOutcome = "closed"
+	CloseChanged CloseOutcome = "changed"
+	CloseInvalid CloseOutcome = "invalid"
+	CloseFailed  CloseOutcome = "failed"
+)
+
+type ChatClosed struct {
+	ID      BufferID     `json:"id"`
+	Outcome CloseOutcome `json:"outcome"`
+}
 
 type NickChange struct {
 	Added   string  `json:"added,omitempty"`
@@ -467,6 +619,19 @@ const (
 	ImagePNG  ImageFormat = "png"
 )
 
+type Appearance struct {
+	Theme      string            `json:"theme,omitzero"`
+	Mode       string            `json:"mode,omitzero"`
+	Font       string            `json:"font,omitzero"`
+	Size       string            `json:"size,omitzero"`
+	Variations map[string]string `json:"variations,omitempty"`
+}
+
+type AppearanceWrite struct {
+	UserID  string     `json:"userId"`
+	Choices Appearance `json:"choices"`
+}
+
 type Preferences struct {
 	ImageMode         ImageMode    `json:"imageMode"`
 	ImageFormat       ImageFormat  `json:"imageFormat"`
@@ -484,6 +649,7 @@ type Preferences struct {
 	LinkPreviews      bool         `json:"linkPreviews"`
 	GIFPlayback       GIFPlayback  `json:"gifPlayback"`
 	NeverPreview      []string     `json:"neverPreview"`
+	Appearance        *Appearance  `json:"appearance,omitzero"`
 }
 
 func (p Preferences) Quiet(now UnixMilli) bool {
@@ -506,6 +672,9 @@ type PreferencesChange struct {
 	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
 	GIFPlayback       *GIFPlayback  `json:"gifPlayback,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
+
+	ShareAppearance  *AppearanceWrite `json:"shareAppearance,omitzero"`
+	ChangeAppearance *AppearanceWrite `json:"changeAppearance,omitzero"`
 }
 
 type PreviewChoice string
@@ -545,6 +714,7 @@ func (BufferRemoved) event()             {}
 func (BuffersOrdered) event()            {}
 func (SojuJobChanged) event()            {}
 func (NetworksOrdered) event()           {}
+func (ConversationsOrdered) event()      {}
 func (MembersChanged) event()            {}
 func (PersonChanged) event()             {}
 func (MessagesRevised) event()           {}

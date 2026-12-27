@@ -14,6 +14,7 @@ function initial(): State {
       readUpTo: 0, newest: 1, unread: 1, mentions: 0, topic: { text: `News for room ${i}` },
     })),
     link: "live", active: 1, preferences: defaultPreferences, savedPreferences: defaultPreferences, pendingPreviews: new Map(),
+    support: { "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true, "conversation-pins": true, "user-identity": true, "conversation-close": false, "shared-appearance": true, "shared-appearance-edits": true, "soju-history": true },
   }
 }
 
@@ -79,8 +80,10 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     (s: State) => edit(s, 22, { muted: false }),
     (s: State) => edit(s, 22, { unread: 0, mentions: 0 }),
     (s: State) => edit(s, 22, { unread: 1 }),
-    (s: State) => edit(s, 23, { pinned: true }),
+    (s: State) => edit(s, 23, { pinned: true, place: 0 }),
     (s: State) => edit(s, 23, { unread: 8, mentions: 2 }),
+    (s: State) => edit(s, 26, { pinned: true, place: 1 }),
+    (s: State) => ({ ...s, buffers: s.buffers.map((room) => room.id === 23 ? { ...room, place: 1 } : room.id === 26 ? { ...room, place: 0 } : room) }),
     (s: State) => edit(s, 24, { closed: true }),
     (s: State) => edit(s, 25, { kind: "query", name: "fox" }),
     (s: State) => edit(s, 25, { unread: 12, mentions: 7 }),
@@ -113,6 +116,17 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
   }
 })
 
+it("offers to sort direct messages once there is one to sort and the server can", () => {
+  const state = initial()
+  const commands = (next: State, previous: State) => roomChanges(next, previous).sidebar?.directMenu.flat().map((item) => item.command)
+  const older = { ...state, support: { ...state.support, "conversation-reset": false } }
+  const direct = edit(state, 5, { kind: "query", name: "fox" })
+  expect(commands(edit(older, 5, { kind: "query", name: "fox" }), older)).toEqual([])
+  expect(commands(direct, state)).toEqual(["reset"])
+  expect(commands({ ...direct, support: older.support }, direct)).toEqual([])
+  expect(commands(edit(direct, 5, { pinned: true }), direct)).toEqual([])
+})
+
 it("hides confirmed operator status while the live connection is unavailable", () => {
   const state = initial()
   const confirmed = { ...state, networks: state.networks.map(network => ({ ...network, connection: "first", operator: true })) }
@@ -134,6 +148,13 @@ it("offers the room menu's read, mute and pin commands as one-word swipes", () =
   expect(swiped(edit(state, 5, { unread: 0, muted: true, pinned: true }), 5)).toEqual([[], ["Unmute", "Unpin"]])
   expect(swiped(edit(state, 5, { kind: "server" }), 5)).toEqual([["Read"], ["Mute"]])
   expect(swiped(edit(state, 5, { closed: true, mentions: 2 }), 5)).toEqual([["Read"], ["Mute"]])
+})
+
+it("adds Close after the other trailing swipes of an open private chat", () => {
+  const state = edit(initial(), 5, { kind: "query", name: "River" })
+  expect(swiped(state, 5)).toEqual([["Read"], ["Mute", "Pin", "Close"]])
+  expect(swiped(edit(state, 5, { muted: true, pinned: true }), 5)).toEqual([["Read"], ["Unmute", "Unpin", "Close"]])
+  expect(swiped(edit(state, 5, { closed: true }), 5)).toEqual([["Read"], ["Mute"]])
 })
 
 it("sends every room again when a network is muted, because its rooms then offer Unmute", () => {

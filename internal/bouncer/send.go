@@ -45,6 +45,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if already, err := b.reader.ByClientTag(ctx, request.ClientTag); err != nil || len(already) > 0 {
 		return Sent{Messages: already}, err
 	}
+	if deleted, err := b.reader.DeletedClientTag(ctx, request.ClientTag); err != nil {
+		return Sent{}, err
+	} else if deleted {
+		return Sent{}, fmt.Errorf("%w: this message was already sent in a conversation you deleted", ErrInvalid)
+	}
 	buffer, err := b.reader.BufferMeta(ctx, request.Buffer)
 	if err != nil {
 		return Sent{}, err

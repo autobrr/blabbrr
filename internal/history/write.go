@@ -118,46 +118,6 @@ func (s *Store) UpdateNetwork(ctx context.Context, network domain.Network, confi
 	return nil
 }
 
-func (s *Store) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin conversation order: %w", err)
-	}
-	defer rollback(tx)
-	var network domain.NetworkID
-	var kind string
-	err = tx.QueryRowContext(ctx, `SELECT network_id, kind FROM buffers WHERE id = ? AND NOT closed AND kind != 'server'`, id).Scan(&network, &kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("find conversation %d: %w", id, err)
-	}
-	seen := make(map[domain.BufferID]bool, len(order.Buffers))
-	for index, room := range order.Buffers {
-		if seen[room] {
-			return ErrNotFound
-		}
-		seen[room] = true
-		result, err := tx.ExecContext(ctx, `UPDATE buffers SET pinned = ?, position = ?
-            WHERE id = ? AND network_id = ? AND kind = ? AND NOT closed AND (id = ? OR pinned = ?)`,
-			order.Pinned, index+1, room, network, kind, id, order.Pinned)
-		if err != nil {
-			return fmt.Errorf("place conversation %d: %w", room, err)
-		}
-		if matched, err := result.RowsAffected(); err != nil || matched == 0 {
-			return errors.Join(ErrNotFound, err)
-		}
-	}
-	if !seen[id] {
-		return ErrNotFound
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit conversation order: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) OrderNetworks(ctx context.Context, order []domain.NetworkID) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -225,10 +185,12 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 	return buffer, changed > 0, err
 }
 
+const closeQuery = `UPDATE buffers SET closed = 1, imported = 0,
+	read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
+	WHERE id = ? AND kind = 'query'`
+
 func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
-	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1, imported = 0,
-		read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
-		WHERE id = ? AND kind = 'query'`, id)
+	result, err := s.writer.ExecContext(ctx, closeQuery, id)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("close private chat %d: %w", id, err)
 	}
@@ -367,6 +329,9 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 	if err := rows.index(ctx); err != nil {
 		return nil, rollbackAppend(tx, err)
 	}
+	if err := leaveOut(ctx, tx, messages); err != nil {
+		return nil, rollbackAppend(tx, err)
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit append: %w", err)
 	}
@@ -375,6 +340,19 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		s.receiptWindow.CompareAndSwap(-int64(messages[0].ID), window)
 	}
 	return messages, nil
+}
+
+func leaveOut(ctx context.Context, tx *sql.Tx, messages []domain.Message) error {
+	for index := range messages {
+		message := &messages[index]
+		if !message.Highlight {
+			continue
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT NOT `+leftOut+` FROM message_log m WHERE m.id = ?`, message.ID).Scan(&message.Highlight); err != nil {
+			return fmt.Errorf("apply the mention choice to message %d: %w", message.ID, err)
+		}
+	}
+	return nil
 }
 
 func rollbackAppend(tx *sql.Tx, cause error) error {
@@ -515,6 +493,33 @@ func (s *Store) ChoosePreviews(ctx context.Context, buffer domain.BufferID, choi
 	return loaded, nil
 }
 
+func (s *Store) ExcludeMentions(ctx context.Context, buffer domain.BufferID, excluded bool) (loaded domain.Buffer, changed bool, err error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("begin exclude mentions: %w", err)
+	}
+	defer rollback(tx)
+	result, err := tx.ExecContext(ctx, `UPDATE buffers
+		SET mentions_excluded = ?1, mentions_version = mentions_version + 1, history_version = history_version + 1,
+		    mentions_through = (SELECT coalesce(max(id), 0) FROM message_log)
+		WHERE id = ?2 AND kind IN ('query', 'server') AND NOT deleting AND `+mentionsExcluded+` != ?1`, excluded, buffer)
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("exclude the mentions of buffer %d: %w", buffer, err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("exclude the mentions of buffer %d: %w", buffer, err)
+	}
+	loaded, err = loadBuffer(ctx, tx, buffer)
+	if err != nil {
+		return domain.Buffer{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Buffer{}, false, fmt.Errorf("commit exclude mentions: %w", err)
+	}
+	return loaded, updated > 0, nil
+}
+
 func (s *Store) MuteNetwork(ctx context.Context, network domain.NetworkID, muted bool) ([]domain.Buffer, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -564,6 +569,11 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 		return domain.ReadState{}, err
 	}
 	var result sql.Result
+	if change.MentionsUpTo > 0 {
+		if change.MentionsUpTo, err = readVisibleMentions(ctx, tx, buffer, change); err != nil {
+			return domain.ReadState{}, err
+		}
+	}
 	switch {
 	case change.MentionsUpTo > 0:
 		result, err = tx.ExecContext(ctx, `UPDATE buffers
@@ -600,6 +610,25 @@ func (s *Store) SetRead(ctx context.Context, buffer domain.BufferID, change doma
 		return domain.ReadState{}, fmt.Errorf("commit mark read: %w", err)
 	}
 	return domain.ReadState{Buffer: buffer, ReadVersion: loaded.ReadVersion, ReadUpTo: loaded.ReadUpTo, MentionsUpTo: loaded.MentionsUpTo, ReadMentions: loaded.ReadMentions, Unread: loaded.Unread, Mentions: loaded.Mentions}, nil
+}
+
+func readVisibleMentions(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, change domain.ReadChange) (domain.MessageID, error) {
+	const unread = ` m.buffer_id = ?1 AND m.id <= ?2 AND m.id > (SELECT max(read_upto, mentions_upto) FROM buffers WHERE id = ?1) AND m.flags & ?3 != 0 AND m.flags & ?4 = 0 AND `
+	var hidden domain.MessageID
+	err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT m.id FROM message_log m WHERE`+unread+leftOut+` ORDER BY m.id LIMIT 1), 0)`,
+		buffer, change.MentionsUpTo, flagHighlight, flagMentionRead).Scan(&hidden)
+	if err != nil {
+		return 0, fmt.Errorf("find the unread lines left out of mentions: %w", err)
+	}
+	if hidden == 0 {
+		return change.MentionsUpTo, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE message_log AS m SET flags = flags | ?4 WHERE`+unread+`NOT `+leftOut+`
+		AND (?5 IS NULL OR EXISTS (SELECT 1 FROM buffers WHERE id = ?1 AND read_version = ?5))`,
+		buffer, change.MentionsUpTo, flagHighlight, flagMentionRead, change.ReadVersion); err != nil {
+		return 0, fmt.Errorf("mark the visible mentions read: %w", err)
+	}
+	return hidden - 1, nil
 }
 
 func setMentionsRead(ctx context.Context, tx *sql.Tx, buffer domain.BufferID, change domain.ReadChange) error {

@@ -13,14 +13,14 @@ export const shortcuts = (apple: boolean) => [
   [toolLabels.search, panelKeys.search, true],
   [toolLabels.settings, panelKeys.settings, true],
   [shortcutsTitle, panelKeys.shortcuts, true],
-  ["Next unread conversation", "Alt Shift ↓", false],
-  ["Previous unread conversation", "Alt Shift ↑", false],
-  ["Go back a conversation", apple ? "[" : "Alt ←", apple],
-  ["Go forward a conversation", apple ? "]" : "Alt →", apple],
+  ["Previous or next conversation", `${apple ? "Option" : "Alt"} ↑ or ↓`, false],
+  ["Previous or next unread", `${apple ? "Option" : "Alt"} Shift ↑ or ↓`, false],
+  [toolLabels.markAll, "Shift Esc", false],
+  ["Go back or forward", apple ? "[ or ]" : "Alt ← or →", apple],
   ["Send a message", "Enter", false],
   ["Start a new line", "Shift Enter", false],
   ["Recall sent text", "↑ or ↓", false],
-  ["Choose a message to reply to", "Alt ↑ or ↓", false],
+  ["Choose a message to reply to", apple ? "↑ or ↓" : "Ctrl ↑ or ↓", apple],
   ["Show commands or nicknames", "/ or @", false],
   ["Choose a suggestion", "↑ or ↓ then Enter", false],
   ["Complete a command or nickname", "Tab", false],
@@ -30,7 +30,7 @@ export const shortcuts = (apple: boolean) => [
 export const jumpTitle = "Jump to a channel or an action"
 export const jumpPlaceholder = "Jump to a channel, or type what to do"
 
-export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "MarkAll", "Shortcuts", "Quiet", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
+export const destinations = ["Room", "SearchFor", "Search", "Mentions", "Bookmarks", "Unread", "MarkAll", "Shortcuts", "Quiet", "Chats", "Modes", "Add", "Themes", "Settings", "Channels", "People"] as const
 export type Destination = typeof destinations[number]
 export type Docking = { channels: boolean; people: boolean | null }
 type Command = Exclude<Destination, "Room" | "Settings">
@@ -53,7 +53,7 @@ function toggle<K extends "channels" | "people">(target: "Channels" | "People", 
   return entry(target, key, title, title.toLowerCase() + " " + terms)
 }
 
-function entries(channel: boolean, docking: Docking | null, unread: boolean, wording: Wording) {
+function entries(channel: boolean, docking: Docking | null, unread: boolean, wording: Wording, canManage: boolean) {
   return [
     entry("Search", "search", toolLabels.search, "search history", panelKeys.search),
     entry("Mentions", "mentions", "Show mentions of you", "mentions of you"),
@@ -61,10 +61,11 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean, wor
     unread ? entry("MarkAll", "markall", toolLabels.markAll, "mark all as read") : null,
     entry("Bookmarks", "bookmarks", toolLabels.bookmarks, "bookmarks saved messages"),
     entry("Quiet", "quiet", quietTitle, "do not disturb dnd pause resume alerts notifications"),
+    canManage ? entry("Chats", "chats", toolLabels.manageDirect, "manage direct messages dms private chats close") : null,
     entry("Shortcuts", "shortcuts", shortcutsTitle, "keyboard shortcuts keys help", panelKeys.shortcuts),
     channel ? entry("Modes", "modes", "Channel settings", "channel settings modes topic key limit bans quiets invite only moderated") : null,
     entry("Add", "add", toolLabels.add, wording.add),
-    entry("Themes", "appearance", toolLabels.themes, "appearance theme colours light dark"),
+    entry("Themes", "appearance", toolLabels.themes, "theme colours light dark"),
     settings(null, "settings", toolLabels.settings, "settings preferences options", panelKeys.settings),
     settings("notifications", "notifications", "Notifications and what pings you", "notifications what pings you words highlights phone push alerts"),
     settings("networks", "networks", "Manage networks", "networks servers connect disconnect edit remove"),
@@ -72,7 +73,8 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean, wor
     settings("storage", "storage", "Manage message history", "storage retention history limits cleanup announce channels disk usage"),
     settings("account", "account", "Your account", "account change password sign out log out logout user"),
     settings("chat", "status", "Show or hide joins and leaves", "joins leaves quits status messages hide"),
-    settings("interface", "size", "Change the text size", "text size font bigger smaller larger zoom"),
+    settings("appearance", "size", "Change the text size", "text size bigger smaller larger zoom"),
+    settings("appearance", "font", "Change the chat font", "appearance chat font typeface monospace"),
     settings("interface", "muted", "Choose where muted networks go", "muted networks gather end hide group"),
     settings("interface", "network", "Choose what clicking a network’s name does", "network name click collapse fold server messages"),
     settings("interface", "icons", "Show or hide network icons", "network icons favicons website logos names only"),
@@ -82,9 +84,9 @@ function entries(channel: boolean, docking: Docking | null, unread: boolean, wor
   ].filter((item) => item !== null)
 }
 
-export function actions(score: Score, query: string, channel: boolean, docking: Docking | null, unread: boolean, wording: Wording): Action[] {
+export function actions(score: Score, query: string, channel: boolean, docking: Docking | null, unread: boolean, wording: Wording, canManage = false): Action[] {
   const wanted = query.trim()
-  const items = entries(channel, docking, unread, wording)
+  const items = entries(channel, docking, unread, wording, canManage)
   const ranked: Action[] = rank(items, wanted, (item) => score(item.terms, wanted)).map(item => item.action)
   if (wanted) ranked.push({ target: "SearchFor", key: "history", title: 'Search history for "' + wanted + '"' })
   return ranked

@@ -53,6 +53,24 @@ func (b *Bouncer) SetMentionWords(ctx context.Context, words []string) ([]string
 	})
 }
 
+func (b *Bouncer) ExcludeMentions(ctx context.Context, buffer domain.BufferID, excluded bool) (domain.Buffer, error) {
+	return perform(ctx, b, func(ctx context.Context) (domain.Buffer, error) {
+		room, changed, err := b.store.ExcludeMentions(ctx, buffer, excluded)
+		if err != nil {
+			return domain.Buffer{}, err
+		}
+		if room.Kind == domain.BufferChannel {
+			return domain.Buffer{}, fmt.Errorf("%w: only private chats and network notices can be left out of Mentions", ErrInvalid)
+		}
+		if changed {
+			return b.publishRoom(ctx, room), nil
+		}
+		rooms := []domain.Buffer{room}
+		b.place(ctx, rooms)
+		return rooms[0], nil
+	})
+}
+
 func (b *Bouncer) PreviewMentions(ctx context.Context, words []string) (MentionPreview, error) {
 	rule, err := mentions.NewRule(words)
 	if err != nil {

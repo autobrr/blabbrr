@@ -331,7 +331,7 @@ impl Window {
             );
         }
         let title = if busy { prompt.acting } else { prompt.act };
-        let dark = scheme(selected(&self.settings)) == "dark";
+        let dark = scheme(selected(&self.look)) == "dark";
         let submit = settings::destructive_button("submit-move", &title, rem, dark)
             .disabled(prompt.request.is_none())
             .on_press(Self::submit_move);

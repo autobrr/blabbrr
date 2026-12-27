@@ -369,7 +369,7 @@ func (s search) indexConditions() (where []string, args []any) {
 		where = append(where, fmt.Sprintf("m.flags & %d != 0", flagLink))
 	}
 	if query.Mentions {
-		where = append(where, fmt.Sprintf("m.flags & %d != 0", flagHighlight))
+		where = append(where, fmt.Sprintf("m.flags & %d != 0", flagHighlight), "NOT "+leftOut)
 	}
 	return where, args
 }
