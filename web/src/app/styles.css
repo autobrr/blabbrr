@@ -617,7 +617,7 @@
     pointer-events: none;
   }
 
-  .network-groups[data-sliding] .network-slot > .tuck {
+  .network-groups[data-sliding] .network-slot:not([data-tucked]) > .tuck {
     overflow: visible;
   }
 
