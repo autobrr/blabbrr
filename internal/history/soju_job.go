@@ -17,7 +17,7 @@ type SojuChat struct {
 
 const sojuJobs = `SELECT j.network_id,j.state,j.reason,j.listed,j.partial,j.chats,
  (SELECT count(*) FROM soju_job_chats c WHERE c.network_id=j.network_id AND NOT c.fetched),
- coalesce(r.staged,0),coalesce(r.placed,0),coalesce(r.skipped,0)
+ coalesce(r.staged,0),coalesce(r.placed,0),coalesce(r.skipped,0),r.network_id IS NULL
  FROM soju_jobs j LEFT JOIN reserved_ids r ON r.network_id=j.network_id`
 
 func (r *Reader) SojuJobs(ctx context.Context) ([]domain.SojuJob, error) {
@@ -47,11 +47,18 @@ func loadSojuJob(ctx context.Context, db queryer, network domain.NetworkID) (dom
 	return job, nil
 }
 
+const onlyOffline = "Old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server."
+
+// An offline import can take the reserved message IDs of a job that waits or
+// failed. That job can never go on, so it reads as unavailable.
 func scanSojuJob(row interface{ Scan(dest ...any) error }) (domain.SojuJob, error) {
 	var job domain.SojuJob
 	var waiting int
-	err := row.Scan(&job.Network, &job.State, &job.Reason, &job.Listed, &job.Partial, &job.Chats, &waiting, &job.Fetched, &job.Added, &job.Present)
+	err := row.Scan(&job.Network, &job.State, &job.Reason, &job.Listed, &job.Partial, &job.Chats, &waiting, &job.Fetched, &job.Added, &job.Present, &job.OnlyOffline)
 	job.ChatsFetched = job.Chats - waiting
+	if job.OnlyOffline = job.OnlyOffline && (job.Active() || job.State == domain.SojuFailed); job.OnlyOffline {
+		job.State, job.Reason = domain.SojuUnavailable, onlyOffline
+	}
 	return job, err
 }
 
