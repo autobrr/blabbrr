@@ -443,8 +443,14 @@ impl Window {
             );
         }
         let scopes = self.chat.appearance.scopes.as_ref();
-        let group = self.scoped("1", &text.title, scopes.map(|s| ("size", &s.size)), room);
-        described(group, "setting-hint-1", &text.hint, rem).child(sizes)
+        self.scoped(
+            "1",
+            &text.title,
+            Some(&text.hint),
+            scopes.map(|s| ("size", &s.size)),
+            room,
+        )
+        .child(sizes)
     }
     fn size_index(&self) -> usize {
         size_index(&self.look)

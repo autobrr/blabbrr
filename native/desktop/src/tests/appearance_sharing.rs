@@ -165,6 +165,14 @@ fn compare_scopes(rt: &mut Runtime<Window>, web: &Value) {
             let title = find(&format!("setting-title-{id}"));
             assert_eq!(title.text.as_deref(), expected["title"].as_str());
             assert_eq!(find(&setting).label, title.text);
+            let hint = format!("setting-hint-{id}");
+            let hint = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&hint));
+            assert_eq!(
+                hint.and_then(|e| e.text.as_deref()),
+                expected["hint"].as_str()
+            );
             for part in [&key, value] {
                 assert!(
                     find(part).path.starts_with(&find(&setting).path),
@@ -191,6 +199,17 @@ fn compare_scopes(rt: &mut Runtime<Window>, web: &Value) {
                     .find(|e| e.path.starts_with(&button.path) && e.text.is_some())
                     .unwrap();
                 assert!(!label.text_cut, "{width}px: {name} {place} is cut short");
+                let index = usize::from(*place == "shared");
+                let style = &expected["styles"][index];
+                let size = label.text_style.as_ref().unwrap().size;
+                assert!(
+                    (size - style["size"].as_f64().unwrap() as f32).abs() < 0.01,
+                    "{width}px: {name} {place} has {size}px text"
+                );
+                compare_ink(label.text_color.unwrap(), &style["ink"], &key);
+                let marker = find(&format!("{key}-{place}-marker"));
+                compare_ink(marker.border_color.unwrap(), &style["marker"], &key);
+                assert_eq!(button.fill.a, 0., "{width}px: {name} {place} is filled");
                 assert_eq!(
                     Some(button.item_selected),
                     choice[1].as_bool(),
@@ -251,6 +270,9 @@ fn one_setting_for_one_device() {
     let large = layout::SIZE_IDS.iter().position(|id| *id == "large");
     let larger = layout::SIZE_IDS.iter().position(|id| *id == "larger");
     edit_click(&mut rt, "scope-size-device");
+    edit_click(&mut rt, &format!("size-{}", larger.unwrap()));
+    assert_eq!(rt.state.look["size"], size("larger"));
+    compare_scopes(&mut rt, &web["larger"]);
     edit_click(&mut rt, &format!("size-{}", large.unwrap()));
     edit_click(&mut rt, "scope-accent-device");
     edit_click(&mut rt, "font-inter");

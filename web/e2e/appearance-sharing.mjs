@@ -93,15 +93,19 @@ const parts = {
   "share-status": "[role=status]", "share-problem": "[role=alert]", "share-appearance": "button",
 }
 
+async function resizeSettings(page, width) {
+  await page.setViewportSize({ width, height: 800 })
+  await page.waitForFunction((view) => document.querySelector(".settings")?.dataset.view === view &&
+    document.getAnimations().every((motion) => motion.playState !== "running"), width < 640 ? "section" : "split")
+  await page.evaluate(() => document.fonts.ready)
+}
+
 async function measure(page, state) {
   const panel = page.locator(`[data-appearance-share=${state}]`)
   await panel.waitFor()
   const views = []
   for (const width of widths) {
-    await page.setViewportSize({ width, height: 800 })
-    await page.waitForFunction((view) => document.querySelector(".settings")?.dataset.view === view &&
-      document.getAnimations().every((motion) => motion.playState !== "running"), width < 640 ? "section" : "split")
-    await page.evaluate(() => document.fonts.ready)
+    await resizeSettings(page, width)
     views.push({
       width,
       ...await panel.evaluate(async (node, parts) => {
@@ -120,7 +124,7 @@ async function measure(page, state) {
       }, parts),
     })
   }
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await resizeSettings(page, 1280)
   return { state, views }
 }
 
@@ -264,13 +268,11 @@ const scopeGroups = [
 
 async function measureScopes(page, without = []) {
   const expected = scopeGroups.filter(({ name }) => !without.includes(name))
+  await page.mouse.move(0, 0)
   await page.locator("[data-scope=theme]").waitFor()
   const views = []
   for (const width of widths) {
-    await page.setViewportSize({ width, height: 800 })
-    await page.waitForFunction((view) => document.querySelector(".settings")?.dataset.view === view &&
-      document.getAnimations().every((motion) => motion.playState !== "running"), width < 640 ? "section" : "split")
-    await page.evaluate(() => document.fonts.ready)
+    await resizeSettings(page, width)
     assert.deepEqual(await page.locator("[data-scope]").evaluateAll((nodes) => nodes.map((node) => node.dataset.scope)), expected.map(({ name }) => name))
     const scopes = {}
     for (const group of expected) {
@@ -288,22 +290,47 @@ async function measureScopes(page, without = []) {
         const heading = section.querySelector("h3")
         const control = section.querySelector(value)
         const restriction = section.querySelector("[data-scheme-restriction]")
-        const [title, scope, chosen] = [heading, node, control].map((part) => part.getBoundingClientRect())
+        const hint = section.querySelector("h3 ~ .settings-hint")
+        const [title, scope, chosen, first, explained] = [heading, node, control, choices[0], hint ?? heading].map((part) => part.getBoundingClientRect())
+        const probe = document.body.appendChild(document.createElement("span"))
+        const ink = (color) => {
+          probe.style.color = `oklab(from ${color} l a b / alpha)`
+          const [l, a, b, alpha = 1] = getComputedStyle(probe).color.slice(6, -1).split(/(?: \/ | )/).map(Number)
+          return [l, a, b, alpha]
+        }
+        const styles = choices.map((choice) => {
+          const css = getComputedStyle(choice)
+          const marker = getComputedStyle(choice.firstElementChild)
+          return { size: parseFloat(css.fontSize), ink: ink(css.color), marker: ink(marker.borderColor), ring: parseFloat(marker.borderWidth), quiet: ink(css.backgroundColor)[3] === 0 && css.borderWidth === "0px" }
+        })
+        probe.remove()
+        const parts = choices.flatMap((choice) => {
+          const key = `scope-${name}-${choice.dataset.scopeChoice}`
+          return [[key, choice], [key + "-marker", choice.firstElementChild], [key + "-label", choice.lastElementChild]]
+        })
+        const item = control.querySelector("[role=radio]")
         return {
           title: heading.textContent,
+          hint: hint?.textContent ?? null,
+          styles,
+          valueSize: name === "accent" ? null : parseFloat(getComputedStyle(item ?? control).fontSize),
+          valueHeight: item?.getBoundingClientRect().height ?? null,
+          explained: !hint || (explained.top >= title.bottom && explained.top - title.bottom <= parseFloat(getComputedStyle(section).rowGap) + 1),
+          row: choices.every((choice) => choice.getBoundingClientRect().top === first.top) ||
+            choices.reduce((sum, choice) => sum + choice.getBoundingClientRect().width, parseFloat(getComputedStyle(node).columnGap)) > scope.width,
           grouped: section.getAttribute("aria-labelledby") === heading.id && section.querySelectorAll("h3, [data-scope]").length === 2,
           beside: scope.left >= title.right && scope.top < title.bottom,
-          below: scope.top >= title.bottom && Math.abs(scope.width - title.width) < 1,
+          below: scope.top >= explained.bottom && Math.abs(choices[0].firstElementChild.getBoundingClientRect().left - title.left) < 1,
           first: scope.bottom <= chosen.top && !!(node.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING),
           restriction: restriction?.textContent ?? null,
-          boxes: { [`setting-title-${id}`]: box(heading), [valueKey]: box(control), [`scope-${name}`]: box(node), ...Object.fromEntries(choices.map((choice) => [`scope-${name}-${choice.dataset.scopeChoice}`, box(choice)])) },
+          boxes: { [`setting-title-${id}`]: box(heading), [valueKey]: box(control), [`scope-${name}`]: box(node), ...(hint && { [`setting-hint-${id}`]: box(hint) }), ...Object.fromEntries(parts.map(([key, part]) => [key, box(part)])) },
           label: node.getAttribute("aria-label"),
           choices: choices.map((choice) => [choice.textContent, choice.getAttribute("aria-checked") === "true"]),
           fits: choices.every((choice) => {
             const text = document.createRange()
             text.selectNodeContents(choice)
             const [label, room] = [text.getBoundingClientRect(), choice.getBoundingClientRect()]
-            return label.left >= room.left && label.right <= room.right
+            return label.left >= room.left && label.right <= room.right && room.right <= section.getBoundingClientRect().right
           }),
         }
       }, group)
@@ -313,10 +340,18 @@ async function measureScopes(page, without = []) {
       assert(seen.first, `The scope of ${name} comes before its choice at ${width}px`)
       assert(width === 1280 || width === 639 ? seen.beside : seen.below, `The scope of ${name} sits in the wrong place at ${width}px`)
       assert(seen.fits, `The choices of ${name} fit at ${width}px`)
+      assert(seen.explained, `The hint of ${name} follows its heading at ${width}px`)
+      assert.equal(seen.hint !== null, name === "size" || name === "font")
+      assert(seen.row, `The choices of ${name} take a second row only when they need it at ${width}px`)
+      const [on, off] = seen.choices[0][1] ? seen.styles : seen.styles.toReversed()
+      assert(on.quiet && off.quiet, `The scope of ${name} has no box`)
+      assert(on.ring > 2 * off.ring && on.ink.join() !== off.ink.join(), `The selected scope of ${name} stands out`)
+      if (seen.valueSize !== null) assert.deepEqual(seen.styles.map(({ size }) => size), [seen.valueSize, seen.valueSize], `The scope of ${name} uses the text size of its choice at ${width}px`)
     }
+    assert.equal(scopes.mode.valueHeight, scopes.size.valueHeight, `Color mode is as tall as Text size at ${width}px`)
     views.push({ width, scopes })
   }
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await resizeSettings(page, 1280)
   return views
 }
 
@@ -330,6 +365,12 @@ async function touchScopes(browser, page) {
     const local = phone.locator("[data-scope=mode] [data-scope-choice=device]")
     const boxes = await phone.locator("[data-scope-choice]").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))
     assert(boxes.length === 8 && boxes.every((height) => height >= 44), "The scope choices are large enough for a finger")
+    const apart = await phone.locator(".setting:has([data-scope])").evaluateAll((sections) => sections.every((section) => {
+      const scope = section.querySelector("[data-scope]").getBoundingClientRect()
+      const value = section.querySelector("[data-theme-button], [data-slot=toggle-group]:not([data-scope])").getBoundingClientRect()
+      return scope.bottom <= value.top && scope.top >= section.getBoundingClientRect().top
+    }))
+    assert(apart, "The scope choices leave the setting below them free")
     await local.tap()
     await phone.locator("[data-scope=mode] [data-scope-choice=device][aria-checked=true]").waitFor()
   } finally {
@@ -367,8 +408,13 @@ export async function appearanceScopes(url, advance) {
     await record("shared", "following")
 
     await scope("size", "device").click()
+    await page.locator("[data-scope=size] [data-scope-choice=device][aria-checked=true]").waitFor()
+    await page.locator("[data-size=larger]").click()
+    await until({ text: "larger" })
+    result.larger = await measureScopes(page)
     await page.locator("[data-size=large]").click()
     await scope("accent", "device").click()
+    await page.locator("[data-scope=accent] [data-scope-choice=device][aria-checked=true]").waitFor()
     await page.locator("[data-font=inter]").click()
     await until({ text: "large" })
     await advance(url)

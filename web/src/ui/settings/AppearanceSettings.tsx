@@ -30,9 +30,9 @@ function ScopeChoice({ name, scope: { setting, label, scope, choices } }: { read
   return (
     <ToggleGroup
       type="single"
-      variant="outline"
       size="sm"
-      className="w-full @min-[28rem]:w-[21rem]"
+      spacing={2}
+      className="-mx-1 -my-1 w-auto flex-wrap gap-y-0 pointer-coarse:-my-2.5"
       aria-label={label}
       data-scope={name}
       value={scope}
@@ -42,7 +42,15 @@ function ScopeChoice({ name, scope: { setting, label, scope, choices } }: { read
       }}
     >
       {choices.map((choice) => (
-        <ToggleGroupItem key={choice.id} value={choice.id} className="flex-1 px-0.5 @max-[20rem]:text-xs" data-scope-choice={choice.id}>{choice.label}</ToggleGroupItem>
+        <ToggleGroupItem
+          key={choice.id}
+          value={choice.id}
+          className="group/scope px-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-11"
+          data-scope-choice={choice.id}
+        >
+          <span aria-hidden className="size-3.5 shrink-0 rounded-full border border-current group-data-[state=on]/scope:border-4" />
+          <span>{choice.label}</span>
+        </ToggleGroupItem>
       ))}
     </ToggleGroup>
   )
@@ -99,7 +107,7 @@ function ThemeSettings({ onThemes, scopes }: { readonly onThemes: () => void; re
       <ChevronRight aria-hidden />
     </Button>
   )
-  const mode = <SchemeChoice className="@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1" />
+  const mode = <SchemeChoice className={(scopes ? "[&>button]:h-9 " : "") + "@max-[25rem]:[&>button]:flex-auto @max-[25rem]:[&>button]:gap-1 @max-[25rem]:[&>button]:px-1"} />
   if (!scopes) {
     return (
       <ThemeSetting title={appearance.theme} scope={null}>
@@ -156,8 +164,7 @@ function FontSettings({ scope }: { readonly scope: ReactNode }) {
 
   return (
     <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
-      <SettingHeading id={headingId} title={chatFontLabels.title} scope={scope} />
-      <p id={hintId} className="settings-hint">{chatFontLabels.hint}</p>
+      <SettingHeading id={headingId} title={chatFontLabels.title} hint={{ id: hintId, text: chatFontLabels.hint }} scope={scope} />
       <ToggleGroup
         ref={choices}
         type="single"

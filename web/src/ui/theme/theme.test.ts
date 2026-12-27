@@ -268,6 +268,17 @@ describe("the controller", () => {
     expect(controller.getState()).toMatchObject({ scheme: "dark", shown: { id: theme } })
   })
 
+  test("a theme that finishes loading after a return to shared color mode keeps the shared mode", async () => {
+    const { controller, values, answer, publish } = rig({ dark: true })
+    controller.start()
+    controller.choose({ theme: "both" })
+    controller.choose({ mode: "light" })
+    publish({ mode: "system" }, 1, {})
+    await answer("both", "load")
+    expect(controller.getState()).toMatchObject({ shown: { id: "both" }, scheme: "dark" })
+    expect(JSON.parse(values.get(choiceKey) ?? "")).toMatchObject({ theme: "both", mode: "system" })
+  })
+
   test("a failed preview cannot obscure a choice that finishes later", async () => {
     const { controller, answer, doc } = rig()
     controller.start()

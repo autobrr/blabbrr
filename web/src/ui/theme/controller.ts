@@ -48,7 +48,7 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
   const ready = new Set<string>()
   let kept = source.getState()
   let choice = themeChoice(catalog, kept.choices)
-  let pendingChoice: { theme: string; change: AppearanceChoices } | null = null
+  let pendingChoice: { theme: string } | null = null
   let previewing: string | null = null
   let shown = resolveTarget(catalog, choice, null, systemDark.matches)
   let loading: string | null = null
@@ -209,7 +209,6 @@ export function createThemeController(env: ThemeEnvironment): ThemeController {
       const mode = change.mode === undefined ? {} : { mode: change.mode }
       const variations = variation === undefined ? {} : { variations: { [theme]: variation } }
       if (change.theme === undefined) {
-        if (pendingChoice) pendingChoice.change = { ...pendingChoice.change, ...mode }
         keep({ ...mode, ...variations })
         return
       }

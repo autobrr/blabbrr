@@ -65,33 +65,46 @@ impl Window {
         &self,
         id: &str,
         title: &str,
+        hint: Option<&str>,
         scope: Option<(&str, &SettingScope)>,
         room: f32,
     ) -> El {
         let rem = self.rem();
         let heading = super::heading(&format!("setting-title-{id}"), title, rem);
         let divided = id != "0" || self.chat.appearance.offer.is_some();
-        framed(&format!("setting-{id}"), divided, title, rem).child(match scope {
-            None => heading,
-            Some((name, scope)) if room < 28. * rem => col()
-                .w_full()
-                .gap(0.5 * rem)
-                .child(heading)
-                .child(self.scope_choice(name, scope, room).w_full()),
-            Some((name, scope)) => row()
-                .w_full()
-                .center_y()
-                .gap(0.5 * rem)
-                .child(heading.w(0.).grow(1.))
-                .child(self.scope_choice(name, scope, room).w(21. * rem)),
-        })
+        let group = framed(&format!("setting-{id}"), divided, title, rem);
+        let explained = |group: El| match hint {
+            None => group,
+            Some(hint) => described(group, &format!("setting-hint-{id}"), hint, rem),
+        };
+        let Some((name, scope)) = scope else {
+            return explained(group.child(heading));
+        };
+        let choice = self.scope_choice(name, scope);
+        if room < 30. * rem {
+            return explained(group.child(heading)).child(choice);
+        }
+        explained(
+            group.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(0.75 * rem)
+                    .child(heading.w(0.).grow(1.))
+                    .child(choice),
+            ),
+        )
     }
 
-    fn scope_choice(&self, name: &str, scope: &SettingScope, room: f32) -> El {
+    fn scope_choice(&self, name: &str, scope: &SettingScope) -> El {
         let rem = self.rem();
-        let mut choices =
-            chrome::radios(&format!("scope-{name}"), &scope.label).h(8. * layout::SPACING * rem);
-        for (i, choice) in scope.choices.iter().enumerate() {
+        let unit = layout::SPACING * rem;
+        let mut choices = chrome::radios(&format!("scope-{name}"), &scope.label)
+            .flex_wrap()
+            .gaps(0., 2. * unit)
+            .mx(-unit)
+            .my(-unit);
+        for choice in &scope.choices {
             let id = choice.id;
             let setting = scope.setting.clone();
             let place = match id {
@@ -99,16 +112,11 @@ impl Window {
                 AppearanceScope::Shared => "shared",
             };
             choices = choices.child(
-                chrome::Segment::Scope {
-                    small: room < 20. * rem,
-                }
-                .render(
+                chrome::plain_radio(
                     &format!("scope-{name}-{place}"),
                     &choice.label,
                     id == scope.scope,
                     rem,
-                    i,
-                    scope.choices.len(),
                 )
                 .on_press(move |s: &mut Window| {
                     s.chat.scope_appearance(&setting, id);
@@ -129,6 +137,7 @@ impl Window {
         let mut group = self.scoped(
             "0",
             layout::THEME_THEME,
+            None,
             scopes.map(|s| ("theme", &s.theme)),
             room,
         );
@@ -180,15 +189,17 @@ impl Window {
             .scoped(
                 "mode",
                 layout::HEADING_MODE,
+                None,
                 Some(("mode", &scopes.mode)),
                 room,
             )
-            .child(modes)
+            .child(modes.h(9. * layout::SPACING * rem))
             .children(picker.restriction(&panel, rem));
         let accent = scopes.accent.as_ref().map(|scope| {
             self.scoped(
                 "accent",
                 layout::HEADING_ACCENT,
+                None,
                 Some(("accent", scope)),
                 room,
             )
@@ -285,14 +296,10 @@ impl Window {
         let group = self.scoped(
             "2",
             layout::FONT_TITLE,
+            Some(layout::FONT_HINT),
             scopes.map(|s| ("font", &s.font)),
             room,
         );
-        Some(
-            described(group, "setting-hint-2", layout::FONT_HINT, rem)
-                .child(choices)
-                .child(preview)
-                .child(actions),
-        )
+        Some(group.child(choices).child(preview).child(actions))
     }
 }

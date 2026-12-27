@@ -13,8 +13,7 @@ export function TextSettings({ scope }: { readonly scope: ReactNode }) {
   const hintId = useId()
   return (
     <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
-      <SettingHeading id={headingId} title={textSetting.title} scope={scope} />
-      <p id={hintId} className="settings-hint">{textSetting.hint}</p>
+      <SettingHeading id={headingId} title={textSetting.title} hint={{ id: hintId, text: textSetting.hint }} scope={scope} />
       <ToggleGroup
         type="single"
         variant="outline"
