@@ -90,6 +90,7 @@ export function createAppearance(
 ) {
   const resumeKey = `resume:${site}`
   const profileKey = (id: string) => `user:${site}#${id}`
+  const publishedKey = (id: string) => `published:${site}#${id}`
   const localProfile = (username: string) => localKey(site, username)
 
   const signedOut = { choices: nothing, own: nothing, sharing: null, offer: null }
@@ -137,10 +138,17 @@ export function createAppearance(
     return attempt ?? (known === null ? "ready" : "shared")
   }
 
+  const localChoices = (account: Holder, choices: AppearanceChoices, defaults?: AppearanceChoices) => {
+    if (defaults || account.id === null) return choices
+    const published = choicesIn(store.read(publishedKey(account.id)))
+    return isFollowing(published) ? choices : mergedChoices(published, choices)
+  }
+
   const view = (account: Holder, gating: boolean, defaults: AppearanceChoices | undefined): AppearanceState => {
-    const { choices: own, deferred } = readProfile(homeOf(account))
+    const profile = readProfile(homeOf(account))
+    const own = localChoices(account, profile.choices, defaults)
     const choices = mergedChoices(defaults ?? nothing, own)
-    return { owner: state.owner, choices, own, sharing: sharing(account), offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !deferred } }
+    return { owner: state.owner, choices, own, sharing: sharing(account), offer: settledHere || isFollowing(waitingFor(account)) ? null : { gate: gating && !profile.deferred } }
   }
 
   const show = (next: AppearanceState) => {
@@ -207,6 +215,7 @@ export function createAppearance(
 
   const conclude = (account: Holder, published: AppearanceChoices | null) => {
     const { sent: _, ...profile } = readProfile(homeOf(account))
+    if (published && account.id !== null) store.write(publishedKey(account.id), isFollowing(published) ? null : published)
     writeProfile(homeOf(account), published ? { ...profile, choices: remainingChoices(profile.choices, published) } : profile)
     attempt = attempt && (published ? "saved" : "conflict")
   }
@@ -316,10 +325,10 @@ export function createAppearance(
       if (!holds() || !holder || holder.id === null || known !== null || attempt === "pending" || attempt === "conflict") return null
       const home = homeOf(holder)
       const profile = readProfile(home)
-      const { choices } = profile
+      const choices = localChoices(holder, profile.choices)
       const sent = profile.sent ?? []
       const repeated = sent.some((earlier) => sameChoices(earlier, choices))
-      if (!repeated) writeProfile(home, { ...profile, sent: [...sent, choices] })
+      if (!repeated) writeProfile(home, { ...profile, choices, sent: [...sent, choices] })
       attempt = "pending"
       commit(holder, state.offer?.gate ?? false)
       return { owner: state.owner, userId: holder.id, choices, repeated }

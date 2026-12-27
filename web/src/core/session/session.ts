@@ -1420,7 +1420,7 @@ export function createSession(options: SessionOptions): Session {
         if (account.userId) userId = account.userId
         if (looks.held()) confirmUser()
         else patch({ appearance: enterAppearance(account, state.appearance.offer?.gate ?? false) })
-        followDefaults()
+        if (state.link === "live") followDefaults()
         patch({
           access: accessFor(account), method: account.method ?? "password",
           localHosting: state.link === "live" ? hostingFor(account) : checkingHosting,
@@ -1499,7 +1499,7 @@ export function createSession(options: SessionOptions): Session {
     comparisonDue = false
     patch({ support: api.support(listed) })
     confirmUser()
-    followDefaults()
+    if (state.link === "live" || !state.support["shared-appearance"]) followDefaults()
     passed()
   }
 

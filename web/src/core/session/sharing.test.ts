@@ -240,10 +240,14 @@ describe("sharing the appearance of a device", () => {
     expect(tab.look().sharing).toBeNull()
     tab.session.shareAppearance()
     expect(host.writes).toEqual([])
+    tab.drop()
     host.features = listed
     host.save("a1", { appearance: mono })
-    tab.drop()
+    const offered: unknown[] = []
+    const stop = tab.session.subscribe(() => { offered.push(tab.look().sharing) })
     await tab.reconnect()
+    stop()
+    expect(offered).not.toContain("ready")
     expect(tab.look()).toMatchObject({ sharing: "shared", choices: mono })
     host.features = ["user-identity"]
     const back = await desk.open(ada, more)
@@ -555,6 +559,80 @@ describe("while an appearance is being saved", () => {
     expect(tab.look()).toMatchObject({ sharing: "saved", own: none, choices: { ...mono, size: "large" } })
     expect(other.look()).toMatchObject({ sharing: "shared", own: none, choices: { ...mono, size: "large" } })
     expect([...tab.looks, ...other.looks]).not.toContainEqual({})
+  })
+})
+
+describe("a server that loses the shared defaults", () => {
+  const lostDefaults = async () => {
+    const host = chatServer()
+    const desk = browser(host)
+    const follower = browser(host)
+    const tab = await desk.open()
+    tab.session.chooseAppearance(mono)
+    tab.session.shareAppearance()
+    await flush()
+    await follower.open()
+    host.features = ["user-identity"]
+    return { host, desk, follower, tab }
+  }
+
+  it.each(["in an open tab", "after a restart", "after a sign-out"])("returns the look to the device that shared it %s, and to no other", async (when) => {
+    const { host, desk, follower, tab } = await lostDefaults()
+    tab.drop()
+    await tab.reconnect()
+    expect(tab.look()).toMatchObject({ sharing: null, choices: mono })
+    host.save("a1", { emoticons: false, appearance: undefined })
+    if (when === "after a sign-out") await tab.session.signOut()
+    host.features = listed
+    tab.looks.splice(0)
+    if (when === "in an open tab") {
+      tab.drop()
+      await tab.reconnect()
+    } else if (when === "after a sign-out") await tab.signIn(ada)
+    const back = when === "after a restart" ? await desk.open() : tab
+    expect(back.look()).toMatchObject({ sharing: "ready", own: mono, choices: mono })
+    expect(desk.profile()).toBeNull()
+    if (when !== "after a sign-out") expect(back.looks).not.toContainEqual({})
+    expect((await follower.open()).look()).toMatchObject({ sharing: "ready", own: none, choices: none })
+    expect(follower.profile()).toBeNull()
+    expect(host.writes).toHaveLength(1)
+    back.session.shareAppearance()
+    await flush()
+    expect(host.preferences("a1").appearance).toEqual(mono)
+    expect(back.look()).toMatchObject({ sharing: "saved", own: none, choices: mono })
+    expect((await follower.open()).look()).toMatchObject({ sharing: "shared", own: none, choices: mono })
+  })
+
+  it("keeps what an older client saved on the device meanwhile", async () => {
+    const { host, desk, tab } = await lostDefaults()
+    tab.drop()
+    host.save("a1", { appearance: undefined })
+    desk.values.set(`user:${site}#a1`, JSON.stringify({ choices: { theme: "dracula", variations: { nord: "aurora" } }, held: {}, deferred: false }))
+    host.features = listed
+    const back = await desk.open()
+    const kept = { ...mono, theme: "dracula", variations: { nord: "aurora", catppuccin: "peach" } }
+    expect(back.look()).toMatchObject({ sharing: "ready", own: kept, choices: kept })
+    back.session.chooseAppearance({ font: "inter" })
+    expect((await desk.open()).look().own).toEqual({ ...kept, font: "inter" })
+  })
+
+  it("keeps the look when an older snapshot follows the answer, and then follows the account again", async () => {
+    const host = chatServer()
+    const desk = browser(host)
+    const tab = await desk.open()
+    const before = host.preferences("a1")
+    const [stream] = host.streams
+    tab.session.chooseAppearance(mono)
+    host.streams.clear()
+    tab.session.shareAppearance()
+    await flush()
+    tab.looks.splice(0)
+    stream!.handlers.onEvent({ type: "snapshot", resumed: false, snapshot: { networks: [], buffers: [], head: 0, features: [...listed], preferences: before } })
+    stream!.handlers.onEvent({ type: "preferences", preferences: host.preferences("a1") })
+    expect(tab.looks).not.toContainEqual({})
+    expect(tab.look()).toMatchObject({ sharing: "shared", own: none, choices: mono })
+    expect((await desk.open()).look()).toMatchObject({ sharing: "shared", own: none, choices: mono })
+    expect(desk.profile()).toBeNull()
   })
 })
 
