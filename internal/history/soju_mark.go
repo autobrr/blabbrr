@@ -124,16 +124,15 @@ func (s *Store) EnterSoju(ctx context.Context, network domain.NetworkID, source 
 	if marked = mark.Source == "" || mark.Source == source; marked {
 		mark.Source = source
 	}
-	spans := mark.Chats.Elsewhere
-	last := len(spans) - 1
-	away := last >= 0 && spans[last].Through == 0
+	last := len(mark.Chats.Elsewhere) - 1
+	away := last >= 0 && mark.Chats.Elsewhere[last].Through == 0
 	switch {
 	case !marked && !away:
-		mark.Chats.Elsewhere = append(spans, MessageSpan{After: head})
-	case marked && away && spans[last].After == head:
-		mark.Chats.Elsewhere = spans[:last]
+		mark.Chats.Elsewhere = append(mark.Chats.Elsewhere, MessageSpan{After: head})
+	case marked && away && mark.Chats.Elsewhere[last].After == head:
+		mark.Chats.Elsewhere = mark.Chats.Elsewhere[:last]
 	case marked && away:
-		spans[last].Through = head
+		mark.Chats.Elsewhere[last].Through = head
 	}
 	if marked == away {
 		if err := saveSojuMark(ctx, s.writer, network, mark); err != nil {

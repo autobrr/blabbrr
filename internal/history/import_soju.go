@@ -9,8 +9,12 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
+// deletionReach is how far before a mark a deletion still looks for messages of
+// your own.
 const deletionReach = 10 * clockDrift
 
+// moveElsewhere keeps the notes about another soju on the messages that this
+// import gives new IDs.
 func (j *copyJob) moveElsewhere(ctx context.Context, tx *sql.Tx) error {
 	var known bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='soju_marks')`).Scan(&known); err != nil {

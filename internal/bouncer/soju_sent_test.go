@@ -17,7 +17,10 @@ func (s *awaySoju) sends(t *testing.T, request SendRequest) <-chan error {
 	sent := make(chan error, 2)
 	go func() {
 		_, err := s.b.Send(t.Context(), request)
-		sent <- err
+		select {
+		case sent <- err:
+		default:
+		}
 	}()
 	return sent
 }
