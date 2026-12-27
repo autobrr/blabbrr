@@ -717,8 +717,7 @@ export function createSession(options: SessionOptions): Session {
     preloads.clear()
     confirmedOrder = []
     places = null
-    const support = options.build ? state.support : api.support(null)
-    patch({ ...initial, appearance: looks.state(), auth: "locked", access: state.access, support })
+    patch({ ...initial, appearance: looks.state(), auth: "locked", access: state.access, support: state.support })
   }
 
   const unanswered = () =>
@@ -750,7 +749,8 @@ export function createSession(options: SessionOptions): Session {
     const interrupted = state.uploads.size > 0
     const exposed = transfers.mayBePublic()
     disconnect()
-    updateLink("idle", { appearance: looks.leave(), auth: "locked", username: reason === "expired" ? state.username : null })
+    const support = options.build ? state.support : api.support(null)
+    updateLink("idle", { appearance: looks.leave(), auth: "locked", username: reason === "expired" ? state.username : null, support })
     if (reason === "signOut") {
       clearAccount()
     } else {
@@ -1476,7 +1476,7 @@ export function createSession(options: SessionOptions): Session {
   const identify = (account: Account) => {
     const { username } = account
     if (state.username !== null && (state.username !== username || (userId !== null && account.userId !== undefined && account.userId !== userId))) clearAccount()
-    if (account.userId) userId = account.userId
+    userId = account.userId ?? null
     return { username, access: accessFor(account), method: account.method ?? "password" }
   }
 

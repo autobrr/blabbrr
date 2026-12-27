@@ -530,21 +530,30 @@ describe("a server without user IDs", () => {
     expect(first.state()).toMatchObject({ choices: { theme: "nord" }, offer: null })
   })
 
-  it("uses the new account ID when the server updates while a web tab is signed out", async () => {
+  it.each(["sign-out", "expiry"])("uses the new account ID when the server updates after %s in a web tab", async (reason) => {
     const desk = device()
-    const tab = desk.open(server(older("ada")))
+    const host = server(older("ada"))
+    const tab = desk.open(host)
     await tab.start()
     const snapshot = { networks: [], buffers: [], head: 0, preferences: defaultPreferences }
+    tab.stream()?.onStatus("live")
     tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: [] } })
     tab.session.chooseAppearance({ theme: "nord" })
-    await tab.session.signOut()
+    if (reason === "sign-out") await tab.session.signOut()
+    else {
+      host.account = null
+      tab.stream()?.onStatus("reconnecting")
+      await flush()
+    }
+    expect(tab.session.getState().auth).toBe("locked")
 
     await tab.signIn(modern("ada", "a1"))
     expect(tab.state()).toMatchObject({ choices: {}, offer: { gate: true } })
-    tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: ["user-identity"] } })
     await tab.session.answerAppearance("keep")
     expect(desk.saved("user:")).toEqual(["user:https://chat.example/#a1"])
     expect(desk.saved("local:")).toEqual([])
+    tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: ["user-identity"] } })
+    expect(tab.offer()).toBeNull()
     await tab.session.signOut()
     await tab.signIn(modern("ada", "a1"))
     expect(tab.state()).toMatchObject({ choices: { theme: "nord" }, offer: null })
