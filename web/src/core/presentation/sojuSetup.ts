@@ -290,7 +290,7 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
       key: keyOf(row, pick), name: offer.name, network: offer.network, checked,
       selectable: selectable(draft, offer, status), choice: source !== "retry",
       detail: detailText(draft, offer), status: statusText(draft, offer, status),
-      note: status.bringsHistory && added(offer) && !offer.direct && offer.history === "offline" && lacksHistory(offer.network) ? offlineHint : "",
+      note: status.bringsHistory && added(offer) && !offer.direct && offer.history === "offline" && (lacksHistory(offer.network) || status.jobs.get(offer.network)?.state === "unavailable") ? offlineHint : "",
       get: status.bringsHistory && !move && offer.network !== 0 && offer.history === "available" && lacksHistory(offer.network) ? oldMessages.get : "",
       review: source === "older" && !offer.direct && offer.soju ? { id: offer.soju, label: "Move to direct IRC" } : null,
       controls: details ? [...certificateControls(draft, row), ...(offer.login === "none" ? [] : credentials(offer, row))] : [],

@@ -57,6 +57,8 @@ it("follows five moves where the third fails, and counts what really happened", 
   expect(finished("moved")).toBe("1 network moved.")
   expect(finished("failed", "failed")).toBe("2 networks need attention.")
   expect(finished("waiting")).toBe("")
+  expect(finished("unknown")).toBe("")
+  expect(finished("moved", "unknown", "failed")).toBe("1 network moved. 1 needs attention.")
 })
 
 describe("old messages of a network whose move failed", () => {

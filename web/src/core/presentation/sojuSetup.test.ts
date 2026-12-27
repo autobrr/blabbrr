@@ -112,6 +112,7 @@ describe("old messages", () => {
     expect(get({}, status({ bringsHistory: false }))).toMatchObject({ get: "", note: "" })
     expect(get({ history: "offline" }).note).toContain("blabbrr import-soju")
     expect(get({ history: "offline" }).get).toBe("")
+    expect(get({ history: "offline" }, status({ jobs: new Map([[5, { ...job, state: "unavailable" }]]) }))).toMatchObject({ note: get({ history: "offline" }).note, get: "" })
     for (const change of [{}, { network: 0, history: "offline" }, { history: "memory" }, { history: "offline", direct: true }] as const) expect(get(change).note).toBe("")
   })
 })

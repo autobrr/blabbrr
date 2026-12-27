@@ -115,8 +115,8 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   }
 }
 
-function summary(rows: readonly ReturnType<typeof progressRow>[]) {
-  const moved = rows.filter((row) => row.moves && !row.active && !row.failed).length
+function summary(rows: readonly ReturnType<typeof progressRow>[], moves: SojuMoves) {
+  const moved = rows.filter((row) => moves.get(row.network)?.state === "moved").length
   const failed = rows.filter((row) => row.failed).length
   const attention = moved > 0 ? `${failed}` : countNetworks(failed)
   return [
@@ -134,7 +134,7 @@ export function sojuProgress(jobs: SojuJobs, moves: SojuMoves, networks: readonl
   const arrived = [...jobs.values()].some((job) => job.state === "done" && job.added > 0)
   const running = rows.some((row) => row.active)
   return {
-    title: sojuTitle, back, kind: "progress" as const, rows, summary: summary(rows),
+    title: sojuTitle, back, kind: "progress" as const, rows, summary: summary(rows, moves),
     hint: running ? "You can close this and keep chatting. blabbrr will keep working."
       : arrived ? "Channels you left in soju stay out of the sidebar, but Search still finds their messages." : "",
     list: "Networks in soju", another: "Import more networks", action: "Close", disabled: false,
