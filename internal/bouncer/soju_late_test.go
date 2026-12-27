@@ -362,3 +362,38 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 		})
 	}
 }
+
+func TestAMoveWithOldMessagesEndsAtOnceAfterAnOfflineImport(t *testing.T) {
+	var refuses atomic.Bool
+	asked := make(chan struct{}, 1)
+	archive := &simnet.Archive{Chats: map[string][]simnet.Archived{"#busy": oldLines(3, "zeph", time.Now().Add(-90*24*time.Hour), "old %d")}, Refuses: func([]string) string {
+		if !refuses.Load() {
+			return ""
+		}
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		return "Failed to load messages"
+	}}
+	m := startAway(t, archive, 5*time.Minute)
+	refuses.Store(true)
+	m.old = true
+	m.move(t)
+	select {
+	case <-asked:
+	case <-time.After(waitLimit):
+		t.Fatal("the job never asked for old messages")
+	}
+	m.stop()
+	refuses.Store(false)
+	m.path = importOffline(t, m.path, m.id)
+	m.start(t)
+	if ended := m.ends(t); ended.State != domain.MoveFailed || ended.Paused || !strings.Contains(ended.Reason, "blabbrr import-soju") {
+		t.Fatalf("the move ended as %+v", ended)
+	}
+	m.old = false
+	m.catchesUp(t)
+	m.moves(t)
+	m.reads(t, "#busy", "added offline")
+}
