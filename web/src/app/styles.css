@@ -621,6 +621,10 @@
     overflow: visible;
   }
 
+  .network-groups:has(> .empty-list[data-over][data-added]) {
+    overflow: visible;
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .network-groups[data-sliding] [data-slide]:not([data-lifted]) {
       transition: translate var(--slide);
