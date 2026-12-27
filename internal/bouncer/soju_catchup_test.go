@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -1046,6 +1047,95 @@ func TestAnImportNamesTheChatThatSojuCannotRead(t *testing.T) {
 	}
 	job(domain.SojuDone)
 	s.reads(t, "#quiet", "first", "missed")
+}
+
+func TestAnImportNamesNoChatThatSojuCanReadAgain(t *testing.T) {
+	var refused atomic.Bool
+	archive := &simnet.Archive{Live: true, TextLogs: true}
+	s := sojuThatKeeps(t, archive, func(config *domain.NetworkConfig) {
+		config.Channels = append(config.Channels, domain.ChannelConfig{Name: "#quiet"})
+	})
+	archive.Refuses = func(request []string) string {
+		if !slices.Contains(request, "#quiet") {
+			return ""
+		}
+		if refused.CompareAndSwap(true, false) {
+			return "Failed to retrieve messages"
+		}
+		return ""
+	}
+	s.options.SojuPatience = 2 * time.Second
+	s.server.Join("zeph", "#quiet")
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#quiet", "first")
+	s.reads(t, "#quiet", "first")
+	s.stop()
+	s.server.Say("zeph", "#quiet", "missed")
+	refused.Store(true)
+	s.start(t)
+	s.signsIn(t)
+	holds(t, "soju to refuse the chat", func() bool { return !refused.Load() })
+	s.server.HoldArchive()
+	if err := s.b.awaitCatchUp(t.Context(), s.id, s.registration(t)); !errors.Is(err, errCatchingUp) || errors.As(err, new(*ircconn.UnreadError)) {
+		t.Errorf("the import ended with %v", err)
+	}
+	s.server.ReleaseArchive()
+	s.catchesUp(t)
+	s.reads(t, "#quiet", "first", "missed")
+}
+
+func TestAnImportIntoANewNetworkNamesTheChatThatSojuCannotRead(t *testing.T) {
+	var unreadable atomic.Bool
+	unreadable.Store(true)
+	archive := &simnet.Archive{Live: true, TextLogs: true, Refuses: func(request []string) string {
+		if unreadable.Load() && slices.Contains(request, "#quiet") {
+			return "Failed to retrieve messages"
+		}
+		return ""
+	}}
+	s := sojuThatKeeps(t, archive, nil)
+	s.options.SojuPatience = time.Second
+	s.server.Keep("#quiet", simnet.Archived{At: time.Now().Add(-time.Minute), Nick: "zeph", Text: "old"})
+	s.start(t)
+	s.signsIn(t)
+	if err := s.b.awaitCatchUp(t.Context(), s.id, s.registration(t)); !errors.Is(err, errCatchingUp) || !strings.Contains((&sojuImport{}).because(err), "could not read the missed messages from #quiet") {
+		t.Errorf("the import ended with %v", err)
+	}
+	unreadable.Store(false)
+	s.catchesUp(t)
+	s.do(t, func(c *catchUp) {
+		if problem := c.problem.Load(); problem != nil {
+			t.Errorf("after the look, the problem is still %v", *problem)
+		}
+	})
+}
+
+func (w *sojuImport) because(err error) string {
+	_, reason, _ := w.ending(err)
+	return reason
+}
+
+func TestAnImportWaitsAgainAfterANewSignIn(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.server.HoldArchive()
+	s.start(t)
+	s.signsIn(t)
+	registration := s.registration(t)
+	var waiting errgroup.Group
+	waiting.Go(func() error { return s.b.awaitCatchUp(t.Context(), s.id, registration) })
+	rest(t.Context(), 100*time.Millisecond)
+	s.connects(t, false)
+	if err := waiting.Wait(); !errors.Is(err, ircconn.ErrOffline) {
+		t.Errorf("the wait ended with %v", err)
+	}
+	s.server.ReleaseArchive()
+}
+
+func (s *awaySoju) registration(t *testing.T) (registration uint64) {
+	t.Helper()
+	s.do(t, func(c *catchUp) { registration = c.registration })
+	return registration
 }
 
 func TestOlderMessagesFromTheSecondOfTheFirstLiveOneStayOut(t *testing.T) {

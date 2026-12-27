@@ -2,9 +2,11 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -288,6 +291,83 @@ func TestRealSojuKeepsADeletedChannelOutOfTheOneInItsFile(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// The channels are only in soju's own settings, and soju has not left the
+// deleted one yet when blabbrr comes back.
+func TestRealSojuBringsNoDeletedChannelBackThatItIsStillIn(t *testing.T) {
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			both := []string{"#a/b", "#a-b"}
+			for _, channel := range append([]string{"#lounge"}, both...) {
+				server.Join("wren", channel)
+			}
+			soju := backlogtest.StartSoju(t, version, "fs", server.Addr(), backlogtest.SojuTalk{})
+			path := filepath.Join(t.TempDir(), "chat.db")
+			reader := startReader(t, path)
+			imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: soju.Address, Username: "silt", Password: "disposable"}, []string{"sim"}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			network := imported[0].ID
+			reader.catchesUp(t, network)
+			lounge, err := reader.chat.reader.BufferNamed(t.Context(), network, "#lounge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rooms := make(map[string]domain.BufferID)
+			for _, channel := range both {
+				if _, err := reader.chat.Send(t.Context(), SendRequest{Buffer: lounge.ID, Text: "/quote JOIN " + channel, ClientTag: "join" + strconv.Itoa(len(rooms))}); err != nil {
+					t.Fatal(err)
+				}
+				holds(t, channel, func() bool { return slices.Contains(server.Members(channel), "silt") })
+				server.Say("wren", channel, "hello "+channel)
+				waitForLine(t, reader.chat, network, channel, "hello "+channel)
+				room, err := reader.chat.reader.BufferNamed(t.Context(), network, channel)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rooms[channel] = room.ID
+			}
+			running, err := reader.chat.running(network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if joined := reader.chat.configOf(running).Channels; slices.ContainsFunc(joined, func(channel domain.ChannelConfig) bool { return slices.Contains(both, channel.Name) }) {
+				t.Fatalf("blabbrr has %v in its own settings", joined)
+			}
+			server.HoldParts()
+			if err := reader.chat.DeleteConversation(t.Context(), rooms["#a-b"]); err != nil {
+				t.Fatal(err)
+			}
+			reader.stop()
+			rest(t.Context(), 1100*time.Millisecond)
+			server.Say("wren", "#a/b", "silt: missed")
+			rest(t.Context(), 100*time.Millisecond)
+			for range 2 {
+				reader = startReader(t, path)
+				reader.catchesUp(t, network)
+				rest(t.Context(), siftWait+100*time.Millisecond)
+				messages := slices.DeleteFunc(wholeRoom(t, reader.chat, rooms["#a/b"]), func(m domain.Message) bool { return !m.Kind.Conversational() })
+				if got := textsOf(messages); !slices.Equal(got, []string{"hello #a/b", "silt: missed"}) {
+					t.Errorf("#a/b reads %q", got)
+				}
+				if dash, err := reader.chat.reader.BufferNamed(t.Context(), network, "#a-b"); err == nil {
+					if said := slices.DeleteFunc(wholeRoom(t, reader.chat, dash.ID), func(m domain.Message) bool { return !m.Kind.Conversational() }); len(said) > 0 {
+						t.Errorf("the deleted channel reads %q", textsOf(said))
+					}
+				} else if !errors.Is(err, history.ErrNotFound) {
+					t.Fatal(err)
+				}
+				reader.stop()
+			}
+		})
 	}
 }
 

@@ -151,10 +151,10 @@ func rest(ctx context.Context, wait time.Duration) bool {
 }
 
 func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, final bool) {
-	unread, isChat := errors.AsType[*unreadError](err)
+	unread, isChat := errors.AsType[*ircconn.UnreadError](err)
 	switch {
 	case errors.Is(err, errCatchingUp) && isChat && errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.name), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.Chat), false
 	case errors.Is(err, errCatchingUp):
 		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ircconn.ErrNoHistory):
@@ -537,7 +537,10 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 	if domain.IsChannelName(chat.Name) {
 		kind = domain.BufferChannel
 	}
-	name := b.nameOf(running, page)
+	name, err := b.nameOf(ctx, running, page)
+	if err != nil {
+		return 0, err
+	}
 	if running.catchUp.deletedOld(name, &page) {
 		if err := b.store.MissSojuMessages(ctx, w.network); err != nil {
 			return 0, err
@@ -572,29 +575,43 @@ func (w *sojuImport) stage(ctx context.Context, chat history.SojuChat, page ircc
 
 // nameOf finds the conversation that a page belongs to. Text logs name their
 // files without slashes, so #a/b and #a-b share one. What it has belongs to the
-// channel that you are in.
-func (b *Bouncer) nameOf(running *network, page ircconn.OldPage) string {
-	if !fromFiles(page.Lines) {
-		return page.Name
+// channel that you are in. A channel that you just deleted does not count, even
+// if soju is still in it. A message from there then shows in the other one.
+func (b *Bouncer) nameOf(ctx context.Context, running *network, page ircconn.OldPage) (string, error) {
+	if !fromFiles(page.Lines) || !strings.Contains(ircconn.FileName(page.Name), "-") {
+		return page.Name, nil
+	}
+	channel := domain.IsChannelName(page.Name)
+	same := func(name string) bool {
+		return ircconn.SameChat(name, page.Name) || channel && ircconn.SameFile(name, page.Name)
 	}
 	channels := b.configOf(running).Channels
 	if slices.ContainsFunc(channels, sameChannel(page.Name)) {
-		return page.Name
+		return page.Name, nil
 	}
-	for _, channel := range channels {
-		if ircconn.SameChat(channel.Name, page.Name) {
-			return channel.Name
+	for _, joined := range channels {
+		if same(joined.Name) {
+			return joined.Name, nil
 		}
 	}
-	if _, known := running.buffers[domain.Fold(page.Name)]; known {
-		return page.Name
+	chats, err := b.reader.SavedChats(ctx, running.id)
+	if err != nil {
+		return "", err
 	}
-	for name := range running.buffers {
-		if ircconn.SameChat(name, page.Name) {
-			return name
-		}
+	chats = slices.DeleteFunc(chats, func(chat history.SavedChat) bool { return !same(chat.Name) })
+	own := slices.IndexFunc(chats, func(chat history.SavedChat) bool { return domain.Fold(chat.Name) == domain.Fold(page.Name) })
+	open := func(chat history.SavedChat) bool { return !chat.Closed && !running.catchUp.justDeleted(chat.Name) }
+	if own >= 0 && (!channel || open(chats[own])) {
+		return page.Name, nil
 	}
-	return page.Name
+	other := slices.IndexFunc(chats, open)
+	switch {
+	case other >= 0:
+		return chats[other].Name, nil
+	case own >= 0 || len(chats) == 0:
+		return page.Name, nil
+	}
+	return chats[0].Name, nil
 }
 
 func (b *Bouncer) judgeOld(ctx context.Context, buffer domain.BufferID, page ircconn.OldPage) {
