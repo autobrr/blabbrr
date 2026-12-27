@@ -78,18 +78,22 @@ func planFor(upstream ircconn.BouncerNetwork, id domain.NetworkID, name string) 
 	}
 }
 
+// askSoju adds what soju says about the network. If soju stops answering, the plan keeps what it said until then and stays incomplete.
 func (plan *MovePlan) askSoju(ctx context.Context, login ircconn.HistoryLogin, saved []history.SavedChannel) error {
 	control, err := ircconn.OpenSojuControl(ctx, login)
 	if err != nil {
 		return err
 	}
 	defer control.Close()
+	if !control.KeepsHistory() {
+		plan.History = SojuHistoryMemory
+	}
 	link, err := control.Link(ctx)
 	if err != nil {
 		return err
 	}
-	signIn, account, err := control.SASL(ctx)
-	if err != nil {
+	plan.Paused = link.Paused
+	if plan.Login, plan.Account, err = control.SASL(ctx); err != nil {
 		return err
 	}
 	found := control.Channels(ctx)
@@ -100,17 +104,11 @@ func (plan *MovePlan) askSoju(ctx context.Context, login ircconn.HistoryLogin, s
 		}
 	}
 	modes, err := control.Modes(ctx, joined)
-	if err != nil {
-		return err
-	}
-	plan.Paused, plan.Login, plan.Account, plan.Complete = link.Paused, signIn, account, found.Complete
-	if !control.KeepsHistory() {
-		plan.History = SojuHistoryMemory
-	}
 	for _, room := range moveRooms(found, saved) {
 		plan.Channels = append(plan.Channels, plannedRoom(room, modes))
 	}
-	return nil
+	plan.Complete = found.Complete && err == nil
+	return err
 }
 
 func plannedRoom(room SojuRoom, modes []ircconn.ChannelModes) PlannedRoom {

@@ -15,6 +15,7 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
@@ -134,6 +135,55 @@ func TestThePreviewOfSojuTellsWhatEachNetworkNeedsAndChangesNothing(t *testing.T
 	}
 	if moves, err := c.bouncer.reader.SojuMoves(t.Context()); err != nil || len(moves) != 0 || soju.Paused("Fresh") {
 		t.Errorf("the preview began %+v: %v", moves, err)
+	}
+}
+
+func TestThePreviewKeepsWhatSojuSaidBeforeItWentAway(t *testing.T) {
+	for _, test := range []struct {
+		until           string
+		login, account  string
+		channels, joins int
+	}{
+		{"sasl status", "", "", 0, 0},
+		{"MODE #", "password", "wanderer", 3, 2},
+	} {
+		t.Run(test.until, func(t *testing.T) {
+			upstream := behindSoju(t, "Fresh", listen(t, simnet.Options{}), "#lounge [joined]", "#locked [joined]", "#left [parted]")
+			upstream.Account, upstream.Archive = "wanderer", nil
+			upstream.Modes = map[string]string{"#lounge": "+nt", "#locked": "+ntk sesame"}
+			c, soju, login := startSetup(t, upstream)
+			control, err := ircconn.OpenSojuControl(t.Context(), ircconn.HistoryLogin{Address: soju.Addr(), Password: login.Password, Nick: "silt", Network: "Fresh", Account: "silt/Fresh@test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer control.Close()
+			if err := control.Pause(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wire := listenBetween(t, soju.Addr())
+			wire.watch(func(out bool, text string) bool { return !out || !strings.Contains(text, test.until) })
+			login.Address = wire.address
+			offers, err := c.bouncer.PreviewSoju(t.Context(), login)
+			if err != nil || len(offers) != 1 {
+				t.Fatalf("the preview offers %+v: %v", offers, err)
+			}
+			offer := offers[0]
+			if offer.Login != test.login || offer.Account != test.account || !offer.Paused || offer.History != SojuHistoryMemory || offer.Complete {
+				t.Errorf("the preview offers %+v", offer)
+			}
+			joins := 0
+			for _, room := range offer.Channels {
+				if room.Checked || room.Key != "none" || room.InviteOnly {
+					t.Errorf("the preview claims to know how people get into %+v", room)
+				}
+				if room.Join {
+					joins++
+				}
+			}
+			if len(offer.Channels) != test.channels || joins != test.joins {
+				t.Errorf("the preview offers the channels %+v", offer.Channels)
+			}
+		})
 	}
 }
 
