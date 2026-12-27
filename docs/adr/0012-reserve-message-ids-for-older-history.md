@@ -33,6 +33,7 @@ This asks a few things of the fetch:
 - soju's text log reader gives up after 100 days without a file. An empty answer from further back than that means the fetch has to go on from 100 days later. A page that only moves the place does not finish the conversation. The reader also skips a message from exactly 00:00:00. Only a request backwards in time returns it. So where every time is a whole second, the fetch asks for each stretch in both directions and stores the backward answer when the two differ.
 - The place of a page is the time of its newest message and a fingerprint of each message from that time, because several messages can share it.
 - `CHATHISTORY TARGETS` returns at most 1,000 conversations, the oldest first. It counts detached channels and then leaves them out, so a page can be full and look short. A channel can also detach while the fetch is asking. So the fetch asks BouncerServ for every channel first, pages by time and stops at a page that had room for all channels. Channels that no page named are fetched by name. Only text logs, which have whole seconds, can list a channel under another name, that of its file. If soju does not name its channels, or has a thousand of them, the fetch stops after three pages without a new conversation and the job says that some messages could not be fetched.
+- Text logs list a conversation by the time its file was written. When they are restored without their times, more than 1,000 conversations can share one second. soju then picks 1,000 of them, and no request returns the rest. The job adds the others and says that some messages could not be fetched.
 - soju is asked without event playback. The store takes only messages, not joins and other activity.
 
 Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's, or if blabbrr never got them back from the server.
@@ -51,7 +52,7 @@ An earlier version gave each possible way to line up the two sides a score and t
 
 A resumed connection skips the reserved IDs, so it never replays older messages as new ones. They count as read, keep their mentions and send no alerts.
 
-After copying older messages into a network offline, use the offline importer for any more history on that network. The app can only put messages below the first live line. Those copied offline go above the reserved IDs, so the offline importer releases an unused range as soon as it adds a message. A copy that adds nothing keeps it.
+After copying older messages into a network offline, use the offline importer for any more history on that network. The app can only put messages below the first live line. Those copied offline go above the reserved IDs, so the offline importer releases an unused range as soon as it adds a message. A copy that adds nothing keeps it. A job that waited or had failed cannot go on after that, so it reads as unavailable and names the offline importer.
 
 Keep a backup from before the upgrade. Once blabbrr has filled a reserved range, an earlier server can replay old messages as new events or ask clients to reload. Restoring the backup also discards messages received since it was taken.
 
