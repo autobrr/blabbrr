@@ -49,6 +49,7 @@ import {
 } from "../transport"
 import type { PrepareImage } from "../media"
 import { autobrrAccess } from "./autobrr"
+import { choosing, closingHint, createClosing, type ChatClosing } from "./closing"
 import { createUploads } from "./uploads"
 import { createRoster, keptRooms, type Roster } from "./roster"
 
@@ -112,6 +113,7 @@ export type SessionState = {
   readonly imageMode: ImageMode | null
   readonly attachmentMenu: boolean
   readonly uploads: ReadonlyMap<BufferId, UploadProgress>
+  readonly closing: ChatClosing
   readonly link: Link
   readonly offline: boolean
   readonly synced: boolean
@@ -168,6 +170,7 @@ export type SessionOptions = {
     | "moveConversation"
     | "pinConversation"
     | "resetConversations"
+    | "closeChats"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -273,6 +276,10 @@ export type Session = {
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
   readonly moveConversation: (room: BufferId, move: ConversationMove) => void
   readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
+  readonly unfinished: (buffer: BufferId) => "sending" | "failed" | "upload" | null
+  readonly manageChats: () => void
+  readonly chooseChats: (ids: readonly BufferId[], chosen: boolean) => void
+  readonly closeChats: (drafted: readonly BufferId[]) => Promise<void>
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -303,7 +310,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "shared-appearance": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -311,6 +318,7 @@ const initial: SessionState = {
   imageMode: null,
   attachmentMenu: false,
   uploads: new Map(),
+  closing: choosing,
   link: "idle",
   offline: false,
   synced: false,
@@ -416,6 +424,7 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let early: { readonly buffer: BufferId; readonly page: ReturnType<typeof api.page> } | undefined
   let parked = new Map<BufferId, readonly Pending[]>()
+  const commands = new Map<BufferId, number>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel | null }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
@@ -465,6 +474,7 @@ export function createSession(options: SessionOptions): Session {
       state = next
     }
     if (checkUploads) transfers.reconcile(routesChanged)
+    if (checkUploads) closing.reconcile()
     if (!streaming) {
       tell()
     } else if (owed === null) {
@@ -736,6 +746,7 @@ export function createSession(options: SessionOptions): Session {
     accountProbe = undefined
     hostingRetry?.()
     transfers.clear()
+    closing.reset()
     quietTimer?.()
     quietTimer = null
     orderSave = null
@@ -1311,6 +1322,7 @@ export function createSession(options: SessionOptions): Session {
           }
         }
         watchMentions()
+        closing.snapshot()
         return
       }
       case "message":
@@ -1351,10 +1363,15 @@ export function createSession(options: SessionOptions): Session {
       case "bufferRemoved":
         if (bufferOf(event.buffer)) drop(new Set([event.buffer]), event.network)
         return
-      case "conversationsOrdered":
+      case "conversationsOrdered": {
         places = placesOf(event.order)
-        patch({ buffers: inOrder(state.buffers) })
+        const versions = new Map(event.order.states?.map(({ id, stateVersion }) => [id, stateVersion]))
+        patch({ buffers: inOrder(state.buffers.map((entry) => {
+          const stateVersion = versions.get(entry.id)
+          return stateVersion === undefined ? entry : { ...entry, stateVersion }
+        })) })
         return
+      }
       case "buffersOrdered": {
         if (places) return
         const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
@@ -1650,6 +1667,7 @@ export function createSession(options: SessionOptions): Session {
     const entering = state.active !== buffer
     if (entering) {
       heldUnread = null
+      closing.opened(buffer)
       patch({ active: buffer })
       watchMentions()
     }
@@ -1698,7 +1716,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const command = async (buffer: BufferId, text: string, follow?: true) => {
+  const runCommand = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
     if (line === "" || !bufferOf(buffer)) return false
     const operator = operatorCommand(text)
@@ -1747,6 +1765,29 @@ export function createSession(options: SessionOptions): Session {
       else opening = result.opened
     }
     return true
+  }
+
+  const command = async (buffer: BufferId, text: string, follow?: true) => {
+    if (closing.holds(buffer)) throw new Error(closingHint)
+    commands.set(buffer, (commands.get(buffer) ?? 0) + 1)
+    try {
+      return await runCommand(buffer, text, follow)
+    } finally {
+      const left = (commands.get(buffer) ?? 1) - 1
+      if (left > 0) {
+        commands.set(buffer, left)
+      } else {
+        commands.delete(buffer)
+        patch({})
+      }
+    }
+  }
+
+  const unfinished: Session["unfinished"] = (buffer) => {
+    const lines = [...(state.timelines.get(buffer)?.pending ?? []), ...(parked.get(buffer) ?? [])].filter(line => line.status !== "sent")
+    if (lines.some(line => line.status === "failed")) return "failed"
+    if (lines.length || commands.has(buffer)) return "sending"
+    return state.uploads.has(buffer) ? "upload" : null
   }
 
   const open = (buffer: BufferId) => {
@@ -1801,6 +1842,8 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const transfers = createUploads(api, () => state, patch, requestFailure, refreshHosting, options, newTag)
+
+  const closing = createClosing(api, () => state, patch, requestFailure, () => stream?.probe(), (buffer) => unfinished(buffer) !== null)
 
   return {
     subscribe(listener) {
@@ -1970,6 +2013,10 @@ export function createSession(options: SessionOptions): Session {
       const lines = draft.text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()
       const text = lines.includes("\n") ? lines : lines.trimStart()
       if (text === "" || !bufferOf(buffer)) return false
+      if (closing.holds(buffer)) {
+        patch({ notice: closingHint })
+        return false
+      }
       ensure(buffer)
       latest(buffer)
       const pending: Pending = {
@@ -1990,7 +2037,9 @@ export function createSession(options: SessionOptions): Session {
     attachmentMenu: open => patch({ attachmentMenu: open }),
     imageMode: mode => patch({ imageMode: mode, attachmentMenu: false }),
     attach(room, files, attached, retry, picked) {
-      if (!leaving && stream && (!state.synced || bufferOf(room))) return transfers.attach(room, files, attached, retry, picked)
+      const held = closing.holds(room)
+      if (!held && !leaving && stream && (!state.synced || bufferOf(room))) return transfers.attach(room, files, attached, retry, picked)
+      if (held) patch({ notice: closingHint })
       for (const file of files) file.release?.()
       return Promise.resolve()
     },
@@ -2032,6 +2081,10 @@ export function createSession(options: SessionOptions): Session {
       })
     },
     resetConversations: (channelsOf) => api.resetConversations(channelsOf),
+    unfinished,
+    manageChats: closing.begin,
+    chooseChats: closing.choose,
+    closeChats: closing.close,
     bookmark(message, saved) {
       const connection = stream
       const refused = requestFailure()

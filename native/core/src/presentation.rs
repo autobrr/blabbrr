@@ -1183,6 +1183,47 @@ pub struct OrderReset {
 }
 
 #[derive(Deserialize)]
+pub struct DirectChats {
+    pub title: String,
+    pub hint: String,
+    pub list: String,
+    pub empty: String,
+    pub rows: Vec<DirectChat>,
+    pub all: ChatSelection,
+    pub clear: ChatSelection,
+    pub action: String,
+    pub disabled: bool,
+    pub result: String,
+    pub prompt: Option<ClosePrompt>,
+}
+
+#[derive(Deserialize)]
+pub struct DirectChat {
+    pub id: u64,
+    pub name: String,
+    pub network: String,
+    pub detail: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ChatSelection {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ClosePrompt {
+    pub title: String,
+    pub counts: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: String,
+}
+
+#[derive(Deserialize)]
 pub struct DeletionConfirm {
     pub label: String,
     pub pending: String,
@@ -1518,6 +1559,9 @@ impl Chat {
     }
     pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
         self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
+    }
+    pub fn direct_chats(&self, drafts: &[u64]) -> Option<DirectChats> {
+        self.query(json!({"kind":"directChats","drafts":drafts}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

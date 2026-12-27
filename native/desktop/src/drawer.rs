@@ -12,6 +12,7 @@ pub enum Screen {
     Emoji,
     Shortcuts,
     Quiet(Option<u64>),
+    Chats,
     Search,
     Settings,
     Themes,
@@ -45,6 +46,7 @@ impl Screen {
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Quiet(None) => layout::QUIET_TITLE,
             Self::Quiet(Some(_)) => layout::TEMPORARY_MUTE,
+            Self::Chats => layout::TOOL_MANAGEDIRECT,
             Self::Search => layout::TOOL_SEARCH,
             Self::Settings => layout::TOOL_SETTINGS,
             Self::Themes => layout::THEME_TITLE,
@@ -448,6 +450,10 @@ impl Window {
                     self.focus_operator(tx);
                 }
             }
+            Screen::Chats => {
+                self.chat.manage_chats();
+                tx.focus("close", false);
+            }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Topic(_) => tx.focus("close", false),
             Screen::Modes(id) => {
@@ -620,6 +626,7 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Chats => Some(layout::CHATS),
             Screen::Operator => Some(layout::OPERATOR),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
@@ -717,6 +724,10 @@ impl Window {
             return backdrop
                 .justify_end()
                 .child(self.soju_drawer(drawer.max_h(h), small));
+        }
+        if self.screen == Screen::Chats {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.chats_drawer(drawer, small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

@@ -7,6 +7,7 @@ import {
   Bookmark,
   CheckCheck,
   Keyboard,
+  ListChecks,
   Mail,
   Moon,
   Hash,
@@ -33,7 +34,7 @@ import type { Buffer } from "@/protocol"
 
 export const paletteIcons = {
   channel: Hash, query: MessageCircle, server: Server,
-  quiet: Moon, unread: Mail, markall: CheckCheck, bookmarks: Bookmark, shortcuts: Keyboard,
+  quiet: Moon, chats: ListChecks, unread: Mail, markall: CheckCheck, bookmarks: Bookmark, shortcuts: Keyboard,
   search: Search, history: Search, mentions: AtSign, modes: SlidersHorizontal, add: Plus,
   appearance: PaletteIcon, settings: Settings, notifications: Bell, networks: Server, uploads: Upload, storage: HardDrive, account: UserRound, status: MessagesSquare,
   size: ALargeSmall, font: Type, muted: BellOff, network: MousePointerClick, icons: ImageIcon, badges: BadgeInfo, channels: PanelLeft, people: Users,

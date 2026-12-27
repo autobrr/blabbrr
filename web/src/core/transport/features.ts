@@ -7,6 +7,7 @@ export const featureNeeds = {
   "conversation-reset": ["resetConversations"],
   "conversation-pins": ["pinConversation"],
   "user-identity": [],
+  "conversation-close": ["closeChats"],
   "shared-appearance": ["shareAppearance", "preferences"],
 } as const satisfies Needs
 

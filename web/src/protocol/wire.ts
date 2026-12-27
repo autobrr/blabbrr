@@ -74,6 +74,7 @@ export const buffer = z.object({
   mentionsUpTo: id.optional(),
   readMentions: z.array(id).optional(),
   readVersion: id.optional(),
+  stateVersion: id.optional(),
   historyVersion: id.optional(),
   expiredThrough: id.optional(),
   removedThrough: id.optional(),
@@ -171,7 +172,11 @@ export const deletionSize = z.object({ messages: id })
 
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
-export const conversationOrder = z.object({ pinned: z.array(id), channels: z.array(id), direct: z.array(id) })
+export const conversationOrder = z.object({
+  pinned: z.array(id), channels: z.array(id), direct: z.array(id),
+  states: z.array(z.object({ id, stateVersion: id })).optional(),
+})
+export const closedChats = z.object({ chats: z.array(z.object({ id, outcome: known(["closed", "changed", "invalid", "failed"], "failed") })) })
 
 export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
 const sojuRoom = z.object({
@@ -471,6 +476,18 @@ export type MentionPreview = z.infer<typeof mentionPreview>
 export type MentionHit = MentionPreview["hits"][number]
 export type Buffer = z.infer<typeof buffer> & { readonly place?: number }
 export type ConversationOrder = z.infer<typeof conversationOrder>
+export type ClosedChats = z.infer<typeof closedChats>["chats"]
+export type ChatState = {
+  readonly id: BufferId
+  readonly newest: MessageId
+  readonly historyVersion: number
+  readonly readUpTo: MessageId
+  readonly readVersion: number
+  readonly unread: number
+  readonly mentions: number
+  readonly pinned: boolean
+  readonly stateVersion: number
+}
 
 export type ConversationList = "pinned" | "channels" | "direct"
 

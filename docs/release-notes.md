@@ -116,6 +116,10 @@ In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-c
 
 You can now close a private chat while you read another conversation. Point to the chat and choose **×**, or swipe left and tap **Close**. Closing it clears its unread count on all devices and keeps its history.
 
+### Close several private chats
+
+Choose [Manage direct messages](chat.md#close-several-private-chats) to close read chats across networks. You can check your selection before closing. A message that arrives in the meantime keeps its chat open and unread.
+
 ### Delete a conversation
 
 Choose **Delete conversation and history…** in the menu of a channel or private chat, or under a hidden conversation in [Settings → Storage](storage.md#manage-message-history), to remove it and all its messages from the server. blabbrr leaves the channel first, and the web and desktop apps drop the conversation at once, while the phone apps need their next update to do so. If you go back to an earlier version of blabbrr before it finishes removing the messages, that version shows the conversation again as closed until you upgrade.

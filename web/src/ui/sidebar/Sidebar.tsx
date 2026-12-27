@@ -1,4 +1,4 @@
-import { closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, directMenu, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { canManageChats, closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, directMenu, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
   AtSign,
   BellOff,
@@ -38,13 +38,14 @@ type Props = {
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
   readonly onResetOrder: (channelsOf: NetworkId | null) => void
+  readonly onManageChats: () => void
   readonly onChannelSettings: (buffer: BufferId) => void
   readonly onDelete: (buffer: BufferId) => void
   readonly onAppearance: () => void
   readonly onSettings: () => void
 }
 
-export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onResetOrder, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
+export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onMentions, onQuiet, onConversation, onAddNetwork, onEditNetwork, onRemoveNetwork, onResetOrder, onManageChats, onChannelSettings, onDelete, onAppearance, onSettings }: Props) {
   const session = useSession()
   const { networks, buffers, active, gather, unreadBadges, groups } = useSidebar()
   const mentions = mentionCount(buffers)
@@ -111,6 +112,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
           onConversation={(privateChat) => onConversation(network.id, privateChat)}
           onEdit={() => onEditNetwork(network.id)}
           onRemove={() => onRemoveNetwork(network.id)}
+          onManageChats={onManageChats}
           onReset={() => onResetOrder(network.id)}
           onPick={onPick}
           grip={grip}
@@ -204,8 +206,8 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       )}
     </>
   )
-  const directActions: Actions = directMenu(overview.directRooms.length, canReset).map((group) =>
-    group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: () => onResetOrder(null) })))
+  const directActions: Actions = directMenu(overview.directRooms.length, canReset, canManageChats({ buffers, support })).map((group) =>
+    group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: command === "manage" ? onManageChats : () => onResetOrder(null) })))
   const directHead = (label: ReactNode) => directActions.length === 0 ? label : (
     <ActionMenu actions={directActions}>
       <div className="direct-row">
@@ -222,10 +224,10 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   )
 
   if (overviewSearch) {
-    const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label) => entries.length > 0 && (
+    const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label, shown = entries.length > 0) => shown && (
       <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
         {head(<h2 className="list-label">{groupLabels[name]}</h2>)}
-        <ul>{entries.map(entry => room(entry, true))}</ul>
+        {entries.length > 0 && <ul>{entries.map(entry => room(entry, true))}</ul>}
       </section>
     )
     return (
@@ -243,7 +245,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
         direct={
           <>
             {list(overview.directPins, "pinned")}
-            {list(overview.directRooms, "direct", directHead)}
+            {list(overview.directRooms, "direct", directHead, overview.directRooms.length > 0 || directActions.length > 0)}
             {!overview.directPins.length && !overview.directRooms.length && <p className="empty-direct">{toolLabels.emptyDirect}</p>}
           </>
         }
@@ -428,6 +430,7 @@ type NetworkRowProps = {
   readonly onConversation: (privateChat: boolean) => void
   readonly onEdit: () => void
   readonly onRemove: () => void
+  readonly onManageChats: () => void
   readonly onReset: () => void
   readonly onPick: (buffer: BufferId) => void
   readonly grip: Grip
@@ -435,7 +438,7 @@ type NetworkRowProps = {
   readonly children: ReactNode
 }
 
-function NetworkRow({ section, shut, mentionControls, canReset, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onReset, onPick, grip, moves, children }: NetworkRowProps) {
+function NetworkRow({ section, shut, mentionControls, canReset, onFold, onMarkAllRead, onConversation, onEdit, onRemove, onManageChats, onReset, onPick, grip, moves, children }: NetworkRowProps) {
   const session = useSession()
   const { network, server } = section
   const { toggle } = useNetworkSwitch(network)
@@ -451,6 +454,7 @@ function NetworkRow({ section, shut, mentionControls, canReset, onFold, onMarkAl
     notices: () => { if (server) session.excludeMentions(server.id, !server.mentionsExcluded) },
     up: () => moves.up?.(),
     down: () => moves.down?.(),
+    manage: onManageChats,
     reset: onReset,
     edit: onEdit,
     connect: toggle,

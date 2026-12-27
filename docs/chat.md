@@ -11,6 +11,16 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 
+## Close several private chats
+
+Open **Manage direct messages** from **Jump to** or the menu beside **Direct messages**. You’ll see private chats from all your networks, including pins and muted chats. Selecting a chat here leaves its messages unread.
+
+Choose individual chats or **Select all read**. You can close read chats without pins. When you confirm, blabbrr leaves your current chat open, along with chats that have drafts, unsent messages or uploads on this device. A reply counts as a draft even before you type.
+
+Check your other devices for unfinished messages before you confirm. Closing hides the chats and clears their unread counts on every device. You can still search their history or reopen them by nickname in **Jump to**.
+
+If a new message arrives while you’re choosing, its chat stays open and unread. Opening a chat after you confirm won’t stop a close that’s already on its way. Look for **Skipped** beside a chat that changed or was in use. If you see **Not closed**, that chat stays selected so you can try again.
+
 ## Arrange channels and private chats
 
 Open a conversation’s menu and choose **Move up** or **Move down**. Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
