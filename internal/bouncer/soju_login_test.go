@@ -13,6 +13,7 @@ import (
 )
 
 func TestRealSojuReplaysAreNotAnsweredWithAnyLogin(t *testing.T) {
+	t.Parallel()
 	logins := []domain.NetworkConfig{
 		{Name: "client first", Nick: "silt", Account: "silt@desk/sim", Secrets: domain.NetworkSecrets{AccountPassword: "disposable"}},
 		{Name: "network only", Nick: "silt", Account: "silt/sim", Secrets: domain.NetworkSecrets{AccountPassword: "disposable"}},

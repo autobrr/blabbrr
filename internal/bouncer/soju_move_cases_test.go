@@ -322,6 +322,7 @@ func joinSecret(t *testing.T, rig *sojuRig) {
 }
 
 func TestAMoveThatMeetsTroubleEndsOnOneSide(t *testing.T) {
+	t.Parallel()
 	stores := []string{"db", "fs"}
 	for i, test := range moveCases() {
 		versions := test.versions
@@ -404,6 +405,7 @@ func secure(t *testing.T, address string) (secured, pin string) {
 }
 
 func TestFiveNetworksMoveOneAtATimeAndAFailureHoldsUpNobody(t *testing.T) {
+	t.Parallel()
 	for _, soju := range [][2]string{{"v0.8.2", "fs"}, {"v0.11.1", "db"}} {
 		t.Run(soju[0]+" "+soju[1], func(t *testing.T) {
 			t.Parallel()
@@ -507,6 +509,7 @@ func moveFive(t *testing.T, version, store string) {
 }
 
 func TestAMoveWithMoreThanAThousandChats(t *testing.T) {
+	t.Parallel()
 	for _, test := range []manyChats{
 		{version: "v0.11.1", store: "db", chats: 1150, unit: time.Millisecond, old: true},
 		{version: "v0.11.1", store: "fs", chats: 1150, unit: time.Second},
@@ -574,6 +577,7 @@ func moveManyChats(t *testing.T, test manyChats) {
 }
 
 func TestASojuThatKeepsNothingCanBeLeft(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()

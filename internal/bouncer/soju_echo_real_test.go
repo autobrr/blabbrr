@@ -13,6 +13,7 @@ import (
 )
 
 func TestYourMessageShowsOnceAndAsYoursAfterTheConnectionDropsBeforeItsEcho(t *testing.T) {
+	t.Parallel()
 	const text = "cut before its echo"
 	for _, soju := range [][2]string{{"v0.8.2", "db"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "fs"}} {
 		for _, ids := range []bool{true, false} {

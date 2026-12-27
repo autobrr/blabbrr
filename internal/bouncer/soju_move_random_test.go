@@ -407,6 +407,7 @@ func moveAtRandom(t *testing.T, random *rand.Rand, trouble moveTrouble, total *r
 }
 
 func TestRandomMovesLoseNothing(t *testing.T) {
+	t.Parallel()
 	moves := 6
 	if more, err := strconv.Atoi(os.Getenv(moreMoves)); err == nil {
 		moves = more
