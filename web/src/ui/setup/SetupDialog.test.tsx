@@ -24,7 +24,7 @@ const services = vi.hoisted(() => {
   }
   const lookups = {
     presets: () => Promise.resolve({ presets: [], custom: offers.custom }),
-    previewSoju: () => Promise.resolve(offers.list), planMove: () => Promise.resolve(offers.list[0]),
+    previewSoju: vi.fn(() => Promise.resolve(offers.list)), planMove: () => Promise.resolve(offers.list[0]),
   }
   return { answer, offers, state, session, lookups }
 })
@@ -178,6 +178,43 @@ it("shows that the old messages arrived after the move that failed for them", as
   expect(text).toContain("The old messages arrived. Try the move again.")
   expect(text).toContain("Added 1,200 old messages")
   expect(text).not.toContain("did not all arrive")
+  services.offers.list = [offer({ network: 5 })]
+  await press("Try again")
+  expect(input("soju-0-password").value).toBe("")
+  expect(panel()?.textContent).toContain("blabbrr already has the old messages.")
+  expect(panel()?.textContent).not.toContain("did not all arrive")
+  expect(panel()?.querySelector("[data-failed]")).toBeNull()
+})
+
+it("forgets the soju password when the reader chooses another login", async () => {
+  services.offers.list = [offer({})]
+  await login()
+  await press("Use another soju login")
+  expect(input("password").value).toBe("")
+  expect(input("address").value).toBe("soju.test:6697")
+  expect(input("username").value).toBe("silt")
+
+  await press("Back to the tracker list")
+  services.state.networks = [harbor]
+  services.state.sojuMoves = new Map([[5, failed]])
+  await press("Import from soju")
+  await press("Import more networks")
+  expect(input("password").value).toBe("")
+})
+
+it("keeps a refused soju password for the same server only", async () => {
+  services.lookups.previewSoju.mockRejectedValueOnce(new Error("soju did not accept that username and password"))
+  await login()
+  expect(panel()?.querySelector(".form-error")?.textContent).toContain("did not accept")
+  await type("username", "slit")
+  await settled(() => panel()?.querySelector<HTMLElement>("[role=checkbox]")?.click())
+  expect(input("password").value).toBe("correct horse")
+  await type("address", "other.test:6697")
+  expect(input("password").value).toBe("")
+  expect(input("username").value).toBe("slit")
+  await type("password", "another horse")
+  await type("address", "other.test:6698")
+  expect(input("password").value).toBe("another horse")
 })
 
 it("keeps the form that was opened after Back when a slow import ends", async () => {

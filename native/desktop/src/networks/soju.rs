@@ -89,6 +89,7 @@ impl Window {
                         return;
                     }
                 }
+                self.form.data = serde_json::json!({"asked": self.form.get("address").trim()});
                 self.fetch(Call::Soju(self.soju_login()), Self::found_soju);
             }
             SojuBody::Picker(picker) => {
@@ -159,9 +160,20 @@ impl Window {
     fn another_login(&mut self, tx: &mut Tx) {
         self.form.data = Value::Null;
         self.form.error.clear();
+        self.form.fields.remove("password");
         self.form.fields.retain(|key, _| !key.starts_with(DRAFT));
         tx.scroll_to_instant("drawer", 0., 0.);
         self.start_soju_login(tx);
+    }
+
+    pub(super) fn edited_soju(&mut self) {
+        self.form.error.clear();
+        if let Some(asked) = self.form.data["asked"].as_str()
+            && asked != self.form.get("address").trim()
+        {
+            self.form.data = Value::Null;
+            self.form.fields.remove("password");
+        }
     }
 
     fn set_soju(&mut self, key: &str, value: &str) {

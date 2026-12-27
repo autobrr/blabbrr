@@ -258,7 +258,7 @@ impl Window {
             input = input.on_input_change(move |s: &mut Window, _| s.update_setup(&field));
         }
         if self.screen == Screen::Soju {
-            input = input.on_input_change(|s: &mut Window, _| s.form.error.clear());
+            input = input.on_input_change(|s: &mut Window, _| s.edited_soju());
         }
         let moves = key.starts_with("command-") && self.form.command_keys.len() > 1 && !small;
         if key.starts_with("command-") {

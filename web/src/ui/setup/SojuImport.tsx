@@ -12,10 +12,12 @@ type Work = { kind: "idle" | "working" } | { kind: "failed"; reason: string } | 
 type Step =
   | { kind: "login" | "progress" }
   | { kind: "picker"; draft: sojuSetup.Draft }
-export type SojuState = { login: SojuLogin; work: Work; step: Step }
+export type SojuState = { login: SojuLogin; asked?: string; work: Work; step: Step }
 
 const idle: Work = { kind: "idle" }
-const progressAfter = (login: SojuLogin): SojuState => ({ login: { ...login, password: "" }, work: idle, step: { kind: "progress" } })
+const withoutPassword = (login: SojuLogin, kind: "login" | "progress"): SojuState => ({ login: { ...login, password: "" }, work: idle, step: { kind } })
+const progressAfter = (login: SojuLogin) => withoutPassword(login, "progress")
+const anotherLogin = (login: SojuLogin) => withoutPassword(login, "login")
 
 export function startSoju(jobs: ReadonlyMap<NetworkId, SojuJob>, moves: ReadonlyMap<NetworkId, SojuMove>): SojuState {
   return { login: initialSojuLogin, work: idle, step: { kind: startsWithProgress(jobs, moves) ? "progress" : "login" } }
@@ -44,13 +46,13 @@ export function SojuImport({ state, onChange, onDone }: Props) {
     return () => { shown.current = false }
   }, [])
 
-  const run = async (perform: () => Promise<void>) => {
+  const run = async (perform: () => Promise<void>, from = state) => {
     if (working) return
-    onChange({ ...state, work: { kind: "working" } })
+    onChange({ ...from, work: { kind: "working" } })
     try {
       await perform()
     } catch (reason) {
-      onChange({ ...state, work: { kind: "failed", reason: reason instanceof Error ? reason.message : "Check the connection and try again." } })
+      onChange({ ...from, work: { kind: "failed", reason: reason instanceof Error ? reason.message : "Check the connection and try again." } })
     }
   }
   const pick = (draft: sojuSetup.Draft) => onChange({ login, work: working ? work : idle, step: { kind: "picker", draft } })
@@ -68,18 +70,18 @@ export function SojuImport({ state, onChange, onDone }: Props) {
   switch (step.kind) {
     case "progress":
       return <SojuProgress working={working} error={error} onRetry={(network, move) => void (move ? tryAgain(network) : getOldMessages(network))}
-        onAnother={() => onChange({ login, work: idle, step: { kind: "login" } })} onDone={onDone} />
+        onAnother={() => onChange(anotherLogin(login))} onDone={onDone} />
     case "login":
       return <SojuLoginForm login={login} working={working} error={error}
-        onChange={(login) => onChange({ login, work: idle, step })}
+        onChange={(login) => onChange(state.asked === undefined || state.asked === login.address.trim() ? { ...state, login, work: idle } : anotherLogin(login))}
         onSubmit={() => void run(async () => {
           pick(sojuSetup.initial(await lookups.previewSoju(login)))
-        })} />
+        }, { ...state, asked: login.address.trim() })} />
     case "picker":
       return <SojuPicker draft={step.draft} status={status} work={work} error={error} onChange={pick}
         onRefuse={(draft, reason, field) => onChange({ login, work: { kind: "refused", reason, field }, step: { kind: "picker", draft } })}
         onGet={(network) => void getOldMessages(network)}
-        onAnother={() => onChange({ login, work: idle, step: { kind: "login" } })}
+        onAnother={() => onChange(anotherLogin(login))}
         onSubmit={() => void run(async () => {
           const { note } = await session.submitForm(sojuSetup.submit(sojuSetup.request(step.draft, status), login, session))
           if (!note) {

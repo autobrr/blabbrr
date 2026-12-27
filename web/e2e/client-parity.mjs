@@ -375,7 +375,7 @@ async function measureSoju(panel) {
       box("soju-history", read(".soju-check .form-check"))
       box("hint-soju-history", read(".soju-check small"))
       box("soju-way", read("[data-field=soju-way]"))
-      box("hint-soju-way", read(".form-field small"))
+      box("hint-soju-way", read("[data-field=soju-way] + .setup-hint"))
     }
     const rows = Array.from(node.querySelectorAll(".soju-network"), (row) => {
       const name = row.querySelector(".soju-name").textContent
@@ -406,6 +406,12 @@ async function measureSoju(panel) {
     await error.waitFor({ timeout: 8000 })
     login.error = await error.textContent()
     assert.equal(login.error, "soju did not accept that username and password")
+    await panel.getByLabel("Username", { exact: true }).fill("sil")
+    await panel.getByLabel("Username", { exact: true }).fill("silt")
+    assert.equal(await password.inputValue(), "wrong horse")
+    await server.fill("localhost:" + port)
+    assert.equal(await password.inputValue(), "")
+    await server.fill("127.0.0.1:" + port)
   }
   await password.fill("correct horse")
   await panel.getByRole("button", { name: "Show", exact: true }).click()
@@ -416,6 +422,7 @@ async function measureSoju(panel) {
   assert(await panel.getByRole("checkbox", { name: "Bring old messages" }).isChecked())
   await panel.getByRole("button", { name: "Use another soju login" }).click()
   assert.equal(await server.inputValue(), "127.0.0.1:" + port)
+  assert.equal(await password.inputValue(), "")
   assert.equal(await password.getAttribute("data-masked"), "")
   assert.equal(await panel.getByRole("checkbox").isChecked(), false)
   return { login, picker }

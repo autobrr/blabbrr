@@ -1886,6 +1886,12 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         wait_for(rt, |s| !s.form.error.is_empty());
         assert_eq!(rt.state.form.error, error);
         assert!(rt.find("soju-error").is_some());
+        replace_input(rt, "username", "sil");
+        replace_input(rt, "username", "silt");
+        assert_eq!(rt.state.form.get("password"), "wrong horse");
+        replace_input(rt, "address", &format!("localhost:{port}"));
+        assert_eq!(rt.state.form.get("password"), "");
+        replace_input(rt, "address", &address);
     }
     replace_input(rt, "password", "correct horse");
     assert!(!rt.state.form.fields["password"].is_revealed());
@@ -1899,8 +1905,7 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     assert_eq!(rt.state.form.get("address"), address);
     assert_eq!(rt.state.form.get("username"), "silt");
     assert!(!rt.state.form.on("tls"));
-    assert!(!rt.state.form.fields["password"].is_revealed());
-    assert!(!rt.state.form.get("password").is_empty());
+    assert_eq!(rt.state.form.get("password"), "");
     assert!(!rt.state.form.fields.contains_key("soju-0-pick"));
 }
 
@@ -4928,6 +4933,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
     click(rt, "soju");
     if rt.state.form.data["progress"].is_boolean() {
         click(rt, "another-login");
+        assert_eq!(rt.state.form.get("password"), "");
     }
     if rt.state.form.on("tls") {
         click(rt, "tls");
