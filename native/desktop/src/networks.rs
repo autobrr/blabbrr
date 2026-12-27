@@ -1,5 +1,7 @@
 use super::*;
+mod arrange;
 mod drag;
+pub(super) use arrange::RoomDrag;
 pub(super) use drag::NetworkDrag;
 mod direct;
 mod editor;
@@ -276,7 +278,9 @@ impl Window {
                 .grow(1.),
         );
         if key == DIRECT && self.chat.sidebar.direct.is_empty() {
-            return self.direct_head(heading);
+            return self
+                .drop_zone(arrange::DIRECT_ZONE)
+                .wrap(self.direct_head(heading));
         }
         let mut button = heading
             .key(key)
@@ -316,7 +320,11 @@ impl Window {
         if !closed {
             group = group.child(contents());
         }
-        group
+        match key {
+            "pinnedClosed" => self.drop_zone(arrange::PINNED_ZONE).wrap(group),
+            DIRECT => self.drop_zone(arrange::DIRECT_ZONE).wrap(group),
+            _ => group,
+        }
     }
     pub fn sidebar_rooms(&self) -> El {
         let sidebar = &self.chat.sidebar;
@@ -328,7 +336,8 @@ impl Window {
             .mx(-layout::SIDEINSET * rem)
             .px(layout::SIDEINSET * rem)
             .gap(0.375 * rem)
-            .scroll(ScrollSpec::default());
+            .scroll(ScrollSpec::default())
+            .children(self.empty_zone(arrange::PINNED_ZONE, &sidebar.pinned));
         for (key, title, rooms, badge, waiting) in [
             (
                 "pinnedClosed",
@@ -354,6 +363,9 @@ impl Window {
                     )
                 }));
             }
+        }
+        if sidebar.direct_menu.is_empty() {
+            list = list.children(self.empty_zone(arrange::DIRECT_ZONE, &sidebar.direct));
         }
         if !sidebar.following.is_empty() {
             list = list.child(self.sidebar_group(
@@ -603,6 +615,7 @@ impl Window {
                     )),
             );
         }
+        let zone = self.drop_zone(&arrange::network_zone(id));
         Some(SortableItem::with_handle(
             sort_key,
             &n.name,
@@ -614,12 +627,11 @@ impl Window {
                     .bind(handle.bind(row))
                     .focusable(false)
                     .on_key(move |s: &mut Window, event, tx| grip_control.key(s, event, tx));
-                col().w_full().child(header).children(rooms).on_layout_tx(
-                    move |s: &mut Window, rect, tx| {
+                zone.wrap(col().w_full().child(header).children(rooms))
+                    .on_layout_tx(move |s: &mut Window, rect, tx| {
                         s.network_drag.bounds.insert(id, rect);
                         tx.live_only();
-                    },
-                )
+                    })
             },
         ))
     }
@@ -637,8 +649,10 @@ impl Window {
         } else {
             None
         };
+        let drag = self.row_state(id);
         let version = (
             style_key(rem),
+            &drag,
             selected,
             name,
             &c.kind,
@@ -679,7 +693,8 @@ impl Window {
                 })
                 .radius(radius_lg(rem))
                 .fill(if selected { colors.active } else { colors.bg })
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.open(id, tx));
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.open_room(id, tx));
+            button = self.drag_button(id, button, &drag);
             if c.kind == "query" {
                 button = button.child(
                     rune::icon(chrome::network_icon(NetworkCommand::Chat), 15.).color(detail),
@@ -735,7 +750,7 @@ impl Window {
             if can_close {
                 line = line.child(close_room(id, name, selected, rem).group_focus_within(key));
             }
-            line
+            self.drag_row(id, line, &drag)
         })
     }
     fn network_header(

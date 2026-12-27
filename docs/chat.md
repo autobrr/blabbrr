@@ -13,13 +13,19 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 
 ## Arrange channels and private chats
 
-Open a conversation’s menu and choose **Move up** or **Move down**. Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
+Drag a channel or private chat to its new place. Release it to save the move, or press **Escape** to cancel. You can also open the conversation’s menu and choose **Move up** or **Move down**.
+
+On a touch screen, choose **Edit sidebar**, drag a conversation by its handle and choose **Done** when you finish.
+
+Each network has its own list of channels. In **Direct messages**, you can put chats from different networks next to each other.
 
 Once you move a conversation, new ones go to the bottom of that list. Incoming messages leave each conversation in place. The server saves the order for all your devices.
 
 To go back to alphabetical order, choose **Sort channels alphabetically** from a network’s menu or **Sort alphabetically** from the menu beside **Direct messages**. Choose **Sort** to confirm. Only that list changes. New conversations in it will appear in alphabetical order too.
 
 ## Arrange your pins
+
+Drag a conversation into **Pinned** to choose its place. Drag it back to its usual list to unpin it and choose where it goes. If you rearrange pins on the **Channels** tab, pinned private chats keep their places. On the **DMs** tab, pinned channels keep theirs.
 
 Choose **Pin conversation** from a channel or private chat’s menu. A new pin goes to the top. If you’ve pinned that conversation before, it returns to its place in **Pinned**.
 

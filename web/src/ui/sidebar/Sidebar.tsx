@@ -1,7 +1,9 @@
-import { closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, directMenu, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
+import { arrangeLabels, canArrange, conversationDrop, dropTargets, networkList, closePrivateChat, closeSwipe, quietTitle, panelKeys, groupLabels, mentionCount, roomActivity, roomLists, roomMenu, roomMoves, roomNeighbors, type RoomCommand, placed, networkOrder, directMenu, networkMenu, type NetworkCommand, type NetworkSection, toolLabels } from "@/core/presentation"
 import {
+  ArrowUpDown,
   AtSign,
   BellOff,
+  Check,
   ChevronDown,
   CornerDownRight,
   GripVertical,
@@ -11,14 +13,14 @@ import {
   Settings,
   MessageSquare,
 } from "lucide-react"
-import { memo, useId, type ReactNode } from "react"
+import { memo, useId, useState, type ReactNode } from "react"
 
 import type { Buffer, BufferId, NetworkId, NetworkStatus, Preferences } from "@/protocol"
 
 import { ActionMenu, ActionMenuButton, CertificateNotice, IconAction, keys, NetworkMark, networkIcons, roomIcons, useSession, useSessionState, type Actions } from "../kit"
 import { useNetworkSwitch } from "../networks"
 import { toast } from "../primitives"
-import { SortableItem, SortableList, type Grip } from "../sortable"
+import { SortableArea, SortableItem, SortableList, useDragRow, useLifted, type Grip, type RowDrag } from "../sortable"
 import { PhoneOverview, type OverviewSearch } from "./PhoneOverview"
 import { useSidebar } from "./context"
 import { readCollapsed, sectionFolds, useFolds, useMutedOpen } from "./folds"
@@ -70,6 +72,30 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   }
 
   const inTabs = !!overviewSearch
+  const movable = canArrange({ support })
+  const [arranging, setArranging] = useState(false)
+  const editing = movable && arranging
+  const rows: RowDrag = {
+    name: (id) => buffers.find((buffer) => buffer.id === id)?.name ?? "That conversation",
+    targets: (id) => dropTargets(session.getState(), readCollapsed(inTabs), id),
+    drop: (id, list, index) => conversationDrop(session.getState(), readCollapsed(inTabs), id, list, index),
+    onDrop: (id, { move, refusal }) => {
+      if (move) session.dropConversation(id, move)
+      else if (refusal) toast(refusal)
+    },
+  }
+  const editButton = movable && buffers.some((buffer) => !buffer.closed && buffer.kind !== "server") && (
+    <button type="button" className="tool edit-sidebar" aria-label={editing ? arrangeLabels.done : arrangeLabels.edit} onClick={() => setArranging(!editing)}>
+      {editing ? <Check size={16} aria-hidden /> : <ArrowUpDown size={16} aria-hidden />}
+      <span>{editing ? arrangeLabels.done : arrangeLabels.edit}</span>
+    </button>
+  )
+  const emptyList = (name: "pinned" | "direct", entries: typeof pinned, sources: typeof pinned) => {
+    const accepts = (id: BufferId) => rows.targets(id).some(({ list }) => list === name)
+    return movable && entries.length === 0 &&
+      <EmptyList name={name} editing={editing && sources.some(({ buffer }) => accepts(buffer.id))} accepts={accepts} />
+  }
+  const inNetworks = [...following, ...quiet].flatMap((section) => section.rooms)
   const neighbors = roomNeighbors(roomLists({ networks, buffers, active, preferences: { gatherMuted: gather }, support }, { overview: inTabs, networks: [...folded] }, groups))
 
   const room = ({ buffer, network }: NetworkSection["rooms"][number], grouped: boolean, tucked = false) => (
@@ -86,6 +112,8 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       up={neighbors.get(buffer.id)?.up}
       down={neighbors.get(buffer.id)?.down}
       inTabs={inTabs}
+      movable={movable}
+      editing={editing}
       onPick={onPick}
       onLeave={onLeave}
       onQuiet={onQuiet}
@@ -100,7 +128,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     const shut = folded.has(network.id)
 
     return (
-      <section key={network.id} className="network">
+      <section key={network.id} className="network" data-drop-list={networkList(network.id)}>
         <NetworkRow
           section={section}
           shut={shut}
@@ -223,7 +251,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
 
   if (overviewSearch) {
     const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label) => entries.length > 0 && (
-      <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
+      <section className="sidebar-group" data-group={name} data-drop-list={name} aria-label={groupLabels[name]}>
         {head(<h2 className="list-label">{groupLabels[name]}</h2>)}
         <ul>{entries.map(entry => room(entry, true))}</ul>
       </section>
@@ -239,10 +267,14 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
         onAppearance={onAppearance}
         onSettings={onSettings}
         quietAction={quietAction}
-        channels={<>{list(overview.channelPins, "pinned")}{sections}</>}
+        editButton={editButton}
+        rows={rows}
+        channels={<>{emptyList("pinned", overview.channelPins, inNetworks.filter(({ buffer }) => buffer.kind === "channel"))}{list(overview.channelPins, "pinned")}{sections}</>}
         direct={
           <>
+            {emptyList("pinned", overview.directPins, overview.directRooms)}
             {list(overview.directPins, "pinned")}
+            {emptyList("direct", overview.directRooms, overview.directPins)}
             {list(overview.directRooms, "direct", directHead)}
             {!overview.directPins.length && !overview.directRooms.length && <p className="empty-direct">{toolLabels.emptyDirect}</p>}
           </>
@@ -270,25 +302,28 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
           <span>{toolLabels.mentions}</span>
           {mentions > 0 && <span className="badge badge-mention">{mentions}</span>}
         </button>
+        {editButton}
       </div>
       <div className="sidebar-scroll">
-        <div className="network-groups">
+        <SortableArea className="network-groups" rows={rows}>
+          {emptyList("pinned", pinned, [...direct, ...inNetworks])}
           {pinned.length > 0 && (
             <SidebarGroup name="pinned" badge={pinnedBadge}>
               <ul>{pinned.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           )}
+          {directActions.length === 0 && emptyList("direct", direct, pinned)}
           {direct.length > 0 ? (
             <SidebarGroup name="direct" badge={directBadge} head={directHead}>
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           ) : directActions.length > 0 && (
-            <section className="sidebar-group" data-group="direct" aria-label={groupLabels.direct}>
+            <section className="sidebar-group" data-group="direct" data-drop-list="direct" aria-label={groupLabels.direct}>
               {directHead(<h2 className="list-label"><span>{groupLabels.direct}</span></h2>)}
             </section>
           )}
           {sections}
-        </div>
+        </SortableArea>
       </div>
       {quietAction}
       <div className="sidebar-foot">
@@ -311,6 +346,8 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly up: BufferId | undefined
   readonly down: BufferId | undefined
   readonly inTabs: boolean
+  readonly movable: boolean
+  readonly editing: boolean
   readonly buffer: Buffer
   readonly network: NetworkStatus
   readonly grouped: boolean
@@ -321,9 +358,10 @@ type RoomProps = Pick<Props, "onPick" | "onLeave" | "onQuiet" | "onChannelSettin
   readonly mentionControls: boolean
 }
 
-const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, inTabs, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
+const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked, active, up, down, linkPreviews, mentionControls, inTabs, movable, editing, onPick, onLeave, onQuiet, onChannelSettings, onDelete }: RoomProps) {
   const session = useSession()
   const row = useRowFocus(buffer.id)
+  const drag = useDragRow(buffer.id, !movable || tucked)
   const { groups, mute, preview } = roomMenu(buffer, network, { linkPreviews }, { up, down, mentionControls })
   const shift = (step: "up" | "down") => {
     const move = roomMoves(session.getState(), buffer.id, readCollapsed(inTabs))[step]
@@ -355,7 +393,7 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
   const actions = groups.map((group) => group.map(({ command, ...item }) => ({ ...item, icon: roomIcons[command], run: run[command] })))
   const { muted, waiting: unread, badge } = roomActivity(buffer, network, unreadBadges)
   return (
-    <li className="tuck-row" data-tucked={tucked ? "" : undefined} inert={tucked}>
+    <li {...drag.row} className="tuck-row" data-tucked={tucked ? "" : undefined} data-editing={editing ? "" : undefined} inert={tucked}>
       <ActionMenu actions={actions}>
         <div className="tuck room-row">
           <button
@@ -384,9 +422,21 @@ const Room = memo(function Room({ buffer, network, grouped, unreadBadges, tucked
           )}
         </div>
       </ActionMenu>
+      {editing && !tucked && <span {...drag.handle} className="room-handle" aria-hidden><GripVertical /></span>}
     </li>
   )
 })
+
+function EmptyList({ name, editing, accepts }: { readonly name: "pinned" | "direct"; readonly editing: boolean; readonly accepts: (id: BufferId) => boolean }) {
+  const lifted = useLifted()
+  if (!editing && (lifted === null || !accepts(lifted))) return null
+  return (
+    <section className="empty-list" data-group={name} data-over={editing ? undefined : ""} aria-label={groupLabels[name]}>
+      {editing && <h2 className="list-label">{groupLabels[name]}</h2>}
+      <p data-drop-list={name}>{name === "pinned" ? arrangeLabels.empty : editing ? arrangeLabels.unpin : groupLabels.direct}</p>
+    </section>
+  )
+}
 
 function Badge({ value }: { value: ReturnType<typeof roomActivity>["badge"] }) {
   return value && <span className={value.mention ? "badge badge-mention" : "badge"} aria-label={value.title}>{value.label}</span>
@@ -403,7 +453,7 @@ function SidebarGroup({ name, badge, head = (label) => label, children }: {
   const unread = useSidebar().groups.unreadGroups[name] && closed
   const id = useId()
   return (
-    <section className="sidebar-group" data-group={name} aria-label={groupLabels[name]}>
+    <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} aria-label={groupLabels[name]}>
       {head(<button
         className="list-label" type="button" aria-expanded={!closed} aria-controls={id}
         data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}

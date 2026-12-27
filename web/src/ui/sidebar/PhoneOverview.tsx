@@ -6,6 +6,7 @@ import type { Buffer } from "@/protocol"
 
 import { IconAction, useSession, useSessionState } from "../kit"
 import { Tabs } from "../primitives"
+import { SortableArea, type RowDrag } from "../sortable"
 import { useSidebar } from "./context"
 
 function UnreadNumber({ badge }: { badge: { count: number; personal: boolean } | null }) {
@@ -43,6 +44,8 @@ type Props = {
   channels: ReactNode
   direct: ReactNode
   quietAction: ReactNode
+  editButton: ReactNode
+  rows: RowDrag
   onJump: () => void
   search: OverviewSearch
   onAddNetwork: () => void
@@ -50,7 +53,7 @@ type Props = {
   onSettings: () => void
 }
 
-export function PhoneOverview({ current, overview, channels, direct, quietAction, onJump, search, onAddNetwork, onAppearance, onSettings }: Props) {
+export function PhoneOverview({ current, overview, channels, direct, quietAction, editButton, rows, onJump, search, onAddNetwork, onAppearance, onSettings }: Props) {
   const session = useSession()
   const marking = useSessionState(state => state.markingAll)
   const { counts, unread } = overview
@@ -73,12 +76,13 @@ export function PhoneOverview({ current, overview, channels, direct, quietAction
             Mark all read
           </button>
         )}
+        {editButton}
       </div>
       <div className="sidebar-scroll">
-        <div className="network-groups">
+        <SortableArea className="network-groups" rows={rows}>
           {entries}
           {quietAction}
-        </div>
+        </SortableArea>
       </div>
     </>
   )
