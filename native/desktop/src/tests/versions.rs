@@ -575,6 +575,41 @@ fn old_messages_have_their_own_retry_after_a_failed_move() {
 }
 
 #[test]
+fn a_running_retry_can_be_closed() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| {
+        account.soju = true;
+        account.history_failed = true;
+        account.holding = Some("POST /api/soju/history ");
+    });
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    edit_click(rt, "old-messages-2");
+    wait_for(rt, |_| {
+        !server.requests("POST /api/soju/history ").is_empty()
+    });
+    rt.frame(0.016);
+    let elements = rt.elements();
+    for (key, name, disabled) in [
+        ("another-login", "Import more networks", true),
+        ("old-messages-2", "Get old messages · Simnet", true),
+        ("retry-move-2", "Retry move · Simnet", true),
+        ("close-progress", "Close", false),
+    ] {
+        let control = named_control(&elements, key, "button", &json!(name));
+        assert_eq!(control.disabled, disabled, "{key}");
+    }
+    click(rt, "close-progress");
+    assert_eq!(rt.state.screen, Screen::None);
+    server.change(|account| account.released = true);
+}
+
+#[test]
 fn old_messages_that_arrive_after_a_failed_move_replace_its_reason() {
     let server = Server::start(Some("1.4.0"), "1.0.0");
     server.change(|account| {

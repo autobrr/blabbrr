@@ -186,7 +186,7 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
               </label>
               {row.get && (
                 <div className="soju-links">
-                  <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
+                  <Button type="button" variant="link" className="soju-link h-auto p-0 font-normal" disabled={working}
                     aria-label={row.get + " · " + row.name} onClick={() => onGet(row.network)}>
                     {row.get}
                   </Button>
@@ -210,7 +210,7 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
         </ul>
       )}
       {panel.another && !panel.close && (
-        <Button type="button" variant="link" className="mb-4 h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
+        <Button type="button" variant="link" className="soju-link mb-4 h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
           {panel.another}
         </Button>
       )}
@@ -264,12 +264,12 @@ function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressPr
             {row.retry && (
               <div className="soju-links">
                 {row.get && (
-                  <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
+                  <Button type="button" variant="link" className="soju-link h-auto p-0 font-normal" disabled={working}
                     aria-label={row.get + " · " + row.name} onClick={() => onRetry(row.network, false)}>
                     {row.get}
                   </Button>
                 )}
-                <Button type="button" variant="link" className="h-auto p-0 font-normal" disabled={working}
+                <Button type="button" variant="link" className="soju-link h-auto p-0 font-normal" disabled={working}
                   aria-label={row.retry + " · " + row.name} onClick={() => onRetry(row.network, row.moves)}>
                   {row.retry}
                 </Button>

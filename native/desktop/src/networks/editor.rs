@@ -1,6 +1,6 @@
 use super::*;
 use blabbrr_core::{NetworkCommandRow, NetworkEditor, NetworkField, NetworkForm};
-use settings::{body_text, feedback, settings_button};
+use settings::{body_text, dimmed, feedback, settings_button};
 
 impl Form {
     fn row_keys(&mut self, prefix: &str) -> &mut Vec<usize> {
@@ -200,6 +200,19 @@ impl Window {
         prefix: &str,
         small: bool,
     ) -> El {
+        let save = dimmed(save, self.form.busy.is_some());
+        self.form_with_actions(drawer, fields, save, prefix, small)
+    }
+
+    /// A form whose actions decide for themselves what works while it is busy.
+    pub(super) fn form_with_actions(
+        &self,
+        drawer: El,
+        fields: El,
+        actions: El,
+        prefix: &str,
+        small: bool,
+    ) -> El {
         let rem = self.rem();
         let mut footer = stack()
             .key(format!("{prefix}-footer"))
@@ -211,15 +224,10 @@ impl Window {
         if !self.form.error.is_empty() {
             footer = footer.child(feedback(&format!("{prefix}-error"), &self.form.error, rem));
         }
-        let save = if self.form.busy.is_some() {
-            save.disabled(true).opacity(0.5)
-        } else {
-            save
-        };
         footer = footer.child(if small {
-            save.w_full()
+            actions.w_full()
         } else {
-            group().justify_end().child(save)
+            group().justify_end().child(actions)
         });
         let mut body = col()
             .key("drawer")

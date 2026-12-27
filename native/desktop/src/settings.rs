@@ -681,6 +681,14 @@ pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -
     button
 }
 
+pub(super) fn dimmed(control: El, disabled: bool) -> El {
+    if disabled {
+        control.disabled(true).opacity(0.5)
+    } else {
+        control
+    }
+}
+
 pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32) -> El {
     row()
         .key(key.to_owned())

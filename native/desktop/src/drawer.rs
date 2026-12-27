@@ -229,11 +229,19 @@ impl Window {
     }
 
     pub(crate) fn form_check(&self, key: &str, label: &str, on: bool) -> El {
-        self.edged_form_check(key, label, on, edge())
+        self.edged_form_check(key, label, on, edge(), false)
     }
 
-    pub(crate) fn edged_form_check(&self, key: &str, label: &str, on: bool, edge: Color) -> El {
+    pub(crate) fn edged_form_check(
+        &self,
+        key: &str,
+        label: &str,
+        on: bool,
+        edge: Color,
+        disabled: bool,
+    ) -> El {
         let rem = self.rem();
+        let mark = self.edged_check_mark(on, edge).key(format!("mark-{key}"));
         group()
             .key(key.to_owned())
             .gap(0.6 * rem)
@@ -242,7 +250,8 @@ impl Window {
             .label(label)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .child(self.edged_check_mark(on, edge).key(format!("mark-{key}")))
+            .disabled(disabled)
+            .child(settings::dimmed(mark, disabled))
             .child(
                 settings::body_text(label, 0.875 * rem, 500., foreground())
                     .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))

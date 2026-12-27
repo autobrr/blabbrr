@@ -3,7 +3,7 @@ use blabbrr_core::{
     SojuBody, SojuCheck, SojuControl, SojuDraft, SojuField, SojuItem, SojuPanel, SojuPicker,
     SojuProgress, SojuRow, SojuSection, SojuWays,
 };
-use settings::{body_text, settings_button};
+use settings::{body_text, dimmed, settings_button};
 use setup::{disclosure, explanation, problem_note};
 
 const DRAFT: &str = "soju-";
@@ -234,10 +234,8 @@ impl Window {
         }
         let busy = self.form.busy.is_some();
         let submit = |key: &str| {
-            settings_button(key, &panel.action, true, rem)
-                .disabled(panel.disabled)
-                .opacity(if panel.disabled && !busy { 0.5 } else { 1. })
-                .on_press(Self::submit_soju)
+            let button = settings_button(key, &panel.action, true, rem).on_press(Self::submit_soju);
+            dimmed(button, panel.disabled)
         };
         let actions = match panel.body {
             SojuBody::Login { fields, .. } => {
@@ -245,8 +243,7 @@ impl Window {
                     body = body.child(match field {
                         SojuField::Input(input) => self.setup_input(input, small, busy),
                         SojuField::Check { key, label } => self
-                            .form_check(&key, &label, self.form.on(&key))
-                            .disabled(busy)
+                            .edged_form_check(&key, &label, self.form.on(&key), edge(), busy)
                             .on_press(move |s: &mut Window| {
                                 s.form.error.clear();
                                 s.form.flip(&key);
@@ -285,7 +282,7 @@ impl Window {
                     body = body.child(listed(&list, rows, rem));
                 }
                 if !close.is_empty() {
-                    let another = another_button(&another, true, rem);
+                    let another = another_button(&another, true, busy, rem);
                     pair(close_button(&close, false, rem), another, small, rem)
                 } else {
                     if !another.is_empty() {
@@ -302,11 +299,11 @@ impl Window {
             } => {
                 let rows = rows.iter().map(|job| soju_job(job, busy, rem));
                 body = body.child(listed(&list, rows, rem));
-                let another = another_button(&another, false, rem);
+                let another = another_button(&another, false, busy, rem);
                 pair(another, submit("close-progress"), small, rem)
             }
         };
-        self.network_form(drawer, body, actions, "soju", small)
+        self.form_with_actions(drawer, body, actions, "soju", small)
     }
 
     fn soju_check(&self, check: SojuCheck, busy: bool) -> El {
@@ -327,9 +324,7 @@ impl Window {
         } else {
             edge()
         };
-        let mut mark = self
-            .edged_form_check(&key, &label, checked, border)
-            .disabled(busy);
+        let mut mark = self.edged_form_check(&key, &label, checked, border, busy);
         if let Some(described) = problem.or((!hint.is_empty()).then_some(hint.as_str())) {
             mark = mark.description(described);
         }
@@ -422,7 +417,10 @@ impl Window {
         let mut choice = row().w_full().px(0.8 * rem).py(0.7 * rem).gap(0.75 * rem);
         if network.choice {
             let disabled = busy || !network.selectable;
-            let mark = self.check_mark(checked).key(format!("check-{key}"));
+            let mark = dimmed(
+                self.check_mark(checked).key(format!("check-{key}")),
+                disabled,
+            );
             let target = key.clone();
             choice = choice
                 .key(key.clone())
@@ -458,22 +456,20 @@ impl Window {
         }
         if let Some(review) = network.review {
             let title = name.clone();
-            links.push(
-                editor::edit_link(
-                    &format!("move-soju-{}", review.id),
-                    &review.label,
-                    false,
-                    rem,
-                )
-                .label(format!("{} · {name}", review.label))
-                .disabled(busy)
-                .on_press(move |s: &mut Window| {
-                    s.fetch(
-                        Call::ReviewSoju(s.soju_login(), review.id.clone(), title.clone()),
-                        Self::review_direct,
-                    );
-                }),
-            );
+            let link = editor::edit_link(
+                &format!("move-soju-{}", review.id),
+                &review.label,
+                false,
+                rem,
+            )
+            .label(format!("{} · {name}", review.label))
+            .on_press(move |s: &mut Window| {
+                s.fetch(
+                    Call::ReviewSoju(s.soju_login(), review.id.clone(), title.clone()),
+                    Self::review_direct,
+                );
+            });
+            links.push(dimmed(link, busy));
         }
         if !links.is_empty() {
             item = item.child(
@@ -539,15 +535,14 @@ fn listed(name: &str, rows: impl Iterator<Item = El>, rem: f32) -> El {
 }
 
 fn another_link(name: &str, busy: bool, rem: f32) -> El {
-    group().key("soju-back").child(
-        editor::edit_link("another-login", name, false, rem)
-            .disabled(busy)
-            .on_press(Window::another_login),
-    )
+    let link = editor::edit_link("another-login", name, false, rem).on_press(Window::another_login);
+    group().key("soju-back").child(dimmed(link, busy))
 }
 
-fn another_button(name: &str, primary: bool, rem: f32) -> El {
-    settings_button("another-login", name, primary, rem).on_press(Window::another_login)
+fn another_button(name: &str, primary: bool, busy: bool, rem: f32) -> El {
+    let button =
+        settings_button("another-login", name, primary, rem).on_press(Window::another_login);
+    dimmed(button, busy)
 }
 
 fn close_button(name: &str, primary: bool, rem: f32) -> El {
@@ -589,30 +584,28 @@ fn soju_ways(ways: SojuWays, busy: bool, rem: f32) -> El {
         .h(9. * layout::SPACING * rem);
     for (i, way) in choices.into_iter().enumerate() {
         let target = key.clone();
-        options = options.child(
-            chrome::Segment::Preference
-                .render(
-                    &format!("{key}-{}", way.value),
-                    &way.label,
-                    way.checked,
-                    rem,
-                    i,
-                    count,
-                )
-                .disabled(busy)
-                .on_press(move |s: &mut Window| s.set_soju(&target, &way.value)),
-        );
+        let option = chrome::Segment::Preference
+            .render(
+                &format!("{key}-{}", way.value),
+                &way.label,
+                way.checked,
+                rem,
+                i,
+                count,
+            )
+            .on_press(move |s: &mut Window| s.set_soju(&target, &way.value));
+        options = options.child(dimmed(option, busy));
     }
     options
 }
 
 fn old_messages_link(id: u64, label: &str, name: &str, busy: bool, rem: f32) -> El {
-    editor::edit_link(&format!("old-messages-{id}"), label, false, rem)
+    let link = editor::edit_link(&format!("old-messages-{id}"), label, false, rem)
         .label(format!("{label} · {name}"))
-        .disabled(busy)
         .on_press(move |s: &mut Window| {
             s.fetch(Call::OldMessages(id), |s, _, tx| s.soju_progress(tx))
-        })
+        });
+    dimmed(link, busy)
 }
 
 fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
@@ -657,10 +650,10 @@ fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
         return row;
     }
     let link = if job.moves {
-        editor::edit_link(&format!("retry-move-{id}"), &job.retry, false, rem)
+        let link = editor::edit_link(&format!("retry-move-{id}"), &job.retry, false, rem)
             .label(format!("{} · {}", job.retry, job.name))
-            .disabled(busy)
-            .on_press(move |s: &mut Window| s.fetch(Call::RetrySoju(id), Window::found_soju))
+            .on_press(move |s: &mut Window| s.fetch(Call::RetrySoju(id), Window::found_soju));
+        dimmed(link, busy)
     } else {
         old_messages_link(id, &job.retry, &job.name, busy, rem)
     };
