@@ -104,6 +104,7 @@ type ComposerPort = {
   send(room: BufferId, draft: Draft): boolean
   command(room: BufferId, text: string): Promise<boolean>
   setConnected(network: NetworkId, connected: boolean): Promise<void>
+  drafting(room: BufferId): void
 }
 type CommandState =
   | { running: true; refusal: null }
@@ -148,6 +149,7 @@ export function createComposer(port: ComposerPort) {
   }
 
   function edited(room: BufferId, recalling = false) {
+    port.drafting(room)
     const recent = history.get(room)
     if (recent && !recalling) {
       recent.position = recent.lines.length

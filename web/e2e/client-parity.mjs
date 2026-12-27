@@ -2,18 +2,16 @@ import assert from "node:assert/strict"
 
 import { catalog } from "../src/core/presentation/catalog.gen.ts"
 import { layout, sidePanels, textSizes } from "../src/core/presentation/layout.ts"
-import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, renderedFonts, savePreference, withMessageActions } from "./browser.mjs"
+import { baseUrl, dismissPanel, measureControls, measureTranscriptRows, nickMenuLabels, openPage, openSettings, plainLook, renderedFonts, replyKey, savePreference, wear, withMessageActions } from "./browser.mjs"
 import { measurePreviewCards } from "./preview-cards.mjs"
 import { ircVisitor } from "./visitor.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
 const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" }, {
+  look: plainLook,
   prepare: async (context) => {
     await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => {
-      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-    })
   },
 })
 async function checkSelection(row) {
@@ -236,8 +234,8 @@ async function measureMentions() {
 async function measurePending() {
   const input = page.locator(".composer textarea")
   const bar = page.locator(".reply-bar")
+  await input.press(replyKey("Up"))
   await input.fill("/me")
-  await input.press("Alt+ArrowUp")
   await bar.getByRole("radio", { name: "Name only" }).click()
   const answer = await bar.locator(".reply-bar-target").textContent()
   await page.locator(".composer .send").click()
@@ -314,8 +312,8 @@ async function measureComposer() {
   await field.fill("")
   const blank = await snapshot()
   assert(blank.disabled)
+  await field.press(replyKey("Up"))
   await field.fill("a reply")
-  await field.press("Alt+ArrowUp")
   await bar.locator(".reply-bar-plan code").waitFor({ timeout: 4000 })
   const views = []
   for (const width of [1280, 604, 603, 390]) {
@@ -748,12 +746,14 @@ async function measureSettings(width) {
     const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
     const controls = Array.from(node.querySelectorAll(".setting:not([aria-label=Destinations])"), (group, i) => {
-      if (!pings || i === 0) box("setting-" + i, group)
-      box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
-      box("setting-title-" + i, group.querySelector("h3"))
-      box("setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      if (!group.matches("[data-appearance-share]")) {
+        if ((!pings || i === 0) && !group.querySelector(".font-preview")) box("setting-" + i, group)
+        box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
+        box("setting-title-" + i, group.querySelector("h3"))
+        box(group.querySelector("[data-theme-button]") ? "appearance-modes" : "setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      }
       const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
-        label: item.textContent, selected: item.getAttribute("data-state") === "on",
+        label: item.getAttribute("aria-label") ?? item.textContent, selected: item.getAttribute("data-state") === "on",
       }))
       return { title: group.querySelector("h3").textContent, hint: group.querySelector(".settings-hint, .pings-hint")?.textContent ?? null, choices }
     })
@@ -844,8 +844,8 @@ async function measureSettings(width) {
     await toggles.nth(saved).click()
   }
   await index("chat")
-  await section("interface")
-  const display = await read()
+  await section("appearance")
+  const looks = await read()
   const sectionBody = panel.locator(".settings-section")
   assert(await sectionBody.evaluate((body) => body.scrollWidth === body.clientWidth))
   if (initial.controls.length) {
@@ -855,6 +855,10 @@ async function measureSettings(width) {
     assert(await sectionBody.evaluate((body) => body.scrollTop > 0))
     assert.deepEqual(await menu.boundingBox(), before)
   }
+  await index("appearance")
+  await section("interface")
+  const display = await read()
+  assert(await sectionBody.evaluate((body) => body.scrollWidth === body.clientWidth))
   await index("interface")
   await section("notifications")
   const word = panel.locator(".pings input:enabled")
@@ -931,7 +935,7 @@ async function measureSettings(width) {
   await index("account")
   await page.keyboard.press("Escape")
   await panel.waitFor({ state: "hidden" })
-  return { width, index: initial.controls.length ? null : initial, chat, display, notifications, networks, uploads, account, examples }
+  return { width, index: initial.controls.length ? null : initial, chat, looks, display, notifications, networks, uploads, account, examples }
 }
 
 async function measureAppearance(width) {
@@ -1127,10 +1131,7 @@ async function measureFonts() {
   const result = []
   for (const { id, swatch } of catalog.themes) {
     for (const mode of Object.keys(swatch)) {
-      await page.evaluate(({ theme, mode }) => {
-        const newValue = JSON.stringify({ theme, mode, variations: {} })
-        window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-      }, { theme: id, mode })
+      await wear(page, { theme: id, mode, variations: {} })
       await page.waitForFunction(({ id, mode }) =>
         document.documentElement.dataset.theme === id &&
         document.querySelector('meta[name="color-scheme"]').content === mode, { id, mode })
@@ -1141,10 +1142,7 @@ async function measureFonts() {
       result.push({ id, mode, body: await family(".search-tips p"), heading: await family(".stage-title h1"), brand: await family(".brand"), mono: await family(".search-filter code") })
     }
   }
-  await page.evaluate(() => {
-    const key = "snug.theme"
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }))
-  })
+  await wear(page, plainLook)
   await page.waitForFunction(() => document.documentElement.dataset.theme === "meridian" &&
     document.querySelector('meta[name="color-scheme"]').content === "dark")
   await close()
@@ -1317,16 +1315,16 @@ try {
   })
   assert.equal(networks.grip.opacity, 1)
   await options.click()
-  const entries = page.locator('[role="menu"][data-state="open"] [role="menuitem"]')
+  const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
   await entries.first().waitFor()
   networks.actions = (await entries.allTextContents()).filter((label) => label !== "Mark all as read")
   assert(!networks.actions.some((label) => label.startsWith("Move ")))
   await entries.filter({ hasText: "Edit network" }).hover()
   const triggerBox = await options.boundingBox()
   const menuBox = await page.locator('[role="menu"][data-state="open"]').boundingBox()
-  networks.right = triggerBox.x + triggerBox.width - menuBox.x - menuBox.width
+  networks.left = menuBox.x - triggerBox.x
   networks.gap = menuBox.y - triggerBox.y - triggerBox.height
-  assert(Math.abs(networks.right) < 1)
+  assert(Math.abs(networks.left) < 1, "The network menu must open from its button: " + networks.left)
   networks.openOpacity = await options.evaluate((node) => Number(getComputedStyle(node).opacity))
   assert.equal(networks.openOpacity, 1)
   await entries.filter({ hasText: "Collapse channels" }).click()
@@ -1540,15 +1538,15 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 })
   for (const size of textSizes.filter((value) => value !== "default")) {
-    const panel = await openSettings(page, "interface")
-    await panel.locator(`button[data-size="${size}"]`).click()
+    const panel = await openSettings(page, "appearance")
+    await panel.locator(`button[role="radio"][data-size="${size}"]`).click()
     await page.keyboard.press("Escape")
     await panel.waitFor({ state: "hidden" })
     await page.waitForSelector(`html[data-text="${size}"]`)
     await measure(1280, size)
   }
-  const settings = await openSettings(page, "interface")
-  await settings.locator('button[data-size="default"]').click()
+  const settings = await openSettings(page, "appearance")
+  await settings.locator('button[role="radio"][data-size="default"]').click()
   await page.keyboard.press("Escape")
   await settings.waitFor({ state: "hidden" })
   const previews = await measurePreviewCards(page)
@@ -1597,8 +1595,7 @@ try {
       for (const mode of Object.keys(swatch)) {
         for (const variant of variations.length ? variations : [null]) {
           const variation = variant?.id
-          const newValue = JSON.stringify({ theme: id, mode, variations: { [id]: variation } })
-          window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
+          window.wearLook({ theme: id, mode, variations: { [id]: variation } })
           const until = performance.now() + 5000
           while (root.dataset.theme !== id || root.dataset.variation !== variation || document.querySelector('meta[name="color-scheme"]').content !== mode) {
             if (performance.now() > until) throw new Error(`Could not apply ${id} in ${mode} mode`)
@@ -1631,10 +1628,7 @@ try {
   const privateRooms = []
   const query = page.locator('.sidebar .room[aria-current="page"]', { hasText: "CopperComet" })
   const heading = page.locator('[data-group="direct"] .list-label')
-  await page.evaluate(() => {
-    const newValue = JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })
-    window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue }))
-  })
+  await wear(page, { ...plainLook, variations: {} })
   await page.waitForSelector('html[data-theme="meridian"][data-scheme="dark"]')
   for (const [size, value] of textSizes.entries()) {
     await page.evaluate((value) => { document.documentElement.dataset.text = value }, value)

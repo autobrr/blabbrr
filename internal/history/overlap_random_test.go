@@ -243,7 +243,7 @@ func (line simLine) sighting() sighting {
 	return seen
 }
 
-func leftOut(t *testing.T, events []simEvent) (fetched []simLine, dropped []bool) {
+func leaveOutLines(t *testing.T, events []simEvent) (fetched []simLine, dropped []bool) {
 	t.Helper()
 	var live []liveLine
 	var staged []fetchedLine
@@ -297,7 +297,7 @@ func TestNoFetchedMessageIsLost(t *testing.T) {
 			for chat := range chats {
 				soju := newSimSoju(random, trouble)
 				events := soju.run()
-				fetched, dropped := leftOut(t, events)
+				fetched, dropped := leaveOutLines(t, events)
 				said, shown := make(map[shownLine]map[int]bool), make(map[shownLine]int)
 				show := func(line simLine, visible bool) {
 					looks := shownLine{line.words, line.at}

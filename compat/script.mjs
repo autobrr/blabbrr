@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 import { Readable } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { documentStore } from "@/core/appearance"
 import { createSession } from "@/core/session"
 import { messagesOf } from "@/core/timeline"
 import { createApi, openStream } from "@/core/transport"
@@ -15,6 +16,7 @@ import compat from "../internal/compat/compat.json"
 const build = { version: process.env.BLABBRR__VERSION, minimumServerVersion: compat.minimumServerVersion }
 const account = { username: "silt", password: "correct horse battery" }
 const channel = "#script"
+const annex = "#annex"
 const chatter = 130
 const stepLimitMs = 15_000
 
@@ -162,8 +164,11 @@ async function neighbour(nick, address) {
 export async function play({ root, irc, version }) {
   const { answers, record: note } = recorder()
   const heard = new Set()
+  const holders = new Map()
+  const appearance = documentStore({})
   const record = (name, value) => {
     note(name, value)
+    if (/ \/api\/auth\/(setup|login|me) 20[01]$/.test(name)) holders.set(name, value.userId)
     if (name === "event message") heard.add(value.text)
   }
   const unreadable = []
@@ -180,11 +185,12 @@ export async function play({ root, irc, version }) {
     onShow: () => () => {},
     onNetworkChange: (listener) => { wake = listener; return () => {} },
   }
-  const start = () => {
+  const start = (looks = appearance) => {
     const api = watched(createApi({ root, fetch: wire.fetch }), { online: wire.online, failures: unreadable, calls })
     const session = createSession({
-      api, build,
+      api, build, appearance: looks,
       uploadDevice: { site: root + "/", approval: () => false },
+      shownAppearance: (choices) => ({ theme: "meridian", ...choices }),
       openStream: (handlers) => openStream({ ...handlers, onNotification: (alert) => alerts.push(alert) }, platform),
     })
     session.start()
@@ -252,9 +258,16 @@ export async function play({ root, irc, version }) {
     await members()
     await chat("still there?")
 
+    session.chooseAppearance({ font: "inter" })
     session.stop()
     ;({ api, session } = start())
     await live()
+    assert.deepEqual(state().appearance.choices, { font: "inter" }, "The restored session lost its local appearance")
+    assert.equal(state().appearance.offer, null, "The restored session offered its own appearance")
+    assert.equal(holders.size, 3, "Setup, sign-in and restore did not all answer: " + [...holders.keys()].join(", "))
+    const ids = new Set(holders.values())
+    assert.equal(ids.size, 1, "Setup, sign-in and restore named different users")
+    assert.equal(typeof [...ids][0], state().support["user-identity"] ? "string" : "undefined", "The user ID does not match the feature list")
     assert.equal((await api.serverVersion())?.version, version, "The server did not report its version")
     session.open(room().id)
     await line("line " + chatter, "the newest page")
@@ -290,12 +303,249 @@ export async function play({ root, irc, version }) {
       assert.deepEqual(await foundIn(behind), [], "Search ignored the time zone " + behind)
     }
 
+    if (state().support["mention-controls"]) {
+      const everyMention = async () => (await api.search("is:mention", null, null)).hits.map((hit) => hit.text)
+      const server = () => state().buffers.find((buffer) => buffer.kind === "server")
+      assert((await everyMention()).includes("only for you"), "Mentions did not find the private message")
+      session.excludeMentions(conversation().id, true)
+      await until(() => conversation().mentionsExcluded, "a private conversation to leave Mentions")
+      assert(!(await everyMention()).includes("only for you"), "Mentions still finds the private message")
+      peer.say("nothing urgent", "silt")
+      await until(() => conversation().unread === 1, "an ordinary unread message")
+      assert.equal(conversation().mentions, 0, "A conversation outside Mentions counted a mention")
+      await api.muteBuffer(conversation().id, true)
+      await until(() => conversation().muted, "a mute that another device chose")
+      assert(conversation().mentionsExcluded, "Muting the conversation put it back in Mentions")
+      await api.muteBuffer(conversation().id, false)
+      await api.excludeMentions(conversation().id, false)
+      await until(() => !conversation().mentionsExcluded && conversation().mentions === 1, "the mention to return")
+      await api.markRead(conversation().id, conversation().newest, conversation().readVersion ?? 0)
+      await until(() => conversation().unread === 0, "the returned mention to be read")
+      assert.equal(server().mentionsExcluded, true, "Mentions included network notices from the start")
+      session.excludeMentions(server().id, false)
+      await until(() => !server().mentionsExcluded, "network notices in Mentions")
+      assert.equal(alerts.length, 2, "A message outside Mentions sent an alert")
+    }
+
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, true)
+      await until(() => pinned().pinned, "a pinned conversation")
+    }
+    const pinsSwapped = () => conversation().place > room().place
+    if (state().support["conversation-order"]) {
+      assert(!pinsSwapped(), "The newest pin did not go first")
+      const past = { from: "pinned", to: "pinned", view: "mixed", after: room().id }
+      session.moveConversation(conversation().id, past)
+      await until(pinsSwapped, "a private chat to move below a channel")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", visible: [room().id, conversation().id], before: room().id })
+      await until(() => !pinsSwapped(), "a move that another device made")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", edge: "end" })
+      await until(pinsSwapped, "a move to the end")
+      await until(() => answers["event conversations-ordered"] && answers["event buffers-ordered"], "the orders for newer and older clients")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert(pinsSwapped(), "The order was lost on the way back")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the move")
+      await members()
+    }
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, false)
+      await until(() => !pinned().pinned, "an unpinned conversation")
+    }
+
+    if (state().support["conversation-pins"]) {
+      const pins = () => state().buffers.filter((buffer) => buffer.pinned && !buffer.closed).sort((left, right) => left.place - right.place).map((buffer) => buffer.name)
+      const shows = (wanted, step) => until(() => pins().join() === wanted.map((pinned) => pinned().name).join(), step)
+      await shows([], "no pins")
+      await api.pinConversation(conversation().id, { from: "direct", to: "pinned", view: "mixed", visible: [], edge: "end" })
+      await shows([conversation], "a pin placed in an empty view")
+      await api.pinConversation(room().id, { from: "channels", to: "pinned", view: "mixed", after: conversation().id })
+      await shows([conversation, room], "a pin placed below another")
+      session.orderBuffer(conversation().id, false)
+      await shows([room], "an unpinned private chat")
+      session.orderBuffer(conversation().id, true)
+      await shows([conversation, room], "a private chat to return to its place among the pins")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      await shows([conversation, room], "the remembered pins after a reconnect")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the pins")
+      await members()
+      await api.pinConversation(conversation().id, { from: "pinned", to: "direct", view: "direct", edge: "start" })
+      await api.pinConversation(room().id, { from: "pinned", to: "channels", restore: true })
+      await shows([], "the unpinned conversations of another device")
+    }
+
+    if (state().support["conversation-order"]) {
+      const listed = (kind) => state().buffers.filter((buffer) => buffer.kind === kind && !buffer.closed && !buffer.pinned)
+        .sort((left, right) => left.place - right.place).map((buffer) => buffer.name)
+      const swapped = async (kind, move) => {
+        const before = listed(kind)
+        const [first, last] = before.map((name) => state().buffers.find((buffer) => buffer.name === name))
+        await move(last.id, first)
+        await until(() => listed(kind).join() === before.toReversed().join(), "a move inside the list of kind " + kind)
+      }
+      const ordinary = { channel: { from: "channels", to: "channels", view: "network", network: room().network }, query: { from: "direct", to: "direct", view: "direct" } }
+      for (const [text, kind] of [["/join " + annex, "channel"], ["/query ash", "query"]]) {
+        await session.command(room().id, text)
+        await until(() => listed(kind).length === 2, "a second conversation after " + text)
+      }
+      for (const [kind, list] of Object.entries(ordinary)) {
+        await swapped(kind, (id, first) => session.moveConversation(id, { ...list, before: first.id }))
+        await swapped(kind, (id, first) => api.moveConversation(id, { ...list, visible: [first.id, id], before: first.id }))
+      }
+      if (state().support["conversation-reset"]) {
+        const sorted = { channel: [annex, channel], query: ["ash", "zeph"] }
+        for (const [kind, reset] of [["channel", () => session.resetConversations(room().network)], ["query", () => api.resetConversations(null)]]) {
+          const [other] = Object.keys(ordinary).filter((name) => name !== kind)
+          for (const list of [kind, other]) {
+            if (listed(list).join() === sorted[list].join()) await swapped(list, (id, first) => session.moveConversation(id, { ...ordinary[list], before: first.id }))
+          }
+          const kept = listed(other)
+          await reset()
+          await until(() => listed(kind).join() === sorted[kind].join(), "the automatic order of kind " + kind)
+          assert.deepEqual(listed(other), kept, "A reset changed the other list")
+        }
+      }
+      const orders = Object.keys(ordinary).map(listed)
+      await settled()
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert.deepEqual(Object.keys(ordinary).map(listed), orders, "The order was lost on the way back")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the moves")
+      await members()
+    }
+
+    if (state().support["conversation-close"]) {
+      const chat = (name) => state().buffers.find((buffer) => buffer.kind === "query" && buffer.name === name)
+      const results = () => state().closing.result
+      const readAll = async (name) => {
+        await until(() => chat(name).unread, "an unread line in " + name)
+        await api.markRead(chat(name).id, chat(name).newest, chat(name).readVersion ?? 0)
+        await until(() => chat(name).unread === 0, name + " to be read")
+      }
+      session.manageChats()
+      session.chooseChats([chat("ash").id, chat("zeph").id], true)
+      peer.say("one more thing", "silt")
+      await until(() => chat("zeph").unread === 1, "a line that arrives before the confirmation")
+      await session.closeChats([])
+      assert.deepEqual(results(), { closed: 1, left: new Map([[chat("zeph").id, "skipped"]]) }, "Closing did not skip exactly the chat with a new line")
+      await until(() => chat("ash").closed, "the event of a closed chat")
+      assert(!chat("zeph").closed && chat("zeph").unread === 1, "Closing changed the chat that it skipped")
+
+      await readAll("zeph")
+      const version = ({ id, newest, historyVersion = 0, readUpTo, readVersion = 0, unread, mentions, pinned = false, stateVersion = 0 }) =>
+        ({ id, newest, historyVersion, readUpTo, readVersion, unread, mentions, pinned, stateVersion })
+      const stale = version(chat("zeph"))
+      for (const pinned of [true, false]) {
+        session.orderBuffer(chat("zeph").id, pinned)
+        await until(() => !!chat("zeph").pinned === pinned, "a pin before closing")
+      }
+      assert.deepEqual(await api.closeChats([stale]), [{ id: stale.id, outcome: "changed" }], "The server closed a chat that was pinned and unpinned")
+      await until(() => chat("zeph").stateVersion > (stale.stateVersion ?? 0), "the new state after a pin")
+      assert.deepEqual(await api.closeChats([version(chat("zeph"))]), [{ id: stale.id, outcome: "closed" }], "Another device could not close the chat")
+      await until(() => chat("zeph").closed, "a chat that another device closed")
+      peer.say("one last thing", "silt")
+      await until(() => !chat("zeph").closed, "a new line to bring the chat back")
+      await readAll("zeph")
+
+      const drafted = chat("zeph").id
+      for (const accepted of [[], [drafted]]) {
+        session.manageChats()
+        session.chooseChats([drafted], true)
+        await session.closeChats([drafted], accepted)
+        assert.deepEqual(results(), { closed: accepted.length, left: new Map(accepted.length ? [] : [[drafted, "skipped"]]) }, "Closing did not follow the confirmed drafts")
+      }
+      await until(() => chat("zeph").closed, "a chat with a confirmed draft to close")
+      peer.say("and one more", "silt")
+      await until(() => !chat("zeph").closed, "a second line to bring the chat back")
+      await readAll("zeph")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      if (chat("zeph").newestAt !== undefined) {
+        const { messages } = await api.page(chat("zeph").id, { latest: true }, 10)
+        assert.equal(chat("zeph").newestAt, messages.at(-1).ts, "The activity time is not that of the newest line")
+      }
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after closing chats")
+      await members()
+    }
+
     const emoticons = !state().preferences.emoticons
     session.changePreferences({ emoticons })
     await until(() => state().savedPreferences.emoticons === emoticons, "the saved preference")
     assert.equal(state().preferencesProblem, null)
     await api.changePreferences({ emoticons: !emoticons })
     await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
+
+    if (state().support["shared-appearance"]) {
+      const [userId] = ids
+      const shared = () => state().savedPreferences.appearance
+      const other = { theme: "nord", variations: { "a-later-theme": "a-later-accent" } }
+      const sharedBy = async (choices, holder = userId, write = "shareAppearance") => (await wire.unrecorded(root + "/api/preferences", {
+        method: "PATCH", headers: { "Content-Type": "application/json", "X-Requested-With": "blabbrr-script" }, body: JSON.stringify({ [write]: { userId: holder, choices } }), signal: AbortSignal.timeout(stepLimitMs),
+      })).status
+      await until(() => state().appearance.sharing === "ready", "the choice to share an appearance")
+      assert.equal(shared(), undefined, "The server had an appearance before anyone shared one")
+      assert.equal(await sharedBy(other, "someone-else"), 403, "The server took an appearance for another user")
+      session.chooseAppearance({ variations: { "a-later-theme": "a-later-accent" } })
+      let choices = { font: "inter", variations: { "a-later-theme": "a-later-accent" } }
+      session.shareAppearance()
+      await until(() => state().appearance.sharing === "saved", "the shared appearance")
+      assert.deepEqual(shared(), choices)
+      assert.equal(await sharedBy(other), 409, "A second device replaced the shared appearance")
+      assert.deepEqual((await api.preferences()).appearance, choices)
+      await api.changePreferences({ emoticons })
+      await until(() => state().savedPreferences.emoticons === emoticons, "a preference saved without the appearance")
+      assert.deepEqual(shared(), choices, "An older request dropped the shared appearance")
+      await api.changePreferences({ emoticons: !emoticons })
+      await until(() => state().savedPreferences.emoticons === !emoticons, "the preference to return")
+      await settled()
+      session.stop()
+      ;({ api, session } = start(documentStore({})))
+      await live()
+      await until(() => state().appearance.sharing === "shared", "the shared appearance on a new device")
+      assert.deepEqual(state().appearance.choices, choices, "A new device did not follow the shared appearance")
+      session.scopeAppearance("theme", "device")
+      session.chooseAppearance({ theme: "dracula" })
+      assert.deepEqual(state().appearance.choices, { ...choices, theme: "dracula" })
+      assert.deepEqual((await api.preferences()).appearance, choices, "A local choice changed the shared appearance")
+      if (state().support["shared-appearance-edits"]) {
+        const revision = () => state().savedPreferences.revision
+        const before = revision()
+        session.chooseAppearance({ size: "large", variations: { nord: "frost" } })
+        await until(() => state().appearance.sharing === "shared" && revision() > before, "the edited appearance")
+        const edited = { ...choices, size: "large", variations: { ...choices.variations, nord: "frost" } }
+        assert.deepEqual(shared(), edited, "An edit of two settings changed the rest of the shared appearance")
+        assert.deepEqual(state().appearance.choices, { ...edited, theme: "dracula" })
+        assert.equal(await sharedBy({ font: "theme" }, "someone-else", "changeAppearance"), 403, "The server took an edit for another user")
+        await api.changeAppearance(userId, { font: "fira-code" })
+        await until(() => shared().font === "fira-code", "an edit that another device made")
+        assert.deepEqual(state().appearance.choices, { ...edited, font: "fira-code", theme: "dracula" })
+        await api.changePreferences({ emoticons })
+        await until(() => state().savedPreferences.emoticons === emoticons, "a preference saved without the edited appearance")
+        assert.deepEqual(shared(), { ...edited, font: "fira-code" }, "An older request dropped an edit of the shared appearance")
+        await api.changePreferences({ emoticons: !emoticons })
+        await until(() => state().savedPreferences.emoticons === !emoticons, "the preference to return again")
+        session.scopeAppearance("theme", "shared")
+        assert.deepEqual(state().appearance.choices, { ...edited, font: "fira-code" })
+        choices = { ...edited, font: "fira-code" }
+      }
+      await settled()
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert.deepEqual(state().appearance.choices, choices, "The first device lost the shared appearance")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after sharing")
+      await members()
+    }
 
     await chat("back in a minute")
     wire.connect(false)

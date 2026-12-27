@@ -7,9 +7,9 @@ import { addTyped, cleaned, createSaver, maxLength, minLength, runes, sameWord }
 export const pingLabels = {
   title: "What pings you",
   device: "This device",
-  hint: "A message mentions you when it has your nick or one of these words or phrases on its own, in any case. New words count from now on.",
+  hint: "In channels, blabbrr looks for your nick and these words or phrases on their own, regardless of case. New words count from now on.",
   list: "Words that ping you",
-  always: "Your nick always pings you",
+  always: "Your nick always counts in channels",
   placeholder: "Add a word or phrase",
   input: "Add a word or phrase that pings you",
   add: "Add",
@@ -21,8 +21,8 @@ export const checkingDevice = "Checking this device."
 
 export function deviceAlert(on: boolean, busy: boolean) {
   return on
-    ? { hint: "This device gets a notification when someone mentions you or sends you a private message.", action: busy ? "Turning off" : "Stop notifying this device" }
-    : { hint: "Get a notification on this device when someone mentions you or sends you a private message.", action: busy ? "Turning on" : "Notify me on this device" }
+    ? { hint: "This device gets alerts for new messages in Mentions.", action: busy ? "Turning off" : "Stop notifying this device" }
+    : { hint: "Get alerts on this device for new messages in Mentions.", action: busy ? "Turning on" : "Notify me on this device" }
 }
 
 type Port = {

@@ -1,4 +1,8 @@
-export const paintKey = "snug.paint"
+export const resumePrefix = "blabbrr.appearance:resume:"
+
+export function savedScript(field: string): string {
+  return `(function(){try{var site=document.baseURI.split(/[?#]/)[0].replace(/[^/]*$/,"");return JSON.stringify(JSON.parse(localStorage.getItem(${JSON.stringify(resumePrefix)}+site)).${field})||null}catch(error){return null}})()`
+}
 
 export function applyScheme(doc: Document, scheme: "light" | "dark" | "light dark"): void {
   doc.documentElement.dataset.scheme = scheme
@@ -41,6 +45,5 @@ export function paintStored(doc: Document, stored: string | null, apply = applyS
 }
 
 export function bootScript(): string {
-  const stored = `(function(){try{return localStorage.getItem(${JSON.stringify(paintKey)})}catch(error){return null}})()`
-  return `(${paintStored.toString()})(document,${stored},${applyScheme.toString()})`
+  return `(${paintStored.toString()})(document,${savedScript("paint")},${applyScheme.toString()})`
 }

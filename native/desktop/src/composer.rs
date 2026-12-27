@@ -2,6 +2,17 @@ use super::*;
 use blabbrr_core::{AttachControl, Attached, Attachment, ComposerBody, ReplyBar, TransferControls};
 use std::path::PathBuf;
 
+fn chooses_reply(mods: rune::Mods, apple: bool, empty: bool) -> bool {
+    mods.cmd
+        && !mods.alt
+        && !mods.shift
+        && if apple {
+            !mods.ctrl && empty
+        } else {
+            !mods.logo
+        }
+}
+
 impl Window {
     fn composer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.overlay.is_some() || self.screen != Screen::None {
@@ -44,7 +55,13 @@ impl Window {
                 self.mentions.dismissed = self.chat.mention_trigger(&text, text.len());
                 self.draft.replace_text_recorded(text);
             }
-            Key::Up | Key::Down if ev.mods.alt => {
+            Key::Up | Key::Down
+                if chooses_reply(
+                    ev.mods,
+                    cfg!(target_os = "macos"),
+                    self.draft.text.is_empty(),
+                ) =>
+            {
                 if let Some(id) = self
                     .chat
                     .reply_target(self.reply.as_ref().map(|r| r.to), ev.key == Key::Up)
@@ -550,7 +567,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             contrast_text(primary())
         }))
         .on_press(Window::submit);
-    let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
+    let editor = text_input(&s.draft, theme::chat_font().style(rem, 400.).lh(1.4 * rem))
         .key("composer")
         .on_key_preview(Window::composer_key)
         .label(label)
@@ -730,4 +747,29 @@ fn upload_status(
                 tx.focus(focus, false);
             }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_arrows_stay_with_a_filled_message_box_on_macos() {
+        let command = rune::Mods::CMD | rune::Mods::LOGO;
+        let control = rune::Mods::CMD | rune::Mods::CTRL;
+        assert!(chooses_reply(command, true, true));
+        assert!(!chooses_reply(command, true, false));
+        assert!(!chooses_reply(rune::Mods::CTRL, true, true));
+        for empty in [false, true] {
+            assert!(chooses_reply(control, false, empty));
+            for mods in [
+                rune::Mods::ALT,
+                control | rune::Mods::ALT,
+                control | rune::Mods::SHIFT,
+                rune::Mods::LOGO,
+            ] {
+                assert!(!chooses_reply(mods, false, empty), "{mods:?}");
+            }
+        }
+    }
 }

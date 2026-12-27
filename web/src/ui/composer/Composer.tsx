@@ -6,7 +6,7 @@ import { closedEmojiAt, emojiAt, type EmojiAction, completeNick, completionNames
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { stored, useLookups, useSession, useSessionState } from "../kit"
+import { applePlatform, stored, useLookups, useSession, useSessionState } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, type DraftState, useDraft } from "./drafts"
@@ -94,7 +94,10 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     }
   }, [input])
 
-  useEffect(resumeTyping, [buffer.id, resumeTyping])
+  useEffect(() => {
+    if (drafts.takeTyping()) input.current?.focus({ preventScroll: true })
+    else resumeTyping()
+  }, [buffer.id, drafts, input, resumeTyping])
 
   const panel = composerPanel(buffer, network, draft.text, running, uploads)
   useLayoutEffect(() => drafts.restoreSelection(buffer.id), [drafts, buffer.id, panel.kind])
@@ -266,7 +269,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing || event.nativeEvent.isComposing) {
+    if (composing || event.nativeEvent.isComposing || (event.key === "Escape" && event.shiftKey)) {
       return
     }
     if (event.key === "Backspace" && !event.altKey && !event.metaKey && !event.ctrlKey &&
@@ -315,12 +318,10 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     } else if (event.key === "Escape" && replyTo !== null) {
       event.preventDefault()
       change({ replyTo: null })
-    } else if (event.altKey && !event.shiftKey && event.key === "ArrowUp") {
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.shiftKey &&
+        (applePlatform ? event.metaKey && !event.ctrlKey && field.value === "" : event.ctrlKey && !event.metaKey)) {
       event.preventDefault()
-      stepReply(-1)
-    } else if (event.altKey && !event.shiftKey && event.key === "ArrowDown") {
-      event.preventDefault()
-      stepReply(1)
+      stepReply(event.key === "ArrowUp" ? -1 : 1)
     }
   }
 

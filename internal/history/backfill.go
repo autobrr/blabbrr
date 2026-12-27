@@ -261,7 +261,7 @@ type stagedLine struct {
 	wanted, open   bool
 }
 
-type placedRoom struct {
+type filledRoom struct {
 	count           int
 	lowest, highest domain.MessageID
 }
@@ -287,7 +287,7 @@ func (s *Store) PlaceBackfill(ctx context.Context, network domain.NetworkID) (Ba
 		return BackfillStep{}, err
 	}
 	step := BackfillStep{Done: len(lines) < placedPerStep}
-	placer := backfillPlacer{tx: tx, next: state.lowest - 1, rooms: make(map[domain.BufferID]placedRoom)}
+	placer := backfillPlacer{tx: tx, next: state.lowest - 1, rooms: make(map[domain.BufferID]filledRoom)}
 	if step.Placed, err = placer.place(ctx, lines); err != nil {
 		return BackfillStep{}, err
 	}
@@ -337,7 +337,7 @@ func newestStaged(ctx context.Context, tx *sql.Tx, network domain.NetworkID) ([]
 type backfillPlacer struct {
 	tx    *sql.Tx
 	next  domain.MessageID
-	rooms map[domain.BufferID]placedRoom
+	rooms map[domain.BufferID]filledRoom
 }
 
 const placeStaged = `INSERT INTO message_log(` + messageColumns + `,id)
