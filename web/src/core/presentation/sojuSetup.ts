@@ -253,7 +253,7 @@ const wayLabels = { keep: "Keep using soju", move: "Move to blabbrr" }
 const keepHint = "blabbrr connects through soju. You can move these networks later."
 const moveHint = "blabbrr pauses each network in soju. Other devices using soju will see it offline. Your soju account and messages stay there.\nblabbrr will connect to IRC directly, one network at a time."
 const memoryHint = "Old messages aren’t available. This soju server keeps them only in memory."
-const offlineHint = "This network was added before blabbrr could import old messages. A server admin can use blabbrr import-soju while blabbrr is stopped."
+const offlineHint = "A server admin can add old messages with blabbrr import-soju while blabbrr is stopped."
 
 function historyChoice(draft: Draft, status: Status, picked: readonly number[]) {
   const { offers, fields } = draft
