@@ -973,7 +973,7 @@ impl Chat {
     pub fn pause(&mut self, room: Option<u64>, minutes: i64) {
         self.apply(json!({"op":"pause","room":room,"minutes":minutes}));
     }
-    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<u64>) {
+    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<Value>) {
         self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
     }
     pub fn mark_mentions_read(&mut self) {

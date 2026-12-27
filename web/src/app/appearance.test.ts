@@ -91,6 +91,21 @@ describe("the saved appearance of a browser", () => {
     next.stop()
   })
 
+  it("sees another tab sign out even when the last appearance change did not fit", () => {
+    const store = appearanceStore(window)
+    const key = "resume:https://chat.example/"
+    store.write(key, { tag: "first" })
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError") })
+    expect(store.write(key, { tag: "first", choices: { size: "larger" } })).toBe(false)
+    full.mockRestore()
+    const seen: unknown[] = []
+    const stop = store.follow?.(() => seen.push(store.read(key)))
+    localStorage.removeItem(prefix + key)
+    dispatchEvent(new StorageEvent("storage", { key: prefix + key }))
+    stop?.()
+    expect(seen).toEqual([null])
+  })
+
   it("follows changes to appearance in other tabs only", () => {
     const changed = vi.fn()
     const stop = appearanceStore(window).follow?.(changed)

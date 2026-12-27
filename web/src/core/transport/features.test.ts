@@ -39,6 +39,16 @@ describe("requests that need a server feature", () => {
     expect(api.support(["pins", "unknown"])).toEqual({ pins: true, fullQuotes: false, silentMessages: false, invites: false, imageEdge: false, hover: false })
   })
 
+  it("names the one list that a reset sorts", async () => {
+    const { api, requests } = rig()
+    await expect(api.resetConversations(null)).rejects.toThrow("sent")
+    await expect(api.resetConversations(7)).rejects.toThrow("sent")
+    expect(requests).toEqual([
+      ["/api/conversations/reset", { list: "direct" }],
+      ["/api/conversations/reset", { list: "channels", network: 7 }],
+    ])
+  })
+
   it("refuses a method, choice or nested field before anything is sent", async () => {
     const { api, requests } = rig()
     api.support([])

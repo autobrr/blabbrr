@@ -85,7 +85,10 @@ fn rooms() -> Value {
             {"id":5,"network":2,"kind":"server","name":"South","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":6,"network":2,"kind":"channel","name":"#quiet","muted":true,"readUpTo":0,"newest":27,"unread":4,"mentions":0},
             {"id":7,"network":3,"kind":"server","name":"East","readUpTo":0,"newest":0,"unread":0,"mentions":0},
-            {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0}]})
+            {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0},
+            {"id":9,"network":3,"kind":"query","name":"lark","pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0}],
+        "features":["search-zone","mention-controls","conversation-order","conversation-reset"],
+        "order":{"pinned":[9,3],"channels":[2,6,8],"direct":[4]}})
 }
 
 fn history() -> Vec<Value> {
@@ -278,6 +281,9 @@ fn questions(session: &mut Session) {
         json!({"kind":"appearance","choice":{"theme":"meridian","mode":"dark","variations":{}},"preview":"darcula","dark":true}),
         json!({"kind":"networkMenu","id":1,"folded":false}),
         json!({"kind":"networkMenu","id":2,"folded":true}),
+        json!({"kind":"orderReset","channelsOf":1}),
+        json!({"kind":"orderReset","channelsOf":null}),
+        json!({"kind":"orderReset","channelsOf":999}),
         json!({"kind":"order","id":1,"over":3}),
         json!({"kind":"order","id":1,"over":2}),
         json!({"kind":"searchPanel","text":"","place":"here","status":{"failed":false,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),
@@ -298,6 +304,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"roomMenu","id":3}),
         json!({"kind":"roomMenu","id":4}),
         json!({"kind":"roomMenu","id":6}),
+        json!({"kind":"roomMenu","id":9,"collapsed":{"networks":[]}}),
         json!({"kind":"deletion","id":2,"messages":null}),
         json!({"kind":"deletion","id":2,"messages":40}),
         json!({"kind":"deletion","id":3,"messages":1}),

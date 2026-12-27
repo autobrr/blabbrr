@@ -3,6 +3,8 @@ export type Needs = Readonly<Record<string, readonly string[]>>
 export const featureNeeds = {
   "search-zone": ["search.4"],
   "mention-controls": ["excludeMentions"],
+  "conversation-order": ["moveConversation"],
+  "conversation-reset": ["resetConversations"],
   "user-identity": [],
 } as const satisfies Needs
 

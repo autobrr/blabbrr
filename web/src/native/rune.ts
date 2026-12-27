@@ -82,6 +82,7 @@ import {
   roomMenu,
   deletionFor,
   roomMoves,
+  orderReset,
   searchPlan,
   searchHistory,
   searchCleanupRunning,
@@ -132,7 +133,7 @@ import { uploadAccess, createSession, type Session, type SessionState } from "@/
 import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -319,7 +320,7 @@ type Input =
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
-  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: ConversationMove | null }
   | { op: "open" | "warm"; room: number }
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
@@ -372,6 +373,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: async (room, command) => { await session.submitForm(session.command(room, command)) },
+      resetConversations: (channelsOf) => session.submitForm(session.resetConversations(channelsOf)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
@@ -630,7 +632,10 @@ export function input(raw: string) {
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
-    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
+    case "orderBuffer":
+      if (event.over) session.moveConversation(event.room, event.over)
+      else session.orderBuffer(event.room, event.pinned)
+      return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -804,6 +809,7 @@ export type QueryInput =
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
+  | { kind: "orderReset"; channelsOf: number | null }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
@@ -813,7 +819,7 @@ export type QueryInput =
   | { kind: "anchor"; id: number }
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
-  | { kind: "roomMenu"; id: number }
+  | { kind: "roomMenu"; id: number; collapsed?: Collapsed }
   | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -958,8 +964,9 @@ export function answer(request: QueryInput) {
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
-    return section ? networkMenu(section, request.folded, mentionControls) : []
+    return section ? networkMenu(section, request.folded, mentionControls, support["conversation-reset"]) : []
   }
+  if (request.kind === "orderReset") return orderReset(session.getState(), request.channelsOf)
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
     const room = buffers.find((entry) => entry.id === active)
@@ -983,8 +990,7 @@ export function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
-    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, { ...roomMoves(room, peers, peers.indexOf(room)), mentionControls })
+    return roomMenu(room, network, preferences, { ...roomMoves(session.getState(), room.id, request.collapsed ?? { overview: false, networks: [] }), mentionControls })
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {

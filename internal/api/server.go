@@ -184,6 +184,8 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Put("/buffers/{buffer}/muted", server.scoped((*Server).muteBuffer))
 				bounded.Put("/buffers/{buffer}/mentions", server.scoped((*Server).excludeMentions))
 				bounded.Put("/buffers/{buffer}/order", server.scoped((*Server).orderBuffers))
+				bounded.Put("/buffers/{buffer}/place", server.scoped((*Server).moveConversation))
+				bounded.Post("/conversations/reset", server.scoped((*Server).resetConversations))
 				bounded.Put("/buffers/{buffer}/relays", server.scoped((*Server).setRelay))
 				bounded.Put("/buffers/{buffer}/previews", server.scoped((*Server).choosePreviews))
 				bounded.Get("/buffers/{buffer}/preview", server.scoped((*Server).linkPreview))
@@ -465,6 +467,34 @@ func (s *Server) orderBuffers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.chat.OrderBuffers(r.Context(), id, order); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) moveConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var move domain.ConversationMove
+	if !decode(w, r, &move) {
+		return
+	}
+	if err := s.chat.MoveConversation(r.Context(), id, move); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) resetConversations(w http.ResponseWriter, r *http.Request) {
+	var reset domain.ConversationReset
+	if !decode(w, r, &reset) {
+		return
+	}
+	if err := s.chat.ResetConversations(r.Context(), reset); err != nil {
 		s.fail(w, err)
 		return
 	}

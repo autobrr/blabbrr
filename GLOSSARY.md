@@ -177,3 +177,7 @@ _Avoid_ endpoint, subscription
 **Relay limit**
 
 The number of alerts the push relay accepts for one blabbrr account across all its phones per UTC day and per minute. The relay tracks this by VAPID public key.
+
+**Pinned**
+
+A single ordered list of the channels and private chats you pin across your networks. Each conversation keeps its own network. Its place in Pinned is separate from its place among unpinned conversations.

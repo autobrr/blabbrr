@@ -508,3 +508,252 @@ fn network_problem_dots() {
         .expect("problem dot while stream reconnects");
     assert_eq!(dot.fill, danger());
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs moves pins across networks"]
+fn mixed_pins() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("room-7").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    let names = |s: &Window, rooms: &[usize]| -> Vec<String> {
+        let name = |index: &usize| s.chat.channels[*index].name.clone();
+        rooms.iter().map(name).collect()
+    };
+    let shown = |s: &Window| {
+        let sidebar = &s.chat.sidebar;
+        json!({"pinned":names(s, &sidebar.pinned),"direct":names(s, &sidebar.direct)})
+    };
+    let painted = |rt: &mut Runtime<Window>| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let sidebar = &rt.state.chat.sidebar;
+        let rows: Vec<_> = sidebar
+            .pinned
+            .iter()
+            .chain(&sidebar.direct)
+            .map(|index| {
+                let id = rt.state.chat.channels[*index].id;
+                rt.find(&format!("room-{id}")).unwrap().1
+            })
+            .collect();
+        assert!(rows.is_sorted_by(|a, b| a < b), "{rows:?}");
+    };
+    let id = |rt: &Runtime<Window>, name: &Value| {
+        let mut rooms = rt.state.chat.channels.iter();
+        rooms.find(|room| room.name == *name).unwrap().id
+    };
+    assert_eq!(shown(&rt.state), web["initial"]);
+    assert!(rt.state.chat.sidebar.pinned_badge.is_none());
+    painted(&mut rt);
+    click(&mut rt, "composer");
+    rt.key(Key::Text("kept while moving".into()).into());
+    rt.frame(0.016);
+    for (step, (action, keys)) in items(&web["steps"]).iter().zip([
+        ("Up", true),
+        ("Up", false),
+        ("Down", true),
+        ("Up", false),
+        ("Up", false),
+    ]) {
+        let room = id(&rt, &step["name"]);
+        let row = format!("room-{room}");
+        if keys {
+            rt.update(|_, tx| tx.focus(&row, true));
+            rt.frame(0.016);
+            keyboard_menu(&mut rt);
+        } else {
+            room_menu(&mut rt, room);
+        }
+        assert_eq!(menu_labels(&rt, "room-action-"), step["menu"]);
+        click(&mut rt, &format!("room-action-{action}"));
+        let refused = "The list changed. Try moving the conversation again.";
+        let last = step == items(&web["steps"]).last().unwrap();
+        wait_for(&mut rt, |s| {
+            json!(shown(s)["pinned"]) == step["pinned"]
+                && shown(s)["direct"] == step["direct"]
+                && (!last || s.chat.session_notice.as_deref() == Some(refused))
+        });
+        painted(&mut rt);
+        if keys {
+            assert_focused(&rt, &row);
+        }
+    }
+    click(&mut rt, "muted-networks");
+    let quiet = &rt.state.chat.sidebar.quiet[0].rooms;
+    assert_eq!(names(&rt.state, quiet), ["fir"]);
+    click(&mut rt, "muted-networks");
+    advance_fixture();
+    wait_for(&mut rt, |s| shown(s) == web["older"]);
+    painted(&mut rt);
+    advance_fixture();
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.networks[0].name == "East");
+    assert_eq!(shown(&rt.state), web["older"]);
+    painted(&mut rt);
+    assert_eq!(rt.state.draft.text, "kept while moving");
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs moves and sorts one list at a time"]
+fn list_orders() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    rt.state.settings["theme"] = json!("meridian");
+    let shown = |s: &Window| {
+        let sidebar = &s.chat.sidebar;
+        let names = |rooms: &[usize]| -> Vec<String> {
+            let name = |index: &usize| s.chat.channels[*index].name.clone();
+            rooms.iter().map(name).collect()
+        };
+        let network = |id| names(&sidebar.section(id).unwrap().rooms);
+        json!({"north":network(1),"south":network(2),"direct":names(&sidebar.direct)})
+    };
+    let painted = |rt: &mut Runtime<Window>, ids: &[u64]| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let rows: Vec<_> = ids
+            .iter()
+            .map(|id| rt.find(&format!("room-{id}")).unwrap().1)
+            .collect();
+        assert!(rows.is_sorted_by(|a, b| a < b), "{rows:?}");
+    };
+    let menu = |rt: &mut Runtime<Window>, control: &str, prefix: &str| {
+        rt.update(|_, tx| tx.focus(control, true));
+        rt.frame(0.016);
+        keyboard_menu(rt);
+        menu_labels(rt, prefix)
+    };
+    let asked = |rt: &mut Runtime<Window>, expected: &Value| {
+        rt.settle_all();
+        rt.frame(0.016);
+        assert_focused(rt, "cancel-reset");
+        for width in [1280., 390.] {
+            rt.set_viewport((width, 800.), 1.);
+            rt.settle_all();
+            rt.frame(0.016);
+            let expected = &expected[(width as u32).to_string()];
+            let elements = rt.elements();
+            let find = |key: &str| {
+                let mut shown = elements.iter().filter(|e| !e.exiting);
+                shown.find(|e| e.key.as_deref() == Some(key)).unwrap()
+            };
+            assert_eq!(find("reset-order").role, "alertdialog");
+            for (key, text) in [("alert-title", "title"), ("alert-warning", "warning")] {
+                assert_eq!(find(key).text.as_deref(), expected[text].as_str());
+            }
+            for (i, key) in ["cancel-reset", "confirm-reset"].iter().enumerate() {
+                assert_eq!(find(key).label.as_deref(), expected["buttons"][i].as_str());
+            }
+            compare_boxes(rt, &elements, &expected["boxes"], width);
+        }
+        rt.set_viewport((1280., 800.), 1.);
+        rt.settle_all();
+        rt.frame(0.016);
+    };
+
+    wait_until(&mut rt, |rt| {
+        rt.find("room-3").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    assert_eq!(shown(&rt.state), web["initial"]);
+    rt.settle_all();
+    rt.frame(0.016);
+    compare_boxes(&rt, &rt.elements(), &web["heading"], 1280.);
+    click(&mut rt, "composer");
+    rt.key(Key::Text("kept while sorting".into()).into());
+    rt.frame(0.016);
+
+    click(&mut rt, "fold-1");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("room-11").is_none());
+    let labels = menu(&mut rt, "room-5", "room-action-");
+    assert_eq!(labels, web["channelMenu"]);
+    click(&mut rt, "room-action-Up");
+    wait_for(&mut rt, |s| shown(s) == web["moved"]);
+    painted(&mut rt, &[5, 3]);
+    assert_focused(&rt, "room-5");
+    click(&mut rt, "fold-1");
+    painted(&mut rt, &[5, 11, 3]);
+
+    let labels = menu(&mut rt, "network-1", "network-action-");
+    assert_eq!(labels, web["networkLabels"]);
+    click(&mut rt, "network-action-Reset");
+    asked(&mut rt, &web["channels"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none());
+    assert_focused(&rt, "network-1");
+    assert_eq!(shown(&rt.state), web["moved"]);
+    click(&mut rt, "manage-1-trigger");
+    click(&mut rt, "network-action-Reset");
+    click(&mut rt, "confirm-reset");
+    wait_for(&mut rt, |s| {
+        s.overlay.is_none() && shown(s) == web["sortedChannels"]
+    });
+    painted(&mut rt, &[11, 5, 3]);
+    assert_focused(&rt, "manage-1-trigger");
+
+    let labels = menu(&mut rt, "directClosed", "direct-action-");
+    assert_eq!(labels, web["directLabels"]);
+    click(&mut rt, "direct-action-Reset");
+    asked(&mut rt, &web["chats"]);
+    click(&mut rt, "cancel-reset");
+    assert!(rt.state.overlay.is_none());
+    assert_focused(&rt, "directClosed");
+    assert_eq!(shown(&rt.state), web["sortedChannels"]);
+    click(&mut rt, "manage-direct-trigger");
+    click(&mut rt, "direct-action-Reset");
+    click(&mut rt, "confirm-reset");
+    wait_for(&mut rt, |s| {
+        s.overlay.is_none() && shown(s) == web["sortedDirect"]
+    });
+    painted(&mut rt, &[9, 8]);
+    assert_focused(&rt, "manage-direct-trigger");
+    menu(&mut rt, "room-8", "room-action-");
+    click(&mut rt, "room-action-Up");
+    wait_for(&mut rt, |s| shown(s) == web["movedAgain"]);
+    painted(&mut rt, &[8, 9]);
+    assert_focused(&rt, "room-8");
+
+    menu(&mut rt, "network-2", "network-action-");
+    click(&mut rt, "network-action-Reset");
+    click(&mut rt, "confirm-reset");
+    wait_for(&mut rt, |s| !s.form.error.is_empty());
+    rt.frame(0.016);
+    let alert = rt.elements().into_iter().find(|e| e.role == "alert");
+    assert_eq!(alert.unwrap().text.as_deref(), web["refusal"].as_str());
+    assert_eq!(shown(&rt.state), web["movedAgain"]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.016);
+    assert!(rt.state.overlay.is_none() && rt.state.form.error.is_empty());
+
+    let unread = |s: &Window| {
+        let mut rooms = s.chat.channels.iter();
+        rooms.find(|room| room.id == 9).unwrap().unread
+    };
+    advance_fixture();
+    wait_for(&mut rt, |s| shown(s) == web["arrived"] && unread(s) == 1);
+    painted(&mut rt, &[14, 11, 5, 3]);
+    painted(&mut rt, &[8, 9, 15]);
+    advance_fixture();
+    advance_fixture();
+    wait_for(&mut rt, |s| unread(s) == 0);
+    assert_eq!(shown(&rt.state), web["arrived"]);
+    let pins = &rt.state.chat.sidebar.pinned;
+    let pins: Vec<_> = pins
+        .iter()
+        .map(|index| rt.state.chat.channels[*index].id)
+        .collect();
+    assert_eq!(pins, [16]);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.sidebar.direct.is_empty());
+    assert!(rt.find("directClosed").is_none());
+    click(&mut rt, "manage-direct-trigger");
+    click(&mut rt, "direct-action-Reset");
+    asked(&mut rt, &web["chats"]);
+    click(&mut rt, "cancel-reset");
+    assert_focused(&rt, "manage-direct-trigger");
+    assert_eq!(rt.state.draft.text, "kept while sorting");
+}

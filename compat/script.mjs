@@ -16,6 +16,7 @@ import compat from "../internal/compat/compat.json"
 const build = { version: process.env.BLABBRR__VERSION, minimumServerVersion: compat.minimumServerVersion }
 const account = { username: "silt", password: "correct horse battery" }
 const channel = "#script"
+const annex = "#annex"
 const chatter = 130
 const stepLimitMs = 15_000
 
@@ -323,6 +324,76 @@ export async function play({ root, irc, version }) {
       session.excludeMentions(server().id, false)
       await until(() => !server().mentionsExcluded, "network notices in Mentions")
       assert.equal(alerts.length, 2, "A message outside Mentions sent an alert")
+    }
+
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, true)
+      await until(() => pinned().pinned, "a pinned conversation")
+    }
+    const pinsSwapped = () => conversation().place > room().place
+    if (state().support["conversation-order"]) {
+      assert(!pinsSwapped(), "The newest pin did not go first")
+      const past = { from: "pinned", to: "pinned", view: "mixed", after: room().id }
+      session.moveConversation(conversation().id, past)
+      await until(pinsSwapped, "a private chat to move below a channel")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", visible: [room().id, conversation().id], before: room().id })
+      await until(() => !pinsSwapped(), "a move that another device made")
+      await api.moveConversation(conversation().id, { from: "pinned", to: "pinned", view: "mixed", edge: "end" })
+      await until(pinsSwapped, "a move to the end")
+      await until(() => answers["event conversations-ordered"] && answers["event buffers-ordered"], "the orders for newer and older clients")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert(pinsSwapped(), "The order was lost on the way back")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the move")
+      await members()
+    }
+    for (const pinned of [room, conversation]) {
+      session.orderBuffer(pinned().id, false)
+      await until(() => !pinned().pinned, "an unpinned conversation")
+    }
+
+    if (state().support["conversation-order"]) {
+      const listed = (kind) => state().buffers.filter((buffer) => buffer.kind === kind && !buffer.closed && !buffer.pinned)
+        .sort((left, right) => left.place - right.place).map((buffer) => buffer.name)
+      const swapped = async (kind, move) => {
+        const before = listed(kind)
+        const [first, last] = before.map((name) => state().buffers.find((buffer) => buffer.name === name))
+        await move(last.id, first)
+        await until(() => listed(kind).join() === before.toReversed().join(), "a move inside the list of kind " + kind)
+      }
+      const ordinary = { channel: { from: "channels", to: "channels", view: "network", network: room().network }, query: { from: "direct", to: "direct", view: "direct" } }
+      for (const [text, kind] of [["/join " + annex, "channel"], ["/query ash", "query"]]) {
+        await session.command(room().id, text)
+        await until(() => listed(kind).length === 2, "a second conversation after " + text)
+      }
+      for (const [kind, list] of Object.entries(ordinary)) {
+        await swapped(kind, (id, first) => session.moveConversation(id, { ...list, before: first.id }))
+        await swapped(kind, (id, first) => api.moveConversation(id, { ...list, visible: [first.id, id], before: first.id }))
+      }
+      if (state().support["conversation-reset"]) {
+        const sorted = { channel: [annex, channel], query: ["ash", "zeph"] }
+        for (const [kind, reset] of [["channel", () => session.resetConversations(room().network)], ["query", () => api.resetConversations(null)]]) {
+          const [other] = Object.keys(ordinary).filter((name) => name !== kind)
+          for (const list of [kind, other]) {
+            if (listed(list).join() === sorted[list].join()) await swapped(list, (id, first) => session.moveConversation(id, { ...ordinary[list], before: first.id }))
+          }
+          const kept = listed(other)
+          await reset()
+          await until(() => listed(kind).join() === sorted[kind].join(), "the automatic order of kind " + kind)
+          assert.deepEqual(listed(other), kept, "A reset changed the other list")
+        }
+      }
+      const orders = Object.keys(ordinary).map(listed)
+      await settled()
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      assert.deepEqual(Object.keys(ordinary).map(listed), orders, "The order was lost on the way back")
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after the moves")
+      await members()
     }
 
     const emoticons = !state().preferences.emoticons

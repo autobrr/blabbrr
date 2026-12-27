@@ -802,6 +802,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
         thread::spawn(move || {
+            let mut live = Vec::new();
             for mut stream in listener.incoming().flatten() {
                 let mut request = Vec::new();
                 let mut buf = [0; 4096];
@@ -833,6 +834,19 @@ mod tests {
                 }
                 let line = head.lines().next().unwrap_or_default();
                 let (status, body) = answer(line, &request[head.len()..]);
+                if line.starts_with("GET /api/events") && status == "200 OK" {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n\r\n{body}"
+                    );
+                    live.push(stream);
+                    continue;
+                }
+                if line.starts_with("PUT /api/buffers/")
+                    || line.starts_with("POST /api/conversations/reset ")
+                {
+                    live.clear();
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1126,6 +1140,255 @@ mod tests {
         folder
     }
 
+    type Requests = Arc<Mutex<Vec<(String, Value)>>>;
+
+    fn phone_with_pins(
+        features: &'static str,
+        sent: impl Fn(bool) -> &'static str + Send + Sync + 'static,
+    ) -> (Recorder, Client, Requests) {
+        let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let requests = asked.clone();
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/version ") => ("200 OK", features),
+            _ if line.starts_with("GET /api/events") => (
+                "200 OK",
+                sent(moved.load(std::sync::atomic::Ordering::Relaxed)),
+            ),
+            _ if line.starts_with("PUT /api/buffers/")
+                || line.starts_with("POST /api/conversations/reset ") =>
+            {
+                let path = line.split(' ').nth(1).unwrap().to_owned();
+                let body = serde_json::from_slice(body).unwrap();
+                requests.lock().unwrap().push((path, body));
+                moved.store(true, std::sync::atomic::Ordering::Relaxed);
+                ("204 No Content", "")
+            }
+            _ => ("404 Not Found", r#"{"error":"no such endpoint"}"#),
+        });
+        let host = Recorder::default();
+        let build = Build::stamped("1.5.0", "1.0.0");
+        let client = Client::start_build(host.clone(), std::env::temp_dir(), build);
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        host.wait("update", |update| {
+            update["sidebar"]["pinned"]
+                .as_array()
+                .is_some_and(|pins| !pins.is_empty())
+        });
+        (host, client, asked)
+    }
+
+    fn pinned(update: &Value) -> Vec<&str> {
+        let Some(pins) = update["sidebar"]["pinned"].as_array() else {
+            return vec![];
+        };
+        pins.iter()
+            .filter_map(|pin| update["channels"][pin.as_u64()? as usize]["name"].as_str())
+            .collect()
+    }
+
+    fn step(menu: &Value, command: &str) -> Option<String> {
+        let groups = menu["groups"].as_array()?;
+        let mut items = groups.iter().filter_map(Value::as_array).flatten();
+        let item = items.find(|item| item["command"] == command)?;
+        item["label"].as_str().map(str::to_owned)
+    }
+
+    macro_rules! pinned_rooms {
+        ($order:literal) => {
+            concat!(
+                "event: snapshot\ndata: ",
+                r##"{"head":0,"networks":[
+                    {"id":1,"name":"North","nick":"fox","phase":"ready","revision":1},
+                    {"id":2,"name":"South","nick":"fox","phase":"ready","muted":true,"revision":1}],
+                "buffers":[
+                    {"id":11,"network":1,"kind":"channel","name":"#lounge","pinned":true,"position":1,"readUpTo":0,"newest":0,"unread":0,"mentions":0},
+                    {"id":12,"network":1,"kind":"channel","name":"#help","pinned":true,"position":2,"readUpTo":0,"newest":0,"unread":0,"mentions":0},
+                    {"id":21,"network":2,"kind":"query","name":"wren","pinned":true,"position":1,"readUpTo":0,"newest":9,"unread":3,"mentions":0}]"##,
+                $order,
+                "}\n\n"
+            )
+        };
+    }
+
+    fn one_line(raw: String) -> &'static str {
+        let (head, body) = raw.split_once("data: ").unwrap();
+        let body: String = body.trim_end().split('\n').map(str::trim).collect();
+        Box::leak(format!("{head}data: {body}\n\n").into_boxed_str())
+    }
+
+    #[test]
+    fn the_phone_moves_a_private_chat_between_pins_of_other_networks() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,
+            |moved| {
+                one_line(if moved {
+                    pinned_rooms!(r#","order":{"pinned":[11,21,12],"channels":[],"direct":[]}"#)
+                        .into()
+                } else {
+                    pinned_rooms!(r#","order":{"pinned":[11,12,21],"channels":[],"direct":[]}"#)
+                        .into()
+                })
+            },
+        );
+        let first = host.wait("update", |update| pinned(update).len() == 3);
+        assert_eq!(pinned(&first), ["#lounge", "#help", "wren"]);
+        let quiet = &first["channels"][2];
+        assert_eq!(
+            (
+                &quiet["muted"],
+                &quiet["badge"],
+                &first["sidebar"]["pinnedBadge"]
+            ),
+            (&json!(true), &Value::Null, &Value::Null)
+        );
+
+        let menu = client.ask(json!({"kind":"roomMenu","id":21}));
+        assert_eq!(step(&menu, "up").as_deref(), Some("Move up"));
+        assert_eq!(step(&menu, "down"), None);
+        assert_eq!(
+            menu["up"],
+            json!({"from":"pinned","to":"pinned","view":"mixed","before":12})
+        );
+        let tabs = client
+            .ask(json!({"kind":"roomMenu","id":12,"collapsed":{"overview":true,"networks":[]}}));
+        assert_eq!(
+            tabs["up"],
+            json!({"from":"pinned","to":"pinned","view":"channels","before":11})
+        );
+
+        client.send(json!({"op":"orderBuffer","room":21,"pinned":true,"over":menu["up"]}));
+        host.wait("update", |update| {
+            update["sidebar"]["pinned"] == json!([0, 2, 1])
+        });
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [("/api/buffers/21/place".to_owned(), menu["up"].clone())]
+        );
+    }
+
+    fn listed(channels: [u64; 2], direct: [u64; 2]) -> &'static str {
+        let room = |id: u64, network: u64, kind: &str, name: &str| json!({"id":id,"network":network,"kind":kind,"name":name,"pinned":id == 11,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let network = |id: u64, name: &str| json!({"id":id,"name":name,"nick":"fox","phase":"ready","revision":1});
+        let snapshot = json!({
+            "head": 0,
+            "networks": [network(1, "North"), network(2, "South")],
+            "buffers": [
+                room(11, 1, "channel", "#lounge"), room(12, 1, "channel", "#help"), room(13, 1, "channel", "#den"),
+                room(21, 2, "query", "wren"), room(14, 1, "query", "ash"),
+            ],
+            "order": {"pinned":[11],"channels":channels,"direct":direct},
+        });
+        Box::leak(format!("event: snapshot\ndata: {snapshot}\n\n").into_boxed_str())
+    }
+
+    #[test]
+    fn the_phone_sorts_one_list_after_asking() {
+        for (list, channels, direct, sorted, body) in [
+            (
+                json!(1),
+                [13, 12],
+                [21, 14],
+                [["#den", "#help"], ["wren", "ash"]],
+                json!({"list":"channels","network":1}),
+            ),
+            (
+                Value::Null,
+                [12, 13],
+                [14, 21],
+                [["#help", "#den"], ["ash", "wren"]],
+                json!({"list":"direct"}),
+            ),
+        ] {
+            let before = listed([12, 13], [21, 14]);
+            let after = listed(channels, direct);
+            let (host, client, asked) = phone_with_pins(
+                r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-reset"]}"#,
+                move |sorted| if sorted { after } else { before },
+            );
+            let first = host.wait("update", |update| update["sidebar"]["pinned"] == json!([0]));
+            let shown = |update: &Value| {
+                let sidebar = &update["sidebar"];
+                let channels = update.get("channels").unwrap_or(&first["channels"]);
+                [&sidebar["following"][0]["rooms"], &sidebar["direct"]].map(|rooms| {
+                    let rooms = rooms.as_array().into_iter().flatten();
+                    let name = |room: &Value| channels[room.as_u64()? as usize]["name"].as_str();
+                    rooms
+                        .filter_map(name)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+            };
+            assert_eq!(shown(&first), [["#help", "#den"], ["wren", "ash"]]);
+            let menu = client.ask(json!({"kind":"networkMenu","id":1,"folded":false}));
+            assert!(step(&json!({"groups":menu}), "reset").is_some());
+            let direct = &first["sidebar"]["directMenu"];
+            assert!(step(&json!({"groups":direct}), "reset").is_some());
+            let nothing = client.ask(json!({"kind":"orderReset","channelsOf":2}));
+            assert_eq!(nothing, Value::Null);
+            let prompt = client.ask(json!({"kind":"orderReset","channelsOf":list}));
+            for text in ["title", "warning", "cancel"] {
+                assert!(prompt[text].as_str().is_some_and(|text| !text.is_empty()));
+            }
+            assert!(asked.lock().unwrap().is_empty(), "asking sorted the list");
+
+            client.send(json!({"op":"call","id":1,"method":"resetConversations","args":[list]}));
+            let last = host.wait("update", |update| shown(update) == sorted);
+            assert_eq!(last["sidebar"]["pinned"], json!([0]));
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [("/api/conversations/reset".to_owned(), body)]
+            );
+        }
+    }
+
+    #[test]
+    fn the_phone_hides_sorting_on_an_older_server() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,
+            |_| listed([12, 13], [21, 14]),
+        );
+        let first = host.wait("update", |update| update["sidebar"]["pinned"] == json!([0]));
+        assert_eq!(first["sidebar"]["directMenu"], json!([]));
+        let menu = client.ask(json!({"kind":"networkMenu","id":1,"folded":false}));
+        assert!(step(&json!({"groups":menu}), "edit").is_some());
+        assert_eq!(step(&json!({"groups":menu}), "reset"), None);
+        for list in [json!(1), Value::Null] {
+            let prompt = client.ask(json!({"kind":"orderReset","channelsOf":list}));
+            assert_eq!(prompt, Value::Null);
+        }
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_phone_keeps_the_older_moves_on_an_older_server() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.4.0","minimumClientVersion":"1.0.0","features":[]}"#,
+            |_| one_line(pinned_rooms!("").into()),
+        );
+        host.wait("update", |update| {
+            pinned(update) == ["#lounge", "#help", "wren"]
+        });
+        let private = client.ask(json!({"kind":"roomMenu","id":21}));
+        assert_eq!((step(&private, "up"), step(&private, "down")), (None, None));
+        let menu = client.ask(json!({"kind":"roomMenu","id":12}));
+        assert_eq!(step(&menu, "down"), None);
+        client.send(json!({"op":"orderBuffer","room":12,"pinned":true,"over":menu["up"]}));
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked.lock().unwrap().is_empty() {
+            assert!(Instant::now() < until, "the older move was never sent");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(
+                "/api/buffers/12/order".to_owned(),
+                json!({"buffers":[12,11],"pinned":true})
+            )]
+        );
+    }
+
     #[test]
     fn signs_in_through_the_provider_and_redeems_the_code_with_its_verifier() {
         redeems_through_the_provider(false);
@@ -1271,6 +1534,71 @@ mod tests {
             assert_eq!(editor["form"]["invalid"], Value::Null);
             assert_no_catalog(&editor);
         }
+    }
+
+    #[test]
+    fn the_phone_closes_a_private_chat_with_the_last_trailing_swipe() {
+        const EVENTS: &str = concat!(
+            "event: snapshot\ndata: ",
+            r##"{"head":3,"networks":[{"id":1,"name":"North","nick":"fox","phase":"ready","revision":1}],"buffers":["##,
+            r##"{"id":2,"network":1,"kind":"query","name":"River","readUpTo":0,"newest":3,"unread":2,"mentions":0},"##,
+            r##"{"id":3,"network":1,"kind":"query","name":"Fern","pinned":true,"muted":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0},"##,
+            r##"{"id":4,"network":1,"kind":"channel","name":"#chat","readUpTo":0,"newest":0,"unread":0,"mentions":0}]}"##,
+            "\n\n"
+        );
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let server = fixture(move |line, body| match line {
+            _ if line.starts_with("GET /api/auth/me ") => ("200 OK", r#"{"username":"fox"}"#),
+            _ if line.starts_with("GET /api/events") => ("200 OK", EVENTS),
+            _ => {
+                if String::from_utf8_lossy(body).contains("/close") {
+                    seen.lock().unwrap().push((
+                        line.to_owned(),
+                        serde_json::from_slice::<Value>(body).unwrap(),
+                    ));
+                }
+                ("404 Not Found", r#"{"error":"no such endpoint"}"#)
+            }
+        });
+        let host = Recorder::default();
+        let client = Client::start(host.clone(), std::env::temp_dir());
+        client.send(json!({"op":"connect","server":server,"remember":false}));
+        let update = host.wait("update", |update| {
+            update["channels"]
+                .as_array()
+                .is_some_and(|rooms| rooms.len() == 3)
+        });
+        let trailing = ["River", "Fern", "#chat"].map(|name| {
+            let rooms = update["channels"].as_array().unwrap();
+            let room = rooms.iter().find(|room| room["name"] == name).unwrap();
+            room["swipes"]["trailing"].clone()
+        });
+        assert_eq!(
+            trailing[0],
+            json!([{"command":"mute","label":"Mute"},{"command":"pin","label":"Pin"},{"command":"close","label":"Close"}])
+        );
+        assert_eq!(
+            trailing[1],
+            json!([{"command":"unmute","label":"Unmute"},{"command":"unpin","label":"Unpin"},{"command":"close","label":"Close"}])
+        );
+        assert_eq!(
+            trailing[2],
+            json!([{"command":"mute","label":"Mute"},{"command":"pin","label":"Pin"}])
+        );
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "showing the action sends nothing"
+        );
+        client.send(json!({"op":"command","room":2,"text":"/close"}));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while sent.lock().unwrap().is_empty() && std::time::Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let sent = sent.lock().unwrap();
+        let (line, body) = sent.first().expect("the server receives the command");
+        assert!(line.starts_with("POST /api/buffers/2/"), "{line}");
+        assert_eq!(body["text"], "/close");
     }
 
     #[test]

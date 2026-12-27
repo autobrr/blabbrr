@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
+import { baseUrl, measureControls, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
@@ -85,6 +85,74 @@ async function measure(name, panel) {
     dialogs[name + width] = await frame.boundingBox()
     assert.equal(await frame.evaluate((node) => node.scrollWidth <= node.clientWidth), true, name + width)
   }
+}
+
+async function closeFromRows() {
+  const composer = page.locator(".composer textarea")
+  const line = (name) => page.locator(".sidebar .room-row", { has: page.locator(".room-name", { hasText: name }) })
+  const parts = (row) => row.evaluate((node) => {
+    const outer = node.getBoundingClientRect()
+    return Object.fromEntries([".room", ".room-name", ".room-network", ".room-close"].map((selector) => {
+      const box = node.querySelector(selector)?.getBoundingClientRect()
+      return [selector.slice(1), box ? [box.x - outer.x, box.y - outer.y, box.width, box.height] : null]
+    }))
+  })
+  const shown = (button) => button.evaluate((node) => getComputedStyle(node).opacity === "1")
+  const title = () => page.locator(".stage-title h1").textContent()
+  const samples = {}
+  for (const [name, label] of [["CopperComet", "ordinary"], ["BlueMoon", "selected"]]) {
+    const row = line(name)
+    const button = row.locator(".room-close")
+    await page.mouse.move(700, 500)
+    assert.equal(await shown(button), false)
+    const idle = await parts(row)
+    await row.hover()
+    assert.equal(await shown(button), true)
+    assert.deepEqual(await parts(row), idle, "Showing Close must not move the row")
+    const [left, , width] = idle["room-network"]
+    assert(left + width <= idle["room-close"][0], "Close leaves the network name visible")
+    await button.hover()
+    assert.equal(await shown(button), true)
+    const [style] = await measureControls(button)
+    samples[label] = { bounds: idle["room-close"], row: idle.room[3], name: await button.getAttribute("aria-label"), ink: style.ink }
+  }
+  assert.equal(await line("#help").locator(".room-close").count(), 0)
+  const kept = "still writing"
+  for (const [state, enter, leave] of [["ordinary"], ["pinned", "Pin conversation", "Unpin conversation"], ["muted", "Mute CopperComet", "Unmute CopperComet"]]) {
+    const row = line("CopperComet")
+    const choose = async (label) => {
+      await menuFor("CopperComet")
+      const saved = page.waitForResponse(response => response.request().method() === "PUT")
+      await page.getByRole("menuitem", { name: label, exact: true }).click()
+      assert.ok((await saved).ok())
+    }
+    if (enter) await choose(enter)
+    await composer.fill(kept)
+    await page.mouse.move(700, 500)
+    await row.locator(".room").focus()
+    await page.keyboard.press("Shift+Tab")
+    await row.locator(".room").focus()
+    assert.equal(await shown(row.locator(".room-close")), true, "Keyboard focus shows Close")
+    await page.keyboard.press("Tab")
+    await row.locator(".room-close").and(page.locator(":focus")).waitFor()
+    await page.keyboard.press(state === "pinned" ? "Space" : "Enter")
+    await row.waitFor({ state: "detached" })
+    assert.equal(await title(), "BlueMoon")
+    assert.equal(await composer.inputValue(), kept)
+    await page.keyboard.press("Tab")
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".sidebar-scroll")), true, "Tab stays in the chat list after closing a chat")
+    await composer.fill("/query CopperComet")
+    await composer.press("Enter")
+    await page.locator(".stage-title h1", { hasText: "CopperComet" }).waitFor()
+    await page.getByText("Hello from Chromium", { exact: true }).first().waitFor()
+    assert.equal(await page.locator('[data-group="pinned"] .room', { hasText: "CopperComet" }).count(), Number(state === "pinned"))
+    assert.equal(await row.locator(".room[data-muted]").count(), Number(state === "muted"))
+    if (leave) await choose(leave)
+    await line("BlueMoon").locator(".room").click()
+    await page.locator(".stage-title h1", { hasText: "BlueMoon" }).waitFor()
+    await composer.fill("")
+  }
+  return samples
 }
 
 async function deleteRoom(name) {
@@ -584,7 +652,7 @@ try {
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
   const moveRoom = async (label) => {
     await menuFor("BlueMoon")
-    const result = page.waitForResponse(response => response.url().endsWith("/order") && response.request().method() === "PUT")
+    const result = page.waitForResponse(response => response.url().endsWith(label.startsWith("Move") ? "/place" : "/order") && response.request().method() === "PUT")
     await page.getByRole("menuitem", { name: label, exact: true }).click()
     assert.ok((await result).ok())
   }
@@ -618,6 +686,7 @@ try {
     await page.waitForFunction(name => Array.from(document.querySelectorAll(".sidebar .room-name"))
       .find(node => ["CopperComet", "BlueMoon"].includes(node.textContent))?.textContent === name, first)
   }
+  conversations.close = await closeFromRows()
   await page.setViewportSize({ width: 390, height: 844 })
   const closeChat = page.locator(".stage-head").getByRole("button", { name: "Close private chat" })
   await closeChat.click()

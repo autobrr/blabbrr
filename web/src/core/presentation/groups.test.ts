@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buffer, networkPhases, type NetworkStatus } from "@/protocol"
+import { buffer, networkPhases, type Buffer, type NetworkStatus } from "@/protocol"
 
 import { groupNetworks, placed } from "./groups"
 import { networkControls, networkMenu, roomActivity, sidebarFor, unreadTarget } from "./sidebar"
@@ -231,5 +231,16 @@ describe("networkMenu", () => {
         })
       }
     }
+  })
+
+  it("offers to sort the channels of a network that has some outside Pinned", () => {
+    const channel = (id: number, extra = {}) => buffer.parse({ id, network: 1, name: `#room${id}`, kind: "channel", readUpTo: 0, newest: 0, unread: 0, mentions: 0, ...extra })
+    const offered = (rooms: readonly Buffer[], canReset: boolean) => {
+      const [section] = sidebarFor([network(1)], rooms, null, false).following
+      return networkMenu(section!, true, false, canReset).flat().filter((item) => item.command === "reset")
+    }
+    expect(offered([channel(1), channel(2)], true)).toEqual([expect.objectContaining({ opensDialog: true, destructive: false })])
+    expect(offered([channel(1), channel(2)], false)).toEqual([])
+    expect(offered([channel(1, { pinned: true }), channel(2, { closed: true }), channel(3, { kind: "query" })], true)).toEqual([])
   })
 })

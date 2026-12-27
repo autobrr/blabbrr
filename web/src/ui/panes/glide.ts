@@ -1,4 +1,4 @@
-import { paneWheel } from "@/core/presentation"
+import { paneWheel, slop } from "@/core/presentation"
 
 import { drag, nearest, position, release, type Pane } from "./settle"
 
@@ -6,7 +6,6 @@ const glideMs = 150
 const frameMs = 1000 / 60
 const catchUpMs = 25
 const maxSlideMs = 250
-const slop = 8
 
 type Swipe = {
   readonly origin: Pane

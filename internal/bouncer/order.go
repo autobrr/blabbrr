@@ -11,18 +11,70 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
+const (
+	conversationsChanged = "the conversation list changed. Try moving it again"
+	nothingToReset       = "this list has no conversations to sort"
+)
+
 func (b *Bouncer) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrInvalid, conversationsChanged), func(ctx context.Context) (history.Arrangement, error) {
+		return b.store.OrderBuffers(ctx, id, order)
+	})
+}
+
+func (b *Bouncer) MoveConversation(ctx context.Context, id domain.BufferID, move domain.ConversationMove) error {
+	if !move.Valid() {
+		return fmt.Errorf("%w: choose one place in the list that shows the conversation", ErrInvalid)
+	}
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrRefused, conversationsChanged), func(ctx context.Context) (history.Arrangement, error) {
+		return b.store.MoveConversation(ctx, id, move)
+	})
+}
+
+func (b *Bouncer) ResetConversations(ctx context.Context, reset domain.ConversationReset) error {
+	if !reset.Valid() {
+		return fmt.Errorf("%w: choose the channels of one network or the direct messages", ErrInvalid)
+	}
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrRefused, nothingToReset), func(ctx context.Context) (history.Arrangement, error) {
+		return b.store.ResetConversations(ctx, reset)
+	})
+}
+
+func (b *Bouncer) arrange(ctx context.Context, stale error, save func(context.Context) (history.Arrangement, error)) error {
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
-		if err := b.store.OrderBuffers(ctx, id, order); err != nil {
-			if errors.Is(err, history.ErrNotFound) {
-				return struct{}{}, fmt.Errorf("%w: the conversation list changed. Try moving it again", ErrInvalid)
-			}
+		saved, err := save(ctx)
+		if errors.Is(err, history.ErrNotFound) {
+			return struct{}{}, stale
+		}
+		if err != nil {
 			return struct{}{}, err
 		}
-		b.hub.Publish(order)
+		events := []domain.Event{saved.Order}
+		for _, group := range saved.Groups {
+			events = append(events, group)
+		}
+		b.hub.Publish(events...)
 		return struct{}{}, nil
 	})
 	return err
+}
+
+func (b *Bouncer) publishRooms(ctx context.Context, rooms ...domain.Buffer) {
+	if len(rooms) == 0 {
+		return
+	}
+	var known *domain.ConversationsOrdered
+	if order, err := b.reader.ConversationOrder(ctx); err != nil {
+		b.log.Warn().Err(err).Msg("could not read the order of new conversations; devices place them last until they reconnect")
+	} else {
+		known = &order
+	}
+	events := make([]domain.Event, 0, len(rooms))
+	for _, room := range rooms {
+		events = append(events, domain.BufferChanged{Buffer: room, Order: known})
+		known = nil
+	}
+	b.hub.Publish(events...)
 }
 
 func (b *Bouncer) OrderNetworks(ctx context.Context, wanted []domain.NetworkID) ([]domain.NetworkID, error) {

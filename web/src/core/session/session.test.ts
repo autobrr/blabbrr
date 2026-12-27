@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "search-zone": true, "mention-controls": true, "user-identity": true }),
+    support: createApi().support,
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -75,6 +75,8 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
+    moveConversation: () => Promise.resolve(),
+    resetConversations: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
     readMentions: () => Promise.reject(new Error("Unexpected mention read")),
@@ -3051,6 +3053,140 @@ describe("signing in", () => {
     built.session.orderBuffer(3, false)
     expect(saves.at(-1)).toEqual([3, [3, 2], false])
     built.session.stop()
+  })
+
+  describe("one order for every network", () => {
+    const second = { ...network, id: 2, name: "Other" }
+    const buffers = [
+      buffer(1, { name: "#alpha", pinned: true, position: 1 }), buffer(2, { name: "#beta", pinned: true, position: 2 }),
+      buffer(3, { name: "fern", kind: "query", network: 2, pinned: true, position: 1 }),
+      buffer(4, { name: "amy", kind: "query", network: 2 }), buffer(5, { name: "zoe", kind: "query" }), buffer(6, { name: "#a", network: 2 }),
+    ]
+    const order = { pinned: [1, 3, 2], channels: [6], direct: [5, 4] }
+    const past = { from: "pinned", to: "pinned", view: "mixed", before: 1 } as const
+    const listed = (built: Rig) => {
+      const placed = built.session.getState().buffers.filter((entry) => entry.place !== undefined).sort((left, right) => left.place! - right.place!)
+      return [placed.filter((entry) => entry.pinned), placed.filter((entry) => !entry.pinned && entry.kind === "query")].map((list) => list.map((entry) => entry.id))
+    }
+    const opened = (api: Partial<SessionOptions["api"]> = {}, sent: Partial<Snapshot> = { order }) => started([], { networks: [network, second], buffers, ...sent }, api)
+
+    it("takes the order from the snapshot, from either update and again after a reconnect", async () => {
+      const built = await opened()
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      built.emit({ type: "conversationsOrdered", order: { ...order, pinned: [3, 2, 1] } })
+      expect(listed(built)).toEqual([[3, 2, 1], [5, 4]])
+      built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: true })
+      expect(listed(built)).toEqual([[3, 2, 1], [5, 4]])
+      built.emit({ type: "conversationsOrdered", order: { pinned: [3, 5, 2, 1], channels: [6], direct: [4] } })
+      expect(listed(built)).toEqual([[3, 5, 2, 1], [4]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order, head: 0, preferences: defaultPreferences } })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+    })
+
+    it("places a chat that opens later and keeps the place of one that changes", async () => {
+      const built = await opened()
+      built.emit({ type: "conversationsOrdered", order: { ...order, direct: [5, 7, 4] } })
+      built.emit({ type: "buffer", buffer: buffer(7, { name: "bay", kind: "query" }) })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 7, 4]])
+      built.emit({ type: "buffer", buffer: { ...buffers[2]!, muted: true } })
+      built.emit({ type: "networksOrdered", networks: [2, 1] })
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 7, 4]])
+    })
+
+    it("sends one move, waits for the order and explains a refusal", async () => {
+      const sent: unknown[] = []
+      const replies: Deferred<void>[] = []
+      const built = await opened({ moveConversation: (...args) => { sent.push(args); return new Promise((resolve, reject) => replies.push({ resolve, reject })) } })
+      built.session.moveConversation(3, past)
+      expect(sent).toEqual([[3, past]])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try moving the conversation again.")
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      built.session.moveConversation(3, past)
+      replies[1]!.reject(new ApiError("offline", "Offline"))
+      await built.flush()
+      expect(built.session.getState().notice).toContain("Could not move")
+    })
+
+    it("sorts one list on request and keeps every row still when chat arrives", async () => {
+      const sent: unknown[] = []
+      const built = await opened({ resetConversations: (...args) => { sent.push(args); return Promise.resolve() } })
+      await built.session.submitForm(built.session.resetConversations(null))
+      await built.session.submitForm(built.session.resetConversations(2))
+      expect(sent).toEqual([[null], [2]])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      const sorted = { ...order, direct: [4, 5] }
+      built.emit({ type: "conversationsOrdered", order: sorted })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "message", message: message(9, { buffer: 5 }) })
+      expect(built.session.getState().buffers.find((entry) => entry.id === 5)).toMatchObject({ newest: 9, unread: 1 })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order: sorted, head: 9, preferences: defaultPreferences } })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+    })
+
+    it("leaves the order alone and passes on the reason when a reset is refused", async () => {
+      const built = await opened({ resetConversations: () => Promise.reject(new ApiError("rejected", "those conversations are no longer in the list")) })
+      await expect(built.session.submitForm(built.session.resetConversations(2))).rejects.toThrow("those conversations are no longer in the list")
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      expect(built.session.getState().notice).toBeNull()
+    })
+
+    it("keeps moves and hides Sort when a web tab reconnects to a server with only moves", async () => {
+      const api = createApi({ exchange: () => Promise.reject(new Error("Unexpected reset request")) })
+      const built = await opened({ support: api.support, resetConversations: api.resetConversations })
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      const offered = () => {
+        const { support } = built.session.getState()
+        return [support["conversation-order"], support["conversation-reset"]]
+      }
+      expect(offered()).toEqual([true, false])
+      const current = { ...snapshot, order, features: ["conversation-order", "conversation-reset"] }
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(offered()).toEqual([true, false])
+      await expect(built.session.resetConversations(null)).rejects.toThrow("Update the blabbrr server")
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(offered()).toEqual([false, false])
+      built.emit({ type: "snapshot", resumed: true, snapshot: current })
+      expect(offered()).toEqual([true, true])
+    })
+
+    it("switches move requests when a web tab reconnects across server versions", async () => {
+      const sent: unknown[] = []
+      const built = await opened({
+        orderBuffers: (...args) => { sent.push(args); return Promise.resolve() },
+        moveConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      })
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(built.session.getState().support["conversation-order"]).toBe(false)
+      built.session.moveConversation(2, past)
+      expect(sent).toEqual([[2, [2, 1], true]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(built.session.getState().support["conversation-order"]).toBe(true)
+      built.session.moveConversation(3, past)
+      expect(sent[1]).toEqual([3, past])
+    })
+
+    it("uses the older request and order with an older server", async () => {
+      const saves: unknown[] = []
+      const built = await opened({
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "user-identity": false }),
+        orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
+        moveConversation: () => Promise.reject(new Error("An older server got the new request")),
+      }, {})
+      const pinned = () => built.session.getState().buffers.filter((entry) => entry.pinned).map((entry) => entry.id)
+      expect(pinned()).toEqual([1, 2, 3])
+      expect(listed(built)).toEqual([[], []])
+      built.session.moveConversation(2, past)
+      expect(saves).toEqual([[2, [2, 1], true]])
+      built.emit({ type: "buffersOrdered", buffers: [2, 1], pinned: true })
+      expect(pinned()).toEqual([2, 1, 3])
+    })
   })
 
   it("expires temporary mutes and Do Not Disturb without clearing permanent mutes or unread messages", async () => {

@@ -9,10 +9,11 @@ const people = { fox: "user-fox", elm: "user-elm" }
 const site = "blabbrr.appearance:"
 const plain = "blabbrr"
 
-export function identityServer() {
+export function identityServer(snapshot) {
   let person = null
   let identified = true
   const writes = []
+  const features = () => ["mention-controls", ...(identified ? ["user-identity"] : [])]
   const account = () => JSON.stringify({ username: person, ...(identified ? { userId: people[person] } : {}) })
   const respond = (address, res) => {
     const path = address.replace(/^\/other(?=\/)/, "")
@@ -31,7 +32,10 @@ export function identityServer() {
       identified = !identified
       res.writeHead(204).end()
     } else if (path === "/api/version") {
-      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls", ...(identified ? ["user-identity"] : [])] }))
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: features() }))
+    } else if (path === "/api/events") {
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write("event: snapshot\ndata: " + JSON.stringify({ ...snapshot, features: features() }) + "\n\n")
     } else if (path === "/api/auth/check-setup") res.end('{"setupRequired":false}')
     else if (path === "/api/auth/me") {
       if (person === null) res.writeHead(401).end('{"error":"Sign in again."}')

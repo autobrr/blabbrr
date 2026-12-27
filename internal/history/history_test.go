@@ -225,7 +225,8 @@ func TestConversationOrder(t *testing.T) {
 		}
 	}
 	move := func(id domain.BufferID, pinned bool, ordered ...domain.BufferID) error {
-		return r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+		_, err := r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+		return err
 	}
 	if err := move(r.help, false, r.help, r.lounge); err != nil {
 		t.Fatal(err)

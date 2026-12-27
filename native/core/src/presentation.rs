@@ -443,7 +443,7 @@ impl Palette {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub struct Collapsed {
     pub pinned: bool,
     pub direct: bool,
@@ -1157,8 +1157,8 @@ pub struct QuietChoice {
 
 #[derive(Deserialize)]
 pub struct RoomMenu {
-    pub up: Option<u64>,
-    pub down: Option<u64>,
+    pub up: Option<Value>,
+    pub down: Option<Value>,
     pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
@@ -1172,6 +1172,14 @@ pub struct DeletionPrompt {
     pub cancel: String,
     pub confirm: DeletionConfirm,
     pub ready: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OrderReset {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: DeletionConfirm,
 }
 
 #[derive(Deserialize)]
@@ -1277,8 +1285,8 @@ impl Chat {
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
     }
-    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
-        self.query(json!({"kind":"roomMenu","id":room}))
+    pub fn room_menu(&self, room: u64, collapsed: &Collapsed) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room,"collapsed":collapsed}))
     }
     pub fn deletion(&self, room: u64, messages: Option<u64>) -> Option<DeletionPrompt> {
         self.query(json!({"kind":"deletion","id":room,"messages":messages}))
@@ -1438,6 +1446,7 @@ pub struct Sidebar {
     pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
+    pub direct_menu: Vec<Vec<CommandItem<NetworkCommand>>>,
     pub pinned_badge: Option<Badge>,
     pub direct_badge: Option<Badge>,
     pub networks_badge: Option<Badge>,
@@ -1506,6 +1515,9 @@ impl Chat {
     }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
+    pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
+        self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

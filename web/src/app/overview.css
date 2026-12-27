@@ -125,9 +125,13 @@
   display: none;
 }
 
+.phone-overview .room-row {
+  --side-row: 44px;
+}
+
 .phone-overview .room {
   min-block-size: 44px;
-  padding-inline: 10px;
+  padding-inline: 10px var(--room-end, 10px);
 }
 
 .phone-overview .network-head {

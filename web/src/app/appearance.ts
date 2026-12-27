@@ -58,7 +58,10 @@ export function appearanceStore(view: Window): Store {
     },
     follow(changed) {
       const elsewhere = ({ key }: StorageEvent) => {
-        if (key === null || key.startsWith(prefix)) changed()
+        if (key === null) unsaved.clear()
+        else if (key.startsWith(prefix)) unsaved.delete(key)
+        else return
+        changed()
       }
       view.addEventListener("storage", elsewhere)
       return () => view.removeEventListener("storage", elsewhere)

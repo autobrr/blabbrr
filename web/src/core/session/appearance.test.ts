@@ -20,7 +20,7 @@ const older = (username: string): Account => ({ username, uploadLimit: 1 })
 
 function device(legacy: unknown = null) {
   const values = new Map<string, string>(legacy === null ? [] : [["legacy", JSON.stringify(legacy)]])
-  const tabs = new Map<object, () => void>()
+  const tabs = new Map<object, (key: string) => void>()
   const waiting: Array<() => void> = []
   let writes = 0
   const full = { on: false }
@@ -28,9 +28,6 @@ function device(legacy: unknown = null) {
   const open = (host: Server, site = "https://chat.example/", more: Partial<SessionOptions> = {}, queued = false) => {
     const self = {}
     const unsaved = new Map<string, string>()
-    const tell = () => {
-      for (const [tab, changed] of [...tabs]) if (tab !== self) changed()
-    }
     const store: AppearanceStore = {
       read: (key) => JSON.parse(unsaved.get(key) ?? values.get(key) ?? "null") as unknown,
       write(key, value) {
@@ -42,11 +39,14 @@ function device(legacy: unknown = null) {
         unsaved.delete(key)
         if (value === null) values.delete(key)
         else values.set(key, JSON.stringify(value))
-        tell()
+        for (const [tab, changed] of [...tabs]) if (tab !== self) changed(key)
         return true
       },
       follow(changed) {
-        tabs.set(self, changed)
+        tabs.set(self, (key) => {
+          unsaved.delete(key)
+          changed()
+        })
         return () => tabs.delete(self)
       },
       ...(queued ? { exclusive: (run) => new Promise<void>((resolve) => waiting.push(() => { run(); resolve() })) } : {}),
@@ -528,6 +528,44 @@ describe("a server without user IDs", () => {
     await first.session.signOut()
     await first.signIn(modern("ada", "a0"))
     expect(first.state()).toMatchObject({ choices: { theme: "nord" }, offer: null })
+  })
+
+  it("uses the new account ID when the server updates while a web tab is signed out", async () => {
+    const desk = device()
+    const tab = desk.open(server(older("ada")))
+    await tab.start()
+    const snapshot = { networks: [], buffers: [], head: 0, preferences: defaultPreferences }
+    tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: [] } })
+    tab.session.chooseAppearance({ theme: "nord" })
+    await tab.session.signOut()
+
+    await tab.signIn(modern("ada", "a1"))
+    expect(tab.state()).toMatchObject({ choices: {}, offer: { gate: true } })
+    tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: ["user-identity"] } })
+    await tab.session.answerAppearance("keep")
+    expect(desk.saved("user:")).toEqual(["user:https://chat.example/#a1"])
+    expect(desk.saved("local:")).toEqual([])
+    await tab.session.signOut()
+    await tab.signIn(modern("ada", "a1"))
+    expect(tab.state()).toMatchObject({ choices: { theme: "nord" }, offer: null })
+  })
+
+  it("offers the local look when a reconnect returns the new ID before the feature list", async () => {
+    const desk = device()
+    const host = server(older("ada"))
+    const tab = desk.open(host)
+    await tab.start()
+    const snapshot = { networks: [], buffers: [], head: 0, preferences: defaultPreferences }
+    tab.stream()?.onStatus("live")
+    tab.stream()?.onEvent({ type: "snapshot", resumed: false, snapshot: { ...snapshot, features: [] } })
+    tab.session.chooseAppearance({ theme: "nord" })
+    host.account = modern("ada", "a1")
+    tab.stream()?.onStatus("reconnecting")
+    await flush()
+    expect(tab.offer()).toBeNull()
+    tab.stream()?.onEvent({ type: "snapshot", resumed: true, snapshot: { ...snapshot, features: ["user-identity"] } })
+    expect(tab.state()).toMatchObject({ choices: { theme: "nord" }, offer: { gate: false } })
+    expect(desk.saved("user:")).toEqual([])
   })
 
   it("does not trust an ID that a native client’s version check did not confirm", async () => {
