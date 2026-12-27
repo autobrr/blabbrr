@@ -5986,6 +5986,110 @@ describe("closing private chats together", () => {
     expect(asked[0]!.chats).toEqual([version(2), { ...version(3), stateVersion: 8 }])
   })
 
+  it("closes the chat that was open when the person selected it and goes to its network", async () => {
+    const home = buffer(5, { kind: "server", name: "North" })
+    const { built, session, asked, answer, closing } = await managing([], [buffer(1), home, chat(2), chat(3)])
+    session.open(2)
+    session.chooseChats([2, 3], true)
+    const done = session.closeChats([])
+    expect(asked[0]!.ids).toEqual([2, 3])
+    built.emit(closed(2))
+    built.emit(closed(3))
+    answer(0)
+    await done
+    expect(closing().result).toEqual({ closed: 2, left: new Map() })
+    expect(session.getState().active).toBe(5)
+  })
+
+  it("leaves a chat that opened after it was selected until the person selects it again", async () => {
+    const { session, asked, closing } = await managing([2])
+    session.open(2)
+    await session.closeChats([])
+    expect(asked).toEqual([])
+    expect(closing().result?.left).toEqual(new Map([[2, "skipped"]]))
+    session.chooseChats([2], true)
+    void session.closeChats([])
+    expect(asked[0]!.ids).toEqual([2])
+  })
+
+  it("takes exceptions as they were selected and keeps them out once they change", async () => {
+    const exceptions = [chat(2, { pinned: true, muted: true }), chat(3, { unread: 2, mentions: 1, readUpTo: 1 }), chat(4)]
+    const { built, session, asked, closing } = await managing([2, 3], [buffer(1), ...exceptions])
+    const [, unread] = closing().chosen.values()
+    built.emit({ type: "message", message: message(9, { buffer: 3 }) })
+    session.chooseChats([2, 3, 4], true)
+    expect(closing().chosen.get(3)).toBe(unread)
+    void session.closeChats([])
+    expect(asked[0]!.chats).toEqual([{ ...version(2), pinned: true }, { ...version(3), unread: 2, mentions: 1, readUpTo: 1 }, version(4)])
+  })
+
+  it("closes only the drafts that the person confirmed", async () => {
+    const { session, asked, answer, closing } = await managing([2, 3, 4])
+    const done = session.closeChats([2, 3], [2])
+    expect(asked[0]!.ids).toEqual([2, 4])
+    answer(0)
+    await done
+    expect(closing().result).toEqual({ closed: 2, left: new Map([[3, "skipped"]]) })
+  })
+
+  it("never selects a chat with unsent work", async () => {
+    const { built, session, closing } = await managing([])
+    session.send(2, { text: "waiting", quote: "auto" })
+    session.send(3, { text: "refused", quote: "auto" })
+    built.sends[1]!.reject(new ApiError("rejected", "no"))
+    void session.attach(4, [{ name: "a.png", size: 3, file: null }], () => {})
+    await built.flush()
+    session.chooseChats([2, 3, 4], true)
+    expect(closing().chosen.size).toBe(0)
+  })
+
+  it("never selects a chat with a failed upload that waits for an answer", async () => {
+    const { built, session, closing } = await managing([])
+    void session.attach(4, [{ name: "a.txt", size: 3, file: new File(["abc"], "a.txt") }], () => {})
+    await built.flush()
+    built.uploads[0]!.reject(new ApiError("malformed", "reply lost"))
+    await built.flush()
+    expect(session.getState().uploads.get(4)).toMatchObject({ failure: "unconfirmed" })
+    session.chooseChats([3, 4], true)
+    expect([...closing().chosen.keys()]).toEqual([3])
+  })
+
+  it("keeps a chat whose draft starts before its part is sent", async () => {
+    const many = Array.from({ length: 204 }, (_, index) => chat(index + 10))
+    const { built, session, asked, answer, closing } = await managing(many.map(({ id }) => id), [buffer(1), ...many])
+    const done = session.closeChats([212], [212])
+    for (const id of [10, 211, 212]) session.drafting(id)
+    answer(0)
+    await built.flush()
+    expect(asked[1]!.ids).toEqual([210, 212, 213])
+    answer(1)
+    await done
+    expect(closing().result).toEqual({ closed: 203, left: new Map([[211, "skipped"]]) })
+  })
+
+  it("takes the activity time from the newest message by number", async () => {
+    const built = await started([], { ...all, buffers: [buffer(1), chat(2, { newestAt: 9000 }), chat(3, { newest: 0 })] })
+    const at = () => built.session.getState().buffers.slice(1).map(({ newest, newestAt }) => [newest, newestAt])
+    built.emit({ type: "message", message: message(5, { buffer: 2, ts: 100 }) })
+    built.emit({ type: "message", message: message(6, { buffer: 3, ts: 100 }) })
+    built.emit({ type: "message", message: message(5, { buffer: 2, ts: 700 }) })
+    expect(at()).toEqual([[5, 100], [6, 100]])
+    built.emit({ type: "buffer", buffer: chat(2, { newest: 3, newestAt: 50, historyVersion: 3 }) })
+    built.emit({ type: "buffer", buffer: chat(3, { newest: 0, historyVersion: 3 }) })
+    expect(at()).toEqual([[3, 50], [0, undefined]])
+  })
+
+  it("compares chats without their activity time", async () => {
+    const { built, session, asked, closing } = await managing([2])
+    const done = session.closeChats([])
+    expect(asked[0]!.chats).toEqual([version(2)])
+    asked[0]!.reject(new ApiError("offline", "Lost"))
+    await built.flush()
+    again(built, [buffer(1), chat(2, { newestAt: 1 })])
+    await done
+    expect(closing().result?.left).toEqual(new Map([[2, "failed"]]))
+  })
+
   it("sends nothing to a server that cannot close chats together", async () => {
     const built = await started([], { ...all, features: [] }, {
       support: createApi({ exchange: () => Promise.reject(new Error("Unexpected request")) }).support,

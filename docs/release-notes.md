@@ -120,7 +120,7 @@ You can now close a private chat while you read another conversation. Point to t
 
 ### Close several private chats
 
-Choose [Manage direct messages](chat.md#close-several-private-chats) to close read chats across networks. You can check your selection before closing. A message that arrives in the meantime keeps its chat open and unread.
+In [Manage direct messages](chat.md#close-several-private-chats), filter by network or nickname and select chats across several networks. You can include pins, unread chats and drafts. Check the totals before you close them. A message that arrives in the meantime keeps its chat open and unread.
 
 ### Delete a conversation
 

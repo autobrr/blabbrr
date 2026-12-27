@@ -87,6 +87,9 @@ func TestClosingChatsReachesTheOtherDeviceAndSkipsANewLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(laptop.next(t, "buffer").data), &closed); err != nil || closed.ID != zeph.ID || !closed.Closed {
 		t.Fatalf("the other device heard %+v (%v)", closed, err)
 	}
+	if closed.NewestAt == 0 {
+		t.Error("the closed chat lost the time of its newest line")
+	}
 	var read domain.ReadState
 	if err := json.Unmarshal([]byte(laptop.next(t, "read").data), &read); err != nil || read.Buffer != zeph.ID || read.ReadUpTo != zeph.Newest || read.Unread != 0 {
 		t.Fatalf("the other device read %+v (%v)", read, err)

@@ -85,6 +85,7 @@ var unreadInBuffer = fmt.Sprintf(`CASE WHEN EXISTS (SELECT 1 FROM message_log WH
 
 var bufferSelect = fmt.Sprintf(`SELECT b.id, b.network_id, b.name, b.kind, b.muted OR n.muted, b.muted_until, b.pinned, b.position, b.closed, b.read_upto, b.mentions_upto, b.read_version, b.state_version,
 	coalesce((SELECT max(id) FROM message_log WHERE buffer_id = b.id), 0),
+	CASE WHEN b.kind = 'query' THEN coalesce((SELECT ts FROM message_log WHERE id = (SELECT max(id) FROM message_log WHERE buffer_id = b.id)), 0) ELSE 0 END,
 	%s,
 	%s,
 	%s,
@@ -356,7 +357,7 @@ func loadBuffer(ctx context.Context, db queryer, id domain.BufferID) (domain.Buf
 func scanBuffer(row interface{ Scan(...any) error }) (domain.Buffer, error) {
 	var buffer domain.Buffer
 	var kind, topicStyle, previews, readMentions string
-	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.StateVersion, &buffer.Newest, &buffer.Unread, &buffer.Mentions, &readMentions,
+	err := row.Scan(&buffer.ID, &buffer.Network, &buffer.Name, &kind, &buffer.Muted, &buffer.MutedUntil, &buffer.Pinned, &buffer.Position, &buffer.Closed, &buffer.ReadUpTo, &buffer.MentionsUpTo, &buffer.ReadVersion, &buffer.StateVersion, &buffer.Newest, &buffer.NewestAt, &buffer.Unread, &buffer.Mentions, &readMentions,
 		&buffer.Topic.Text, &topicStyle, &buffer.Topic.By, &buffer.Topic.At, &previews, &buffer.HistoryVersion, &buffer.ExpiredThrough,
 		&buffer.MentionsExcluded, &buffer.MentionsVersion, &buffer.MentionsThrough)
 	if errors.Is(err, sql.ErrNoRows) {

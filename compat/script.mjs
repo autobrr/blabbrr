@@ -452,6 +452,28 @@ export async function play({ root, irc, version }) {
       peer.say("one last thing", "silt")
       await until(() => !chat("zeph").closed, "a new line to bring the chat back")
       await readAll("zeph")
+
+      const drafted = chat("zeph").id
+      for (const accepted of [[], [drafted]]) {
+        session.manageChats()
+        session.chooseChats([drafted], true)
+        await session.closeChats([drafted], accepted)
+        assert.deepEqual(results(), { closed: accepted.length, left: new Map(accepted.length ? [] : [[drafted, "skipped"]]) }, "Closing did not follow the confirmed drafts")
+      }
+      await until(() => chat("zeph").closed, "a chat with a confirmed draft to close")
+      peer.say("and one more", "silt")
+      await until(() => !chat("zeph").closed, "a second line to bring the chat back")
+      await readAll("zeph")
+      session.stop()
+      ;({ api, session } = start())
+      await live()
+      if (chat("zeph").newestAt !== undefined) {
+        const { messages } = await api.page(chat("zeph").id, { latest: true }, 10)
+        assert.equal(chat("zeph").newestAt, messages.at(-1).ts, "The activity time is not that of the newest line")
+      }
+      session.open(room().id)
+      await line("line " + chatter, "the newest page after closing chats")
+      await members()
     }
 
     const emoticons = !state().preferences.emoticons

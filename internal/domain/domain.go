@@ -266,6 +266,7 @@ type Buffer struct {
 	ReadMentions   []MessageID   `json:"readMentions,omitempty"`
 	ReadUpTo       MessageID     `json:"readUpTo"`
 	Newest         MessageID     `json:"newest"`
+	NewestAt       UnixMilli     `json:"newestAt,omitzero"`
 	Unread         int           `json:"unread"`
 	Mentions       int           `json:"mentions"`
 	Topic          Topic         `json:"topic,omitzero"`
