@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/ircconn"
 	"github.com/s0up4200/blabbrr/internal/moderation"
 )
 
@@ -81,16 +82,21 @@ func (b *Bouncer) Powers(ctx context.Context, buffer domain.BufferID) (Powers, e
 // nick that is refused does not keep the others from their turn, and the answer
 // names everyone who may not have got the change.
 func (b *Bouncer) moderateEach(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
+	session, done, err := b.speaker(network)
+	if err != nil {
+		return Moderated{}, err
+	}
+	defer done()
 	nicks := strings.Fields(action.Nick)
 	if !slices.Contains([]moderation.Kind{moderation.Op, moderation.Deop, moderation.Voice, moderation.Devoice}, action.Kind) || len(nicks) < 2 {
-		return b.moderate(ctx, network, channel, action)
+		return b.moderateOn(ctx, session, network, channel, action)
 	}
 	all := Moderated{Confirmed: true}
 	refused := false
 	var told []string
 	for _, nick := range nicks {
 		action.Nick = nick
-		one, err := b.moderate(ctx, network, channel, action)
+		one, err := b.moderateOn(ctx, session, network, channel, action)
 		if err != nil && !errors.Is(err, moderation.ErrRefused) {
 			return Moderated{}, err
 		}
@@ -111,11 +117,16 @@ func (b *Bouncer) moderateEach(ctx context.Context, network domain.NetworkID, ch
 }
 
 func (b *Bouncer) moderate(ctx context.Context, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
-	session, err := b.sessionOf(network)
+	session, done, err := b.speaker(network)
 	if err != nil {
 		return Moderated{}, err
 	}
-	err = b.offline(session.Moderate(ctx, channel, action))
+	defer done()
+	return b.moderateOn(ctx, session, network, channel, action)
+}
+
+func (b *Bouncer) moderateOn(ctx context.Context, session *ircconn.Session, network domain.NetworkID, channel string, action moderation.Action) (Moderated, error) {
+	err := b.offline(session.Moderate(ctx, channel, action))
 	if errors.Is(err, moderation.ErrNoAnswer) {
 		return Moderated{Note: moderation.Sentence(err)}, nil
 	}

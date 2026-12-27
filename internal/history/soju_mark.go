@@ -39,6 +39,8 @@ type MessageSpan struct {
 }
 
 type MarkedChats struct {
+	// Began is when blabbrr first looked, on the clock of this computer.
+	Began domain.UnixMilli `json:"began,omitzero"`
 	// First names the chats that live chat had heard from when Floor was only
 	// the time of the first live message. What soju has before is old.
 	First []string `json:"first,omitempty"`
@@ -267,9 +269,13 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 	if err != nil {
 		return SojuDeletion{}, fmt.Errorf("encode when network %d was elsewhere: %w", buffer.Network, err)
 	}
-	seen := ` AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
-	if buffer.Kind == domain.BufferChannel {
-		seen = ""
+	// soju has neither what the server refused nor what came over a direct
+	// connection, so their times say nothing about its messages.
+	seen := ` AND flags&` + strconv.Itoa(flagRefused|flagDirect) + `=0`
+	// Neither does your own message, which has your time until its answer comes.
+	private := ` AND echoed_ts IS NULL AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
+	if buffer.Kind != domain.BufferChannel {
+		seen += private
 	}
 	var newest domain.UnixMilli
 	at := time.Now()
@@ -284,17 +290,24 @@ func (m SojuMark) deletionOf(ctx context.Context, tx *sql.Tx, buffer domain.Buff
 		return SojuDeletion{}, err
 	}
 	folded := domain.Fold(buffer.Name)
-	sentTo := func(target string, at domain.UnixMilli, text string) {
-		if deleted.Unechoed == nil {
-			deleted.Unechoed = make(map[string][]HiddenMessage)
+	deleted.Unechoed = make(map[string][]HiddenMessage)
+	sentTo := func(message domain.Message, at domain.UnixMilli) {
+		deleted.Unechoed[folded] = append(deleted.Unechoed[folded], UnechoedMessage(at, message.Text))
+		if part, said, labeled := cutLabel(message.Text, folded); labeled {
+			target := domain.Fold(part)
+			deleted.Unechoed[target] = append(deleted.Unechoed[target], UnechoedMessage(at, said))
 		}
-		deleted.Unechoed[target] = append(deleted.Unechoed[target], UnechoedMessage(at, text))
 	}
 	for _, message := range unechoed {
-		sentTo(folded, message.Time, message.Text)
-		if part, said, labeled := cutLabel(message.Text, folded); labeled {
-			sentTo(domain.Fold(part), message.Time, said)
-		}
+		sentTo(message, message.Time)
+	}
+	// soju has it at the time of the answer.
+	answered, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.echoed_ts>?`+notElsewhere, buffer.ID, deleted.Until-confirmWithin, deleted.Until, string(elsewhere))
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	for _, message := range answered {
+		sentTo(message, message.Echoed.At)
 	}
 	return deleted, nil
 }
@@ -377,6 +390,8 @@ type CopySearch struct {
 type Copy struct {
 	ID   domain.MessageID
 	Held int
+	// Unconfirmed is set when the message was saved without an answer.
+	Unconfirmed bool
 }
 
 func NewCopies(whole bool) *Copies {
@@ -391,7 +406,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		if err != nil {
 			return nil, err
 		}
-		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND m.flags&?!=0`, room, from, to, flagConversational)
+		saved, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE `+heardBetween+` AND m.flags&?=?`, room, from, to, flagConversational|flagRefused|flagDirect, flagConversational)
 		if err != nil {
 			return nil, err
 		}
@@ -400,7 +415,7 @@ func (r *Reader) SojuCopies(ctx context.Context, search CopySearch) (*Copies, er
 		}
 	}
 	if search.Person != "" {
-		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts BETWEEN ? AND ? AND `+messageKind+`=?`, search.Server, from, to, string(domain.KindNotice))
+		notices, err := queryMessages(ctx, r.db, messageSelect+messageFrom+` WHERE `+heardBetween+` AND `+messageKind+`=? AND m.flags&?=0`, search.Server, from, to, string(domain.KindNotice), flagRefused|flagDirect)
 		if err != nil {
 			return nil, err
 		}
@@ -479,7 +494,7 @@ func (c *Copies) Take(draft Draft) (Copy, bool) {
 		return Copy{}, false
 	}
 	if at < c.saved {
-		return Copy{ID: c.lines[at].id, Held: -1}, true
+		return Copy{ID: c.lines[at].id, Held: -1, Unconfirmed: c.lines[at].unconfirmed}, true
 	}
 	return Copy{Held: at - c.saved}, true
 }

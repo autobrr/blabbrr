@@ -28,9 +28,14 @@ type operation struct {
 	generation uint64
 	update     func(context.Context, *network)
 	line       *ircconn.Line
-	released   bool
-	missed     bool
-	members    *membership
+	// direct is your nick on the direct connection that a line came from while
+	// the network can still go back to soju.
+	direct string
+	// waiting is the row that the line waited in until now.
+	waiting  int64
+	released bool
+	missed   bool
+	members  *membership
 }
 
 type membership struct {
@@ -93,10 +98,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 		if op.run != nil {
 			flush()
 			switch {
-			case ctx.Err() == nil:
-				op.run(ctx)
 			case op.finish:
 				op.run(incoming)
+			case ctx.Err() == nil:
+				op.run(ctx)
 			case op.refuse != nil:
 				op.refuse()
 			}
@@ -137,7 +142,8 @@ func (b *Bouncer) process(ctx context.Context) error {
 				forgotten = err == nil && !open
 			}
 			if !forgotten && err == nil {
-				draft, err = b.draft(incoming, running, *op.line, 0, flush)
+				draft, err = b.draft(incoming, running, *op.line, op.direct, 0, flush)
+				draft.Direct, draft.Waiting = op.direct != "", op.waiting
 			}
 			switch {
 			case forgotten:
@@ -147,6 +153,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
+			case op.line.Repeated && op.line.Self && b.confirmSaved(incoming, draft, flush):
+				op.line.Settle(true)
+				running.live.prepare(op.line).finish(nil)
 			case b.logging.Skips(op.network, draft.Buffer, draft.Kind):
 				// IRC clients still need the line to keep up with the
 				// channel. The stored lines before it go out first.
@@ -208,6 +217,20 @@ func (b *Bouncer) process(ctx context.Context) error {
 		return fmt.Errorf("could not finish saving incoming messages before shutdown: %w", context.DeadlineExceeded)
 	}
 	return nil
+}
+
+// confirmSaved takes a line of our own that soju repeats as the answer to a
+// message that was saved without one before the connection dropped.
+func (b *Bouncer) confirmSaved(ctx context.Context, draft history.Draft, flush func()) bool {
+	id, err := b.reader.Unconfirmed(ctx, draft)
+	if err == nil {
+		flush()
+		err = b.confirm(ctx, id, draft.Time, draft.MsgID)
+	}
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		b.log.Error().Err(err).Msg("could not match a line of our own with a saved message")
+	}
+	return err == nil
 }
 
 func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
@@ -298,7 +321,7 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 	if err != nil {
 		return domain.Message{}, err
 	}
-	draft, err := b.draft(ctx, running, line, replyTo, nil)
+	draft, err := b.draft(ctx, running, line, "", replyTo, nil)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -310,13 +333,13 @@ func (b *Bouncer) ingest(ctx context.Context, id domain.NetworkID, line ircconn.
 	return stored[0], nil
 }
 
-func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line, replyTo domain.MessageID, flush func()) (history.Draft, error) {
+func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line, ownNick string, replyTo domain.MessageID, flush func()) (history.Draft, error) {
 	bufferID, name, kind, err := b.bufferFor(ctx, running, line.Target, flush)
 	if err != nil {
 		return history.Draft{}, err
 	}
 	b.mu.RLock()
-	ownNick := running.status.Nick
+	ownNick = cmp.Or(ownNick, running.status.Nick)
 	b.mu.RUnlock()
 	relayed := b.relayed(ctx, bufferID, name, line, flush)
 	said := line
@@ -341,6 +364,7 @@ func (b *Bouncer) draft(ctx context.Context, running *network, line ircconn.Line
 		Role:        line.Role,
 		Self:        line.Self,
 		Unconfirmed: line.Unconfirmed,
+		Refused:     line.Refused,
 		MsgID:       line.MsgID,
 		Highlight:   !line.Self && !line.Quiet && line.Kind.Conversational() && (kind == domain.BufferQuery || line.Command == "INVITE" || b.pings(said.Text, ownNick)) && !sameNick(relayed.Speaker, ownNick),
 		Reply:       reply,

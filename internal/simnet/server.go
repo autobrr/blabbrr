@@ -73,6 +73,9 @@ type Options struct {
 
 	// Receipts asks for a confirmation after each message, as soju does.
 	Receipts bool
+	// ReceiptsOf asks only the clients with this username. soju answers too
+	// slowly for a busy network.
+	ReceiptsOf string
 }
 
 type Upstream struct {
@@ -86,6 +89,13 @@ type Upstream struct {
 	Nick     string
 	State    string
 	Archive  *Archive
+	Account  string
+	// Modes holds the modes that soju remembers of a channel, such as "+k sesame".
+	Modes map[string]string
+	// RefusesPause and RefusesResume are the errors that BouncerServ answers with.
+	RefusesPause, RefusesResume string
+	// HidesChannels leaves a question about the channels without an answer.
+	HidesChannels func() bool
 	// ChattersOverChannels puts something else among the channels, as soju does
 	// when it has news for the person at that moment.
 	ChattersOverChannels func() bool
@@ -115,6 +125,8 @@ type Server struct {
 	away     map[string]string
 	// hosts holds the user@host a host change gave a nick.
 	hosts map[string]string
+	// paused holds the networks that BouncerServ disabled.
+	paused map[string]bool
 	// realnames holds the real names of people who are not connected.
 	realnames map[string]string
 	heard     func(Heard)
@@ -130,6 +142,7 @@ type Server struct {
 	holdingArchive bool
 	heldArchive    []func()
 	receipts       receipts
+	shift          time.Duration
 	// holdingJoins keeps each JOIN in heldJoins until ReleaseJoins.
 	holdingJoins bool
 	heldJoins    []func()
@@ -157,6 +170,7 @@ type client struct {
 	out        chan string
 	nick       string
 	user       bool
+	username   string
 	registered bool
 	shadow     bool
 	operator   bool
@@ -189,6 +203,7 @@ func Listen(ctx context.Context, address string, options Options) (*Server, erro
 		accounts:  make(map[string]string),
 		away:      make(map[string]string),
 		hosts:     make(map[string]string),
+		paused:    make(map[string]bool),
 		realnames: make(map[string]string),
 	}
 	for _, opts := range options.Channels {
@@ -435,6 +450,13 @@ func (s *Server) Away(nick, message string) {
 	s.away[domain.Fold(nick)] = message
 }
 
+// SetPassword changes the password of an account, for logins from now on.
+func (s *Server) SetPassword(account, password string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Accounts[account] = password
+}
+
 func (s *Server) HoldAnswers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -512,6 +534,9 @@ func (s *Server) ReleaseAnswers() {
 func (s *Server) deliver(nick, command, target, text string, tags map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.nobodyHearsLocked() {
+		return
+	}
 	stamp := s.stampLocked(tags)
 	stamp.account = s.accountOfLocked(nick)
 	if s.archiveLocked(stamp, nick, command, target, text) {
@@ -651,7 +676,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "USER":
 		c.user = true
 		if len(params) >= 4 {
-			c.realname = params[3]
+			c.username, c.realname = params[0], params[3]
 		}
 		s.registerLocked(c)
 	case "METADATA":
@@ -692,17 +717,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 	case "PRIVMSG", "NOTICE":
 		if c.registered && len(params) > 1 {
 			if len(s.options.Upstreams) > 0 && message.Command == "PRIVMSG" && params[0] == "BouncerServ" {
-				for _, upstream := range s.options.Upstreams {
-					if params[1] == "channel status -network "+strconv.Quote(upstream.Name) {
-						lines := slices.Clone(upstream.Channels)
-						if upstream.ChattersOverChannels != nil && upstream.ChattersOverChannels() {
-							lines = append(lines[:max(0, len(lines)-1)], "message in #away: <fern> over here")
-						}
-						for _, line := range lines {
-							s.sendLocked(c, "BouncerServ", "PRIVMSG", c.nick, line)
-						}
-					}
-				}
+				s.serviceLocked(c, params[1])
 				return Heard{}, nil
 			}
 			return s.privmsgLocked(c, message)
@@ -775,7 +790,7 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			s.topicLocked(c, params)
 		}
 	case "MODE":
-		if c.registered && len(params) > 0 {
+		if c.registered && len(params) > 0 && !s.cachedModesLocked(c, params) {
 			s.modeLocked(c, params)
 		}
 	case "KICK":
@@ -892,7 +907,7 @@ func (s *Server) authenticateLocked(c *client, params []string) {
 		return
 	}
 	c.account = fields[1]
-	c.shadow = s.liveArchiveLocked() != nil && strings.HasSuffix(c.account, historyClient)
+	c.shadow = s.liveArchiveLocked() != nil && !s.livesLocked(c)
 	s.numericLocked(c, "900", cmpNick(c.nick)+"!sim@sim", c.account, "You are now logged in as "+c.account)
 	s.numericLocked(c, "903", "SASL authentication successful")
 }
@@ -1288,7 +1303,7 @@ type stamp struct {
 }
 
 func (s *Server) stampLocked(client map[string]string) stamp {
-	now := time.Now()
+	now := time.Now().Add(s.shift)
 	if live := s.liveArchiveLocked(); live != nil {
 		now = live.kept(now)
 	}
@@ -1470,7 +1485,7 @@ func (s *Server) rawLocked(c *client, line string) {
 		return
 	}
 	lines := []string{line}
-	if s.options.Receipts {
+	if s.options.Receipts || s.options.ReceiptsOf != "" && s.options.ReceiptsOf == c.username {
 		if token, asks := s.receipts.ask(line); asks {
 			lines = append(lines, "PING "+token)
 		}

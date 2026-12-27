@@ -3,11 +3,13 @@ package bouncer
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/moderation"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 func TestAKeySetFromBlabbrrIsKeptForTheNextJoin(t *testing.T) {
@@ -91,5 +93,52 @@ func (c chat) becomeOperator(t *testing.T) {
 		case <-deadline.C:
 			t.Fatalf("reader never got op in #lounge: %v", err)
 		}
+	}
+}
+
+func TestAMoveThatBeginsDuringAListOfNicksWaitsForAllOfThem(t *testing.T) {
+	arrived, answer := make(chan struct{}, 4), make(chan struct{})
+	c := startChatOn(t, simnet.Options{Received: func(line string) {
+		if !strings.HasPrefix(line, "MODE #lounge +v") {
+			return
+		}
+		select {
+		case arrived <- struct{}{}:
+		case <-t.Context().Done():
+		}
+		select {
+		case <-answer:
+		case <-t.Context().Done():
+		}
+	}})
+	c.server.Join("zeph", "#lounge")
+	c.server.Join("mira", "#lounge")
+	c.becomeOperator(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.bouncer.Send(t.Context(), SendRequest{Buffer: c.lounge, Text: "/voice zeph mira", ClientTag: "voice"})
+		select {
+		case done <- err:
+		case <-t.Context().Done():
+		}
+	}()
+	<-arrived
+	running, err := c.bouncer.running(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.bouncer.holdSends(running)
+	defer c.bouncer.releaseSends(running)
+	close(answer)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("the rest of the list waits for the move")
+	}
+	if len(arrived) != 1 {
+		t.Errorf("the server heard %d more changes, want one", len(arrived))
 	}
 }

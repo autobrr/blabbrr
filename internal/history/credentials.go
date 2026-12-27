@@ -165,6 +165,19 @@ func sealedValues(ctx context.Context, db queryer) ([]sealedValue, error) {
 			})
 		}
 	}
+	moves, err := storedMoves(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for _, move := range moves {
+		for _, field := range slices.Sorted(maps.Keys(move.stored.Sealed)) {
+			values = append(values, sealedValue{
+				owner: "the move of " + move.stored.Config.Name + " off soju: " + field.Describe(),
+				scope: moveScope(move.network, field),
+				value: move.stored.Sealed[field],
+			})
+		}
+	}
 	var private string
 	err = db.QueryRowContext(ctx, `SELECT private FROM push_keys WHERE id = 1`).Scan(&private)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -194,6 +207,35 @@ func sealedValues(ctx context.Context, db queryer) ([]sealedValue, error) {
 		values = append(values, sealedValue{owner: "the API key of upload destination " + r.Name, scope: r.scope(), value: r.sealed})
 	}
 	return values, nil
+}
+
+type moveRow struct {
+	network domain.NetworkID
+	stored  storedMove
+}
+
+func storedMoves(ctx context.Context, db queryer) ([]moveRow, error) {
+	var upgraded bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='soju_moves')`).Scan(&upgraded); err != nil {
+		return nil, fmt.Errorf("check for moves off soju: %w", err)
+	}
+	if !upgraded {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT network_id,plan FROM soju_moves WHERE plan!='' ORDER BY network_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list the moves off soju: %w", err)
+	}
+	return collect(rows, func(rows *sql.Rows) (moveRow, error) {
+		var row moveRow
+		var blob string
+		if err := rows.Scan(&row.network, &blob); err != nil {
+			return row, err
+		}
+		var err error
+		row.stored, err = decodeMove(row.network, blob)
+		return row, err
+	})
 }
 
 type networkRow struct {
@@ -671,6 +713,28 @@ func resealAll(ctx context.Context, tx *sql.Tx, keys *encryption.Keyring) (int, 
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE networks SET config = ? WHERE id = ?`, string(blob), network.id); err != nil {
 			return 0, fmt.Errorf("encrypt the credentials of network %d again: %w", network.id, err)
+		}
+	}
+	moves, err := storedMoves(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	for _, move := range moves {
+		before := changed
+		for field, sealed := range move.stored.Sealed {
+			if move.stored.Sealed[field], err = fresh(moveScope(move.network, field), sealed); err != nil {
+				return 0, fmt.Errorf("re-encrypt the move of network %d: %w", move.network, err)
+			}
+		}
+		if changed == before {
+			continue
+		}
+		plan, err := encodeMove(move.network, move.stored)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE soju_moves SET plan=? WHERE network_id=?`, plan, move.network); err != nil {
+			return 0, fmt.Errorf("encrypt the move of network %d again: %w", move.network, err)
 		}
 	}
 	var private string

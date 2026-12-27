@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +43,7 @@ func (r *sojuReader) catchesUp(t *testing.T, network domain.NetworkID) {
 }
 
 func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			t.Run(version+" "+store, func(t *testing.T) {
@@ -55,7 +58,7 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 				soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{})
 				wire := listenBetween(t, soju.Address)
 				follower := follow(t, soju.Address)
-				talk := &liveTalk{server: server, follower: follower}
+				talk := &liveTalk{server: server, follower: follower, okOncePerLogSecond: store == "fs"}
 				talk.sayEverywhere("before blabbrr")
 				talk.say("elm", "silt", "before blabbrr")
 				if !rest(t.Context(), sojuCalms) {
@@ -112,6 +115,161 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 					slices.Sort(want)
 					if slices.Sort(got); !slices.Equal(got, want) || len(want) < 8 {
 						t.Errorf("%s has %d messages and soju has %d", name, len(got), len(want))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestAPasteAcrossALostConnectionArrivesOnceAndInOrder(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		for _, store := range []string{"db", "fs"} {
+			for _, receipt := range []string{"lost", "arrived"} {
+				t.Run(strings.Join([]string{version, store, "receipt", receipt}, " "), func(t *testing.T) {
+					t.Parallel()
+					rig := startRig(t, version, store, simnet.Options{}, backlogtest.SojuTalk{})
+					rig.talk.sayEverywhere("before blabbrr")
+					reader := startReader(t, filepath.Join(t.TempDir(), "chat.db"))
+					network := reader.importSim(t, rig.wire.address, false)
+					reader.catchesUp(t, network)
+					firstSecond := time.Now().Add(time.Second)
+
+					receipts := make(chan struct{}, 1)
+					var losesNext atomic.Bool
+					rig.wire.watch(func(out bool, text string) bool {
+						if !out || !strings.Contains(text, "PONG soju-msgid-") {
+							return true
+						}
+						lost := losesNext.CompareAndSwap(true, false)
+						select {
+						case receipts <- struct{}{}:
+						default:
+						}
+						return !lost
+					})
+					var said []string
+					say := func(text string) {
+						rig.talk.say("zeph", "#lounge", text)
+						said = append(said, text)
+					}
+					awaitReceipt := func() {
+						select {
+						case <-receipts:
+						case <-time.After(sojuWaits):
+							t.Fatal("blabbrr sent no receipt")
+						}
+					}
+
+					say("already chatting")
+					awaitReceipt()
+					reader.hearsLive(t, network)
+					rest(t.Context(), time.Until(firstSecond))
+					session, err := reader.chat.sessionOf(network)
+					if err != nil {
+						t.Fatal(err)
+					}
+					before := session.Generation()
+					losesNext.Store(receipt == "lost")
+					say("paste 0")
+					awaitReceipt()
+					if receipt == "arrived" {
+						reader.hearsLive(t, network)
+						rig.wire.drop(false)
+					}
+					expired := time.Now().Add(sojuWaits)
+					for line, live := 1, 0; live < 10; line++ {
+						if time.Now().After(expired) {
+							t.Fatal("blabbrr never came back")
+						}
+						say(fmt.Sprint("paste ", line))
+						if now := session.Generation(); now != 0 && now != before {
+							live++
+						}
+						rest(t.Context(), talkPace)
+					}
+					say("the end")
+					waitForLine(t, reader.chat, network, "#lounge", "the end")
+					reader.hearsLive(t, network)
+					reader.catchesUp(t, network)
+
+					room, err := reader.chat.reader.BufferNamed(t.Context(), network, "#lounge")
+					if err != nil {
+						t.Fatal(err)
+					}
+					var saved []string
+					for _, message := range wholeRoom(t, reader.chat, room.ID) {
+						if message.Kind.Conversational() {
+							saved = append(saved, message.Text)
+						}
+					}
+					if !slices.Equal(saved, said) {
+						t.Errorf("the room shows %q, want %q", saved, said)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAMissedChatFromRealSojuKeepsItsName(t *testing.T) {
+	names := []string{"Alice", "Zeph[x]", `Ro\ok^`, "Fern{}|"}
+	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+		for _, store := range []string{"db", "fs"} {
+			t.Run(version+" "+store, func(t *testing.T) {
+				t.Parallel()
+				server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, nick := range names {
+					server.Join(nick, "#lounge")
+				}
+				server.Join("wren", "#Mixed[Case]")
+				soju := backlogtest.StartSoju(t, version, store, server.Addr(), backlogtest.SojuTalk{})
+				path := filepath.Join(t.TempDir(), "chat.db")
+				reader := startReader(t, path)
+				imported, err := reader.chat.ImportSoju(t.Context(), SojuLogin{Address: soju.Address, Username: "silt", Password: "disposable"}, []string{"sim"}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				network := imported[0].ID
+				reader.catchesUp(t, network)
+				if err := reader.chat.Join(t.Context(), network, "#Mixed[Case]", ""); err != nil {
+					t.Fatal(err)
+				}
+				holds(t, "the channel", func() bool { return slices.Contains(server.Members("#Mixed[Case]"), "silt") })
+				server.Say("wren", "#Mixed[Case]", "live")
+				waitForLine(t, reader.chat, network, "#Mixed[Case]", "live")
+				reader.stop()
+				for _, nick := range names {
+					server.Say(nick, "silt", "missed")
+				}
+				server.Say("wren", "#Mixed[Case]", "missed")
+				// It takes what soju would repeat to blabbrr, so only the history of soju has it.
+				instead := followAs(t, soju.Address, "blabbrr")
+				holds(t, "the repeated messages", func() bool {
+					instead.mu.Lock()
+					defer instead.mu.Unlock()
+					return !slices.ContainsFunc(names, func(nick string) bool { return !slices.Contains(instead.heard, nick+" missed") })
+				})
+				if !rest(t.Context(), sojuCalms) {
+					t.Fatal("the test ended")
+				}
+				if err := instead.conn.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reader = startReader(t, path)
+				reader.catchesUp(t, network)
+				for _, name := range append(names, "#Mixed[Case]") {
+					waitForLine(t, reader.chat, network, name, "missed")
+					room, err := reader.chat.reader.BufferNamed(t.Context(), network, name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if room.Name != name {
+						t.Errorf("the chat with %s is called %s", name, room.Name)
 					}
 				}
 			})

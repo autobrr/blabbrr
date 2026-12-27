@@ -13,6 +13,7 @@ import (
 )
 
 func TestRealSojuReplaysAreNotAnsweredWithAnyLogin(t *testing.T) {
+	t.Parallel()
 	logins := []domain.NetworkConfig{
 		{Name: "client first", Nick: "silt", Account: "silt@desk/sim", Secrets: domain.NetworkSecrets{AccountPassword: "disposable"}},
 		{Name: "network only", Nick: "silt", Account: "silt/sim", Secrets: domain.NetworkSecrets{AccountPassword: "disposable"}},
@@ -81,6 +82,12 @@ func TestRealSojuReplaysAreNotAnsweredWithAnyLogin(t *testing.T) {
 				for range 2 {
 					reader = startReader(t, path)
 					everyoneHears("missed private")
+					for i, network := range networks {
+						// The catch-up brings one chat after the other, so the private chat can be complete before the room.
+						if _, _, soju := sojuBinding(logins[i]); soju {
+							reader.catchesUp(t, network)
+						}
+					}
 					for i, network := range networks {
 						room := said(network, "#lounge")
 						if got := textsOf(room); !slices.Equal(got, want) {

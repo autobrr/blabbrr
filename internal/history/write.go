@@ -21,6 +21,8 @@ const (
 	flagBookmark
 	flagMentionRead
 	flagUnconfirmed
+	flagRefused
+	flagDirect
 )
 
 const (
@@ -49,12 +51,18 @@ type Draft struct {
 	Role        domain.Role
 	Self        bool
 	Unconfirmed bool
-	Highlight   bool
-	MsgID       string
-	ClientTag   string
-	Reply       ReplyTarget
-	Speaker     string
-	Cut         int
+	Refused     bool
+	// Direct is set when a message came over a direct connection while the
+	// network was still on soju, which has no copy of it.
+	Direct bool
+	// Waiting is the row of a message that waited to be shown.
+	Waiting   int64
+	Highlight bool
+	MsgID     string
+	ClientTag string
+	Reply     ReplyTarget
+	Speaker   string
+	Cut       int
 	// Origin keeps the IRC framing. Its Command is stored only when it
 	// differs from the one the kind implies.
 	Origin domain.Origin
@@ -214,6 +222,9 @@ func (s *Store) LeaveChannels(ctx context.Context, network domain.Network, names
 	}
 	var closed []domain.Buffer
 	for _, name := range names {
+		if err := followMove(ctx, tx, network.ID, ChannelChange{Name: name, Left: true}); err != nil {
+			return nil, err
+		}
 		var id domain.BufferID
 		err := tx.QueryRowContext(ctx, `UPDATE buffers SET closed = 1, imported = 0
 			WHERE network_id = ? AND folded = ? AND kind = 'channel' RETURNING id`, network.ID, domain.Fold(name)).Scan(&id)
@@ -315,6 +326,11 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		message, err := rows.add(ctx, draft)
 		if err != nil {
 			return nil, rollbackAppend(tx, err)
+		}
+		if draft.Waiting != 0 {
+			if err := dropWaitingLine(ctx, tx, draft.Waiting); err != nil {
+				return nil, rollbackAppend(tx, err)
+			}
 		}
 		if message.Reply == nil && message.Origin.ReplyTo != "" && message.Kind.Conversational() {
 			if err := (question{message.Buffer, message.Origin.ReplyTo}).await(ctx, tx, message.ID); err != nil {
@@ -666,6 +682,12 @@ func draftFlags(draft Draft) int {
 	}
 	if draft.Unconfirmed {
 		flags |= flagUnconfirmed
+	}
+	if draft.Refused {
+		flags |= flagRefused
+	}
+	if draft.Direct {
+		flags |= flagDirect
 	}
 	if draft.Highlight {
 		flags |= flagHighlight

@@ -2,6 +2,7 @@ package history
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"reflect"
@@ -134,6 +135,135 @@ func TestEachSavedMessageStandsForOneFromSoju(t *testing.T) {
 	}
 	if taken != 2 {
 		t.Errorf("two saved messages stand for %d from the text logs", taken)
+	}
+}
+
+func TestWhatWasRefusedStandsForNothingFromSoju(t *testing.T) {
+	for _, kind := range []domain.MessageKind{domain.KindMessage, domain.KindNotice} {
+		t.Run(string(kind), func(t *testing.T) {
+			r := openRooms(t)
+			mine, search := said(r.lounge, 1000, "silt", "psst"), CopySearch{Rooms: []domain.BufferID{r.lounge}}
+			from := mine
+			if kind == domain.KindNotice {
+				mine.Text, search = "oak: psst", CopySearch{Server: r.lounge, Person: "oak"}
+			}
+			mine.Kind, mine.Self, mine.Unconfirmed, from.Kind = kind, true, true, kind
+			search.From, search.To = from.Time, from.Time
+			refused := r.say(t, mine)[0]
+			for _, stands := range []bool{true, false} {
+				copies, err := r.reader.SojuCopies(t.Context(), search)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, found := copies.Take(from); found != stands {
+					t.Errorf("the message stands for the one from soju: %v", found)
+				}
+				if err := r.store.Refuse(t.Context(), refused.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestALateAnswerStandsForOneFromSoju(t *testing.T) {
+	for _, late := range []domain.UnixMilli{90_000, -90_000, confirmWithin} {
+		for _, kind := range []domain.MessageKind{domain.KindMessage, domain.KindNotice} {
+			for _, whole := range []bool{false, true} {
+				t.Run(fmt.Sprint(kind, " ", late, " ", whole), func(t *testing.T) {
+					r := openRooms(t)
+					mine, search := said(r.lounge, 700_000, "silt", "psst"), CopySearch{Rooms: []domain.BufferID{r.lounge}, Whole: whole}
+					mine.Kind, mine.Self, mine.Unconfirmed = kind, true, true
+					from := mine
+					if kind == domain.KindNotice {
+						mine.Text, search.Rooms, search.Server, search.Person = "oak: psst", nil, r.lounge, "oak"
+					}
+					from.Time += late
+					sent := r.say(t, mine)[0]
+					if _, err := r.store.Confirm(t.Context(), sent.ID, from.Time, ""); err != nil {
+						t.Fatal(err)
+					}
+					search.From, search.To = from.Time, from.Time
+					copies, err := r.reader.SojuCopies(t.Context(), search)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got, found := copies.Take(from); !found || got.ID != sent.ID {
+						t.Errorf("the message stands for %+v, %v, want %d", got, found, sent.ID)
+					}
+					if got, found := copies.Take(from); found {
+						t.Errorf("the message stands for a second one as %+v", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestTheLookForCopiesReadsOnlyTheMessagesAroundThem(t *testing.T) {
+	r := openRooms(t)
+	plan := queryPlan(t, r.reader, `SELECT m.id FROM message_log m WHERE `+heardBetween, r.lounge, 700_000, 760_000)
+	if want := []string{"SEARCH m USING INDEX messages_buffer_time (buffer_id=? AND ts>? AND ts<?)"}; !slices.Equal(plan, want) {
+		t.Errorf("SQLite used %q", plan)
+	}
+}
+
+func TestADeletionRemembersALateAnswerByItself(t *testing.T) {
+	r := openRooms(t)
+	room, err := r.reader.BufferMeta(t.Context(), r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := r.store.EnsureBuffer(t.Context(), room.Network, "wren", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := said(chat.ID, 1000, "silt", "bye"), said(chat.ID, 31_000, "wren", "hi")
+	mine.Self, mine.Unconfirmed = true, true
+	sent, answered := r.say(t, mine, theirs)[0], mine.Time+90_000
+	if _, err := r.store.Confirm(t.Context(), sent.ID, answered, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	mark := SojuMark{At: theirs.Time}
+	if err := r.store.SaveSojuMark(t.Context(), room.Network, mark); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := r.store.BeginDeletion(t.Context(), chat.ID, mark, 0)
+	want := SojuDeletion{Until: theirs.Time, Unechoed: map[string][]HiddenMessage{"wren": {UnechoedMessage(answered, "bye")}}}
+	gone.Soju.At = 0
+	if err != nil || !reflect.DeepEqual(gone.Soju, want) {
+		t.Errorf("the deletion is %+v instead of %+v: %v", gone.Soju, want, err)
+	}
+}
+
+func TestADeletionCountsOnlyTheTimesThatSojuKnows(t *testing.T) {
+	for name, kind := range map[string]domain.BufferKind{"wren": domain.BufferQuery, "#quiet": domain.BufferChannel} {
+		t.Run(name, func(t *testing.T) {
+			r := openRooms(t)
+			room, err := r.reader.BufferMeta(t.Context(), r.lounge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat, _, err := r.store.EnsureBuffer(t.Context(), room.Network, name, kind, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			heard, direct, refused := said(chat.ID, 1000, "wren", "hi"), said(chat.ID, 200_000, "wren", "over here"), said(chat.ID, 300_000, "silt", "hello")
+			direct.Direct, refused.Self, refused.Unconfirmed = true, true, true
+			if err := r.store.Refuse(t.Context(), r.say(t, heard, direct, refused)[2].ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.store.SetBufferClosed(t.Context(), chat.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			gone, err := r.store.BeginDeletion(t.Context(), chat.ID, SojuMark{}, 0)
+			if err != nil || gone.Soju.Until != heard.Time {
+				t.Errorf("the chat is gone up to %d instead of %d: %v", gone.Soju.Until, heard.Time, err)
+			}
+		})
 	}
 }
 

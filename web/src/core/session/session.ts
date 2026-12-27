@@ -23,6 +23,7 @@ import {
   type ReadState,
   type MembersChanged,
   type SojuJob,
+  type SojuMove,
   type Account,
   type SetupState,
   type Attachment,
@@ -38,6 +39,7 @@ import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, r
 import {
   ApiError,
   type Api,
+  type MoveRequest,
   type NetworkEdit,
   type NetworkSetup,
   type SetUp,
@@ -123,6 +125,7 @@ export type SessionState = {
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
   readonly sojuJobs: ReadonlyMap<NetworkId, SojuJob>
+  readonly sojuMoves: ReadonlyMap<NetworkId, SojuMove>
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
@@ -185,6 +188,7 @@ export type SessionOptions = {
     | "deleteConversation"
     | "importSoju"
     | "bringOldMessages"
+    | "startMove"
     | "moveSoju"
     | "confirmCleanup"
     | "saveLogging"
@@ -303,6 +307,7 @@ export type Session = {
   readonly moveSoju: Api["moveSoju"]
   readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<number>
   readonly bringOldMessages: (network: NetworkId) => Promise<void>
+  readonly startMove: (move: MoveRequest) => Promise<void>
   readonly confirmCleanup: Api["confirmCleanup"]
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
@@ -322,7 +327,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -336,6 +341,7 @@ const initial: SessionState = {
   synced: false,
   networks: [],
   sojuJobs: new Map(),
+  sojuMoves: new Map(),
   buffers: [],
   active: null,
   timelines: new Map(),
@@ -1327,7 +1333,10 @@ export function createSession(options: SessionOptions): Session {
     if (network && was && sojuJobActive(was) && job.state === "failed") patch({ notice: `Could not get all old messages from ${network.name}. Open Import from soju to try again.` })
   }
 
+  const applySojuMove = (move: SojuMove) => patch({ sojuMoves: new Map(state.sojuMoves).set(move.network, move) })
+
   const forget = (network: NetworkId) => {
+    if (state.sojuMoves.has(network)) patch({ sojuMoves: new Map([...state.sojuMoves].filter(([id]) => id !== network)) })
     if (state.sojuJobs.has(network)) patch({ sojuJobs: new Map([...state.sojuJobs].filter(([id]) => id !== network)) })
     confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
@@ -1385,6 +1394,7 @@ export function createSession(options: SessionOptions): Session {
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           sojuJobs: new Map(event.snapshot.sojuJobs?.map((job) => [job.network, job])),
+          sojuMoves: new Map(event.snapshot.sojuMoves?.map((move) => [move.network, move])),
           buffers: inOrder(event.snapshot.buffers.map(withPendingChoice)),
           preferences: shown(book),
           savedPreferences: book.saved,
@@ -1450,6 +1460,9 @@ export function createSession(options: SessionOptions): Session {
         return
       case "sojuJob":
         applySojuJob(event.job)
+        return
+      case "sojuMove":
+        applySojuMove(event.move)
         return
       case "networkRemoved":
         forget(event.network)
@@ -1738,18 +1751,20 @@ export function createSession(options: SessionOptions): Session {
           return
         }
         const retryable = error instanceof ApiError && error.retryable
+        const moving = error instanceof ApiError && error.failure === "moving"
         const reason = error instanceof Error ? error.message : "The message could not be sent."
-        if (!retryable || attempt >= sendAttempts) {
+        if (!retryable || attempt >= sendAttempts && !moving) {
           dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
-        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+        const next = moving ? attempt : attempt + 1
+        const delay = moving ? firstResendMs : Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
         const cancel = later(() => {
           resends.delete(tag)
-          transmit(buffer, tag, attempt + 1)
+          transmit(buffer, tag, next)
         }, delay)
-        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+        resends.set(tag, { buffer, attempt: next, cancel })
       },
     )
   }
@@ -2421,6 +2436,12 @@ export function createSession(options: SessionOptions): Session {
       const was = state.sojuJobs.get(network)
       const job = await api.bringOldMessages(network)
       if (connection === stream && state.sojuJobs.get(network) === was) applySojuJob(job)
+    },
+    async startMove(request) {
+      const connection = stream
+      const was = state.sojuMoves.get(request.network)
+      const move = await api.startMove(request)
+      if (connection === stream && state.sojuMoves.get(request.network) === was) applySojuMove(move)
     },
     dismissNotice: () => patch({ notice: null }),
   }

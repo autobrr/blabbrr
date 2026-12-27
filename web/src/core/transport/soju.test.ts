@@ -51,6 +51,31 @@ it("asks for old messages only from a server that lists the feature", async () =
   ])
 })
 
+it("plans and starts a move only on a server that lists it, and tells when a message has to wait for one", async () => {
+  const requests: unknown[] = []
+  const api = createApi({
+    exchange: (_method, path, { body }) => {
+      requests.push({ path, body })
+      if (path.endsWith("/messages")) return Promise.resolve({ status: 503, payload: { code: "moving", error: "this network is moving off soju" } })
+      return Promise.resolve(path.endsWith("plan") ? { status: 200, payload: {
+        network: 4, name: "Harbor", address: "irc.test:6697", tls: true, nick: "silt", username: "", realname: "", login: "token", paused: false, complete: true,
+        channels: [{ name: "#locked", state: "joined", detached: false, hidden: false, join: true, inviteOnly: false, key: "sealed", checked: true }],
+      } } : { status: 202, payload: { network: 4, state: "resting", channels: [{ name: "#locked", needs: "token" }] } })
+    },
+  })
+  const move = { network: 4, address: "irc.test:6697", tls: true, nick: "silt", username: "", realname: "", channels: [{ name: "#locked", without: true }], oldMessages: true }
+  api.support(["soju-history"])
+  await expect(api.planMove(4)).rejects.toThrow()
+  await expect(api.startMove(move)).rejects.toThrow()
+  expect(requests).toEqual([])
+  api.support(["soju-history", "soju-move"])
+  const plan = await api.planMove(4)
+  expect([plan.login, plan.channels[0]?.key, plan.templates]).toEqual([undefined, "unknown", []])
+  expect(await api.startMove(move)).toEqual({ network: 4, state: "unknown", channels: [{ name: "#locked", needs: undefined }] })
+  expect(requests).toEqual([{ path: "/api/soju/moves/plan", body: { network: 4 } }, { path: "/api/soju/moves", body: move }])
+  await expect(api.send(1, { text: "hi", clientTag: "one" })).rejects.toMatchObject({ failure: "moving", retryable: true })
+})
+
 it("uses the soju login only to discover settings and submits a separate direct connection", async () => {
   const calls: unknown[]=[]
   const api=createApi({

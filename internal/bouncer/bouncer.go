@@ -76,6 +76,7 @@ type Snapshot struct {
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
 	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
+	SojuMoves   []domain.SojuMove      `json:"sojuMoves"`
 
 	Order domain.ConversationsOrdered `json:"order"`
 }
@@ -85,6 +86,8 @@ type Options struct {
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
 	SojuPatience    time.Duration
+	SojuHold        time.Duration
+	Move            MoveTiming
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
@@ -139,6 +142,13 @@ type network struct {
 	catchUp     *catchUp
 	generation  uint64
 	sendingOnce bool
+	// held is closed when sending may go on. It is nil while nothing holds the sends back.
+	held    chan struct{}
+	sending int
+	// returning is set while soju takes the network back. A value ends the wait before the next attempt.
+	returning chan struct{}
+	// directWaits is set while messages from the direct connection wait for the last ones from soju.
+	directWaits bool
 	position    int
 	status      domain.NetworkStatus
 	buffers     map[string]domain.BufferID
@@ -212,7 +222,7 @@ func (b *Bouncer) Run(ctx context.Context) error {
 	}
 	var importing sync.WaitGroup
 	defer importing.Wait()
-	importing.Go(func() { b.runSojuJobs(ctx) })
+	importing.Go(func() { b.runSoju(ctx) })
 	return b.process(ctx)
 }
 
@@ -221,8 +231,16 @@ func (b *Bouncer) startSavedNetworks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	moves, err := b.reader.SojuMoves(ctx)
+	if err != nil {
+		return err
+	}
+	held := make(map[domain.NetworkID]domain.SojuMoveState, len(moves))
+	for _, move := range moves {
+		held[move.Network] = move.State
+	}
 	for _, entry := range saved {
-		if err := b.startNetwork(ctx, entry); err != nil {
+		if err := b.startNetwork(ctx, entry, held[entry.ID]); err != nil {
 			return err
 		}
 	}
@@ -246,7 +264,7 @@ func (b *Bouncer) AddNetwork(ctx context.Context, config domain.NetworkConfig) (
 		if err != nil {
 			return domain.NetworkStatus{}, err
 		}
-		if err := b.startNetwork(ctx, saved); err != nil {
+		if err := b.startNetwork(ctx, saved, ""); err != nil {
 			return domain.NetworkStatus{}, err
 		}
 		b.mu.RLock()
@@ -299,12 +317,19 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	moves, err := b.reader.SojuMoves(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	saved, err := b.reader.Arrangement(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	saved.Place(buffers)
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, Order: saved.Order}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, SojuMoves: make([]domain.SojuMove, 0, len(moves)), Order: saved.Order}
+	for _, move := range moves {
+		snapshot.SojuMoves = append(snapshot.SojuMoves, move.SojuMove)
+	}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -443,8 +468,13 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 }
 
 func (b *Bouncer) ranks(network domain.NetworkID) string {
-	session, err := b.sessionOf(network)
-	if err != nil {
+	b.mu.RLock()
+	var session *ircconn.Session
+	if running := b.networks[network]; running != nil {
+		session = running.session
+	}
+	b.mu.RUnlock()
+	if session == nil {
 		return ""
 	}
 	return session.Ranks()
@@ -485,8 +515,14 @@ func newNetwork(saved domain.Network) *network {
 	}
 }
 
-func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
+func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network, moving domain.SojuMoveState) error {
 	running := newNetwork(saved)
+	if moving.Holds() {
+		running.held = make(chan struct{})
+	}
+	if moving == domain.MoveReturning {
+		running.returning = make(chan struct{}, 1)
+	}
 	var created []domain.Buffer
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
@@ -742,6 +778,11 @@ func finish[T any](ctx context.Context, b *Bouncer, work func(context.Context) (
 }
 
 func submit[T any](ctx context.Context, b *Bouncer, op operation, work func(context.Context) (T, error)) (T, error) {
+	return enlist(ctx, b, op, work)()
+}
+
+// enlist gives work its place in the queue. The function it returns waits for the outcome.
+func enlist[T any](ctx context.Context, b *Bouncer, op operation, work func(context.Context) (T, error)) (wait func() (T, error)) {
 	done := make(chan outcome[T], 1)
 	answer := func(value T, err error) {
 		select {
@@ -754,22 +795,23 @@ func submit[T any](ctx context.Context, b *Bouncer, op operation, work func(cont
 		var zero T
 		answer(zero, ErrStopped)
 	}
-	if err := b.queue(ctx, op); err != nil {
-		var zero T
-		return zero, err
-	}
-	if op.line != nil && op.line.Queued != nil {
+	err := b.queue(ctx, op)
+	if err == nil && op.line != nil && op.line.Queued != nil {
 		op.line.Queued()
 	}
-	select {
-	case result := <-done:
-		return result.value, result.err
-	case <-ctx.Done():
+	return func() (T, error) {
 		var zero T
-		return zero, ctx.Err()
-	case <-b.stopped:
-		var zero T
-		return zero, ErrStopped
+		if err != nil {
+			return zero, err
+		}
+		select {
+		case result := <-done:
+			return result.value, result.err
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-b.stopped:
+			return zero, ErrStopped
+		}
 	}
 }
 

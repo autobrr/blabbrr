@@ -129,6 +129,7 @@ func TestARawMessageToTheOpsStaysHiddenAfterAnAbsence(t *testing.T) {
 }
 
 func TestRealSojuKeepsMessagesToTheOpsWithTheOps(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v0.8.2", "v0.11.1"} {
 		for _, store := range []string{"db", "fs"} {
 			t.Run(version+" "+store, func(t *testing.T) {

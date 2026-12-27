@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -109,6 +110,107 @@ func TestOldMessagesOfADeletedChannelStayOutOfTheOneInItsFile(t *testing.T) {
 		}
 		s.reads(t, "#a/b", want...)
 		job, err := s.b.reader.SojuJob(t.Context(), s.id)
+		if err != nil || job.Partial != archive.TextLogs {
+			t.Errorf("the job ended as %+v, %v", job, err)
+		}
+	})
+}
+
+func TestAMoveWithOldMessagesLeavesADeletedChatInSoju(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		archive.Chats = map[string][]simnet.Archived{
+			"wren": oldLines(2, "wren", time.Now().Add(-90*24*time.Hour), "old %d"),
+			"zeph": oldLines(2, "zeph", time.Now().Add(-90*24*time.Hour), "old %d"),
+		}
+		m := startAway(t, archive, waitLimit)
+		m.server.Say("wren", "silt", "seen")
+		m.reads(t, "wren", "seen")
+		m.deletes(t, "wren")
+		m.old = true
+		m.moves(t)
+		m.hasNo(t, "wren")
+		m.reads(t, "zeph", "old 0", "old 1")
+	})
+}
+
+// forgetsGone lets the network go on until only the time of the deletion is
+// left, as it is after a few minutes.
+func (s *awaySoju) forgetsGone(t *testing.T) {
+	t.Helper()
+	s.do(t, func(c *catchUp) {
+		c.newest += 10 * catchUpOverlap
+		c.mark.At = c.newest
+		clear(c.mark.Chats.Gone)
+		c.write()
+	})
+}
+
+func TestAMoveLeavesADeletedDetachedChannelInSoju(t *testing.T) {
+	for name, test := range map[string]struct {
+		crowd int
+		later []string
+	}{
+		"nothing new":              {crowd: 1},
+		"later messages":           {crowd: 1, later: []string{"later"}},
+		"more than soju hands out": {crowd: 12, later: []string{"later"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+				archive.Page = 4
+				m := startAway(t, archive, waitLimit)
+				m.server.Detach("#quiet")
+				old := time.Now().Add(-time.Hour).Truncate(time.Second)
+				for i := range test.crowd {
+					m.server.Keep("#quiet", simnet.Archived{At: old, Nick: "fern", Text: strconv.Itoa(i)})
+				}
+				m.bringsOldMessages(t)
+				m.hasOldMessages(t)
+				if len(m.room(t, "#quiet")) == 0 {
+					t.Fatal("the detached channel has no old messages")
+				}
+				m.deletes(t, "#quiet")
+				rest(t.Context(), 1100*time.Millisecond)
+				m.forgetsGone(t)
+				m.stop()
+				for _, text := range test.later {
+					m.server.Say("fern", "#quiet", text)
+				}
+				m.start(t)
+				m.catchesUp(t)
+				m.moves(t)
+				if len(test.later) == 0 {
+					m.hasNo(t, "#quiet")
+				}
+				m.reads(t, "#quiet", test.later...)
+			})
+		})
+	}
+}
+
+func TestAMoveKeepsADeletedChannelOutOfTheDetachedOneInItsFile(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		archive.Detached = []string{"#a/b"}
+		m := startAway(t, archive, waitLimit, "#a-b")
+		m.isIn(t, "#a-b")
+		m.bringsOldMessages(t)
+		m.hasOldMessages(t)
+		m.server.Join("wren", "#a-b")
+		m.server.Say("wren", "#a/b", "missed")
+		m.server.Say("wren", "#a-b", "seen")
+		m.reads(t, "#a-b", "seen")
+		m.deletes(t, "#a-b")
+		rest(t.Context(), 1100*time.Millisecond)
+		m.forgetsGone(t)
+		m.server.Say("wren", "#a/b", "after")
+		m.moves(t)
+		m.hasNo(t, "#a-b")
+		want := []string{"missed", "after"}
+		if archive.TextLogs {
+			want = want[1:]
+		}
+		m.reads(t, "#a/b", want...)
+		job, err := m.b.reader.SojuJob(t.Context(), m.id)
 		if err != nil || job.Partial != archive.TextLogs {
 			t.Errorf("the job ended as %+v, %v", job, err)
 		}

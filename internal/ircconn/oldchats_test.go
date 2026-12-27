@@ -636,25 +636,3 @@ func TestTheListEndsWhileSomeoneKeepsTalking(t *testing.T) {
 		t.Fatalf("listed %d chats after %d requests, complete=%v: %v", len(chats), asked, complete, err)
 	}
 }
-
-func TestAWholePageFromOneSecondIsFetched(t *testing.T) {
-	at := time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -1)
-	stored := make([]simnet.Archived, 1000)
-	for i := range stored {
-		stored[i] = simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)}
-	}
-	chats := openOldChats(t, &simnet.Archive{TextLogs: true, Chats: map[string][]simnet.Archived{"#room": stored}})
-	lines := 0
-	for through, ended := "", false; !ended; {
-		page, err := chats.Page(t.Context(), "#room", through)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines += len(page.Lines)
-		ended = len(page.Lines) == 0 && page.Through == through
-		through = page.Through
-	}
-	if lines != 1000 {
-		t.Fatalf("fetched %d of 1000 messages", lines)
-	}
-}

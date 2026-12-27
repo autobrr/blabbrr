@@ -1,0 +1,110 @@
+package api
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+
+	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/simnet"
+)
+
+func TestAMoveOffSojuIsPlannedStartedAndFollowedWithoutASecretComingBack(t *testing.T) {
+	r := startRigOn(t, Config{}, simnet.Options{}, zerolog.Nop())
+	host, port, err := net.SplitHostPort(r.irc.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	soju, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{
+		Accounts: map[string]string{"silt": "hunter2"},
+		Upstreams: []simnet.Upstream{{
+			Name: "Harbor", Host: host, Port: number, Nick: "silt", State: "connected", Archive: &simnet.Archive{},
+			Channels: []string{"#lounge [joined]"}, Modes: map[string]string{"#lounge": "+k sesame"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(r.handler)
+	t.Cleanup(server.Close)
+	client := newBrowser(t, server, "")
+	var bodies strings.Builder
+	post := func(path, body string, status int) string {
+		t.Helper()
+		got := client.call(http.MethodPost, path, body)
+		if got.status != status {
+			t.Fatalf("%s answered %d %s, want %d", path, got.status, got.body, status)
+		}
+		bodies.WriteString(got.body)
+		return got.body
+	}
+
+	stream := openStream(t, server, "")
+	var imported struct {
+		Networks []struct {
+			ID domain.NetworkID `json:"id"`
+		} `json:"networks"`
+	}
+	added := post("/api/soju/imports", `{"address":"`+soju.Addr()+`","username":"silt","password":"hunter2","names":["Harbor"]}`, http.StatusCreated)
+	if err := json.Unmarshal([]byte(added), &imported); err != nil || len(imported.Networks) != 1 {
+		t.Fatalf("importing answered %s: %v", added, err)
+	}
+	network := imported.Networks[0].ID
+	for ready := false; !ready; {
+		var status domain.NetworkStatus
+		if err := json.Unmarshal([]byte(stream.next(t, "network").data), &status); err != nil {
+			t.Fatal(err)
+		}
+		ready = status.ID == network && status.Phase == domain.PhaseReady
+	}
+
+	plan := post("/api/soju/moves/plan", fmt.Sprintf(`{"network":%d}`, network), http.StatusOK)
+	if !strings.Contains(plan, `"address":"`+r.irc.Addr()+`"`) || !strings.Contains(plan, `"key":"known"`) {
+		t.Errorf("the plan is %s", plan)
+	}
+	request := fmt.Sprintf(`{"network":%d,"address":%q,"nick":"silt","serverPassword":"fresh-pass","channels":[{"name":"#lounge"}]`, network, r.irc.Addr())
+	if refused := post("/api/soju/moves", request+`,"inviteCommands":["Bot invite USERNAME fresh-key"]}`, http.StatusBadRequest); !strings.Contains(refused, "placeholders") {
+		t.Errorf("an unfilled invite command answered %s", refused)
+	}
+	r.irc.Hold("silt")
+	if started := post("/api/soju/moves", request+"}", http.StatusAccepted); !strings.Contains(started, `"state":"waiting"`) {
+		t.Errorf("starting answered %s", started)
+	}
+	for state := domain.SojuMoveState(""); state != domain.MoveConnecting; {
+		event := stream.next(t, "soju-move").data
+		bodies.WriteString(event)
+		var move domain.SojuMove
+		if err := json.Unmarshal([]byte(event), &move); err != nil || move.Network != network || !move.State.Active() {
+			t.Fatalf("the move went to %s: %v", event, err)
+		}
+		state = move.State
+	}
+	room, err := r.reader.BufferNamed(t.Context(), network, "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := post(fmt.Sprintf("/api/buffers/%d/messages", room.ID), `{"text":"/join #other","clientTag":"one"}`, http.StatusServiceUnavailable); !strings.Contains(held, `"code":"moving"`) {
+		t.Errorf("a join during the move answered %s", held)
+	}
+	snapshot := openStream(t, server, "").next(t, "snapshot").data
+	bodies.WriteString(snapshot)
+	if !strings.Contains(snapshot, fmt.Sprintf(`"sojuMoves":[{"network":%d,"state":"connecting"`, network)) {
+		t.Errorf("the snapshot leaves the move out: %s", snapshot)
+	}
+	for _, secret := range []string{"hunter2", "sesame", "fresh-pass", "fresh-key"} {
+		if strings.Contains(bodies.String(), secret) {
+			t.Errorf("an answer tells %q", secret)
+		}
+	}
+}

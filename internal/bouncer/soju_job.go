@@ -32,6 +32,7 @@ type sojuImport struct {
 	source  string
 	chat    string
 	fetched map[domain.BufferID]history.BackfillPlace
+	looked  bool
 	moved   bool
 	told    time.Time
 }
@@ -45,20 +46,33 @@ func (b *Bouncer) BringOldMessages(ctx context.Context, id domain.NetworkID) (do
 		if _, _, soju := sojuBinding(b.configOf(running)); !soju {
 			return domain.SojuJob{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
 		}
+		move, err := b.reader.SojuMove(ctx, id)
+		if err != nil && !errors.Is(err, history.ErrNotFound) {
+			return domain.SojuJob{}, err
+		}
+		if err == nil && move.State.Active() || b.holds(running) {
+			return domain.SojuJob{}, errMovingChange
+		}
 		return b.store.QueueSojuJob(ctx, id)
 	})
 	if errors.Is(err, history.ErrNothingReserved) {
-		return domain.SojuJob{}, fmt.Errorf("%w: old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server", ErrInvalid)
+		return domain.SojuJob{}, errImportOffline
 	}
 	if err != nil {
 		return domain.SojuJob{}, err
 	}
 	b.hub.Publish(domain.SojuJobChanged{Job: job})
+	b.wakeSoju()
+	return job, nil
+}
+
+var errImportOffline = fmt.Errorf("%w: old messages cannot be added to this network while blabbrr is running. Stop blabbrr and run blabbrr import-soju on the server", ErrInvalid)
+
+func (b *Bouncer) wakeSoju() {
 	select {
 	case b.sojuWake <- struct{}{}:
 	default:
 	}
-	return job, nil
 }
 
 func (b *Bouncer) sojuJobEnded(ctx context.Context, network domain.NetworkID) error {
@@ -70,23 +84,6 @@ func (b *Bouncer) sojuJobEnded(ctx context.Context, network domain.NetworkID) er
 		return fmt.Errorf("%w: old messages from soju are still arriving in this network. Wait until that finishes", ErrInvalid)
 	}
 	return err
-}
-
-func (b *Bouncer) runSojuJobs(ctx context.Context) {
-	for ctx.Err() == nil {
-		jobs, err := b.reader.SojuJobs(ctx)
-		if err != nil && ctx.Err() == nil {
-			b.log.Error().Err(err).Msg("could not read which networks still get old messages from soju")
-		}
-		if at := slices.IndexFunc(jobs, domain.SojuJob.Active); at >= 0 {
-			b.runSojuJob(ctx, jobs[at].Network)
-			continue
-		}
-		select {
-		case <-b.sojuWake:
-		case <-ctx.Done():
-		}
-	}
 }
 
 func (b *Bouncer) runSojuJob(ctx context.Context, network domain.NetworkID) {
@@ -171,13 +168,13 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 	case errors.Is(err, history.ErrTooManyMessages):
 		return domain.SojuFailed, "soju has more old messages than blabbrr can add to one network.", true
 	case errors.Is(err, ircconn.ErrHistoryFailed) && w.chat != "":
-		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved.", w.chat), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved. Check that soju can read them and try again.", w.chat), false
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, "soju could not list chats with old messages.", false
+		return domain.SojuFailed, "soju could not list chats with old messages. Check that soju can read them and try again.", false
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return domain.SojuFailed, "This network is not connected right now. Try again once it connects.", false
 	case errors.Is(err, ircconn.ErrHistoryLost):
-		return domain.SojuFailed, "The connection to soju dropped. Progress is saved.", false
+		return domain.SojuFailed, "The connection to soju dropped. Progress is saved. Check that soju is running and try again.", false
 	}
 	return domain.SojuFailed, "blabbrr could not reach soju. Check that soju is running and try again.", false
 }
@@ -388,9 +385,11 @@ func (w *sojuImport) live() (*ircconn.Session, uint64, error) {
 	if w.old != nil && sourceOf(config) != w.source {
 		return nil, 0, errSojuChanged
 	}
-	session, err := w.bouncer.sessionOf(w.network)
-	if err != nil {
-		return nil, 0, err
+	w.bouncer.mu.RLock()
+	session := running.session
+	w.bouncer.mu.RUnlock()
+	if session == nil {
+		return nil, 0, ErrOffline
 	}
 	generation := session.Generation()
 	if generation == 0 {
@@ -411,12 +410,20 @@ func (w *sojuImport) open(ctx context.Context) error {
 }
 
 func historyLogin(config domain.NetworkConfig, nick string) ircconn.HistoryLogin {
+	return sojuLoginAs(config, nick, sojuHistoryClient)
+}
+
+func (b *Bouncer) sojuLogin(running *network, client string) ircconn.HistoryLogin {
+	return sojuLoginAs(b.configOf(running), b.statusOf(running).Nick, client)
+}
+
+func sojuLoginAs(config domain.NetworkConfig, nick, client string) ircconn.HistoryLogin {
 	username, name, _ := sojuBinding(config)
 	return ircconn.HistoryLogin{
 		Pins:     config.Pins,
 		Address:  config.Address,
 		TLS:      config.TLS,
-		Account:  sojuAccount(username, name) + "@" + sojuHistoryClient,
+		Account:  sojuAccount(username, name) + "@" + client,
 		Password: config.Secrets.AccountPassword,
 		Nick:     nick,
 		Network:  name,
@@ -464,6 +471,9 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			}
 		}
 		page.Lines = slices.DeleteFunc(page.Lines, session.Ignores)
+		if err := w.fillGaps(ctx, generation, page); err != nil {
+			return err
+		}
 		if chat.Buffer != 0 || len(page.Lines) > 0 {
 			chat.Buffer, err = perform(ctx, w.bouncer, func(ctx context.Context) (domain.BufferID, error) { return w.stage(ctx, chat, page) })
 		}
@@ -487,6 +497,18 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 		}
 	}
 	return nil
+}
+
+func (w *sojuImport) fillGaps(ctx context.Context, registration uint64, page ircconn.OldPage) error {
+	if w.looked {
+		return nil
+	}
+	looks, err := w.bouncer.looksAgain(ctx, w.network, registration, page)
+	if err != nil || !looks {
+		return err
+	}
+	w.looked = true
+	return w.bouncer.awaitCatchUp(ctx, w.network, registration)
 }
 
 // Two chats of soju can share one conversation here, such as nick[a] and

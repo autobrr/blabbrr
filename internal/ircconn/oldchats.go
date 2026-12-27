@@ -7,10 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"io"
-	"log"
 	"maps"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,7 +92,10 @@ type OldPage struct {
 	Name    string
 	Lines   []Line
 	Through string
+	// Skipped is set when soju can have more messages from one moment than it
+	// hands out. That moment is At.
 	Skipped bool
+	At      domain.UnixMilli
 	// Crowded is set when its last moment can have more messages between the
 	// first and the last of them than soju hands out.
 	Crowded bool
@@ -116,30 +116,9 @@ type historyPlace struct {
 }
 
 func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
-	conn := &ircevent.Connection{
-		Server:            login.Address,
-		Nick:              cmp.Or(login.Nick, nickFrom(login.Account)),
-		User:              login.Account,
-		RealName:          "blabbrr",
-		RequestCaps:       []string{batchCap, "server-time", tagsCap, historyCap, metadataCap, "soju.im/no-implicit-names"},
-		UseSASL:           true,
-		SASLLogin:         login.Account,
-		SASLPassword:      login.Password,
-		Timeout:           listingWait,
-		KeepAlive:         time.Minute,
-		ReconnectFreq:     time.Hour,
-		QuitMessage:       "blabbrr",
-		Version:           "blabbrr",
-		MaxTotalBatchSize: historyBatchBytes,
-		Log:               log.New(io.Discard, "", 0),
-		DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
-			return dial(ctx, listingWait, network, address, login.TLS, login.Pins)
-		},
-	}
+	conn := bouncerConnection(ctx, login)
 	chats := &OldChats{conn: conn, nick: login.Nick, network: login.Network, page: historyPage, lost: make(chan struct{}), blocked: make(map[string]bool), listed: make(chan struct{}, 1)}
 	lost := sync.OnceFunc(func() { close(chats.lost) })
-	var refused atomic.Bool
-	conn.AddCallback(ircevent.ERR_SASLFAIL, func(ircmsg.Message) { refused.Store(true) })
 	conn.AddDisconnectCallback(func(ircmsg.Message) { lost() })
 	conn.AddBatchCallback(func(batch *ircevent.Batch) bool {
 		if len(batch.Params) < 2 || batch.Params[1] != historyBatch && batch.Params[1] != historyListBatch {
@@ -159,26 +138,8 @@ func OpenOldChats(ctx context.Context, login HistoryLogin) (*OldChats, error) {
 		}
 	})
 	chats.learnBlocked()
-	connected := make(chan error, 1)
-	go func() {
-		err := conn.Connect()
-		select {
-		case connected <- err:
-		default:
-		}
-	}()
-	select {
-	case err := <-connected:
-		if err != nil {
-			return nil, connectError(err, refused.Load())
-		}
-	case <-ctx.Done():
-		go func() {
-			if <-connected == nil {
-				conn.Quit()
-			}
-		}()
-		return nil, context.Cause(ctx)
+	if err := signIn(ctx, conn); err != nil {
+		return nil, err
 	}
 	if _, acked := conn.AcknowledgedCaps()[historyCap]; !acked {
 		chats.Close()
@@ -376,6 +337,23 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	return fresh, nil
 }
 
+// Detached names the channels that soju saves messages of and never sends. It
+// reports whether every channel in soju's answer was readable.
+func (o *OldChats) Detached(ctx context.Context) (names []string, complete bool, err error) {
+	rooms := &BouncerChannels{}
+	for range discoveryAttempts {
+		if rooms = discoverChannels(ctx, o.conn, o.network); rooms.Complete || ctx.Err() != nil {
+			break
+		}
+	}
+	for _, room := range rooms.Rooms {
+		if room.Detached {
+			names = append(names, room.Name)
+		}
+	}
+	return names, rooms.Complete, rooms.err
+}
+
 func (o *OldChats) targets(ctx context.Context, from, to domain.UnixMilli) ([]OldChat, error) {
 	batches, err := o.ask(ctx, []string{"TARGETS", stamped(from), stamped(to), strconv.Itoa(o.page)})
 	if err != nil {
@@ -486,7 +464,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 			next = historyPlace{At: covered, End: place.End}
 		}
 	case len(fresh) == 0:
-		if next.At, err = o.beyondSilence(ctx, chat, place.At, read.exact); err != nil {
+		if next.At, err = o.beyondSilence(ctx, chat, place, read.exact); err != nil {
 			return OldPage{}, err
 		}
 		if next.At != place.At {
@@ -499,7 +477,7 @@ func (o *OldChats) Page(ctx context.Context, chat, through string) (OldPage, err
 	if err != nil {
 		return OldPage{}, fmt.Errorf("record how far a chat was fetched: %w", err)
 	}
-	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, Crowded: read.crowded, Last: !read.more && (read.exact || read.through > tomorrow())}
+	page := OldPage{Name: chat, Through: string(encoded), Skipped: read.crowded && len(fresh) == 0, Crowded: read.crowded, At: place.At, Last: !read.more && (read.exact || read.through > tomorrow())}
 	if len(fresh) == 0 && next.At == place.At {
 		page.Through = through
 	}
@@ -541,7 +519,7 @@ func (o *OldChats) line(chat string, old oldLine) (Line, bool) {
 }
 
 func (p historyPlace) after(lines []oldLine) historyPlace {
-	next := historyPlace{At: p.At, End: p.End, Seen: nil}
+	next := historyPlace{At: p.At, End: p.End}
 	for _, line := range lines {
 		if next.End == 0 || line.at < next.End {
 			next.At = max(next.At, line.at)
@@ -747,7 +725,8 @@ func footprint(message ircmsg.Message) string {
 
 func tomorrow() domain.UnixMilli { return domain.UnixMilli(time.Now().AddDate(0, 0, 1).UnixMilli()) }
 
-func (o *OldChats) beyondSilence(ctx context.Context, chat string, since domain.UnixMilli, exact bool) (domain.UnixMilli, error) {
+func (o *OldChats) beyondSilence(ctx context.Context, chat string, place historyPlace, exact bool) (domain.UnixMilli, error) {
+	since, until := place.At, tomorrow()
 	if exact {
 		return since, nil
 	}
@@ -756,10 +735,10 @@ func (o *OldChats) beyondSilence(ctx context.Context, chat string, since domain.
 	if since != historyStart {
 		from += stretch
 	}
-	for from < tomorrow() {
+	for from < until {
 		var starts []domain.UnixMilli
 		var requests [][]string
-		for ; len(requests) < probesAtOnce && from < tomorrow(); from += stretch {
+		for ; len(requests) < probesAtOnce && from < until; from += stretch {
 			starts = append(starts, from)
 			requests = append(requests, []string{"BETWEEN", chat, stamped(from + stretch + 1), stamped(from - 1), "1"})
 		}

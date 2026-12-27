@@ -51,6 +51,7 @@ type liveLine struct {
 	sighting
 	id          domain.MessageID
 	newest      domain.UnixMilli
+	late        bool
 	unconfirmed bool
 	taken       bool
 }
@@ -144,8 +145,8 @@ func privateNotices(ctx context.Context, tx *sql.Tx, network domain.NetworkID, r
 	}
 	notices := make(map[domain.BufferID][]domain.Message)
 	for after := reserved; len(people) > 0; {
-		page, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=(SELECT id FROM buffers WHERE network_id=? AND kind=?) AND m.id>? AND `+messageKind+`=? ORDER BY m.id LIMIT ?`,
-			network, string(domain.BufferServer), after, string(domain.KindNotice), comparedAtOnce)
+		page, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=(SELECT id FROM buffers WHERE network_id=? AND kind=?) AND m.id>? AND `+messageKind+`=? AND m.flags&?=0 ORDER BY m.id LIMIT ?`,
+			network, string(domain.BufferServer), after, string(domain.KindNotice), flagRefused|flagDirect, comparedAtOnce)
 		if err != nil {
 			return nil, err
 		}
@@ -181,9 +182,9 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	}
 	var live []liveLine
 	var replies []waitingReply
-	for after := reserved; ; after = live[len(live)-1].id {
-		saved, err := queryMessages(ctx, db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? != 0 ORDER BY m.id LIMIT ?`,
-			room, after, flagConversational, comparedAtOnce)
+	for after := reserved; ; {
+		saved, err := queryMessages(ctx, db, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.id>? AND m.flags & ? = ? ORDER BY m.id LIMIT ?`,
+			room, after, flagConversational|flagRefused|flagDirect, flagConversational, comparedAtOnce)
 		if err != nil {
 			return overlap{}, err
 		}
@@ -191,7 +192,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 			if m.Reply == nil && m.Origin.ReplyTo != "" {
 				replies = append(replies, waitingReply{msgid: m.Origin.ReplyTo, id: m.ID})
 			}
-			live = append(live, asLive(words, m, channel))
+			live, after = append(live, asLive(words, m, channel)), m.ID
 		}
 		if len(saved) < comparedAtOnce {
 			break
@@ -200,7 +201,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	for _, m := range notices {
 		live = append(live, asLive(words, m, ""))
 	}
-	slices.SortFunc(live, func(a, b liveLine) int { return cmp.Compare(a.id, b.id) })
+	slices.SortStableFunc(live, inOrderOfArrival)
 	if len(live) == 0 {
 		return overlap{}, nil
 	}
@@ -213,9 +214,23 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 	return out, err
 }
 
+// asLive puts a message that the server answered late where the answer arrived.
 func asLive(words fingerprint, m domain.Message, channel string) liveLine {
 	said := wordingOf(m)
-	return liveLine{sighting: sighting{at: m.Time, said: words.of(said), msgid: words.ofID(m.MsgID), unlabeled: words.withoutLabel(said, channel)}, id: m.ID, unconfirmed: m.Unconfirmed}
+	return liveLine{
+		sighting: sighting{at: heardAt(m), said: words.of(said), msgid: words.ofID(m.MsgID), unlabeled: words.withoutLabel(said, channel)},
+		id:       max(m.ID, m.Echoed.After), late: m.Echoed.After != 0, unconfirmed: m.Unconfirmed,
+	}
+}
+
+func inOrderOfArrival(a, b liveLine) int {
+	switch {
+	case a.id != b.id || a.late == b.late:
+		return cmp.Compare(a.id, b.id)
+	case a.late:
+		return 1
+	}
+	return -1
 }
 
 func foldedName(ctx context.Context, db queryer, room domain.BufferID) (string, error) {

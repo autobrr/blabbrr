@@ -86,13 +86,15 @@ func TestHeardDoesNotWaitForSaves(t *testing.T) {
 	saving, saved := make(chan ircconn.Line, 1), make(chan struct{})
 	sent := make(chan error, 1)
 	go func() {
-		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(line ircconn.Line) error {
+		_, err := session.Say(t.Context(), "#chat", "mine", ircconn.SayOptions{Sent: func(line ircconn.Line) func() (func(ircconn.Line), error) {
 			select {
 			case saving <- line:
 			default:
 			}
-			<-saved
-			return nil
+			return func() (func(ircconn.Line), error) {
+				<-saved
+				return nil, nil
+			}
 		}})
 		select {
 		case sent <- err:

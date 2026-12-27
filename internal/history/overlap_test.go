@@ -156,6 +156,11 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		draft.Self, draft.Unconfirmed = true, true
 		return draft
 	}
+	own := func(ms int, text string) Draft {
+		draft := said(0, ms, "silt", text)
+		draft.Self = true
+		return draft
+	}
 	midnight := aDay - int(line(0, "").Time%aDay)
 	notices := func(count int, talk ...Draft) []Draft {
 		var out []Draft
@@ -169,6 +174,16 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 		milliseconds     bool
 		want             []string
 	}{
+		"soju's clock runs ahead of the server's and stamps your message": {
+			live: []Draft{line(5000, "a"), own(5040, "mine"), line(5020, "b"), line(5060, "c")},
+			old:  []Draft{line(1000, "before"), line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			want: []string{"before", "a", "b", "a", "mine", "b", "c"},
+		},
+		"soju's clock and the server's agree about your message": {
+			live: []Draft{line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			old:  []Draft{line(1000, "before"), line(5000, "a"), line(5020, "b"), own(5040, "mine"), line(5060, "c")},
+			want: []string{"before", "a", "b", "mine", "c"},
+		},
 		"a notice before live chat": {
 			live:  []Draft{line(4950, "notice"), line(5002, "a")},
 			old:   []Draft{line(5000, "a"), line(5000, "b"), line(5000, "a")},
@@ -382,6 +397,39 @@ func TestOldAndLiveMessagesMeet(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatCameLateLeavesTheRestOfTheChatAlone(t *testing.T) {
+	for _, coarse := range []bool{false, true} {
+		t.Run("seconds="+strconv.FormatBool(coarse), func(t *testing.T) {
+			b := openReserved(t)
+			room := b.open(t, b.network, "#room")
+			mine := said(0, 2300, "silt", "mine")
+			mine.Self = true
+			typed := mine
+			typed.Time, typed.Unconfirmed = said(0, 200, "", "").Time, true
+			talk := []Draft{said(0, 0, "ivy", "before"), said(0, 100, "ivy", "a"), said(0, 1200, "ivy", "ok"), said(0, 1500, "oak", "b"), mine, said(0, 2400, "ivy", "ok"), said(0, 3100, "oak", "c")}
+			if coarse {
+				talk = wholeSecondTimes(talk)
+			}
+			answer := talk[4]
+			saved := b.say(t, numbered(room, talk[1], typed, talk[2], talk[3])...)
+			confirmed, err := b.store.Confirm(t.Context(), saved[1].ID, answer.Time, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if confirmed.Time != typed.Time {
+				t.Errorf("the message moved from %d to %d, behind the ones after it", typed.Time, confirmed.Time)
+			}
+			b.say(t, numbered(room, talk[5], talk[6])...)
+			b.stage(t, room, "", "end", numbered(room, talk...)...)
+			b.settle(t)
+			b.place(t)
+			if got, want := b.texts(t, room), []string{"before", "a", "mine", "ok", "b", "ok", "c"}; !slices.Equal(got, want) {
+				t.Fatalf("the chat reads %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAMessageIDMatchesWhenTheClocksDisagree(t *testing.T) {
 	for _, drift := range []domain.UnixMilli{-40, 40, -2000, 2000} {
 		t.Run(strconv.Itoa(int(drift)), func(t *testing.T) {
@@ -512,11 +560,20 @@ func TestPrivateNoticesThatLiveChatKeptInTheServerBufferAreLeftOut(t *testing.T)
 	}
 	sent := notice(server.ID, 7000, "silt", "chanserv: again")
 	sent.Self = true
-	b.say(t, said(chat.ID, 5000, "silt", "op me"), notice(server.ID, 6000, "ChanServ", "done"), notice(server.ID, 6500, "zeph", "hello"), sent, said(chat.ID, 8000, "silt", "thanks"))
-	b.stage(t, chat.ID, "", "end", notice(0, 1000, "ChanServ", "welcome"), said(0, 5000, "silt", "op me"), notice(0, 6000, "ChanServ", "done"), notice(0, 7000, "silt", "again"), said(0, 8000, "silt", "thanks"))
+	turned := notice(server.ID, 4000, "silt", "chanserv: turned away")
+	turned.Self, turned.Unconfirmed = true, true
+	b.say(t, turned, said(chat.ID, 5000, "silt", "op me"), notice(server.ID, 6000, "ChanServ", "done"), notice(server.ID, 6500, "zeph", "hello"), sent, said(chat.ID, 8000, "silt", "thanks"))
+	kept, err := b.reader.Unconfirmed(t.Context(), turned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.Refuse(t.Context(), kept); err != nil {
+		t.Fatal(err)
+	}
+	b.stage(t, chat.ID, "", "end", notice(0, 1000, "ChanServ", "welcome"), notice(0, 4000, "silt", "turned away"), said(0, 5000, "silt", "op me"), notice(0, 6000, "ChanServ", "done"), notice(0, 7000, "silt", "again"), said(0, 8000, "silt", "thanks"))
 	b.settle(t)
 	b.place(t)
-	if got, want := b.texts(t, chat.ID), []string{"welcome", "op me", "thanks"}; !slices.Equal(got, want) {
+	if got, want := b.texts(t, chat.ID), []string{"welcome", "turned away", "op me", "thanks"}; !slices.Equal(got, want) {
 		t.Fatalf("the chat reads %q, want %q", got, want)
 	}
 }
