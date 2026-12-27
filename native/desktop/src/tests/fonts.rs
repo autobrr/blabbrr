@@ -161,17 +161,24 @@ fn narrow_preview(rt: &mut Runtime<Window>) {
     rt.set_viewport((640., 640.), 1.);
     ready(rt);
     open_appearance(rt);
-    for width in [640., 412., 320.] {
-        rt.set_viewport((width, 640.), 1.);
-        ready(rt);
-        let elements = rt.elements();
-        for key in ["system", "light", "dark", "size-1", "font-source-code-pro"] {
-            let button = element(rt, key);
-            let label = elements
-                .iter()
-                .find(|e| !e.exiting && e.path.starts_with(&button.path) && e.text.is_some())
-                .unwrap_or_else(|| panic!("missing label for {key}"));
-            assert!(!label.text_cut, "{key} label clipped at {width}");
+    for dark in [false, true] {
+        rt.set_system_dark(dark);
+        for width in [640., 412., 320.] {
+            rt.set_viewport((width, 640.), 1.);
+            ready(rt);
+            let elements = rt.elements();
+            for key in ["system", "light", "dark", "size-1", "font-source-code-pro"] {
+                let button = element(rt, key);
+                let label = elements
+                    .iter()
+                    .find(|e| !e.exiting && e.path.starts_with(&button.path) && e.text.is_some())
+                    .unwrap_or_else(|| panic!("missing label for {key}"));
+                assert!(
+                    !label.text_cut,
+                    "{key} label {:?} clipped at {width}",
+                    label.text
+                );
+            }
         }
     }
     rt.update(|_, tx| tx.scroll_into_view("font-roboto-mono"));

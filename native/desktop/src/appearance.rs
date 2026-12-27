@@ -219,7 +219,12 @@ impl Picker {
             .h(8. * layout::SPACING * rem);
         for (i, button) in modes.buttons.iter().enumerate() {
             let (key, icon, value, grow) = match button.id {
-                ThemeMode::System => ("system", &chrome::SYSTEM, Value::Null, 1.5),
+                ThemeMode::System => (
+                    "system",
+                    &chrome::SYSTEM,
+                    Value::Null,
+                    if small { 2.25 } else { 1.5 },
+                ),
                 ThemeMode::Light => ("light", &chrome::LIGHT, json!(true), 1.),
                 ThemeMode::Dark => ("dark", &chrome::DARK, json!(false), 1.),
             };
@@ -229,10 +234,7 @@ impl Picker {
                 .disabled(modes.locked)
                 .grow(grow);
             if small {
-                item = item.px(0.125 * rem).gap(0.25 * rem);
-                if button.id == ThemeMode::System {
-                    item = item.grow(2.);
-                }
+                item = item.px(0.).gap(0.25 * rem);
             }
             if !modes.locked {
                 item = item.on_press(move |s: &mut Window| {
