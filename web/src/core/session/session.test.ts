@@ -3109,6 +3109,23 @@ describe("signing in", () => {
       expect(built.session.getState().notice).toContain("Could not move")
     })
 
+    it("switches move requests when a web tab reconnects across server versions", async () => {
+      const sent: unknown[] = []
+      const built = await opened({
+        orderBuffers: (...args) => { sent.push(args); return Promise.resolve() },
+        moveConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      })
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(built.session.getState().support["conversation-order"]).toBe(false)
+      built.session.moveConversation(2, past)
+      expect(sent).toEqual([[2, [2, 1], true]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(built.session.getState().support["conversation-order"]).toBe(true)
+      built.session.moveConversation(3, past)
+      expect(sent[1]).toEqual([3, past])
+    })
+
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({

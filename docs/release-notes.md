@@ -28,6 +28,8 @@ You can now [arrange pinned channels and private chats](chat.md#arrange-your-pin
 
 When you update the server, a few names may change places if your devices sorted them differently. Updated apps follow the same order.
 
+If you roll back, [restore the backup you took before upgrading](upgrading.md#restart-and-check-the-clients). If you run the older server on the upgraded database, moves you make there can disappear the next time you upgrade.
+
 ### Switch conversations from the keyboard
 
 In your browser and Rune, **Alt+↑** and **Alt+↓** now open the conversation above or below in the sidebar. To choose a message to reply to, use **Ctrl+↑** and **Ctrl+↓** instead. On Mac, switch with **Option** and choose a reply with **⌘** while the message box is empty.
