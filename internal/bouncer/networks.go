@@ -574,6 +574,7 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 			running.leaving[domain.Fold(name)] = left
 		}
 	}
+	b.place(ctx, closed)
 	for _, buffer := range closed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}

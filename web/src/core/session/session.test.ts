@@ -76,6 +76,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
     moveConversation: () => Promise.resolve(),
+    pinConversation: () => Promise.resolve(),
     resetConversations: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
@@ -3172,10 +3173,75 @@ describe("signing in", () => {
       expect(sent[1]).toEqual([3, past])
     })
 
+    it("asks for the remembered place, waits for the order and explains a refusal", async () => {
+      const sent: unknown[] = []
+      const replies: Deferred<void>[] = []
+      const built = await opened({
+        orderBuffers: () => Promise.reject(new Error("The older request replaces the remembered place")),
+        pinConversation: (...args) => { sent.push(args); return new Promise((resolve, reject) => replies.push({ resolve, reject })) },
+      }, { order, features: ["conversation-order", "conversation-pins"] })
+      built.session.orderBuffer(4, true)
+      built.session.orderBuffer(6, true)
+      built.session.orderBuffer(3, false)
+      built.session.orderBuffer(2, false)
+      expect(sent).toEqual([
+        [4, { from: "direct", to: "pinned", restore: true }], [6, { from: "channels", to: "pinned", restore: true }],
+        [3, { from: "pinned", to: "direct", restore: true }], [2, { from: "pinned", to: "channels", restore: true }],
+      ])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      replies[0]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try pinning the conversation again.")
+      built.emit({ type: "conversationsOrdered", order: { pinned: [1, 2], channels: [6], direct: [5, 3, 4] } })
+      expect(listed(built)).toEqual([[1, 2], [5, 3, 4]])
+      replies[3]!.reject(new ApiError("rejected", "the conversation list changed. Try moving it again"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("The list changed. Try unpinning the conversation again.")
+      replies[2]!.reject(new ApiError("offline", "Offline"))
+      await built.flush()
+      expect(built.session.getState().notice).toBe("Could not unpin that conversation. Check your connection and try again.")
+    })
+
+    it("does nothing for a pin that is already there and brings a reopened pin back to its place", async () => {
+      const sent: unknown[] = []
+      const built = await opened({
+        orderBuffers: (...args) => { sent.push(args); return Promise.resolve() },
+        pinConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      }, { order, features: ["conversation-order", "conversation-pins"] })
+      built.session.orderBuffer(3, true)
+      built.session.orderBuffer(4, false)
+      built.emit({ type: "buffer", buffer: { ...buffers[2]!, closed: true } })
+      built.session.orderBuffer(3, false)
+      expect(sent).toEqual([])
+      built.emit({ type: "conversationsOrdered", order: { ...order, pinned: [2, 3, 1] } })
+      built.emit({ type: "buffer", buffer: buffers[2]! })
+      expect(listed(built)).toEqual([[2, 3, 1], [5, 4]])
+    })
+
+    it("keeps the older Pin and Unpin when a web tab reconnects to a server that cannot restore a place", async () => {
+      const sent: unknown[] = []
+      const older: unknown[] = []
+      const built = await opened({
+        support: createApi({ exchange: () => Promise.reject(new Error("Unexpected request")) }).support,
+        orderBuffers: (...args) => { older.push(args); return Promise.resolve() },
+        pinConversation: (...args) => { sent.push(args); return Promise.resolve() },
+      })
+      const snapshot = { networks: [network, second], buffers, order, head: 0, preferences: defaultPreferences }
+      expect(built.session.getState().support["conversation-pins"]).toBe(false)
+      built.session.orderBuffer(4, true)
+      expect(older).toEqual([[4, [4, 3], true]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, features: ["conversation-order", "conversation-pins"] } })
+      built.session.orderBuffer(4, true)
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      built.session.orderBuffer(3, false)
+      expect(sent).toEqual([[4, { from: "direct", to: "pinned", restore: true }]])
+      expect(older.slice(1)).toEqual([[3, [3, 4], false]])
+    })
+
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})

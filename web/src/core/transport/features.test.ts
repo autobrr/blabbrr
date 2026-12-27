@@ -49,6 +49,16 @@ describe("requests that need a server feature", () => {
     ])
   })
 
+  it("changes a pin through the request that moves conversations", async () => {
+    const { api, requests } = rig()
+    await expect(api.pinConversation(4, { from: "direct", to: "pinned", restore: true })).rejects.toThrow("sent")
+    await expect(api.pinConversation(4, { from: "pinned", to: "direct", view: "direct", before: 5 })).rejects.toThrow("sent")
+    expect(requests).toEqual([
+      ["/api/buffers/4/place", { from: "direct", to: "pinned", restore: true }],
+      ["/api/buffers/4/place", { from: "pinned", to: "direct", view: "direct", before: 5 }],
+    ])
+  })
+
   it("refuses a method, choice or nested field before anything is sent", async () => {
     const { api, requests } = rig()
     api.support([])

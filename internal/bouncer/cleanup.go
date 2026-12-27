@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/guard"
 	"github.com/s0up4200/blabbrr/internal/history"
 )
@@ -159,7 +158,7 @@ func (b *Bouncer) cleanEvents(run, ctx context.Context, plan *history.CleanupPla
 				b.cleanup.status.Removed += int64(count)
 				b.cleanup.mu.Unlock()
 				if count != 0 {
-					b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+					b.publishRoom(ctx, buffer)
 				}
 			}
 			return time.Since(start), err

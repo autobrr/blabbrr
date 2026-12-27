@@ -59,20 +59,54 @@ func (b *Bouncer) arrange(ctx context.Context, stale error, save func(context.Co
 	return err
 }
 
+func (b *Bouncer) place(ctx context.Context, rooms []domain.Buffer) *history.Arrangement {
+	saved, err := b.reader.Arrangement(ctx)
+	if err != nil {
+		b.log.Warn().Err(err).Msg("could not read the conversation order; devices may show it differently until they reconnect")
+		return nil
+	}
+	saved.Place(rooms)
+	return &saved
+}
+
+func (b *Bouncer) publishRoom(ctx context.Context, room domain.Buffer) domain.Buffer {
+	rooms := []domain.Buffer{room}
+	b.place(ctx, rooms)
+	b.hub.Publish(domain.BufferChanged{Buffer: rooms[0]})
+	return rooms[0]
+}
+
 func (b *Bouncer) publishRooms(ctx context.Context, rooms ...domain.Buffer) {
 	if len(rooms) == 0 {
 		return
 	}
-	var known *domain.ConversationsOrdered
-	if order, err := b.reader.ConversationOrder(ctx); err != nil {
-		b.log.Warn().Err(err).Msg("could not read the order of new conversations; devices place them last until they reconnect")
-	} else {
-		known = &order
-	}
+	saved := b.place(ctx, rooms)
 	events := make([]domain.Event, 0, len(rooms))
 	for _, room := range rooms {
-		events = append(events, domain.BufferChanged{Buffer: room, Order: known})
-		known = nil
+		events = append(events, domain.BufferChanged{Buffer: room})
+	}
+	if saved != nil {
+		events[0] = domain.BufferChanged{Buffer: rooms[0], Order: &saved.Order}
+		for _, group := range saved.Groups {
+			if slices.ContainsFunc(rooms, func(room domain.Buffer) bool {
+				return slices.Contains(group.Buffers[:len(group.Buffers)-1], room.ID)
+			}) {
+				events = append(events, group)
+			}
+		}
+	}
+	b.hub.Publish(events...)
+}
+
+func (b *Bouncer) publishRemoval(gone domain.Buffer, saved *history.Arrangement) {
+	events := []domain.Event{domain.BufferRemoved{ID: gone.ID, Network: gone.Network}}
+	if saved != nil {
+		for _, group := range saved.Groups {
+			if at := slices.Index(group.Buffers, gone.ID); at >= 0 && len(group.Buffers) > 1 {
+				group.Buffers = slices.Delete(group.Buffers, at, at+1)
+				events = append(events, group)
+			}
+		}
 	}
 	b.hub.Publish(events...)
 }

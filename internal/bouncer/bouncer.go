@@ -277,11 +277,12 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	order, err := b.reader.ConversationOrder(ctx)
+	saved, err := b.reader.Arrangement(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), Order: order}
+	saved.Place(buffers)
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), Order: saved.Order}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -368,8 +369,7 @@ func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted 
 		if err != nil {
 			return domain.Buffer{}, err
 		}
-		b.hub.Publish(domain.BufferChanged{Buffer: changed})
-		return changed, nil
+		return b.publishRoom(ctx, changed), nil
 	})
 }
 
@@ -388,6 +388,7 @@ func (b *Bouncer) MuteNetwork(ctx context.Context, id domain.NetworkID, muted bo
 		if err != nil {
 			return NetworkMute{}, err
 		}
+		b.place(ctx, buffers)
 		b.mu.Lock()
 		running.status.Muted = muted
 		running.status.Revision++

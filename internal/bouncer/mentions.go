@@ -63,9 +63,11 @@ func (b *Bouncer) ExcludeMentions(ctx context.Context, buffer domain.BufferID, e
 			return domain.Buffer{}, fmt.Errorf("%w: only private chats and network notices can be left out of Mentions", ErrInvalid)
 		}
 		if changed {
-			b.hub.Publish(domain.BufferChanged{Buffer: room})
+			return b.publishRoom(ctx, room), nil
 		}
-		return room, nil
+		rooms := []domain.Buffer{room}
+		b.place(ctx, rooms)
+		return rooms[0], nil
 	})
 }
 

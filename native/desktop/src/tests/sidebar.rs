@@ -556,6 +556,10 @@ fn mixed_pins() {
         ("Down", true),
         ("Up", false),
         ("Up", false),
+        ("Unpin", true),
+        ("Pin", true),
+        ("Unpin", false),
+        ("Pin", false),
     ]) {
         let room = id(&rt, &step["name"]);
         let row = format!("room-{room}");
@@ -567,13 +571,21 @@ fn mixed_pins() {
             room_menu(&mut rt, room);
         }
         assert_eq!(menu_labels(&rt, "room-action-"), step["menu"]);
-        click(&mut rt, &format!("room-action-{action}"));
-        let refused = "The list changed. Try moving the conversation again.";
-        let last = step == items(&web["steps"]).last().unwrap();
+        let item = format!("room-action-{action}");
+        if keys {
+            rt.update(|_, tx| tx.focus(&item, true));
+            rt.frame(0.016);
+            assert_focused(&rt, &item);
+            rt.key(Key::Enter.into());
+            rt.frame(0.016);
+        } else {
+            click(&mut rt, &item);
+        }
+        let notice = step["notice"].as_str();
         wait_for(&mut rt, |s| {
             json!(shown(s)["pinned"]) == step["pinned"]
                 && shown(s)["direct"] == step["direct"]
-                && (!last || s.chat.session_notice.as_deref() == Some(refused))
+                && (notice.is_none() || s.chat.session_notice.as_deref() == notice)
         });
         painted(&mut rt);
         if keys {
