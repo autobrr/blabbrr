@@ -96,6 +96,9 @@ type Upstream struct {
 	RefusesPause, RefusesResume string
 	// HidesChannels leaves a question about the channels without an answer.
 	HidesChannels func() bool
+	// ChattersOverChannels puts something else among the channels, as soju does
+	// when it has news for the person at that moment.
+	ChattersOverChannels func() bool
 }
 
 type Heard struct {

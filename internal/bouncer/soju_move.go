@@ -362,6 +362,8 @@ func (w *sojuMove) explain(err error) string {
 		return "This network is not connected to soju right now. Try again once it connects."
 	case errors.Is(err, ircconn.ErrHistoryFailed):
 		return "soju could not read its newest messages, so blabbrr could not check that all of them are here."
+	case errors.Is(err, errDetachedUnknown):
+		return "soju did not say which channels are detached, so blabbrr could not check that their messages are here. Check the channel list in soju and try again."
 	}
 	return "blabbrr could not reach soju. Check that soju is running and try again."
 }

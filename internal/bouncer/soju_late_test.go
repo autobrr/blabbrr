@@ -128,9 +128,68 @@ func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 }
 
 func TestAMoveStopsWhenSojuDoesNotNameItsDetachedChannels(t *testing.T) {
-	l := startLeaving(t, simnet.Upstream{HidesChannels: func() bool { return true }, Archive: &simnet.Archive{Live: true}}, simnet.Options{}, quickMoves(300*time.Millisecond))
+	always := func() bool { return true }
+	for name, upstream := range map[string]simnet.Upstream{
+		"no answer":     {HidesChannels: always},
+		"a part of all": {ChattersOverChannels: always, Channels: []string{"#lounge [joined]", "#away [joined, detached]"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream.Archive = &simnet.Archive{Live: true}
+			l := startLeaving(t, upstream, simnet.Options{}, quickMoves(300*time.Millisecond))
+			l.start(t)
+			if ended := l.reaches(t, domain.MoveFailed); !strings.Contains(ended.Reason, "which channels are detached") {
+				t.Errorf("the move ended as %+v", ended)
+			}
+			if l.soju.Paused("sim") {
+				t.Error("the network is paused in soju")
+			}
+		})
+	}
+}
+
+func TestAMoveAsksAgainForTheDetachedChannels(t *testing.T) {
+	for name, channels := range map[string][]string{
+		"channels":    {"#lounge [joined]", "#away [joined, detached]"},
+		"no channels": {"No channel configured."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int64
+			archive := &simnet.Archive{Live: true}
+			l := startLeaving(t, simnet.Upstream{Channels: channels, Archive: archive, ChattersOverChannels: func() bool { return asked.Add(1) <= 4 }}, simnet.Options{}, quickMoves(waitLimit))
+			if len(channels) > 1 {
+				l.soju.Detach("#away")
+				l.soju.Say("fern", "#away", "over here")
+			}
+			l.start(t)
+			l.reaches(t, domain.MoveMoved)
+			if asked.Load() <= 4 {
+				t.Errorf("soju was asked %d times", asked.Load())
+			}
+			if len(channels) > 1 {
+				room, err := l.bouncer.reader.BufferNamed(t.Context(), l.network, "#away")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if said := textsOf(wholeRoom(t, l.bouncer, room.ID)); !slices.Contains(said, "over here") {
+					t.Errorf("the detached channel has %q", said)
+				}
+			}
+		})
+	}
+}
+
+func TestAMoveGoesBackWhenTheLastLookDoesNotNameTheDetachedChannels(t *testing.T) {
+	var direct atomic.Bool
+	l := startLeaving(t, simnet.Upstream{Archive: &simnet.Archive{Live: true}, ChattersOverChannels: direct.Load}, simnet.Options{Registration: func(command string, _ []string) {
+		// Only the connection that takes over joins a channel.
+		if command == "JOIN" {
+			direct.Store(true)
+		}
+	}}, quickMoves(300*time.Millisecond))
 	l.start(t)
-	l.reaches(t, domain.MoveFailed)
+	if ended := l.reaches(t, domain.MoveFailed); !direct.Load() || !strings.Contains(ended.Reason, "which channels are detached") || ended.Paused {
+		t.Errorf("the move ended as %+v", ended)
+	}
 	if l.soju.Paused("sim") {
 		t.Error("the network is paused in soju")
 	}
