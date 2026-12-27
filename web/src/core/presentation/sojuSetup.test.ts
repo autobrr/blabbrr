@@ -132,6 +132,8 @@ describe("old messages", () => {
     expect(after({ state: "done" })).toMatchObject({ history: null, historyNote: "blabbrr already has the old messages." })
     expect(after({ state: "failed" }).history).toMatchObject({ checked: true })
     expect(after({ state: "unknown" }).history).not.toBeNull()
+    const besideOffline = moving(offer({ network: 5 }), offer({ soju: "2", network: 6, history: "offline" }))
+    expect(view(besideOffline, status({ jobs: new Map([[5, { ...job, state: "done" }]]) }))).toMatchObject({ history: null, historyNote: "" })
     const both = moving(offer({ network: 5 }), offer({ soju: "2" }))
     expect(view(both, status({ jobs: new Map([[5, { ...job, state: "done" }]]) })).history).toMatchObject({ checked: true })
   })
@@ -251,6 +253,17 @@ describe("trying again", () => {
     draft.fields["soju-0-tls"] = ""
     expect(control(draft, "trust")).toBeUndefined()
     expect(request(draft, now)).toEqual({ kind: "again", move: { ...move, tls: false } })
+  })
+
+  it("drops the reason once the old messages it was about have arrived", () => {
+    const reason = "The network did not move because its old messages did not all arrive. This network is disconnected."
+    const after = (change: Partial<SojuJob>, move: Partial<SojuMove> = {}) =>
+      view(tryAgain(plan, undefined, undefined), status({ moves: moveOf({ reason, ...move }), jobs: new Map([[5, { ...job, ...change }]]) }))
+    expect(after({ state: "done" })).toMatchObject({ hint: "", failed: false, historyNote: "blabbrr already has the old messages." })
+    expect(after({ state: "done", partial: true })).toMatchObject({ hint: "The move stopped while blabbrr was getting old messages.", failed: true, historyNote: "" })
+    expect(after({ state: "failed" })).toMatchObject({ hint: reason, failed: true })
+    expect(after({ state: "done" }, { reason: "The nick is taken." })).toMatchObject({ hint: "The nick is taken.", failed: true })
+    expect(after({ state: "done" }, { paused: true })).toMatchObject({ hint: reason, failed: true })
   })
 
   it("starts from soju when nothing was typed since blabbrr started", () => {

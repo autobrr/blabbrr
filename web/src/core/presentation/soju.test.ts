@@ -80,7 +80,7 @@ describe("old messages of a network whose move failed", () => {
       expect(row.hint).toContain("You can close this")
     }
     const done = shown({ state: "done", added: 9_020, partial: true })
-    expect(done).toMatchObject({ detail: "Still using soju", notes: [refused, "Added 9,020 old messages", "Some messages could not be fetched."], retry: "Try again", get: "" })
+    expect(done).toMatchObject({ detail: "Still using soju", notes: [refused, "Added 9,020 old messages", "Some old messages may be missing."], retry: "Try again", get: "" })
     expect(done.hint).toContain("Search")
   })
 
@@ -103,7 +103,7 @@ describe("old messages of a network whose move failed", () => {
     for (const [job, notes] of [
       [{ state: "done", added: 1_200 }, [arrived, "Added 1,200 old messages"]],
       [{ state: "done", present: 40 }, [arrived, "No older messages to add"]],
-      [{ state: "done", added: 1_200, partial: true }, [stopped, "Added 1,200 old messages", "Some messages could not be fetched."]],
+      [{ state: "done", added: 1_200, partial: true }, [stopped, "Added 1,200 old messages", "Some old messages may be missing."]],
       [{ state: "fetching", chats: 3, chatsFetched: 1 }, [stopped, "Getting chats, 2 of 3"]],
       [{ state: "unavailable", reason: "soju has none saved." }, [stopped, "soju has none saved."]],
       [{ state: "failed", reason: "This network is disconnected." }, [old, "This network is disconnected."]],

@@ -3,7 +3,7 @@ import { sojuJobActive, sojuMoveActive } from "@/protocol"
 
 import { fingerprints, pinField, trustLabel, verifyCertificate } from "./certificates"
 import { input, type Input } from "./networkSetup"
-import { countNetworks, importedNetworks, moveLabels, oldMessages, type SojuJobs, type SojuMoves } from "./soju"
+import { countNetworks, importedNetworks, moveLabels, oldMessages, openReason, type SojuJobs, type SojuMoves } from "./soju"
 import { sojuTitle } from "./trackerPicker"
 import type { Wording } from "./wording"
 
@@ -283,7 +283,7 @@ function historyChoice(draft: Draft, status: Status, picked: readonly number[]) 
     return job?.state === "done" ? [{ row, whole: !job.partial }] : []
   })
   const relevant = picked.some((row) => (offers[row]?.history === "available" && !done.some((each) => each.row === row)) || draft.source === "older")
-  if (!relevant && picked.length > 0) return { history: null, historyNote: done.length > 0 && done.every((each) => each.whole) ? historyHere : "" }
+  if (!relevant && picked.length > 0) return { history: null, historyNote: done.length === picked.length && done.every((each) => each.whole) ? historyHere : "" }
   if (!fresh.some((offer) => moving(draft) || !added(offer))) return { history: null, historyNote: "" }
   const checked = on(fields, history)
   const catchUp = !checked && moving(draft) ? "A few recent messages may still appear as blabbrr catches up." : ""
@@ -324,7 +324,9 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
     return found ? [{ ...found, reason: `${offers[row]?.name}: ${found.reason}` }] : []
   })[0] : undefined
   const verb = move ? "Move" : "Import"
-  const reason = source === "retry" ? status.moves.get(offers[0]?.network ?? 0)?.reason ?? "" : ""
+  const network = offers[0]?.network ?? 0
+  const stopped = source === "retry" ? status.moves.get(network) : undefined
+  const reason = stopped ? openReason(stopped, status.jobs.get(network)) : ""
   return {
     title: sojuTitle, back: source === "retry" ? "Back" : back, kind: "picker" as const,
     hint: offers.length === 0 ? "soju has no networks for this account." : reason,

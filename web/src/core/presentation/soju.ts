@@ -84,11 +84,14 @@ function moveDetail({ state, channels, paused, refusedResume }: SojuMove) {
 
 const serverReasonWithoutHistory = "The network did not move because its old messages did not all arrive."
 
-function moveReason({ state, reason = "", paused, refusedResume }: SojuMove, job: SojuJob | undefined) {
+export function openReason({ state, reason = "", paused, refusedResume }: SojuMove, job: SojuJob | undefined) {
   if (state !== "failed" || paused || refusedResume || !reason.startsWith(serverReasonWithoutHistory)) return reason
   if (!job || job.state === "failed" || job.state === "unknown") return reason
-  return job.state === "done" && !job.partial ? "The old messages arrived. Try the move again."
-    : "The move stopped while blabbrr was getting old messages."
+  return job.state === "done" && !job.partial ? "" : "The move stopped while blabbrr was getting old messages."
+}
+
+function moveReason(move: SojuMove, job: SojuJob | undefined) {
+  return openReason(move, job) || (move.reason ? "The old messages arrived. Try the move again." : "")
 }
 
 function joinReasons({ channels }: SojuMove) {
@@ -98,7 +101,7 @@ function joinReasons({ channels }: SojuMove) {
 }
 
 function progressRow(network: NetworkId, name: string, job: SojuJob | undefined, move: SojuMove | undefined) {
-  const partial = job?.state === "done" && job.partial ? "Some messages could not be fetched." : ""
+  const partial = job?.state === "done" && job.partial ? "Some old messages may be missing." : ""
   if (!move) {
     const failed = job?.state === "failed"
     return { network, name, detail: job ? progressOf(job) : "", notes: [partial].filter(Boolean), active: job !== undefined && sojuJobActive(job), failed, trouble: failed, retry: failed ? "Try again" : "", moves: false, get: "" }
