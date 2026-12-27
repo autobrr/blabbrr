@@ -196,3 +196,54 @@ func TestTheSavedOnesShowWhereTheOldOnesOfASecondEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestADeletionAndWhatStaysInSojuAreSavedTogether(t *testing.T) {
+	ctx := t.Context()
+	r := openRooms(t)
+	room, err := r.reader.BufferMeta(ctx, r.lounge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := r.store.EnsureBuffer(ctx, room.Network, "Wren", domain.BufferQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli())
+	for _, draft := range []Draft{
+		{Buffer: chat.ID, Time: 400_000, Kind: domain.KindMessage, Nick: "wren", Text: "seen"},
+		{Buffer: chat.ID, Time: 500_000, Kind: domain.KindQuit, Nick: "wren"},
+		{Buffer: chat.ID, Time: 600_000, Kind: domain.KindMessage, Nick: "reader", Text: "unechoed", Self: true, Unconfirmed: true},
+		{Buffer: chat.ID, Time: ahead, Kind: domain.KindMessage, Nick: "wren", Text: "from a wrong clock"},
+		{Buffer: r.lounge, Time: 700_000, Kind: domain.KindMessage, Nick: "wren", Text: "elsewhere"},
+	} {
+		if _, err := r.store.Append(ctx, draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.store.SetBufferClosed(ctx, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.SaveSojuMark(ctx, room.Network, SojuMark{Source: "silt/sim", At: 300_000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON soju_marks BEGIN SELECT RAISE(ABORT,'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err == nil {
+		t.Error("the deletion succeeded without its mark")
+	}
+	if left, err := r.reader.BufferNamed(ctx, room.Network, "wren"); err != nil || left.ID != chat.ID {
+		t.Errorf("the refused deletion left %+v, %v", left, err)
+	}
+	if _, err := r.store.writer.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.BeginDeletion(ctx, chat.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	mark, err := r.reader.SojuMark(ctx, room.Network)
+	want := MarkedChats{Gone: map[string]domain.UnixMilli{"wren": 400_000}, Hidden: map[string][]HiddenMessage{"wren": {UnechoedMessage(600_000, "unechoed")}}}
+	if err != nil || !reflect.DeepEqual(mark.Chats, want) {
+		t.Errorf("the mark holds %+v, %v, want %+v", mark.Chats, err, want)
+	}
+}

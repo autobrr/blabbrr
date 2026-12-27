@@ -79,51 +79,60 @@ func deleting(ctx context.Context, tx *sql.Tx, id domain.BufferID) (bool, error)
 	return gone, nil
 }
 
+type Deletion struct {
+	domain.Buffer
+	Soju SojuDeletion
+}
+
 // BeginDeletion takes a hidden conversation out of every list and frees its
 // name, so a later join or message starts a new, empty conversation.
 // DeleteStep then removes its history in small batches.
-func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+func (s *Store) BeginDeletion(ctx context.Context, id domain.BufferID, until domain.UnixMilli) (Deletion, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return domain.Buffer{}, fmt.Errorf("begin conversation delete: %w", err)
+		return Deletion{}, fmt.Errorf("begin conversation delete: %w", err)
 	}
 	defer rollback(tx)
 	buffer, err := loadBuffer(ctx, tx, id)
 	if err != nil {
-		return domain.Buffer{}, err
+		return Deletion{}, err
 	}
 	if buffer.Kind != domain.BufferChannel && buffer.Kind != domain.BufferQuery {
-		return domain.Buffer{}, ErrDeleteKind
+		return Deletion{}, ErrDeleteKind
 	}
 	if !buffer.Closed {
-		return domain.Buffer{}, ErrDeleteOpen
+		return Deletion{}, ErrDeleteOpen
 	}
 	if buffer.Kind == domain.BufferChannel {
 		var blob string
 		if err := tx.QueryRowContext(ctx, `SELECT config FROM networks WHERE id=?`, buffer.Network).Scan(&blob); err != nil {
-			return domain.Buffer{}, fmt.Errorf("read the network of conversation %d: %w", id, err)
+			return Deletion{}, fmt.Errorf("read the network of conversation %d: %w", id, err)
 		}
 		config, _, err := openNetwork(s.keys, buffer.Network, blob)
 		if err != nil {
-			return domain.Buffer{}, err
+			return Deletion{}, err
 		}
 		granted, err := autobrrChannels(ctx, tx, buffer.Network)
 		if err != nil {
-			return domain.Buffer{}, err
+			return Deletion{}, err
 		}
 		folded := domain.Fold(buffer.Name)
 		saved := slices.ContainsFunc(config.Channels, func(c domain.ChannelConfig) bool { return domain.Fold(c.Name) == folded })
 		if saved || slices.ContainsFunc(granted, func(name string) bool { return domain.Fold(name) == folded }) {
-			return domain.Buffer{}, ErrDeleteOpen
+			return Deletion{}, ErrDeleteOpen
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE buffers SET deleting=1, folded=char(0)||id WHERE id=?`, id); err != nil {
-		return domain.Buffer{}, fmt.Errorf("hide conversation %d for deletion: %w", id, err)
+		return Deletion{}, fmt.Errorf("hide conversation %d for deletion: %w", id, err)
+	}
+	soju, err := deleteFromSoju(ctx, tx, buffer, until)
+	if err != nil {
+		return Deletion{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return domain.Buffer{}, fmt.Errorf("commit conversation delete: %w", err)
+		return Deletion{}, fmt.Errorf("commit conversation delete: %w", err)
 	}
-	return buffer, nil
+	return Deletion{Buffer: buffer, Soju: soju}, nil
 }
 
 // DeleteStep removes one batch of a conversation that BeginDeletion hid, and

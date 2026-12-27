@@ -1213,7 +1213,6 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 	refusal := func(code, reason string) ([]ircmsg.Message, func(), bool) {
 		return []ircmsg.Message{ircmsg.MakeMessage(nil, serverName, code, cmpNick(c.nick), target, reason)}, nil, false
 	}
-	s.archiveLocked(stamp, c.nick, command, target, text)
 	var answers []ircmsg.Message
 	if c.caps["echo-message"] {
 		answers = append(answers, stamp.message(c, c.nick, command, target, text))
@@ -1224,16 +1223,19 @@ func (s *Server) sayLocked(c *client, command, target, text string, stamp stamp)
 		if _, present := ch.members[domain.Fold(c.nick)]; !present || ch.silenced(c.nick, c.account) {
 			return refusal("404", "Cannot send to channel")
 		}
+		s.archiveLocked(stamp, c.nick, command, target, text)
 		s.relayLocked(ch, c, stamp, c.nick, command, target, text)
 	case strings.EqualFold(target, "NickServ"):
 		return answers, func() { s.nickServLocked(c, text) }, true
 	case s.options.InviteBot != "" && strings.EqualFold(target, s.options.InviteBot):
+		s.archiveLocked(stamp, c.nick, command, target, text)
 		return answers, func() { s.inviteBotLocked(c, text) }, true
 	default:
 		recipient := s.clientLocked(target)
 		if _, ghost := s.ghosts[domain.Fold(target)]; recipient == nil && !ghost {
 			return refusal("401", "No such nick/channel")
 		}
+		s.archiveLocked(stamp, c.nick, command, target, text)
 		if recipient != nil {
 			s.rawLocked(recipient, stamp.line(recipient, c.nick, command, target, text))
 		}

@@ -3,14 +3,18 @@ package history
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash/maphash"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -45,14 +49,46 @@ type MarkedChats struct {
 // HiddenMessage tells a hidden message apart without keeping its text, which
 // can hold a key.
 type HiddenMessage struct {
-	At     domain.UnixMilli `json:"at"`
-	Length int              `json:"length"`
+	At       domain.UnixMilli `json:"at"`
+	Length   int              `json:"length"`
+	Unechoed bool             `json:"unechoed,omitzero"`
+	// Check is too short to find the text of an unechoed message again.
+	Check uint16 `json:"check,omitzero"`
+}
+
+func UnechoedMessage(at domain.UnixMilli, text string) HiddenMessage {
+	sum := sha256.Sum256([]byte(text))
+	return HiddenMessage{At: at, Length: len(text), Unechoed: true, Check: binary.BigEndian.Uint16(sum[:])}
+}
+
+type SojuDeletion struct {
+	Until    domain.UnixMilli
+	Unechoed []HiddenMessage
+}
+
+func (c *MarkedChats) Delete(chat string, deleted SojuDeletion) {
+	if chat = domain.Fold(chat); deleted.Until > c.Gone[chat] {
+		if c.Gone == nil {
+			c.Gone = make(map[string]domain.UnixMilli)
+		}
+		c.Gone[chat] = deleted.Until
+	}
+	if len(deleted.Unechoed) > 0 {
+		if c.Hidden == nil {
+			c.Hidden = make(map[string][]HiddenMessage)
+		}
+		c.Hidden[chat] = append(c.Hidden[chat], deleted.Unechoed...)
+	}
 }
 
 func (r *Reader) SojuMark(ctx context.Context, network domain.NetworkID) (SojuMark, error) {
+	return sojuMark(ctx, r.db, network)
+}
+
+func sojuMark(ctx context.Context, db queryer, network domain.NetworkID) (SojuMark, error) {
 	var mark SojuMark
 	var chats string
-	err := r.db.QueryRowContext(ctx, `SELECT source,at,floor,saved_at,chats FROM soju_marks WHERE network_id=?`, network).
+	err := db.QueryRowContext(ctx, `SELECT source,at,floor,saved_at,chats FROM soju_marks WHERE network_id=?`, network).
 		Scan(&mark.Source, &mark.At, &mark.Floor, &mark.Saved, &chats)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SojuMark{}, ErrNotFound
@@ -67,11 +103,15 @@ func (r *Reader) SojuMark(ctx context.Context, network domain.NetworkID) (SojuMa
 }
 
 func (s *Store) SaveSojuMark(ctx context.Context, network domain.NetworkID, mark SojuMark) error {
+	return saveSojuMark(ctx, s.writer, network, mark)
+}
+
+func saveSojuMark(ctx context.Context, db executor, network domain.NetworkID, mark SojuMark) error {
 	chats, err := json.Marshal(mark.Chats)
 	if err != nil {
 		return fmt.Errorf("encode how far network %d is caught up: %w", network, err)
 	}
-	if _, err := s.writer.ExecContext(ctx, `INSERT INTO soju_marks(network_id,source,at,floor,saved_at,chats) SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM networks WHERE id=?1)
+	if _, err := db.ExecContext(ctx, `INSERT INTO soju_marks(network_id,source,at,floor,saved_at,chats) SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM networks WHERE id=?1)
  ON CONFLICT(network_id) DO UPDATE SET source=excluded.source,at=excluded.at,floor=excluded.floor,saved_at=excluded.saved_at,chats=excluded.chats`,
 		network, mark.Source, mark.At, mark.Floor, mark.Saved, string(chats)); err != nil {
 		return fmt.Errorf("save how far network %d is caught up: %w", network, err)
@@ -84,6 +124,37 @@ func (s *Store) ForgetSojuMark(ctx context.Context, network domain.NetworkID) er
 		return fmt.Errorf("forget how far network %d is caught up: %w", network, err)
 	}
 	return nil
+}
+
+func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until domain.UnixMilli) (SojuDeletion, error) {
+	seen := ` AND flags&` + strconv.Itoa(flagConversational|flagUnconfirmed) + `=` + strconv.Itoa(flagConversational)
+	if buffer.Kind == domain.BufferChannel {
+		seen = ""
+	}
+	var newest domain.UnixMilli
+	ahead := time.Now().Add(clockAhead).UnixMilli()
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT ts FROM message_log WHERE buffer_id=? AND ts<=?`+seen+` ORDER BY ts DESC LIMIT 1),0)`, buffer.ID, ahead).Scan(&newest); err != nil {
+		return SojuDeletion{}, fmt.Errorf("find the newest message of conversation %d: %w", buffer.ID, err)
+	}
+	deleted := SojuDeletion{Until: max(until, newest)}
+	mark, err := sojuMark(ctx, tx, buffer.Network)
+	if errors.Is(err, ErrNotFound) {
+		return deleted, nil
+	}
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	deleted.Until = max(deleted.Until, mark.At)
+	unechoed, err := queryMessages(ctx, tx, messageSelect+messageFrom+` WHERE m.buffer_id=? AND m.ts>? AND m.flags&?=?`,
+		buffer.ID, mark.At-2*clockDrift, flagConversational|flagUnconfirmed, flagConversational|flagUnconfirmed)
+	if err != nil {
+		return SojuDeletion{}, err
+	}
+	for _, message := range unechoed {
+		deleted.Unechoed = append(deleted.Unechoed, UnechoedMessage(message.Time, message.Text))
+	}
+	mark.Chats.Delete(buffer.Name, deleted)
+	return deleted, saveSojuMark(ctx, tx, buffer.Network, mark)
 }
 
 // OldestSaid returns when the oldest message of a conversation was sent, or 0.

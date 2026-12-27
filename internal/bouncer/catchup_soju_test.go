@@ -86,7 +86,12 @@ func TestWhatRealSojuGotWhileBlabbrrWasAwayArrivesOnce(t *testing.T) {
 					reader = startReader(t, path)
 				}
 				stopTalking()
-				rest(t.Context(), 10*talkPace)
+				talk.sayEverywhere("the end")
+				talk.say("elm", "silt", "the end")
+				talk.say("fern", "silt", "the end")
+				for _, name := range []string{"#lounge", "zephyr", "elm", "fern"} {
+					waitForLine(t, reader.chat, network, name, "the end")
+				}
 				reader.catchesUp(t, network)
 				for _, name := range []string{"#lounge", "zephyr", "elm", "fern"} {
 					var want, got []string
