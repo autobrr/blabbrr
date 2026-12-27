@@ -1242,6 +1242,71 @@ fn an_earlier_look_waits_for_an_answer_and_is_saved_for_its_user() {
 }
 
 #[test]
+fn a_look_is_shared_once_and_never_over_another_devices() {
+    let records = json!({"legacy":"retired","user:http://127.0.0.1/#user-fox":{
+        "choices":{"theme":"nord","font":"inter"},"held":{},"deferred":false,
+    }});
+    let sharing = |chat: &Chat| chat.appearance.share.clone().map(|share| share.state);
+    let worn = |chat: &Chat| [chat.appearance.theme.clone(), chat.appearance.font.clone()];
+
+    let mut older = resuming(json!(["user-identity"]), records.clone());
+    older.frame("snapshot", snapshot(0));
+    assert_eq!(sharing(&older), None);
+    older.share_appearance();
+    assert!(!asks_for(&older, "/preferences"));
+
+    let mut chat = resuming(json!(["user-identity", "shared-appearance"]), records);
+    chat.frame("snapshot", snapshot(0));
+    assert_eq!(sharing(&chat), Some(AppearanceSharing::Ready));
+    for (status, answer, state) in [
+        (
+            503,
+            json!({"error":"Unavailable"}),
+            AppearanceSharing::Failed,
+        ),
+        (409, json!({"error":"taken"}), AppearanceSharing::Conflict),
+    ] {
+        chat.share_appearance();
+        let share = chat.appearance.share.clone().unwrap();
+        assert_eq!(
+            (share.state, share.busy),
+            (AppearanceSharing::Pending, true)
+        );
+        let sent = chat.effects.iter().find_map(|effect| match effect {
+            Effect::Http {
+                method, path, body, ..
+            } if path.contains("/preferences") => Some((method.clone(), body.clone().unwrap())),
+            _ => None,
+        });
+        assert_eq!(
+            sent.unwrap(),
+            (
+                "PATCH".to_owned(),
+                json!({"shareAppearance":{"userId":"user-fox","choices":{"theme":"nord","font":"inter"}}})
+            )
+        );
+        let request = chat.http("/preferences");
+        chat.http_result(request, status, answer);
+        if status == 409 {
+            let winner = chat.http("/preferences");
+            chat.response(
+                winner,
+                json!({"revision":2,"appearance":{"theme":"dracula","size":"large"}}),
+            );
+        }
+        let share = chat.appearance.share.clone().unwrap();
+        assert_eq!((share.state, share.busy), (state, false));
+        assert_eq!(share.problem.is_some(), state == AppearanceSharing::Failed);
+        assert_eq!(share.action.is_some(), state == AppearanceSharing::Failed);
+        assert_eq!(share.status.is_some(), state == AppearanceSharing::Conflict);
+    }
+    assert_eq!(worn(&chat), ["nord", "inter"]);
+    assert_eq!(chat.appearance.size, "large");
+    chat.share_appearance();
+    assert!(!asks_for(&chat, "/preferences"));
+}
+
+#[test]
 fn edits_from_an_earlier_version_are_offered_on_top_of_the_saved_look() {
     let saved = json!({"theme":"meridian","mode":"dark","font":"jetbrains-mono","size":"larger"});
     for (features, id, home) in [

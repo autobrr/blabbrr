@@ -14,7 +14,7 @@ export type FontTrial = { readonly id: ChatFont["id"]; readonly status: "loading
 
 export const chatFontLabels = {
   title: "Chat font",
-  hint: "For messages and drafts on this device.",
+  hint: "For messages and drafts.",
   cancel: "Cancel",
 } as const
 

@@ -69,6 +69,7 @@ import {
   type PageCursor,
   type Preferences,
   type PreferencesChange,
+  type SharedAppearance,
   type PreviewChoice,
   type PresetCatalog,
   type QuoteMode,
@@ -264,6 +265,8 @@ export type Api = {
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
+  readonly preferences: () => Promise<Preferences>
+  readonly shareAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
@@ -588,6 +591,8 @@ export function createApi(options: ApiOptions = {}): Api {
       emojiTone: change.emojiTone === undefined ? preferences.shape.emojiTone : preferences.shape.emojiTone.unwrap(),
       emoticons: change.emoticons === undefined ? preferences.shape.emoticons : preferences.shape.emoticons.unwrap(),
     }), { body: change }),
+    preferences: () => request("GET", "/api/preferences", preferences),
+    shareAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { shareAppearance: { userId, choices } } }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")

@@ -23,6 +23,7 @@ import (
 
 var (
 	ErrInvalid     = errors.New("bouncer: invalid request")
+	ErrConflict    = errors.New("bouncer: another device saved first")
 	ErrNotSendable = errors.New("bouncer: this buffer does not take messages")
 	ErrOffline     = errors.New("bouncer: the network is not connected")
 	ErrStopped     = errors.New("bouncer: stopped")

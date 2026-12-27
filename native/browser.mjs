@@ -6,7 +6,7 @@ import { run } from "./fixtures.mjs"
 import { withProvider } from "./oidc.mjs"
 
 const paired = ["activity", "autobrr", "client-parity", "conversations", "destinations", "direct", "emoji", "gate", "gofile", "storage", "s3", "upload-default", "zipline"]
-const helpers = ["appearance-offer", "browser", "chat-fonts", "dragged-rooms", "notices", "passwords", "preview-cards", "push", "upload-host", "visitor"]
+const helpers = ["appearance-offer", "appearance-sharing", "browser", "chat-fonts", "dragged-rooms", "notices", "passwords", "preview-cards", "push", "upload-host", "visitor"]
 const external = ["real-server"]
 // Chat also measures the time from Enter to the first painted message.
 const timing = ["panes", "scroll", "viewport", "chat"]

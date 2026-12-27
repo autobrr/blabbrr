@@ -10,6 +10,7 @@ import {
   matchingThemes,
   resolveTarget,
   appearanceOffer,
+  appearanceShare,
   previousAppearance,
   themeChoice,
   textSizeFor,
@@ -298,6 +299,7 @@ function appearanceDocument({ legacy, rolledBack, ...records }: SavedAppearance)
 type Input =
   | { op: "chooseAppearance"; change: AppearanceChoices }
   | { op: "answerAppearance"; answer: AppearanceAnswer }
+  | { op: "shareAppearance" }
   | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; appearance?: SavedAppearance; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
@@ -560,6 +562,7 @@ export function input(raw: string) {
     }
     case "chooseAppearance": session.chooseAppearance(event.change); return
     case "answerAppearance": void session.answerAppearance(event.answer); return
+    case "shareAppearance": session.shareAppearance(); return
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
     case "answerAutobrr": session.answerAutobrr(event.accept); return
@@ -708,9 +711,9 @@ function stageFor(state: SessionState) {
   return stage.kind === "welcome" ? { ...stage, description: edition.wording.welcome } : stage
 }
 
-function appearanceFor({ owner, choices, offer }: SessionState["appearance"]) {
+function appearanceFor({ owner, choices, offer, sharing }: SessionState["appearance"]) {
   return {
-    owner, offer: appearanceOffer(offer), ...themeChoice(catalog, choices),
+    owner, offer: appearanceOffer(offer), share: appearanceShare(sharing), ...themeChoice(catalog, choices),
     font: chatFontFor(choices.font).id, size: textSizeFor(choices.size),
   }
 }

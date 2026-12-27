@@ -3,6 +3,7 @@ use blabbrr_core::Link;
 use rune::{Env, Runtime};
 use std::time::{Duration, Instant};
 mod appearance_offer;
+mod appearance_sharing;
 mod autobrr;
 mod background;
 mod conversations;

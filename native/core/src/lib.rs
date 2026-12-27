@@ -428,6 +428,29 @@ pub struct WornAppearance {
     pub font: String,
     pub size: String,
     pub offer: Option<AppearanceOffer>,
+    pub share: Option<AppearanceShare>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceShare {
+    pub state: AppearanceSharing,
+    pub title: String,
+    pub hint: String,
+    pub action: Option<String>,
+    pub busy: bool,
+    pub status: Option<String>,
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceSharing {
+    Ready,
+    Pending,
+    Failed,
+    Saved,
+    Conflict,
+    Shared,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -1083,6 +1106,9 @@ impl Chat {
     }
     pub fn answer_appearance(&mut self, answer: AppearanceAnswer) {
         self.apply(json!({"op":"answerAppearance","answer":answer}));
+    }
+    pub fn share_appearance(&mut self) {
+        self.apply(json!({"op":"shareAppearance"}));
     }
     pub fn take_appearance_record(&mut self) -> Option<Value> {
         self.appearance_record.take()

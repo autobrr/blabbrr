@@ -746,10 +746,12 @@ async function measureSettings(width) {
     const pings = node.querySelector(".pings")
     const account = node.querySelector(".account-form")
     const controls = Array.from(node.querySelectorAll(".setting:not([aria-label=Destinations])"), (group, i) => {
-      if ((!pings || i === 0) && !group.querySelector(".font-preview")) box("setting-" + i, group)
-      box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
-      box("setting-title-" + i, group.querySelector("h3"))
-      box(group.querySelector("[data-theme-button]") ? "appearance-modes" : "setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      if (!group.matches("[data-appearance-share]")) {
+        if ((!pings || i === 0) && !group.querySelector(".font-preview")) box("setting-" + i, group)
+        box("setting-hint-" + i, group.querySelector(".settings-hint, .pings-hint"))
+        box("setting-title-" + i, group.querySelector("h3"))
+        box(group.querySelector("[data-theme-button]") ? "appearance-modes" : "setting-options-" + i, group.querySelector("[data-slot=toggle-group]"))
+      }
       const choices = Array.from(group.querySelectorAll("[data-slot=toggle-group-item]"), (item) => ({
         label: item.getAttribute("aria-label") ?? item.textContent, selected: item.getAttribute("data-state") === "on",
       }))

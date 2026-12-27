@@ -1,4 +1,4 @@
-import { choicesIn, isFollowing, type AppearanceAnswer, type AppearanceChoices, type AppearanceState } from "../appearance"
+import { choicesIn, isFollowing, type AppearanceAnswer, type AppearanceChoices, type AppearanceSharing, type AppearanceState } from "../appearance"
 import type { Choice } from "./appearance"
 import type { Catalog } from "./catalog"
 import { textSizes, type TextSize } from "./layout"
@@ -41,4 +41,21 @@ export function appearanceOffer(offer: AppearanceState["offer"]) {
     hint: offer.gate ? hint + " You can decide later in Settings." : hint,
     actions: offer.gate ? [keep, later, decline] : [keep, decline],
   }
+}
+
+const shareLabel = "Share this device’s appearance"
+const shareHint = "Use these colors, chat font and text size on your other devices. Each keeps the settings you’ve changed there."
+const sharedHint = "Your devices share the same defaults. Changes you make here stay on this device."
+
+const sharePanels = {
+  ready: { hint: shareHint, action: shareLabel, busy: false, status: null, problem: null },
+  pending: { hint: shareHint, action: "Sharing…", busy: true, status: null, problem: null },
+  failed: { hint: shareHint, action: shareLabel, busy: false, status: null, problem: "Couldn’t share your appearance. Check the connection and try again." },
+  saved: { hint: sharedHint, action: null, busy: false, status: "Appearance shared.", problem: null },
+  conflict: { hint: sharedHint, action: null, busy: false, status: "Another device shared its appearance first. You’ve kept your own choices here.", problem: null },
+  shared: { hint: sharedHint, action: null, busy: false, status: null, problem: null },
+} as const satisfies Record<AppearanceSharing, unknown>
+
+export function appearanceShare(sharing: AppearanceSharing | null) {
+  return sharing && { title: "Shared appearance", state: sharing, ...sharePanels[sharing] }
 }

@@ -264,7 +264,7 @@ export async function previousAppearance(url, advance) {
     const settings = {
       ...await words(offer),
       views: await measure(page, offer, {
-        "setting-3": "", "setting-title-3": "h3", "setting-hint-3": "p",
+        "setting-offer": "", "setting-title-offer": "h3", "setting-hint-offer": "p",
         "appearance-keep": "button >> nth=0", "appearance-decline": "button >> nth=1",
       }),
     }

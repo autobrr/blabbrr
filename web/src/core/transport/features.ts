@@ -8,6 +8,7 @@ export const featureNeeds = {
   "conversation-pins": ["pinConversation"],
   "user-identity": [],
   "conversation-close": ["closeChats"],
+  "shared-appearance": ["shareAppearance", "preferences"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds
