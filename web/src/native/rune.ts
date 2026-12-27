@@ -119,7 +119,7 @@ import {
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -284,7 +284,7 @@ type Input =
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
-  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: ConversationMove | null }
   | { op: "open" | "warm"; room: number }
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
@@ -586,7 +586,10 @@ export function input(raw: string) {
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
-    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
+    case "orderBuffer":
+      if (event.over) session.moveConversation(event.room, event.over)
+      else session.orderBuffer(event.room, event.pinned)
+      return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -755,7 +758,7 @@ export type QueryInput =
   | { kind: "anchor"; id: number }
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
-  | { kind: "roomMenu"; id: number }
+  | { kind: "roomMenu"; id: number; collapsed?: Collapsed }
   | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -908,8 +911,7 @@ export function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
-    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, { ...roomMoves(room, peers, peers.indexOf(room)), mentionControls })
+    return roomMenu(room, network, preferences, { ...roomMoves(session.getState(), room.id, request.collapsed ?? { overview: false, networks: [] }), mentionControls })
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {

@@ -81,6 +81,8 @@ it("keeps room details, grouping, counts and preview permissions equal to a fres
     (s: State) => edit(s, 22, { unread: 1 }),
     (s: State) => edit(s, 23, { pinned: true }),
     (s: State) => edit(s, 23, { unread: 8, mentions: 2 }),
+    (s: State) => edit(s, 26, { pinned: true, place: 1 }),
+    (s: State) => ({ ...s, buffers: s.buffers.map((room) => room.id === 23 ? { ...room, place: 1 } : room.id === 26 ? { ...room, place: 0 } : room) }),
     (s: State) => edit(s, 24, { closed: true }),
     (s: State) => edit(s, 25, { kind: "query", name: "fox" }),
     (s: State) => edit(s, 25, { unread: 12, mentions: 7 }),

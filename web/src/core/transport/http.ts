@@ -10,6 +10,7 @@ import {
   storageReport,
   retentionPreview,
   type StorageReport,
+  type ConversationMove,
   type LoggingChange,
   type ChannelType,
   type RetentionChange,
@@ -221,6 +222,7 @@ export type Api = {
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
   readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
   readonly orderBuffers: (room: BufferId, buffers: readonly BufferId[], pinned: boolean) => Promise<void>
+  readonly moveConversation: (room: BufferId, move: ConversationMove) => Promise<void>
   readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
   readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
   readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
@@ -548,6 +550,7 @@ export function createApi(options: ApiOptions = {}): Api {
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),
+    moveConversation: (room, move) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: move }),
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     deletionSize: (buffer, signal) => request("GET", `/api/buffers/${buffer}/deletion`, deletionSize, { signal }),

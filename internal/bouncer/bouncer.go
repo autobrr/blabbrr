@@ -69,6 +69,8 @@ type Snapshot struct {
 	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
+
+	Order domain.ConversationsOrdered `json:"order"`
 }
 
 type Options struct {
@@ -275,7 +277,11 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
+	order, err := b.reader.ConversationOrder(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), Order: order}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -455,7 +461,7 @@ func newNetwork(saved domain.Network) *network {
 
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
 	running := newNetwork(saved)
-	var created []domain.Event
+	var created []domain.Buffer
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
 		if err != nil {
@@ -463,7 +469,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 		}
 		running.buffers[domain.Fold(name)] = buffer.ID
 		if isNew {
-			created = append(created, domain.BufferChanged{Buffer: buffer})
+			created = append(created, buffer)
 		}
 		return nil
 	}
@@ -481,7 +487,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 	b.networks[saved.ID] = running
 	b.awayEventLocked(running, awayEvent{kind: awayClients, clients: b.presence.on(saved.ID)})
 	b.mu.Unlock()
-	b.hub.Publish(created...)
+	b.publishRooms(ctx, created...)
 	b.wakeIcons()
 	if saved.Config.Disabled {
 		b.settle(running, domain.PhaseStopped, disconnectedDetail)
@@ -816,7 +822,7 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	}
 	running.buffers[domain.Fold(name)] = buffer.ID
 	if changed {
-		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+		b.publishRooms(ctx, buffer)
 	}
 	return buffer.ID, name, kind, nil
 }

@@ -1194,7 +1194,7 @@ fn mention_choices_show_only_when_the_server_lists_and_sends_them() {
             initial["buffers"][1]["mentionsExcluded"] = json!(false);
         }
         chat.frame("snapshot", initial);
-        let room = chat.room_menu(3).unwrap().groups;
+        let room = chat.room_menu(3, &Collapsed::default()).unwrap().groups;
         let exclude = room
             .iter()
             .flatten()
@@ -1215,6 +1215,69 @@ fn mention_choices_show_only_when_the_server_lists_and_sends_them() {
                 if method == "PUT" && path.ends_with("/buffers/3/mentions") && *body == Some(json!({"excluded":true})))
         });
         assert_eq!(asked, listed);
+    }
+}
+
+#[test]
+fn pins_move_past_other_networks_only_when_the_server_lists_the_order() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order"])
+        } else {
+            json!([])
+        };
+        chat.response(version, server);
+        let pin = |id: u64, network: u64, kind: &str| json!({"id":id,"network":network,"kind":kind,"name":format!("room{id}"),"pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["networks"][1]["muted"] = json!(true);
+        initial["buffers"] = json!([
+            pin(11, 1, "channel"),
+            pin(12, 1, "channel"),
+            pin(21, 2, "query")
+        ]);
+        if listed {
+            initial["order"] = json!({"pinned":[11,21,12],"channels":[],"direct":[]});
+        }
+        chat.frame("snapshot", initial);
+        let pins = |chat: &Chat| -> Vec<u64> {
+            let rooms = chat.sidebar.pinned.iter();
+            rooms.map(|index| chat.channels[*index].id).collect()
+        };
+        assert_eq!(
+            pins(&chat),
+            if listed { [11, 21, 12] } else { [11, 12, 21] }
+        );
+        let menu = chat.room_menu(12, &Collapsed::default()).unwrap();
+        chat.order_buffer(12, menu.pinned, menu.up);
+        let (path, body) = if listed {
+            (
+                "/buffers/12/place",
+                json!({"from":"pinned","to":"pinned","view":"mixed","before":21}),
+            )
+        } else {
+            (
+                "/buffers/12/order",
+                json!({"buffers":[12,11],"pinned":true}),
+            )
+        };
+        assert!(chat.effects.iter().any(|effect| {
+            matches!(effect, Effect::Http { method, path: asked, body: sent, .. }
+                if method == "PUT" && asked.ends_with(path) && *sent == Some(body.clone()))
+        }));
+        if listed {
+            chat.frame(
+                "conversations-ordered",
+                json!({"pinned":[11,12,21],"channels":[],"direct":[]}),
+            );
+            chat.frame("buffers-ordered", json!({"buffers":[12,11],"pinned":true}));
+            assert_eq!(pins(&chat), [11, 12, 21]);
+        } else {
+            chat.frame("buffers-ordered", json!({"buffers":[12,11],"pinned":true}));
+            assert_eq!(pins(&chat), [12, 11, 21]);
+        }
     }
 }
 

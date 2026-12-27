@@ -171,6 +171,7 @@ export const deletionSize = z.object({ messages: id })
 
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
+export const conversationOrder = z.object({ pinned: z.array(id), channels: z.array(id), direct: z.array(id) })
 
 export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
 const sojuRoom = z.object({
@@ -261,6 +262,7 @@ export const snapshot = z.object({
   buffers,
   head: id,
   preferences: preferences.catch(defaultPreferences),
+  order: conversationOrder.optional(),
 })
 
 export const page = z.object({
@@ -456,7 +458,19 @@ export type Moderation = {
 }
 export type MentionPreview = z.infer<typeof mentionPreview>
 export type MentionHit = MentionPreview["hits"][number]
-export type Buffer = z.infer<typeof buffer>
+export type Buffer = z.infer<typeof buffer> & { readonly place?: number }
+export type ConversationOrder = z.infer<typeof conversationOrder>
+
+export type ConversationMove = {
+  readonly from: "pinned" | "channels" | "direct"
+  readonly to: "pinned" | "channels" | "direct"
+  readonly view: "mixed" | "channels" | "direct" | "network"
+  readonly network?: NetworkId
+  readonly visible?: readonly BufferId[]
+  readonly before?: BufferId
+  readonly after?: BufferId
+  readonly edge?: "start" | "end"
+}
 export type Topic = z.infer<typeof topic>
 export type NetworkStatus = z.infer<typeof networkStatus>
 export type NetworkMute = z.infer<typeof networkMute>

@@ -508,3 +508,89 @@ fn network_problem_dots() {
         .expect("problem dot while stream reconnects");
     assert_eq!(dot.fill, danger());
 }
+
+#[test]
+#[ignore = "web/e2e/activity.mjs moves pins across networks"]
+fn mixed_pins() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    wait_until(&mut rt, |rt| {
+        rt.find("room-7").is_some() && !rt.state.chat.lines.is_empty()
+    });
+    let names = |s: &Window, rooms: &[usize]| -> Vec<String> {
+        let name = |index: &usize| s.chat.channels[*index].name.clone();
+        rooms.iter().map(name).collect()
+    };
+    let shown = |s: &Window| {
+        let sidebar = &s.chat.sidebar;
+        json!({"pinned":names(s, &sidebar.pinned),"direct":names(s, &sidebar.direct)})
+    };
+    let painted = |rt: &mut Runtime<Window>| {
+        rt.settle_all();
+        rt.frame(0.016);
+        let sidebar = &rt.state.chat.sidebar;
+        let rows: Vec<_> = sidebar
+            .pinned
+            .iter()
+            .chain(&sidebar.direct)
+            .map(|index| {
+                let id = rt.state.chat.channels[*index].id;
+                rt.find(&format!("room-{id}")).unwrap().1
+            })
+            .collect();
+        assert!(rows.is_sorted_by(|a, b| a < b), "{rows:?}");
+    };
+    let id = |rt: &Runtime<Window>, name: &Value| {
+        let mut rooms = rt.state.chat.channels.iter();
+        rooms.find(|room| room.name == *name).unwrap().id
+    };
+    assert_eq!(shown(&rt.state), web["initial"]);
+    assert!(rt.state.chat.sidebar.pinned_badge.is_none());
+    painted(&mut rt);
+    click(&mut rt, "composer");
+    rt.key(Key::Text("kept while moving".into()).into());
+    rt.frame(0.016);
+    for (step, (action, keys)) in items(&web["steps"]).iter().zip([
+        ("Up", true),
+        ("Up", false),
+        ("Down", true),
+        ("Up", false),
+        ("Up", false),
+    ]) {
+        let room = id(&rt, &step["name"]);
+        let row = format!("room-{room}");
+        if keys {
+            rt.update(|_, tx| tx.focus(&row, true));
+            rt.frame(0.016);
+            keyboard_menu(&mut rt);
+        } else {
+            room_menu(&mut rt, room);
+        }
+        assert_eq!(menu_labels(&rt, "room-action-"), step["menu"]);
+        click(&mut rt, &format!("room-action-{action}"));
+        let refused = "The list changed. Try moving the conversation again.";
+        let last = step == items(&web["steps"]).last().unwrap();
+        wait_for(&mut rt, |s| {
+            json!(shown(s)["pinned"]) == step["pinned"]
+                && shown(s)["direct"] == step["direct"]
+                && (!last || s.chat.session_notice.as_deref() == Some(refused))
+        });
+        painted(&mut rt);
+        if keys {
+            assert_focused(&rt, &row);
+        }
+    }
+    click(&mut rt, "muted-networks");
+    let quiet = &rt.state.chat.sidebar.quiet[0].rooms;
+    assert_eq!(names(&rt.state, quiet), ["fir"]);
+    click(&mut rt, "muted-networks");
+    advance_fixture();
+    wait_for(&mut rt, |s| shown(s) == web["older"]);
+    painted(&mut rt);
+    advance_fixture();
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.networks[0].name == "East");
+    assert_eq!(shown(&rt.state), web["older"]);
+    painted(&mut rt);
+    assert_eq!(rt.state.draft.text, "kept while moving");
+}

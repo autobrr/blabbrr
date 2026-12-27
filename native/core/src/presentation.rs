@@ -443,7 +443,7 @@ impl Palette {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub struct Collapsed {
     pub pinned: bool,
     pub direct: bool,
@@ -1131,8 +1131,8 @@ pub struct QuietChoice {
 
 #[derive(Deserialize)]
 pub struct RoomMenu {
-    pub up: Option<u64>,
-    pub down: Option<u64>,
+    pub up: Option<Value>,
+    pub down: Option<Value>,
     pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
@@ -1251,8 +1251,8 @@ impl Chat {
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
     }
-    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
-        self.query(json!({"kind":"roomMenu","id":room}))
+    pub fn room_menu(&self, room: u64, collapsed: &Collapsed) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room,"collapsed":collapsed}))
     }
     pub fn deletion(&self, room: u64, messages: Option<u64>) -> Option<DeletionPrompt> {
         self.query(json!({"kind":"deletion","id":room,"messages":messages}))

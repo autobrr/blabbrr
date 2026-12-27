@@ -3341,6 +3341,114 @@ async function networkProblemDots(url) {
   }
 }
 
+const pinMoves = [
+  { name: "wren", label: "Move up", keys: true, id: 6, sent: { from: "pinned", to: "pinned", view: "mixed", before: 5 }, pinned: [3, 6, 5, 7] },
+  { name: "lark", label: "Move up", id: 7, sent: { from: "pinned", to: "pinned", view: "mixed", before: 5 }, pinned: [3, 6, 7, 5] },
+  { name: "wren", label: "Move down", keys: true, id: 6, sent: { from: "pinned", to: "pinned", view: "mixed", after: 7 }, pinned: [3, 7, 6, 5] },
+  { name: "oak", label: "Move up", id: 9, sent: { from: "direct", to: "direct", view: "direct", visible: [8, 9], before: 8 }, direct: [9, 10, 8] },
+  { name: "#help", label: "Move up", id: 5, sent: { from: "pinned", to: "pinned", view: "mixed", before: 6 } },
+]
+
+function pinnedStream() {
+  const networks = ["North", "South", "East"].map((name, i) => ({ ...north.networks[0], id: i + 1, name, muted: name === "East" }))
+  const room = (id, network, name, extra) => ({ ...north.buffers[0], id, network, name, kind: name.startsWith("#") ? "channel" : "query", ...(id > 3 && { newest: 0, readUpTo: 0 }), ...extra })
+  const initial = {
+    ...snapshot, networks, preferences: { revision: 1, gatherMuted: true },
+    buffers: [
+      room(3, 1, "#test", { pinned: true, position: 1 }), room(5, 1, "#help", { pinned: true, position: 2 }),
+      room(6, 2, "wren", { pinned: true, position: 1 }), room(7, 3, "lark", { pinned: true, position: 1, newest: 4, unread: 4, mentions: 4 }),
+      room(8, 1, "pine"), room(9, 2, "oak"), room(10, 3, "fir"),
+    ],
+    order: { pinned: [3, 5, 6, 7], channels: [], direct: [8, 10, 9] },
+  }
+  const older = { pinned: [5, 7, 6, 3], channels: [], direct: [9, 10, 8] }
+  const stream = controlledStream([initial, emit => {
+    emit("conversations-ordered", older)
+    emit("buffers-ordered", { buffers: [5, 3], pinned: true })
+  }, null, { ...initial, networks: networks.toReversed(), order: older }])
+  const waiting = [...pinMoves]
+  let order = initial.order
+  const respond = (path, res) => {
+    if (path === "/api/version") {
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features: ["mention-controls", "conversation-order"] }))
+      return true
+    }
+    if (res.req.method !== "PUT") return stream(path, res)
+    let body = ""
+    res.req.on("data", chunk => { body += chunk })
+    res.req.on("end", () => {
+      const { id, sent, pinned, direct } = waiting.shift()
+      assert.equal(path, "/api/buffers/" + id + "/place")
+      assert.deepEqual(JSON.parse(body), sent)
+      if (!pinned && !direct) {
+        res.writeHead(409)
+        return res.end('{"error":"the conversation list changed. Try moving it again"}')
+      }
+      res.writeHead(204)
+      res.end()
+      order = { ...order, ...(pinned && { pinned }), ...(direct && { direct }) }
+      stream.emit("conversations-ordered", order)
+      stream.emit("buffers-ordered", { buffers: id === 5 ? [5, 3] : [id], pinned: !!pinned })
+    })
+    return true
+  }
+  return Object.assign(respond, { verify: () => assert.deepEqual(waiting, [], "Missing moves") })
+}
+
+async function mixedPins(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const names = (group) => page.locator(`.sidebar [data-group="${group}"] .room-name`).allTextContents()
+    const row = (name) => page.locator(".sidebar .room", { hasText: name })
+    const entries = page.locator('[role="menu"][data-state="open"] [role^="menuitem"]')
+    const shown = async () => ({ pinned: await names("pinned"), direct: await names("direct") })
+    const reaches = (group, list) => page.waitForFunction(([group, list]) =>
+      [...document.querySelectorAll(`.sidebar [data-group="${group}"] .room-name`)].map(node => node.textContent).join() === list, [group, list.join()])
+    const initial = await shown()
+    assert.deepEqual(initial, { pinned: ["#test", "#help", "wren", "lark"], direct: ["pine", "oak"] })
+    await row("lark").getByLabel("Muted").waitFor()
+    assert.equal(await page.locator('[data-group="pinned"] .badge').count(), 0, "a muted pin stays quiet")
+    const nameOf = { 3: "#test", 5: "#help", 6: "wren", 7: "lark", 8: "pine", 9: "oak" }
+    const composer = page.locator(".composer textarea")
+    await composer.fill("kept while moving")
+    const steps = []
+    for (const { name, label, keys, pinned, direct } of pinMoves) {
+      const room = row(name)
+      if (keys) {
+        await room.focus()
+        await page.keyboard.press("Shift+F10")
+      } else await room.click({ button: "right" })
+      await entries.first().waitFor()
+      const menu = await entries.allTextContents()
+      const item = page.getByRole("menuitem", { name: label, exact: true })
+      if (keys) await item.press("Enter")
+      else await item.click()
+      await entries.first().waitFor({ state: "detached" })
+      if (pinned) await reaches("pinned", pinned.map(id => nameOf[id]))
+      else if (direct) await reaches("direct", direct.flatMap(id => nameOf[id] ?? []))
+      else await page.getByText("The list changed. Try moving the conversation again.").waitFor()
+      if (keys) await room.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+      steps.push({ name, menu, ...await shown() })
+    }
+    await page.locator(".muted-head").click()
+    const quiet = page.locator(".sidebar .network", { hasText: "East" }).locator(".room-name")
+    await quiet.first().waitFor()
+    assert.deepEqual(await quiet.allTextContents(), ["fir"], "the Muted group leaves its pins in Pinned")
+    await page.locator(".muted-head").click()
+    await page.request.post(url + "/advance")
+    await reaches("pinned", ["#help", "lark", "wren", "#test"])
+    const older = await shown()
+    await page.request.post(url + "/advance")
+    await page.request.post(url + "/advance")
+    await page.waitForFunction(() => document.querySelector(".sidebar .network-name")?.textContent === "South")
+    assert.deepEqual(await shown(), older, "a reconnect and a new network order keep the pins")
+    assert.equal(await composer.inputValue(), "kept while moving")
+    return { initial, steps, older }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function readNetwork(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]', "darcula")
   try {
@@ -5113,6 +5221,7 @@ try {
   await run("order_headers", orderHeaders, orderStream)
   await run("sidebar::scroll_headers", scrollHeaders, scrollingNetworks)
   await run("sidebar_read_network", readNetwork, networkStream)
+  await run("sidebar::mixed_pins", mixedPins, pinnedStream)
   const phaseNetworks = {
     head,
     networks: [
