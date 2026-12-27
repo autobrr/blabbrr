@@ -185,7 +185,7 @@ func findOverlap(ctx context.Context, db queryer, room domain.BufferID, reserved
 			return overlap{}, err
 		}
 		for _, m := range saved {
-			if m.Reply == nil && m.Origin.ReplyTo != "" && len(live) < comparedAtOnce {
+			if m.Reply == nil && m.Origin.ReplyTo != "" {
 				replies = append(replies, waitingReply{msgid: m.Origin.ReplyTo, id: m.ID})
 			}
 			live, after = append(live, asLive(words, m, channel)), m.ID
