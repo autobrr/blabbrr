@@ -487,6 +487,48 @@ func TestAFailedMoveNoticesThatSojuHasTheNetworkOnAgain(t *testing.T) {
 	}
 }
 
+func TestAFailedMoveSaysPausedUntilSojuHasThatNetworkOnAgain(t *testing.T) {
+	for name, check := range map[string]struct {
+		joins  func(*testing.T, leaving)
+		listed bool
+	}{
+		"another soju network": {func(t *testing.T, l leaving) {
+			if _, err := l.bouncer.EditNetwork(t.Context(), l.network, NetworkEdit{Address: l.soju.Addr(), Nick: "silt", Account: "silt/second"}); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		// When somebody attaches a channel, soju sends our join without the members.
+		"a channel attached meanwhile": {func(_ *testing.T, l leaving) {
+			l.soju.HoldNames()
+			l.soju.DropConnections()
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := startLeaving(t, simnet.Upstream{RefusesResume: "maximum number of networks reached"}, simnet.Options{}, quickMoves(200*time.Millisecond), "second")
+			l.irc.Hold("silt")
+			l.start(t)
+			failed := l.reaches(t, domain.MoveFailed)
+			before, err := l.bouncer.sessionOf(l.network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			generation := before.Generation()
+			check.joins(t, l)
+			holds(t, "blabbrr to be back in #lounge", func() bool {
+				session, err := l.bouncer.sessionOf(l.network)
+				return err == nil && (session != before || session.Generation() != generation) && len(session.Members("#lounge")) > 0 &&
+					session.MembersListed("#lounge") == check.listed && session.CaughtUp(t.Context(), session.Generation()) == nil
+			})
+			move, err := perform(t.Context(), l.bouncer, func(ctx context.Context) (history.MoveRecord, error) {
+				return l.bouncer.reader.SojuMove(ctx, l.network)
+			})
+			if err != nil || !failed.Paused || !move.Paused || move.Reason != failed.Reason {
+				t.Errorf("soju still has the network paused, but the move changed from %+v to %+v: %v", failed, move.SojuMove, err)
+			}
+		})
+	}
+}
+
 func TestANetworkThatFailsTwiceDoesNotWaitForTheOthersToComeBack(t *testing.T) {
 	l := startLeaving(t, simnet.Upstream{}, simnet.Options{}, quickMoves(time.Second), "second", "third", "fourth")
 	l.irc.Hold("silt")

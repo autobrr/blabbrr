@@ -1011,14 +1011,18 @@ const (
 )
 
 // backInSoju notes that soju has the network on again after a move that left it
-// paused. A join of our own shows that, because soju sends none before it is
-// connected to the network.
+// paused. A complete member list shows that, because soju sends none before it
+// is connected to the network. Our own join can also come from a paused one,
+// when somebody attaches a channel.
 func (b *Bouncer) backInSoju(ctx context.Context, running *network) {
-	if _, _, soju := sojuBinding(b.configOf(running)); !soju {
+	config := b.configOf(running)
+	if _, _, soju := sojuBinding(config); !soju {
 		return
 	}
 	move, err := b.reader.SojuMove(ctx, running.id)
-	stale := func(move *history.MoveRecord) bool { return move.State == domain.MoveFailed && move.Paused }
+	stale := func(move *history.MoveRecord) bool {
+		return move.State == domain.MoveFailed && move.Paused && move.Source == sourceOf(config)
+	}
 	if err == nil && stale(&move) {
 		err = b.newSojuMove(move).save(ctx, nil, func(move *history.MoveRecord) {
 			if stale(move) {
