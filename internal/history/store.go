@@ -62,6 +62,7 @@ type Reader struct {
 const (
 	wordsFunction   = "blabbrr_has_words"
 	literalFunction = "blabbrr_contains_folded"
+	lowerFunction   = "blabbrr_lower"
 )
 
 var registerFunctions = sync.OnceValue(func() error {
@@ -73,6 +74,12 @@ var registerFunctions = sync.OnceValue(func() error {
 		return err
 	}
 	if err := sqlite.RegisterDeterministicScalarFunction("blabbrr_payload", 2, payload); err != nil {
+		return err
+	}
+	if err := sqlite.RegisterDeterministicScalarFunction(lowerFunction, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		name, _ := args[0].(string)
+		return strings.ToLower(name), nil
+	}); err != nil {
 		return err
 	}
 	return sqlite.RegisterDeterministicScalarFunction(wordsFunction, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
@@ -99,9 +106,6 @@ func OpenWith(ctx context.Context, path string, options Options) (*Store, error)
 		return nil, errors.New("history sync must be normal or full")
 	}
 	writerDSN := dsn(path, mode)
-	if err := registerFunctions(); err != nil {
-		return nil, fmt.Errorf("register the search functions: %w", err)
-	}
 	writer, err := openWriter(writerDSN)
 	if err != nil {
 		return nil, err
@@ -149,6 +153,9 @@ func (s *Store) Close(ctx context.Context) error {
 func openReader(path string) (*sql.DB, error) { return sql.Open("sqlite", dsn(path, "")) }
 
 func openWriter(writerDSN string) (*sql.DB, error) {
+	if err := registerFunctions(); err != nil {
+		return nil, fmt.Errorf("register history functions: %w", err)
+	}
 	db, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open history writer: %w", err)

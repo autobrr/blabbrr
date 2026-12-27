@@ -59,6 +59,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 		case domain.BufferServer:
 			return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, history.ErrDeleteKind)
 		}
+		saved := b.place(ctx, nil)
 		gone, err := b.store.BeginDeletion(ctx, id)
 		if errors.Is(err, history.ErrDeleteOpen) || errors.Is(err, history.ErrDeleteKind) {
 			return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, err)
@@ -75,7 +76,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			left.deleted, left.rejoined = true, false
 			running.leaving[domain.Fold(room.Name)] = left
 		}
-		b.hub.Publish(domain.BufferRemoved{ID: id, Network: gone.Network})
+		b.publishRemoval(gone.Network, saved, id)
 		select {
 		case b.maintenanceWake <- struct{}{}:
 		default:

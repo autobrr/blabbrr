@@ -83,7 +83,7 @@ func TestAnotherSojuNetworkLeavesNoEmptyChats(t *testing.T) {
 	if _, err := b.store.FetchSojuFrom(ctx, b.network, "first"); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"#plain", "#muted", "#kept"}
+	names := []string{"#plain", "#muted", "#kept", "zeph"}
 	chats := make([]SojuChat, 0, len(names))
 	for _, name := range names {
 		chats = append(chats, SojuChat{Name: name})
@@ -93,7 +93,11 @@ func TestAnotherSojuNetworkLeavesNoEmptyChats(t *testing.T) {
 	}
 	rooms := make(map[string]domain.BufferID)
 	for _, name := range names {
-		id, err := b.store.BindSojuChat(ctx, b.network, name, BufferDraft{Name: name, Kind: domain.BufferChannel}, false)
+		kind := domain.BufferChannel
+		if name == "zeph" {
+			kind = domain.BufferQuery
+		}
+		id, err := b.store.BindSojuChat(ctx, b.network, name, BufferDraft{Name: name, Kind: kind}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +108,9 @@ func TestAnotherSojuNetworkLeavesNoEmptyChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := b.store.SetChannelType(ctx, rooms["#kept"], "chat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.store.ExcludeMentions(ctx, rooms["zeph"], true); err != nil {
 		t.Fatal(err)
 	}
 	empty, err := b.store.FetchSojuFrom(ctx, b.network, "second")

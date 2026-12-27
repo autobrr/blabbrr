@@ -383,6 +383,7 @@ pub struct Appearance {
     pub swatch: String,
     pub variation: Option<String>,
     pub modes: ThemeModes,
+    pub scope: Option<String>,
 }
 
 impl Chat {
@@ -452,12 +453,24 @@ impl Palette {
     }
 }
 
+#[derive(Default, serde::Serialize)]
+pub struct Collapsed {
+    pub pinned: bool,
+    pub direct: bool,
+    pub following: bool,
+    pub muted: bool,
+    pub networks: Vec<u64>,
+}
+
 impl Chat {
     pub fn quiet_panel(&self, room: Option<u64>) -> QuietPanel {
         self.query(json!({"kind":"quiet","room":room}))
     }
     pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
         self.query(json!({"kind":"unreadTarget","backwards":backwards}))
+    }
+    pub fn conversation_target(&self, collapsed: &Collapsed, backwards: bool) -> Option<u64> {
+        self.query(json!({"kind":"conversationTarget","collapsed":collapsed,"backwards":backwards}))
     }
     pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =
@@ -795,6 +808,25 @@ pub struct SettingsItem {
 }
 
 #[derive(Deserialize)]
+pub struct ChatFontPanel {
+    pub choices: Vec<FontChoice>,
+    pub saved: String,
+    pub selected: String,
+    pub shown: String,
+    pub trying: bool,
+    pub ready: bool,
+    pub keep: String,
+    pub lines: Vec<Message>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+pub struct FontChoice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
 pub struct TextSetting {
     pub title: String,
     pub hint: String,
@@ -1002,11 +1034,18 @@ impl Chat {
         size: usize,
         device: DeviceState,
         now: i64,
+        look: &Value,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "device":device, "now":now}),
+            "device":device, "now":now, "look":look}),
         )
+    }
+
+    /// Fonts come with the app, so a font on trial is ready at once.
+    pub fn chat_font(&self, saved: &str, trial: Option<&str>, now: i64) -> Option<ChatFontPanel> {
+        let trial = trial.map(|id| json!({"id":id, "status":"ready"}));
+        self.query(json!({"kind":"chatFont", "saved":saved, "trial":trial, "now":now}))
     }
 }
 
@@ -1156,8 +1195,8 @@ pub struct QuietChoice {
 
 #[derive(Deserialize)]
 pub struct RoomMenu {
-    pub up: Option<u64>,
-    pub down: Option<u64>,
+    pub up: Option<Value>,
+    pub down: Option<Value>,
     pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
@@ -1171,6 +1210,89 @@ pub struct DeletionPrompt {
     pub cancel: String,
     pub confirm: DeletionConfirm,
     pub ready: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OrderReset {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: DeletionConfirm,
+}
+
+#[derive(Deserialize)]
+pub struct DirectChats {
+    pub title: String,
+    pub hint: String,
+    pub list: String,
+    pub empty: String,
+    pub find: String,
+    pub networks: Option<ChatNetworks>,
+    pub none: String,
+    pub hidden: String,
+    pub rows: Vec<DirectChat>,
+    pub all: ChatSelection,
+    pub clear: ChatSelection,
+    pub action: String,
+    pub disabled: bool,
+    pub result: String,
+    pub prompt: Option<ClosePrompt>,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct ChatView {
+    pub network: Option<u64>,
+    pub text: String,
+    pub accepted: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetworks {
+    pub label: String,
+    pub choices: Vec<ChatNetwork>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetwork {
+    pub id: Option<u64>,
+    pub label: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct DirectChat {
+    pub id: u64,
+    pub name: String,
+    pub network: String,
+    pub activity: String,
+    pub detail: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ChatSelection {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ClosePrompt {
+    pub title: String,
+    pub counts: String,
+    pub warning: String,
+    pub drafts: Option<DraftConsent>,
+    pub disabled: bool,
+    pub cancel: String,
+    pub confirm: String,
+}
+
+#[derive(Deserialize)]
+pub struct DraftConsent {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub checked: bool,
 }
 
 #[derive(Deserialize)]
@@ -1276,8 +1398,20 @@ impl Chat {
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
     }
-    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
-        self.query(json!({"kind":"roomMenu","id":room}))
+    pub fn conversation_drag(&self, id: u64, collapsed: &Collapsed) -> Option<ConversationDrag> {
+        self.query(json!({"kind":"conversationDrag","id":id,"collapsed":collapsed}))
+    }
+    pub fn conversation_drop(
+        &self,
+        id: u64,
+        collapsed: &Collapsed,
+        list: &str,
+        index: usize,
+    ) -> Option<ConversationDrop> {
+        self.query(json!({"kind":"conversationDrop","id":id,"collapsed":collapsed,"list":list,"index":index}))
+    }
+    pub fn room_menu(&self, room: u64, collapsed: &Collapsed) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room,"collapsed":collapsed}))
     }
     pub fn deletion(&self, room: u64, messages: Option<u64>) -> Option<DeletionPrompt> {
         self.query(json!({"kind":"deletion","id":room,"messages":messages}))
@@ -1417,6 +1551,39 @@ pub(super) struct SidebarBadges {
 }
 
 #[derive(Deserialize)]
+pub struct ArrangeLabels {
+    pub empty: String,
+}
+
+#[derive(Deserialize)]
+pub struct DropTarget {
+    pub list: String,
+    pub rooms: Vec<u64>,
+    pub next: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ConversationDrag {
+    pub targets: Vec<DropTarget>,
+    pub lifted: String,
+    pub back: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ConversationDrop {
+    Refused {
+        refusal: String,
+    },
+    Move {
+        #[serde(rename = "move")]
+        change: Value,
+        over: String,
+        dropped: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NetworkBadges {
     server_badge: Option<Badge>,
@@ -1437,6 +1604,8 @@ pub struct Sidebar {
     pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
+    pub direct_menu: Vec<Vec<CommandItem<NetworkCommand>>>,
+    pub arrange: Option<ArrangeLabels>,
     pub pinned_badge: Option<Badge>,
     pub direct_badge: Option<Badge>,
     pub networks_badge: Option<Badge>,
@@ -1496,6 +1665,7 @@ pub struct CommandItem<C> {
     pub command: C,
     pub label: String,
     pub destructive: bool,
+    pub checked: Option<bool>,
 }
 
 impl Chat {
@@ -1504,6 +1674,12 @@ impl Chat {
     }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
+    pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
+        self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
+    }
+    pub fn direct_chats(&self, drafts: &[u64], view: &ChatView) -> Option<DirectChats> {
+        self.query(json!({"kind":"directChats","drafts":drafts,"view":view}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

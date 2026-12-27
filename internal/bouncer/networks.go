@@ -481,7 +481,7 @@ func (b *Bouncer) joinChannel(ctx context.Context, id domain.NetworkID, name, ke
 				return 0, err
 			}
 		}
-		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+		b.publishRooms(ctx, buffer)
 		channel := ircconn.Channel{Name: name, Key: config.Secrets.ChannelKeys[name]}
 		if confirmed != nil {
 			if !confirmed.Remember(channel, generation) {
@@ -574,6 +574,7 @@ func (b *Bouncer) part(ctx context.Context, running *network, names []string, re
 			running.leaving[domain.Fold(name)] = left
 		}
 	}
+	b.place(ctx, closed)
 	for _, buffer := range closed {
 		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
 	}

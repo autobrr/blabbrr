@@ -95,11 +95,8 @@ fn composer_emoji() {
     });
     rt.frame(0.016);
     assert_eq!(rt.state.draft.text, ":sm\n");
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: rune::Mods::ALT,
-    });
-    rt.frame(0.016);
+    clear_composer(rt);
+    choose_reply(rt, Key::Up);
     replace_input(rt, "composer", "reply :gri");
     key(rt, Key::Escape);
     assert!(rt.state.reply.is_some() && rt.state.suggestions().is_none());

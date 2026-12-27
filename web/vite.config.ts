@@ -5,15 +5,15 @@ import { VitePWA } from "vite-plugin-pwa"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
 
-import { textKey, textScript } from "./src/ui/settings/textBoot.ts"
-import { bootScript } from "./src/ui/theme/boot.ts"
+import { textScript } from "./src/ui/settings/textBoot.ts"
+import { bootScript, savedScript } from "./src/ui/theme/boot.ts"
 
 function themeBoot(): Plugin {
   return {
     name: "blabbrr-theme-boot",
     transformIndexHtml: () => [
       { tag: "script", injectTo: "head", children: bootScript() },
-      { tag: "script", injectTo: "head", children: textScript(textKey) },
+      { tag: "script", injectTo: "head", children: textScript(savedScript("choices.size")) },
     ],
   }
 }

@@ -26,6 +26,7 @@ const audienceUnknown = "You can’t reply because soju didn’t save who could 
 
 var (
 	ErrInvalid     = errors.New("bouncer: invalid request")
+	ErrConflict    = errors.New("bouncer: another device saved first")
 	ErrNotSendable = errors.New("bouncer: this buffer does not take messages")
 	ErrOffline     = errors.New("bouncer: the network is not connected")
 	ErrStopped     = errors.New("bouncer: stopped")
@@ -75,6 +76,8 @@ type Snapshot struct {
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
 	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
+
+	Order domain.ConversationsOrdered `json:"order"`
 }
 
 type Options struct {
@@ -291,7 +294,12 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs}
+	saved, err := b.reader.Arrangement(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	saved.Place(buffers)
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, Order: saved.Order}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -378,8 +386,7 @@ func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted 
 		if err != nil {
 			return domain.Buffer{}, err
 		}
-		b.hub.Publish(domain.BufferChanged{Buffer: changed})
-		return changed, nil
+		return b.publishRoom(ctx, changed), nil
 	})
 }
 
@@ -398,6 +405,7 @@ func (b *Bouncer) MuteNetwork(ctx context.Context, id domain.NetworkID, muted bo
 		if err != nil {
 			return NetworkMute{}, err
 		}
+		b.place(ctx, buffers)
 		b.mu.Lock()
 		running.status.Muted = muted
 		running.status.Revision++
@@ -474,7 +482,7 @@ func newNetwork(saved domain.Network) *network {
 
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
 	running := newNetwork(saved)
-	var created []domain.Event
+	var created []domain.Buffer
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
 		if err != nil {
@@ -482,7 +490,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 		}
 		running.buffers[domain.Fold(name)] = buffer.ID
 		if isNew {
-			created = append(created, domain.BufferChanged{Buffer: buffer})
+			created = append(created, buffer)
 		}
 		return nil
 	}
@@ -500,7 +508,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 	b.networks[saved.ID] = running
 	b.awayEventLocked(running, awayEvent{kind: awayClients, clients: b.presence.on(saved.ID)})
 	b.mu.Unlock()
-	b.hub.Publish(created...)
+	b.publishRooms(ctx, created...)
 	b.wakeIcons()
 	if saved.Config.Disabled {
 		b.settle(running, domain.PhaseStopped, disconnectedDetail)
@@ -827,11 +835,11 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 		return 0, "", "", err
 	}
 	if kind == domain.BufferChannel && buffer.Closed {
-		shown, err := b.store.ShowImported(ctx, buffer.ID)
+		buffer, err = b.store.ShowImported(ctx, buffer.ID)
 		if err != nil {
 			return 0, "", "", err
 		}
-		buffer.Closed, changed = !shown, changed || shown
+		changed = changed || !buffer.Closed
 	}
 	if kind == domain.BufferQuery && buffer.Closed {
 		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)
@@ -842,7 +850,7 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	}
 	running.buffers[domain.Fold(name)] = buffer.ID
 	if changed {
-		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+		b.publishRooms(ctx, buffer)
 	}
 	return buffer.ID, name, kind, nil
 }

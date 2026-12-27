@@ -162,6 +162,21 @@ func TestOldMessagesFromSojuArriveAsReadInEveryNetwork(t *testing.T) {
 	}
 }
 
+func TestAPrivateChatWithOldMessagesTakesItsPlaceInTheList(t *testing.T) {
+	recent := time.Now().Add(-48 * time.Hour)
+	_, login, names := startSojuWith(t, &simnet.Archive{Chats: map[string][]simnet.Archived{"oak": oldLines(3, "oak", recent, "hello %d")}})
+	started := startChat(t)
+	networks := started.importOld(t, login, names...)
+	shown := started.waitFor(t, "the chat with old messages", func(event domain.Event) bool {
+		changed, ok := event.(domain.BufferChanged)
+		return ok && changed.Buffer.Name == "oak" && !changed.Buffer.Closed
+	}).(domain.BufferChanged)
+	if shown.Order == nil || !slices.Contains(shown.Order.Direct, shown.Buffer.ID) || shown.Buffer.HistoryAdded != 1 {
+		t.Errorf("devices heard %+v with the order %+v", shown.Buffer, shown.Order)
+	}
+	started.waitForJob(t, networks[0], domain.SojuDone)
+}
+
 func TestOldMessagesSayWhySojuHasNone(t *testing.T) {
 	started := startChat(t)
 	_, login := startSoju(t)

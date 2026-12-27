@@ -20,13 +20,12 @@ export function createDrafts(port: Port) {
   let caretMoved: ((caret: number) => void) | null = null
   let selection: { buffer: BufferId; text: string; range: Parameters<HTMLTextAreaElement["setSelectionRange"]> } | null = null
   let pendingFocus: HTMLTextAreaElement | null = null
+  let typing = false
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
-  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => {
-    const { text, replyTo } = read(id)
-    return text !== "" || replyTo !== null
-  })
+  let drafted: readonly BufferId[] = []
+  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => drafted.includes(id))
 
   function restoreSelection(buffer: BufferId) {
     const field = input.current
@@ -55,6 +54,7 @@ export function createDrafts(port: Port) {
     }
     if (patch === blank) drafts.delete(buffer)
     else drafts.set(buffer, { ...read(buffer), ...patch })
+    drafted = [...drafts].filter(([, { text, replyTo }]) => text !== "" || replyTo !== null).map(([id]) => id)
     listeners.forEach((listener) => listener())
   }
 
@@ -95,8 +95,18 @@ export function createDrafts(port: Port) {
     return target === input.current ? target : null
   }
 
+  function keepTyping() {
+    typing = input.current !== null && input.current === document.activeElement
+  }
+
+  function takeTyping() {
+    const kept = typing
+    typing = false
+    return kept
+  }
+
   return {
-    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, input, takeFocus, restoreSelection,
+    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, drafted: () => drafted, input, takeFocus, keepTyping, takeTyping, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

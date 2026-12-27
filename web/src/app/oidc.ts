@@ -37,7 +37,7 @@ function resumeInTab(start: URL, session: Session, fail: () => void) {
   channel.onmessage = (event) => {
     channel.postMessage("received")
     stop()
-    if (event.data === "complete") session.start()
+    if (event.data === "complete") session.start(true)
     else {
       fail()
       void session.retryProvider()
@@ -46,6 +46,10 @@ function resumeInTab(start: URL, session: Session, fail: () => void) {
   start.searchParams.set("tab", id)
   tab.location.replace(start)
   return { cancel: stop }
+}
+
+export function returnedFromProvider(search: string) {
+  return new URLSearchParams(search).get("signin") === "complete"
 }
 
 export async function browserSignIn(session: Session) {

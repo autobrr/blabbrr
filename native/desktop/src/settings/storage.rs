@@ -74,7 +74,7 @@ impl Window {
                 panel,
                 review,
                 rem,
-                scheme(selected(&self.settings)) == "dark",
+                scheme(selected(&self.look)) == "dark",
             ))
         } else if let Some(scope) = &panel.scope {
             body.child(self.retention_settings(panel, scope))
@@ -365,7 +365,7 @@ impl Window {
                         "cleanup-confirm",
                         label,
                         rem,
-                        scheme(selected(&self.settings)) == "dark",
+                        scheme(selected(&self.look)) == "dark",
                     )
                     .disabled(busy)
                     .on_press(|s: &mut Window, tx: &mut Tx| {

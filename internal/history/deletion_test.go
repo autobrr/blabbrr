@@ -340,3 +340,53 @@ func TestDroppingAChannelForDeletionKeepsAGrantIssuedMeanwhile(t *testing.T) {
 		t.Fatal("a confirmed save did not revoke the grant of a dropped channel:", granted, err)
 	}
 }
+
+func TestADeletedConversationIsHiddenFromReadsThatAlreadyKnowIt(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	secret := line(r.lounge, 0, "ivy", "lounge secret")
+	secret.MsgID = "lounge-1"
+	kept := line(r.help, 1, "ivy", "help kept")
+	kept.MsgID = "help-1"
+	r.say(t, secret, kept)
+	lines := func(room domain.BufferID) int {
+		t.Helper()
+		messages, err := r.reader.Range(ctx, room, Span{}, 10, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(messages)
+	}
+	if before := lines(r.lounge); before != 1 {
+		t.Fatal(before)
+	}
+	r.closeChannel(t, r.lounge)
+	if _, err := r.store.BeginDeletion(ctx, r.lounge); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, visible := lines(r.lounge), lines(r.help); hidden != 0 || visible != 1 {
+		t.Error("lines of the deleted and the kept conversation", hidden, visible)
+	}
+	if id, err := r.reader.ByMsgID(ctx, r.lounge, "lounge-1"); !errors.Is(err, ErrNotFound) {
+		t.Error("found a deleted message", id, err)
+	}
+	if _, err := r.reader.ByMsgID(ctx, r.help, "help-1"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAReplyNeverShowsAMessageOfAnotherConversation(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	stored := r.say(t, line(r.lounge, 0, "ivy", "lounge secret"), line(r.help, 1, "sky", "help kept"))
+	if _, err := r.store.writer.ExecContext(ctx, `UPDATE message_log SET reply_to=?,reply_kind='explicit' WHERE id=?`, stored[0].ID, stored[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	message, err := r.reader.Message(ctx, stored[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := message.Reply; reply != nil && (!reply.Unavailable || reply.Nick != "" || reply.Snippet != "" || reply.Body != "") {
+		t.Fatalf("%+v", *reply)
+	}
+}

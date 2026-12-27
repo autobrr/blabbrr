@@ -11,16 +11,18 @@ import { Panel, useMediaQuery, useSessionState } from "../kit"
 import { PingWords, usePingEditor } from "../mentions"
 import { NetworkSettings } from "../networks"
 import { Button, DialogClose } from "../primitives"
+import { useChatFont, useThemeState } from "../theme"
 import { Destinations } from "./Destinations"
 import { PreferenceControls } from "./PreferenceControls"
+import { AppearanceSettings } from "./AppearanceSettings"
 import { sections, type SettingsSection } from "./sections"
-import { textSize } from "./text"
 import { StorageSettings } from "./StorageSettings"
-import { TextSettings } from "./TextSettings"
+import { useTextSize } from "./text"
 
 type Actions = {
   readonly onJump: (buffer: BufferId, message: MessageId) => void
   readonly onQuiet: () => void
+  readonly onThemes: () => void
   readonly onAddNetwork: () => void
   readonly onEditNetwork: (network: NetworkId) => void
   readonly onRemoveNetwork: (network: NetworkId) => void
@@ -149,19 +151,16 @@ function SettingsBody({ start, editor, ...actions }: Actions & { readonly editor
   )
 }
 
-function SectionBody({ section, editor, onQuiet, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly editor: PingEditor; readonly section: SettingsSection }) {
+function SectionBody({ section, editor, onQuiet, onThemes, onJump, onAddNetwork, onEditNetwork, onRemoveNetwork }: Actions & { readonly editor: PingEditor; readonly section: SettingsSection }) {
   const pingsId = useId()
   const deviceId = useId()
   switch (section) {
     case "chat":
       return <PreferenceControls section="chat" />
+    case "appearance":
+      return <AppearanceSettings onThemes={onThemes} />
     case "interface":
-      return (
-        <>
-          <TextSettings />
-          <PreferenceControls section="interface" />
-        </>
-      )
+      return <PreferenceControls section="interface" />
     case "notifications":
       return (
         <>
@@ -196,5 +195,6 @@ function useSummaries(editor: PingEditor) {
   const preferences = useSessionState((state) => state.preferences)
   const networks = useSessionState((state) => state.networks)
   const username = useSessionState((state) => state.username)
-  return settingsSummaries({ preferences, networks, username }, textSize.useValue(), count, useDeviceStatus())
+  const look = { theme: useThemeState().chosen.name, font: useChatFont().saved, size: useTextSize() }
+  return settingsSummaries({ preferences, networks, username }, look, count, useDeviceStatus())
 }

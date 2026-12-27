@@ -5,8 +5,10 @@ import vm from "node:vm"
 import { JSDOM } from "jsdom"
 import { describe, expect, test } from "vitest"
 
-import { bootScript, paintKey } from "../../src/ui/theme/boot.ts"
+import { bootScript, resumePrefix, savedScript } from "../../src/ui/theme/boot.ts"
+import { textScript } from "../../src/ui/settings/textBoot.ts"
 import { catalog } from "../../src/core/presentation/catalog.gen.ts"
+import { chatFonts } from "../../src/core/presentation/chatFont.ts"
 import { hostedFonts, themesWithTheirOwnFont } from "./compile.mjs"
 
 const web = path.resolve(import.meta.dirname, "..", "..")
@@ -83,20 +85,39 @@ describe("the built-in themes", () => {
         }
       }
     }
+    for (const { family } of chatFonts) {
+      for (const [, name] of (family ?? "").matchAll(/"([^"]+ Variable)"/g)) asked.add(name)
+    }
     expect([...shipped].sort()).toEqual([...asked].sort())
   })
 })
 
 describe("the script in the page head", () => {
-  const kept = JSON.stringify({ theme: "nord", sheet: true, variation: "pink", scheme: "dark" })
+  const kept = JSON.stringify({
+    paint: { theme: "nord", sheet: true, variation: "pink", scheme: "dark" }, choices: { size: "large" },
+  })
+  const opened = (address) => Object.defineProperty(page(), "baseURI", { value: address })
 
   test("it runs with nothing but the page and its storage, because the app is not loaded yet", () => {
-    const doc = page()
+    const doc = opened("https://chat.example/irc/?buffer=3&from=/elsewhere/#top")
     const asked = []
     vm.runInNewContext(bootScript(), { document: doc, localStorage: { getItem: (key) => (asked.push(key), kept) } })
-    expect(asked).toEqual([paintKey])
+    expect(asked).toEqual([resumePrefix + "https://chat.example/irc/"])
     expect(doc.documentElement.dataset.scheme).toBe("dark")
     expect(facts(doc)).toEqual({ theme: "nord", variation: "pink", scheme: "dark", sheets: ["themes/nord.css render"] })
+  })
+
+  test("the text size comes from the same record, and a record that is gone leaves both alone", () => {
+    const sizes = []
+    const run = (stored) => vm.runInNewContext(textScript(savedScript("choices.size")), {
+      document: { baseURI: "https://chat.example/", documentElement: { dataset: { set text(size) { sizes.push(size) } } } },
+      localStorage: { getItem: () => stored },
+    })
+    run(kept)
+    run(null)
+    run("{}")
+    run("nonsense")
+    expect(sizes).toEqual(["large"])
   })
 
   test("storage that is blocked or missing leaves the page as it was", () => {

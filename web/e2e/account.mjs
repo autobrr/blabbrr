@@ -1,4 +1,4 @@
-import { activeWorker, openPage, owner } from "./browser.mjs"
+import { activeWorker, openPage, owner, replyKey } from "./browser.mjs"
 
 const site = process.env.BLABBRR__ACCOUNT_URL ?? "http://127.0.0.1:7481/irc/blabbrr/"
 const base = new URL(site).pathname
@@ -78,8 +78,8 @@ const phoneCookie = (await second.context.cookies()).find((entry) => entry.name 
 check(phoneCookie !== undefined && phoneCookie.expires === -1, "without Stay signed in, the cookie ends with the browser", JSON.stringify(phoneCookie, ["expires"]))
 
 const draft = second.page.locator(".composer textarea")
+await draft.press(replyKey("Up"))
 await draft.fill("unfinished reply")
-await draft.press("Alt+ArrowUp")
 const target = second.page.locator(".reply-bar-target")
 const original = await target.textContent()
 const quote = second.page.locator(".reply-bar-quote").getByText("Quote", { exact: true })

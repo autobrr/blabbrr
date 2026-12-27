@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
 
 import { run } from "../../native/fixtures.mjs"
-import { baseUrl, openPage, openSettings, writeHeaders } from "./browser.mjs"
+import { baseUrl, openPage, openSettings, plainLook, writeHeaders } from "./browser.mjs"
 import { file, tls } from "./upload-host.mjs"
 
 const received = []
@@ -30,9 +30,7 @@ async function provider(name) {
 
 async function chromium(photos, team) {
   const { browser, page, context } = await openPage({ width: 1280, height: 840 }, { ignoreHTTPSErrors: true, reducedMotion: "reduce" }, {
-    prepare: context => context.addInitScript(() => {
-      localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-    }),
+    look: plainLook,
   })
   const button = name => page.getByRole("button", { name, exact: true })
   const draft = page.locator(".composer textarea")

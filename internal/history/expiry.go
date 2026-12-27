@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
@@ -23,6 +25,13 @@ type Expiry struct {
 	until    domain.MessageID
 	limits   retentionLimits
 	after    domain.MessageID
+	byTime   timeScan
+}
+
+type timeScan struct {
+	until domain.MessageID
+	ts    domain.UnixMilli
+	after domain.MessageID
 }
 
 type ExpiryBatch struct {
@@ -87,11 +96,12 @@ func (r *Reader) Due(ctx context.Context, now time.Time) ([]Expiry, error) {
 				bounds[limits.cutoff] = upper
 			}
 			through = max(through, upper)
-			if limits.earlier {
-				through = last
-			}
 		}
-		work = append(work, Expiry{reader: r, revision: settings.Revision, planned: now.Unix(), until: through, after: after, limits: limits})
+		job := Expiry{reader: r, revision: settings.Revision, planned: now.Unix(), until: through, after: after, limits: limits}
+		if limits.earlier && limits.cutoff > 0 {
+			job.byTime = timeScan{until: last, ts: math.MinInt64}
+		}
+		work = append(work, job)
 	}
 	return work, nil
 }
@@ -108,14 +118,28 @@ func ageBoundary(ctx context.Context, db queryer, cutoff int64, last domain.Mess
 }
 
 func (job *Expiry) Next(ctx context.Context) (ExpiryBatch, bool, error) {
-	if job.after >= job.until {
+	ids, err := job.nextByID(ctx)
+	if err == nil && len(ids) == 0 {
+		ids, err = job.nextByTime(ctx)
+	}
+	if err != nil {
+		return ExpiryBatch{}, false, fmt.Errorf("find messages due to expire: %w", err)
+	}
+	if len(ids) == 0 {
 		return ExpiryBatch{}, false, nil
+	}
+	return ExpiryBatch{revision: job.revision, planned: job.planned, limits: job.limits, ids: ids}, true, nil
+}
+
+func (job *Expiry) nextByID(ctx context.Context) ([]domain.MessageID, error) {
+	if job.after >= job.until {
+		return nil, nil
 	}
 	args := append(job.limits.args(), job.after, job.until, expiryBatchSize)
 	rows, err := job.reader.db.QueryContext(ctx, `SELECT id FROM message_log WHERE buffer_id=?1 AND `+pastLimit+` AND `+canExpire+`
  AND id>?6 AND id<=?7 ORDER BY id LIMIT ?8`, args...)
 	if err != nil {
-		return ExpiryBatch{}, false, fmt.Errorf("find messages due to expire: %w", err)
+		return nil, err
 	}
 	ids, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
 		var id domain.MessageID
@@ -123,16 +147,40 @@ func (job *Expiry) Next(ctx context.Context) (ExpiryBatch, bool, error) {
 		return id, err
 	})
 	if err != nil {
-		return ExpiryBatch{}, false, fmt.Errorf("read messages due to expire: %w", err)
+		return nil, err
 	}
-	if len(ids) == 0 {
-		return ExpiryBatch{}, false, nil
-	}
-	job.after = ids[len(ids)-1]
 	if len(ids) < expiryBatchSize {
 		job.after = job.until
+	} else {
+		job.after = ids[len(ids)-1]
 	}
-	return ExpiryBatch{revision: job.revision, planned: job.planned, limits: job.limits, ids: ids}, true, nil
+	return ids, nil
+}
+
+func (job *Expiry) nextByTime(ctx context.Context) ([]domain.MessageID, error) {
+	scan := job.byTime
+	if job.until >= scan.until {
+		return nil, nil
+	}
+	args := append(job.limits.args(), job.until, scan.until, expiryBatchSize, scan.ts, scan.after)
+	rows, err := job.reader.db.QueryContext(ctx, `SELECT id,ts FROM message_log INDEXED BY messages_buffer_time WHERE buffer_id=?1 AND `+pastLimit+` AND `+canExpire+`
+ AND id>?6 AND id<=?7 AND ts<(?3+1)*1000 AND (ts,id)>(?9,?10) ORDER BY ts,id LIMIT ?8`, args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := collect(rows, func(row *sql.Rows) (domain.MessageID, error) {
+		err := row.Scan(&scan.after, &scan.ts)
+		return scan.after, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) < expiryBatchSize {
+		scan.until = 0
+	}
+	job.byTime = scan
+	slices.Sort(ids)
+	return ids, nil
 }
 
 func (s *Store) PruneStep(ctx context.Context, batch ExpiryBatch, now time.Time) (domain.Buffer, int, error) {

@@ -18,4 +18,4 @@ export function query(raw: string) {
   return JSON.stringify({ ...picker, choices: picker.choices.map(({ index }) => index) })
 }
 
-export { drain, frames, input, response } from "./rune"
+export { appearanceRecord, drain, frames, input, response } from "./rune"
