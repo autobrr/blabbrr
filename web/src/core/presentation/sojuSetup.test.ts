@@ -110,7 +110,8 @@ describe("the choice of networks", () => {
   })
 
   it("explains an account without networks", () => {
-    expect(view(initial([]))).toMatchObject({ hint: "soju has no networks for this account.", disabled: true, ways: null, history: null, rows: [] })
+    expect(view(initial([]))).toMatchObject({ hint: "soju has no networks for this account.", disabled: true, ways: null, history: null, rows: [], another: "Use another soju login", close: "Close" })
+    expect(view(initial([offer({ direct: true })]))).toMatchObject({ disabled: true, close: "" })
   })
 })
 
@@ -157,7 +158,7 @@ describe("old messages", () => {
 describe("what a move still needs", () => {
   it("names the network, the field and the section of the first thing that is missing", () => {
     const draft = moving(offer(), offer({ soju: "2", name: "Lantern", login: "password", account: "silt" }))
-    expect(view(draft).issue).toEqual({ field: "soju-1-password", section: "", reason: "Lantern: Enter the IRC password, or clear the IRC account." })
+    expect(view(draft).issue).toEqual({ field: "soju-1-password", section: "", note: "Enter the IRC password, or clear the IRC account.", reason: "Lantern: Enter the IRC password, or clear the IRC account." })
     draft.fields["soju-1-password"] = " spaced "
     expect(view(draft).issue).toBeNull()
     expect(moved(draft)[1]).toMatchObject({ account: "silt", accountPassword: " spaced " })

@@ -171,6 +171,7 @@ impl Server {
                 200,
                 json!({"id":22,"name":"East","nick":"fox","phase":"ready","revision":2}),
             ),
+            "POST /api/soju/preview" => (200, json!({"networks":[]})),
             "POST /api/soju/moves/plan" => (
                 200,
                 json!({"network":2,"name":"Simnet","address":"irc.simnet.test:6697","tls":true,"nick":"fox","username":"","realname":"",
@@ -436,6 +437,74 @@ fn a_server_without_the_soju_screen_keeps_its_own_steps() {
 }
 
 #[test]
+fn a_soju_login_without_networks_offers_another_login_or_close() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| account.soju = true);
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    assert_eq!(shown(rt, "job-detail-2"), "Still using soju");
+    assert!(rt.find("job-mark-2").is_some());
+    click(rt, "another-login");
+    for (key, value) in [
+        ("address", "soju.example.invalid:6697"),
+        ("username", "fox"),
+        ("password", "temporary"),
+    ] {
+        replace_input(rt, key, value);
+    }
+    click(rt, "discover");
+    settled(rt);
+    assert!(rt.find("import").is_none());
+    assert_focused(rt, "another-login");
+    click(rt, "another-login");
+    assert_eq!(rt.state.form.get("password"), "");
+    replace_input(rt, "password", "temporary");
+    click(rt, "discover");
+    settled(rt);
+    click(rt, "close-soju");
+    assert_eq!(rt.state.screen, Screen::None);
+}
+
+#[test]
+fn a_refused_field_says_why_until_it_changes() {
+    let server = Server::start(Some("1.4.0"), "1.0.0");
+    server.change(|account| account.soju = true);
+    let mut rt = open_window(&server);
+    sign_in(&mut rt);
+    wait_for(&mut rt, |s| s.chat.synced);
+    let rt = &mut rt;
+    click(rt, "add-network");
+    settled(rt);
+    click(rt, "soju");
+    edit_click(rt, "retry-move-2");
+    settled(rt);
+    let invalid = |rt: &Runtime<Window>| {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.invalid().is_some())
+            .filter_map(|(_, node)| node.author_id().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert!(invalid(rt).is_empty());
+    click(rt, "import");
+    rt.frame(0.016);
+    assert_eq!(invalid(rt), ["soju-0-password"]);
+    assert_eq!(
+        shown(rt, "problem-soju-0-password"),
+        "Enter the IRC password, or clear the IRC account."
+    );
+    replace_input(rt, "soju-0-password", "temporary");
+    assert!(invalid(rt).is_empty());
+    assert!(rt.find("problem-soju-0-password").is_none());
+}
+
+#[test]
 fn a_retry_that_fails_after_back_stays_away() {
     let server = Server::start(Some("1.4.0"), "1.0.0");
     server.change(|account| {
@@ -486,8 +555,8 @@ fn old_messages_have_their_own_retry_after_a_failed_move() {
     settled(rt);
     click(rt, "soju");
     assert_eq!(shown(rt, "job-detail-2"), "Still using soju");
-    assert_eq!(shown(rt, "job-note-2-0"), "Refused");
-    assert_eq!(shown(rt, "job-note-2-1"), "Disconnected");
+    assert_eq!(shown(rt, "job-note-2-0"), "Old messages: Disconnected");
+    assert_eq!(shown(rt, "job-note-2-1"), "Move: Refused");
     let elements = rt.elements();
     let name = |key, label| named_control(&elements, key, "button", &json!(label)).disabled;
     assert!(!name("old-messages-2", "Get old messages · Simnet"));
@@ -539,8 +608,8 @@ fn old_messages_that_arrive_after_a_failed_move_replace_its_reason() {
         rt,
         "soju-move",
         json!({"network":2,"state":"failed","reason":old,"channels":[]}),
-        "job-note-2-0",
-        old,
+        "job-note-2-1",
+        "Move: The network did not move because its old messages did not all arrive.",
     );
     let done = json!({"network":2,"state":"done","chats":3,"chatsFetched":3,"fetched":1200,"added":1200,"present":0});
     hears(

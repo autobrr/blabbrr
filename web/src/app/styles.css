@@ -3149,13 +3149,31 @@
   .soju-progress {
     min-width: 0;
     display: grid;
+    grid-template-columns: 1rem 1fr;
+    column-gap: 0.75rem;
     row-gap: 0.1rem;
+    align-items: center;
     padding: 0.7rem 0.8rem;
     overflow-wrap: anywhere;
   }
 
-  .soju-progress + .soju-links {
-    margin-inline-start: 0.8rem;
+  .soju-progress > span {
+    grid-column: 2;
+  }
+
+  .soju-mark {
+    inline-size: 1rem;
+    block-size: 1rem;
+    color: var(--quiet-ink);
+  }
+
+  .soju-mark[data-mark="active"] {
+    color: var(--accent-ink);
+  }
+
+  .soju-mark[data-mark="warning"],
+  .soju-detail:is([data-mark="active"], [data-mark="warning"]) {
+    color: var(--foreground);
   }
 
   .soju-name {
@@ -3170,12 +3188,17 @@
     overflow-wrap: anywhere;
   }
 
-  .soju-detail[data-failed] {
+  .soju-mark[data-mark="failed"],
+  .soju-detail[data-mark="failed"] {
     color: var(--danger-ink);
   }
 
   @media (width < 40rem) {
     .sheet-actions > * {
+      flex: 1;
+    }
+
+    .sheet-foot .sheet-actions > * {
       flex: 1;
     }
   }
@@ -3196,10 +3219,19 @@
     font-weight: 650;
   }
 
+  .form-field input {
+    font-weight: 400;
+  }
+
   .form-field small,
   .soju-check small {
     font-weight: 400;
     color: var(--quiet-ink);
+  }
+
+  .form-field small[data-failed],
+  .soju-check small[data-failed] {
+    color: var(--danger-ink);
   }
 
   .form-field small a {

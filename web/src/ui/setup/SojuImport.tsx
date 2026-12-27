@@ -1,6 +1,7 @@
+import { CircleCheck, Clock, OctagonX, RefreshCw, TriangleAlert, type LucideIcon } from "lucide-react"
 import { useEffect, useId, useLayoutEffect, useRef } from "react"
 
-import { initialSojuLogin, sojuLogin, sojuProgress, sojuSetup, startsWithProgress, trackerWording } from "@/core/presentation"
+import { initialSojuLogin, sojuLogin, sojuProgress, sojuSetup, startsWithProgress, trackerWording, type ProgressMark } from "@/core/presentation"
 import type { SojuLogin } from "@/core/transport"
 import type { NetworkId, SojuJob, SojuMove } from "@/protocol"
 
@@ -81,7 +82,7 @@ export function SojuImport({ state, onChange, onDone }: Props) {
       return <SojuPicker draft={step.draft} status={status} work={work} error={error} onChange={pick}
         onRefuse={(draft, reason, field) => onChange({ login, work: { kind: "refused", reason, field }, step: { kind: "picker", draft } })}
         onGet={(network) => void getOldMessages(network)}
-        onAnother={() => onChange(anotherLogin(login))}
+        onAnother={() => onChange(anotherLogin(login))} onDone={onDone}
         onSubmit={() => void run(async () => {
           const { note } = await session.submitForm(sojuSetup.submit(sojuSetup.request(step.draft, status), login, session))
           if (!note) {
@@ -97,10 +98,10 @@ export function SojuImport({ state, onChange, onDone }: Props) {
 type PickerProps = {
   draft: sojuSetup.Draft; status: sojuSetup.Status; work: Work; error: string | null
   onChange: (draft: sojuSetup.Draft) => void; onRefuse: (draft: sojuSetup.Draft, reason: string, field: string) => void
-  onGet: (network: NetworkId) => void; onAnother: () => void; onSubmit: () => void
+  onGet: (network: NetworkId) => void; onAnother: () => void; onDone: () => void; onSubmit: () => void
 }
 
-function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onAnother, onSubmit }: PickerProps) {
+function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onAnother, onDone, onSubmit }: PickerProps) {
   const id = useId()
   const form = useRef<HTMLFormElement>(null)
   const working = work.kind === "working"
@@ -109,14 +110,16 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
   const set = (key: string, value: string) => {
     onChange({ ...draft, fields: { ...draft.fields, [key]: value } })
   }
-  const refused = work.kind === "refused" && panel.issue?.reason === work.reason ? work : null
+  const refused = work.kind === "refused" && panel.issue?.reason === work.reason && panel.issue.field === work.field ? work : null
+  const problemWith = (key: string) => refused?.field === key ? panel.issue?.note : undefined
   useLayoutEffect(() => {
     const field = refused && form.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(refused.field)}"]`)
     field?.focus()
-    field?.scrollIntoView({ block: "nearest" })
+    field?.closest(".form-field, .soju-check")?.scrollIntoView({ block: "nearest" })
   }, [refused])
 
   const submit = (element: HTMLFormElement) => {
+    if (panel.close) onAnother()
     if (panel.disabled) return
     if (!panel.issue) {
       onSubmit()
@@ -127,28 +130,38 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
     onRefuse(section ? { ...draft, fields: { ...draft.fields, [section]: "yes" } } : draft, reason, field)
   }
 
-  const check = (key: string, label: string, checked: boolean, hint: string) => (
-    <div key={key} className="soju-check">
-      <Label className="form-check">
-        <Checkbox data-field={key} checked={checked} disabled={working} aria-describedby={hint ? id + key : undefined} onCheckedChange={(on) => set(key, on === true ? "yes" : "")} />
-        <span>{label}</span>
-      </Label>
-      {hint && <small id={id + key}>{hint}</small>}
-    </div>
-  )
+  const check = (key: string, label: string, checked: boolean, hint: string) => {
+    const problem = problemWith(key)
+    const described = [problem && id + key + "problem", hint && id + key].filter(Boolean).join(" ")
+    return (
+      <div key={key} className="soju-check">
+        <Label className="form-check">
+          <Checkbox data-field={key} checked={checked} disabled={working} aria-invalid={problem !== undefined || undefined} aria-describedby={described || undefined} onCheckedChange={(on) => set(key, on === true ? "yes" : "")} />
+          <span>{label}</span>
+        </Label>
+        {problem && <small id={id + key + "problem"} data-failed="">{problem}</small>}
+        {hint && <small id={id + key}>{hint}</small>}
+      </div>
+    )
+  }
   const control = (field: sojuSetup.Control) => field.nested ? <div key={field.key} className="soju-nested">{shownControl(field)}</div> : shownControl(field)
   const shownControl = (field: sojuSetup.Control) => {
     switch (field.kind) {
       case "hint": return <p className="setup-hint direct-hint text-pretty" key={field.key}>{field.text}</p>
       case "certificate": return <p className="setup-hint" key={field.key}><CertificateNotice text={field.text} /></p>
       case "check": return check(field.key, field.label, field.checked, field.hint)
-      case "input": return <SetupField key={field.key} field={field} value={draft.fields[field.key] ?? ""} disabled={working} onChange={(value) => set(field.key, value)} />
+      case "input": return <SetupField key={field.key} field={field} value={draft.fields[field.key] ?? ""} disabled={working} problem={problemWith(field.key)} onChange={(value) => set(field.key, value)} />
     }
   }
 
   return (
     <SheetForm noValidate onSubmit={submit} error={work.kind === "refused" && !refused ? null : error}
-      actions={<Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
+      actions={panel.close ? (
+        <>
+          <Button type="button" variant="outline" onClick={onDone}>{panel.close}</Button>
+          <Button type="submit" disabled={working}>{panel.another}</Button>
+        </>
+      ) : <Button type="submit" disabled={panel.disabled}>{panel.action}</Button>}>
       {panel.hint && <p className="setup-hint" data-failed={panel.failed ? "" : undefined}>{panel.hint}</p>}
       {ways && (
         <>
@@ -196,13 +209,23 @@ function SojuPicker({ draft, status, work, error, onChange, onRefuse, onGet, onA
           ))}
         </ul>
       )}
-      {panel.another && (
-        <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
+      {panel.another && !panel.close && (
+        <Button type="button" variant="link" className="mb-4 h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
           {panel.another}
         </Button>
       )}
     </SheetForm>
   )
+}
+
+const progressIcons: Record<Exclude<ProgressMark, "">, LucideIcon> = {
+  waiting: Clock, active: RefreshCw, done: CircleCheck, warning: TriangleAlert, failed: OctagonX,
+}
+
+function ProgressIcon({ mark }: { mark: ProgressMark }) {
+  if (!mark) return null
+  const Icon = progressIcons[mark]
+  return <Icon aria-hidden className="soju-mark" data-mark={mark} />
 }
 
 type ProgressProps = {
@@ -221,15 +244,21 @@ function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressPr
   const networks = useSessionState((state) => state.networks)
   const { rows, hint, summary, list, another, action } = sojuProgress(jobs, moves, networks, trackerWording)
   return (
-    <SheetForm onSubmit={onDone} error={error} actions={<Button type="submit">{action}</Button>}>
+    <SheetForm onSubmit={onDone} error={error} actions={(
+      <>
+        <Button type="button" variant="outline" disabled={working} onClick={onAnother}>{another}</Button>
+        <Button type="submit">{action}</Button>
+      </>
+    )}>
       {summary && <p className="soju-summary" role="status">{summary}</p>}
       {hint && <p className="setup-hint">{hint}</p>}
       <ul className="soju-list" aria-label={list}>
         {rows.map((row) => (
           <li key={row.network} className="soju-choice">
             <div className="soju-progress">
+              <ProgressIcon mark={row.mark} />
               <span className="soju-name">{row.name}</span>
-              <span className="soju-detail" data-failed={row.trouble ? "" : undefined}>{row.detail}</span>
+              <span className="soju-detail" data-mark={row.mark}>{row.detail}</span>
               {row.notes.map((note) => <span key={note} className="soju-detail">{note}</span>)}
             </div>
             {row.retry && (
@@ -249,9 +278,6 @@ function SojuProgress({ working, error, onRetry, onAnother, onDone }: ProgressPr
           </li>
         ))}
       </ul>
-      <Button type="button" variant="link" className="h-auto justify-self-start p-0 font-normal" disabled={working} onClick={onAnother}>
-        {another}
-      </Button>
     </SheetForm>
   )
 }

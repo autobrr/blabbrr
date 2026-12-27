@@ -160,7 +160,7 @@ async function view(step) {
         boxes[key] = [x, y, width, height]
       }
       for (const [key, el] of [["panel-frame", node], ["drawer", read(".sheet-body")], ["soju-list", read(".soju-list")], ["soju-footer", read(".sheet-foot")], [progress ? "close-progress" : "import", action]]) box(key, el)
-      const another = read(".soju-list ~ button")
+      const another = read(".soju-list ~ button, .sheet-foot button[type=button]")
       if (another) box("another-login", another)
       const rows = new Set(node.querySelectorAll(".soju-network [data-field]"))
       const marks = Array.from(node.querySelectorAll("[role=checkbox][data-field]"), el => {
@@ -178,6 +178,7 @@ async function view(step) {
         texts: texts(".sheet-fields :is(small, summary, .form-field > label, .form-check > span, .soju-name, .soju-detail, .soju-summary, .setup-hint:not(:has(.certificate-notice)), button[data-variant=link])"),
         certificate: read(".certificate-notice")?.innerText,
         error: read(".form-error[data-shown]")?.innerText,
+        invalid: Array.from(node.querySelectorAll("[aria-invalid=true]"), el => el.dataset.field),
       }
     })
     assert.deepEqual(layout.overflow, [], "overflow on " + step + " at " + width)
@@ -226,6 +227,7 @@ async function choose() {
   assert(await focused(password), "The refused field must take the focus")
   assert(await password.evaluate(node => node.hasAttribute("data-masked")))
   await view("refusal")
+  assert.deepEqual(result.refusal[0].invalid, ["soju-0-password"])
   await inRow("Harbor", "IRC account").fill("")
   await dialog.locator(".form-error[data-shown]").waitFor({ state: "detached" })
   await button("Move 2 networks").click()

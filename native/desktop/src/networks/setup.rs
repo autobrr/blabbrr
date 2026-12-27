@@ -215,6 +215,9 @@ impl Window {
                 disabled,
                 small,
             ));
+        if let Some(problem) = self.soju_problem(&key) {
+            body = body.child(problem_note(&key, problem, rem));
+        }
         if let Some(hint) = &field.hint {
             body = body.child(explanation(hint, 0.7 * rem));
         }
@@ -256,15 +259,21 @@ pub(super) fn disclosure(key: &str, name: &str, open: bool, rem: f32) -> El {
         .label(name)
         .focusable(true)
         .expanded(open)
-        .gap(0.)
+        .gap(0.1875 * rem)
         .child(
             rune::icon(
                 if open { &chrome::DOWN } else { &chrome::RIGHT },
-                0.9375 * rem,
+                0.75 * rem,
             )
-            .color(foreground()),
+            .color(blue()),
         )
-        .child(body_text(name, 0.875 * rem, 400., foreground()))
+        .child(body_text(name, 0.875 * rem, 400., blue()))
+}
+
+pub(super) fn problem_note(key: &str, problem: &str, rem: f32) -> El {
+    explanation(problem, 0.7 * rem)
+        .color(danger_ink())
+        .key(format!("problem-{key}"))
 }
 
 pub(super) fn explanation(value: &str, size: f32) -> El {

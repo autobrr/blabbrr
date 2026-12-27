@@ -4,7 +4,7 @@ use blabbrr_core::{
     SojuProgress, SojuRow, SojuSection, SojuWays,
 };
 use settings::{body_text, settings_button};
-use setup::{disclosure, explanation};
+use setup::{disclosure, explanation, problem_note};
 
 const DRAFT: &str = "soju-";
 
@@ -97,9 +97,12 @@ impl Window {
                     if !issue.section.is_empty() {
                         self.form.set(&issue.section, "yes");
                     }
+                    self.form.data["refused"] = serde_json::json!({
+                        "field": issue.field, "note": issue.note, "reason": issue.reason,
+                    });
                     self.form.error = issue.reason;
                     tx.focus(issue.field.clone(), false);
-                    tx.scroll_into_view(issue.field);
+                    tx.scroll_into_view(format!("setup-field-{}", issue.field));
                     return;
                 }
                 let Some(draft) = self.soju_draft() else {
@@ -118,6 +121,18 @@ impl Window {
             }
             SojuBody::Progress { .. } => self.show(Screen::None, tx),
         }
+    }
+
+    /// The reason that a field was refused, until something in the form changes.
+    pub(super) fn soju_problem(&self, key: &str) -> Option<&str> {
+        let refused = &self.form.data["refused"];
+        if self.form.error.is_empty()
+            || refused["reason"].as_str() != Some(&self.form.error)
+            || refused["field"].as_str() != Some(key)
+        {
+            return None;
+        }
+        refused["note"].as_str()
     }
 
     pub(super) fn soju_progress(&mut self, tx: &mut Tx) {
@@ -153,7 +168,12 @@ impl Window {
                 .rows
                 .into_iter()
                 .find(|row| row.choice && row.selectable);
-            tx.focus(first.map_or("back".into(), |row| row.key), false);
+            let other = if picker.close.is_empty() {
+                "back"
+            } else {
+                "another-login"
+            };
+            tx.focus(first.map_or(other.into(), |row| row.key), false);
         }
     }
 
@@ -213,7 +233,13 @@ impl Window {
             body = body.child(note("soju-hint", &panel.hint, ink, rem));
         }
         let busy = self.form.busy.is_some();
-        let key = match panel.body {
+        let submit = |key: &str| {
+            settings_button(key, &panel.action, true, rem)
+                .disabled(panel.disabled)
+                .opacity(if panel.disabled && !busy { 0.5 } else { 1. })
+                .on_press(Self::submit_soju)
+        };
+        let actions = match panel.body {
             SojuBody::Login { fields, .. } => {
                 for field in fields {
                     body = body.child(match field {
@@ -227,13 +253,14 @@ impl Window {
                             }),
                     });
                 }
-                "discover"
+                submit("discover")
             }
             SojuBody::Picker(picker) => {
                 let SojuPicker {
                     rows,
                     list,
                     another,
+                    close,
                     ways,
                     history,
                     history_note,
@@ -257,10 +284,15 @@ impl Window {
                     let rows = rows.into_iter().map(|row| self.soju_row(row, small, busy));
                     body = body.child(listed(&list, rows, rem));
                 }
-                if !another.is_empty() {
-                    body = body.child(another_link(&another, busy, rem));
+                if !close.is_empty() {
+                    let another = another_button(&another, true, rem);
+                    pair(close_button(&close, false, rem), another, small, rem)
+                } else {
+                    if !another.is_empty() {
+                        body = body.child(another_link(&another, busy, rem)).pb(2. * rem);
+                    }
+                    submit("import")
                 }
-                "import"
             }
             SojuBody::Progress {
                 list,
@@ -269,16 +301,12 @@ impl Window {
                 ..
             } => {
                 let rows = rows.iter().map(|job| soju_job(job, busy, rem));
-                body = body
-                    .child(listed(&list, rows, rem))
-                    .child(another_link(&another, busy, rem));
-                "close-progress"
+                body = body.child(listed(&list, rows, rem));
+                let another = another_button(&another, false, rem);
+                pair(another, submit("close-progress"), small, rem)
             }
         };
-        let submit = settings_button(key, &panel.action, true, rem)
-            .disabled(panel.disabled)
-            .on_press(Self::submit_soju);
-        self.network_form(drawer, body, submit, "soju", small)
+        self.network_form(drawer, body, actions, "soju", small)
     }
 
     fn soju_check(&self, check: SojuCheck, busy: bool) -> El {
@@ -289,16 +317,33 @@ impl Window {
             hint,
             checked,
         } = check;
-        let mut choice = col().w_full().gap(0.4 * rem);
-        let mut mark = self.form_check(&key, &label, checked).disabled(busy);
-        if !hint.is_empty() {
-            mark = mark.description(&hint);
+        let problem = self.soju_problem(&key);
+        let mut choice = col()
+            .key(format!("setup-field-{key}"))
+            .w_full()
+            .gap(0.4 * rem);
+        let border = if problem.is_some() {
+            danger_ink()
+        } else {
+            edge()
+        };
+        let mut mark = self
+            .edged_form_check(&key, &label, checked, border)
+            .disabled(busy);
+        if let Some(described) = problem.or((!hint.is_empty()).then_some(hint.as_str())) {
+            mark = mark.description(described);
+        }
+        if problem.is_some() {
+            mark = mark.invalid(true);
         }
         let target = key.clone();
         choice =
             choice.child(mark.on_press(move |s: &mut Window| {
                 s.set_soju(&target, if checked { "" } else { "yes" })
             }));
+        if let Some(problem) = problem {
+            choice = choice.child(under_check(problem_note(&key, problem, rem), rem));
+        }
         if !hint.is_empty() {
             let hint = explanation(&hint, 0.7 * rem).key(format!("hint-{key}"));
             choice = choice.child(under_check(hint, rem));
@@ -501,6 +546,35 @@ fn another_link(name: &str, busy: bool, rem: f32) -> El {
     )
 }
 
+fn another_button(name: &str, primary: bool, rem: f32) -> El {
+    settings_button("another-login", name, primary, rem).on_press(Window::another_login)
+}
+
+fn close_button(name: &str, primary: bool, rem: f32) -> El {
+    settings_button("close-soju", name, primary, rem)
+        .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::None, tx))
+}
+
+fn pair(first: El, second: El, small: bool, rem: f32) -> El {
+    let share = |button: El| if small { button.grow(1.) } else { button };
+    group()
+        .gap(0.5 * rem)
+        .justify_end()
+        .child(share(first))
+        .child(share(second))
+}
+
+fn progress_mark(mark: &str) -> Option<(&'static rune::Icon, Color, Color)> {
+    Some(match mark {
+        "waiting" => (&chrome::WAITING, dim(), dim()),
+        "active" => (&chrome::ACTIVE, blue(), foreground()),
+        "done" => (&chrome::SUCCESS, dim(), dim()),
+        "warning" => (&chrome::WARNING, foreground(), foreground()),
+        "failed" => (&chrome::ERROR, danger_ink(), danger_ink()),
+        _ => return None,
+    })
+}
+
 fn soju_ways(ways: SojuWays, busy: bool, rem: f32) -> El {
     let SojuWays {
         key,
@@ -543,12 +617,11 @@ fn old_messages_link(id: u64, label: &str, name: &str, busy: bool, rem: f32) -> 
 
 fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
     let id = job.network;
-    let ink = if job.trouble { danger_ink() } else { dim() };
-    let mut row = col()
-        .key(format!("job-{id}"))
-        .w_full()
-        .px(0.8 * rem)
-        .py(0.7 * rem)
+    let mark = progress_mark(&job.mark);
+    let ink = mark.map_or(dim(), |(_, _, ink)| ink);
+    let mut lines = col()
+        .grow(1.)
+        .min_w(0.)
         .gap(0.1 * rem)
         .child(body_text(&job.name, 0.9375 * rem, 650., foreground()).wrap())
         .child(
@@ -557,13 +630,29 @@ fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
                 .wrap(),
         );
     for (i, line) in job.notes.iter().enumerate() {
-        row = row.child(
+        lines = lines.child(
             body_text(line, 0.8125 * rem, 400., dim())
                 .key(format!("job-note-{id}-{i}"))
                 .wrap(),
         );
     }
-    let row = col().w_full().child(row);
+    let mut sign = col()
+        .key(format!("job-mark-{id}"))
+        .size(rem, rem)
+        .mt((0.9375 * layout::LINEHEIGHT - 1.) * rem / 2.);
+    if let Some((icon, ink, _)) = mark {
+        sign = sign.child(rune::icon(icon, rem).color(ink));
+    }
+    let row = col().w_full().child(
+        row()
+            .key(format!("job-{id}"))
+            .w_full()
+            .px(0.8 * rem)
+            .py(0.7 * rem)
+            .gap(0.75 * rem)
+            .child(sign)
+            .child(lines),
+    );
     if job.retry.is_empty() {
         return row;
     }
@@ -582,7 +671,8 @@ fn soju_job(job: &SojuProgress, busy: bool, rem: f32) -> El {
     links.push(link);
     row.child(
         group()
-            .px(0.8 * rem)
+            .pl(2.55 * rem)
+            .pr(0.8 * rem)
             .pb(0.7 * rem)
             .gap(1.25 * rem)
             .flex_wrap()

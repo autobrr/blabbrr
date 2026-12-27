@@ -212,7 +212,7 @@ impl Window {
             footer = footer.child(feedback(&format!("{prefix}-error"), &self.form.error, rem));
         }
         let save = if self.form.busy.is_some() {
-            save.disabled(true)
+            save.disabled(true).opacity(0.5)
         } else {
             save
         };
@@ -259,6 +259,13 @@ impl Window {
         }
         if self.screen == Screen::Soju {
             input = input.on_input_change(|s: &mut Window, _| s.edited_soju());
+        }
+        if let Some(problem) = self.soju_problem(key) {
+            input = input
+                .invalid(true)
+                .description(problem)
+                .border(1., danger_ink())
+                .focus_border(danger_ink());
         }
         let moves = key.starts_with("command-") && self.form.command_keys.len() > 1 && !small;
         if key.starts_with("command-") {

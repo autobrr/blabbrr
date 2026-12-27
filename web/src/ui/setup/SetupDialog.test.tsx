@@ -110,6 +110,37 @@ it("names the first network with a problem, also when a later one needs a certif
   expect(document.activeElement).toBe(input("soju-1-account"))
 })
 
+it("marks the refused field and says why beside it until something changes", async () => {
+  services.offers.list = [offer({ login: "none", account: "", channels: [{ name: "#den", state: "joined", detached: false, hidden: false, join: true, inviteOnly: true, key: "none", checked: true }] })]
+  await login()
+  await press("Move to blabbrr")
+  const marked = () => [...panel()?.querySelectorAll<HTMLElement>("[aria-invalid=true]") ?? []].map((el) => el.dataset.field)
+  const reason = () => document.getElementById(panel()?.querySelector("[aria-invalid=true]")?.getAttribute("aria-describedby")?.split(" ")[0] ?? "")?.textContent
+  expect(marked()).toEqual([])
+  await press("Move 1 network")
+  expect(marked()).toEqual(["soju-0-without-#den"])
+  expect(reason()).toBe("#den needs an invite command, or your OK to move without it.")
+  await type("soju-0-invite-0", "Bot")
+  expect(marked()).toEqual([])
+  await press("Move 1 network")
+  expect(marked()).toEqual(["soju-0-invite-0"])
+  expect(reason()).toBe("An invite needs a bot nick followed by a message.")
+  expect(document.activeElement).toBe(input("soju-0-invite-0"))
+})
+
+it("offers another login or Close when soju has no networks", async () => {
+  services.offers.list = []
+  await login()
+  const actions = () => [...panel()?.querySelectorAll(".sheet-actions button") ?? []].map((el) => el.textContent)
+  expect(actions()).toEqual(["Close", "Use another soju login"])
+  await press("Use another soju login")
+  expect(input("password").value).toBe("")
+  await type("password", "correct horse")
+  await press("Find networks")
+  await settled(() => panel()?.querySelector<HTMLElement>(".sheet-actions button")?.click())
+  expect(close).toHaveBeenCalledOnce()
+})
+
 it("keeps the move pending while the reader checks the connection details", async () => {
   services.offers.list = [offer({})]
   await login()

@@ -1,5 +1,14 @@
 use super::*;
 
+fn refused(rt: &Runtime<Window>) -> Vec<String> {
+    let tree = rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .filter(|(_, node)| node.invalid().is_some())
+        .filter_map(|(_, node)| node.author_id().map(str::to_owned))
+        .collect()
+}
+
 fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
     assert!(!items(layouts).is_empty());
     for layout in items(layouts) {
@@ -47,6 +56,7 @@ fn stages(rt: &mut Runtime<Window>, layouts: &Value) {
             assert_eq!(radio.item_selected, way[1]);
         }
         assert_eq!(text("soju-error"), layout["error"].as_str());
+        assert_eq!(json!(refused(rt)), layout["invalid"]);
         if let Some(expected) = layout["certificate"].as_str() {
             let shown = [
                 "certificate-message",

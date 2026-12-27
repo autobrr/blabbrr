@@ -523,6 +523,7 @@ pub struct SojuPicker {
     pub list: String,
     pub rows: Vec<SojuRow>,
     pub another: String,
+    pub close: String,
     pub ways: Option<SojuWays>,
     pub history: Option<SojuCheck>,
     pub history_note: String,
@@ -558,6 +559,7 @@ pub struct SojuIssue {
     pub field: String,
     pub section: String,
     pub reason: String,
+    pub note: String,
 }
 
 #[derive(Deserialize)]
@@ -597,7 +599,7 @@ pub struct SojuProgress {
     pub name: String,
     pub detail: String,
     pub notes: Vec<String>,
-    pub trouble: bool,
+    pub mark: String,
     pub retry: String,
     pub moves: bool,
     pub get: String,

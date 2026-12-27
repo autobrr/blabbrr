@@ -6,7 +6,7 @@ import { bundleRune } from "./rune-bundle.mjs"
 import { fontNames, renderedPalettes } from "./themes/compile.mjs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Monitor, Moon, Sun, Check, CircleCheck, OctagonX, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Smile, Plus, Reply, Search, SendHorizontal, Settings, Ellipsis, Play, Pause, GripVertical, Users, X } from "lucide-react"
+import { Monitor, Moon, Sun, Check, CircleCheck, Clock, OctagonX, RefreshCw, TriangleAlert, Eye, EyeOff, Hash, Globe, Bell, MessagesSquare, PanelsTopLeft, Server, UserRound, AtSign, BellOff, ArrowLeft, ArrowUp, ArrowDown, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Menu, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Smile, Plus, Reply, Search, SendHorizontal, Settings, Ellipsis, Play, Pause, GripVertical, Users, X } from "lucide-react"
 
 const bundle = await bundleRune()
 await writeFile(process.argv[2], bundle.output[0].code)
@@ -214,7 +214,7 @@ await writeFile(resolve(process.argv[2], "../themes.json"), JSON.stringify(theme
 const { memberIcons } = await import("../src/ui/members/icons.ts")
 const icons = {
   RELAY_ON: relayIcon(true), RELAY_OFF: relayIcon(false),
-  SUCCESS: CircleCheck, ERROR: OctagonX,
+  SUCCESS: CircleCheck, ERROR: OctagonX, WAITING: Clock, ACTIVE: RefreshCw, WARNING: TriangleAlert,
   SYSTEM: Monitor, LIGHT: Sun, DARK: Moon, CHECK: Check, EYE: Eye, EYE_OFF: EyeOff,
   ...Object.fromEntries(Object.entries(commandSets).flatMap(([group, set]) =>
     Object.entries(set).map(([name, icon]) => [group.toUpperCase() + "_" + name.toUpperCase(), icon]),

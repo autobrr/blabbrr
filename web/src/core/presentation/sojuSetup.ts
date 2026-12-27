@@ -321,7 +321,7 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
   })
   const issue = move ? picked.flatMap((row) => {
     const found = issueOf(draft, row)
-    return found ? [{ ...found, reason: `${offers[row]?.name}: ${found.reason}` }] : []
+    return found ? [{ ...found, note: found.reason, reason: `${offers[row]?.name}: ${found.reason}` }] : []
   })[0] : undefined
   const verb = move ? "Move" : "Import"
   const network = offers[0]?.network ?? 0
@@ -337,7 +337,7 @@ export function panel(draft: Draft, status: Status, working: boolean, { back, in
     failed: reason !== "",
     ...historyChoice(draft, status, picked),
     passwordHint: move && picked.some((row) => offers[row]?.login !== "none" || on(fields, keyOf(row, connection))) ? passwordHint : "",
-    list: "Networks in soju", rows, another: source === "retry" ? "" : "Use another soju login",
+    list: "Networks in soju", rows, another: source === "retry" ? "" : "Use another soju login", close: offers.length === 0 ? "Close" : "",
     action: picked.length > 0 ? `${verb} ${countNetworks(picked.length)}` : `${verb} networks`,
     disabled: working || picked.length === 0, issue: issue ?? null,
   }
