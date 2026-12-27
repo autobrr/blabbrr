@@ -58,7 +58,7 @@ jobs:
         env:
           # The cache speeds up compiling. Every test still runs.
           # The soju tests spend most of their time waiting for IRC replies.
-          GOFLAGS: -count=1 -parallel=8
+          GOFLAGS: -count=1 -parallel=16
 
   lint:
     runs-on: ubuntu-latest
