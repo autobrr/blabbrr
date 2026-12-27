@@ -129,7 +129,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     const shut = folded.has(network.id)
 
     return (
-      <section key={network.id} className="network" data-drop-list={networkList(network.id)}>
+      <section key={network.id} className="network" data-slide="" data-drop-list={networkList(network.id)}>
         <NetworkRow
           section={section}
           shut={shut}
@@ -184,7 +184,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
             <Badge value={section.serverBadge} />
           </button>
         </NetworkRow>
-        {section.detail !== undefined && <p className="network-detail">
+        {section.detail !== undefined && <p className="network-detail" data-slide="">
           {section.trust ? <CertificateNotice text={section.detail} /> : section.detail}
           {section.trust && <button type="button" className="block text-sidebar-foreground underline underline-offset-2" onClick={() => onEditNetwork(network.id)}>{section.trust}</button>}
         </p>}
@@ -212,7 +212,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
       )}
       {quiet.length > 0 && (
         <section className="muted-group" aria-label={groupLabels.muted}>
-          <button type="button" className="muted-head" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
+          <button type="button" className="muted-head" data-slide="" aria-expanded={mutedOpen} aria-controls={`${listId}-muted`} onClick={() => setMutedOpen(!mutedOpen)}>
             <ChevronDown className="network-chevron" data-state={mutedOpen ? "open" : "closed"} aria-hidden />
             <BellOff size={13} aria-hidden />
             <span>Muted</span>
@@ -238,7 +238,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     group.map(({ command, ...item }) => ({ ...item, icon: networkIcons[command], run: command === "manage" ? onManageChats : () => onResetOrder(null) })))
   const directHead = (label: ReactNode) => directActions.length === 0 ? label : (
     <ActionMenu actions={directActions}>
-      <div className="direct-row">
+      <div className="direct-row" data-slide="">
         {label}
         <ActionMenuButton actions={directActions} label={`${groupLabels.direct} options`} className="direct-options" waitForTap edgeGap={8} />
       </div>
@@ -254,7 +254,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
   if (overviewSearch) {
     const list = (entries: typeof pinned, name: "pinned" | "direct", head = (label: ReactNode) => label, shown = entries.length > 0) => shown && (
       <section className="sidebar-group" data-group={name} data-drop-list={name} aria-label={groupLabels[name]}>
-        {head(<h2 className="list-label">{groupLabels[name]}</h2>)}
+        {head(<h2 className="list-label" data-slide="">{groupLabels[name]}</h2>)}
         {entries.length > 0 && <ul>{entries.map(entry => room(entry, true))}</ul>}
       </section>
     )
@@ -434,8 +434,8 @@ function EmptyList({ name, editing, accepts }: { readonly name: "pinned" | "dire
   if (!editing && (lifted === null || !accepts(lifted))) return null
   return (
     <section className="empty-list" data-group={name} data-over={editing ? undefined : ""} aria-label={groupLabels[name]}>
-      {editing && <h2 className="list-label">{groupLabels[name]}</h2>}
-      <p data-drop-list={name}>{name === "pinned" ? arrangeLabels.empty : editing ? arrangeLabels.unpin : groupLabels.direct}</p>
+      {editing && <h2 className="list-label" data-slide="">{groupLabels[name]}</h2>}
+      <p data-drop-list={name} data-slide={editing || name === "direct" ? "" : undefined}>{name === "pinned" ? arrangeLabels.empty : editing ? arrangeLabels.unpin : groupLabels.direct}</p>
     </section>
   )
 }
@@ -457,7 +457,7 @@ function SidebarGroup({ name, badge, head = (label) => label, children }: {
   return (
     <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} aria-label={groupLabels[name]}>
       {head(<button
-        className="list-label" type="button" aria-expanded={!closed} aria-controls={id}
+        className="list-label" type="button" data-slide="" aria-expanded={!closed} aria-controls={id}
         data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}
         onClick={() => preference.write(!closed)}
       >
@@ -516,7 +516,7 @@ function NetworkRow({ section, shut, mentionControls, canReset, onFold, onMarkAl
   )
   return (
     <ActionMenu actions={actions} holdOpens={false}>
-      <div className="network-row" {...grip}>
+      <div className="network-row" data-slide="" {...grip}>
         {children}
         <ActionMenuButton actions={actions} label={`${network.name} options`} className="network-menu" waitForTap align="start" edgeGap={8} />
         <GripVertical className="network-grip" aria-hidden />

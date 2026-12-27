@@ -1,12 +1,12 @@
 use super::*;
-use blabbrr_core::{ConversationDrag, ConversationDrop};
-use rune::{Anim, Drag, Live, Phase};
+use blabbrr_core::{Channel, ConversationDrag, ConversationDrop};
+use rune::{Anim, Drag, Phase};
 use rune_kit_core::SortableState;
 use rune_kit_core::sortable::{
     SortableEffect, SortableEvent, SortableGroupLayout, SortableItemLayout, SortableLayout,
 };
-use std::cell::RefCell;
 
+const SLIDE: rune::Spring = rune::tok::motion::SNAPPY;
 pub(super) const PINNED_ZONE: &str = "pinned";
 pub(super) const DIRECT_ZONE: &str = "direct";
 
@@ -14,22 +14,33 @@ pub(super) fn network_zone(id: u64) -> String {
     format!("network:{id}")
 }
 
-#[derive(PartialEq)]
-struct Line {
-    key: String,
-    below: bool,
-}
-
 struct Aim {
     list: String,
     index: usize,
     drop: Option<ConversationDrop>,
-    line: Option<Line>,
+    slides: HashMap<String, f32>,
+}
+
+fn slides(rects: &HashMap<String, [f32; 4]>, from: [f32; 4], to: f32) -> HashMap<String, f32> {
+    let [_, from, _, height] = from;
+    let slide = |top: f32| {
+        if top >= to && top < from {
+            height
+        } else if top > from && top < to {
+            -height
+        } else {
+            0.
+        }
+    };
+    let slid = rects
+        .iter()
+        .map(|(key, rect)| (key.clone(), slide(rect[1])));
+    slid.filter(|(_, by)| *by != 0.).collect()
 }
 
 #[derive(Default)]
 pub(crate) struct RoomDrag {
-    rects: RefCell<HashMap<String, Live<[f32; 4]>>>,
+    rects: HashMap<String, [f32; 4]>,
     sort: SortableState,
     id: u64,
     drag: Option<ConversationDrag>,
@@ -43,7 +54,8 @@ pub(super) struct RowState {
     movable: bool,
     lift: Option<u32>,
     refused: bool,
-    line: Option<bool>,
+    slide: u32,
+    dropped: bool,
 }
 
 impl RoomDrag {
@@ -56,45 +68,45 @@ impl RoomDrag {
         matches!(drop, Some(ConversationDrop::Refused { .. }))
     }
 
-    fn track(&self, key: &str) -> Live<[f32; 4]> {
-        let mut rects = self.rects.borrow_mut();
-        let rect = rects.entry(key.to_owned());
-        rect.or_insert_with(|| Live::new([0.; 4])).clone()
-    }
-
     fn rect(&self, key: &str) -> Option<[f32; 4]> {
-        let rect = self.rects.borrow().get(key)?.get();
-        (rect[3] > 1.).then_some(rect)
+        self.rects.get(key).copied().filter(|rect| rect[3] > 1.)
     }
 
-    fn line(&self, key: &str) -> Option<bool> {
-        let line = self.aim.as_ref()?.line.as_ref()?;
-        (line.key == key).then_some(line.below)
+    pub(super) fn slide(&self, key: &str) -> f32 {
+        let slides = self.aim.as_ref().map(|aim| &aim.slides);
+        slides
+            .and_then(|slides| slides.get(key))
+            .map_or(0., |by| *by)
+    }
+
+    pub(super) fn guide(&self, network: u64, rooms: &[usize], channels: &[Channel]) -> [f32; 2] {
+        let top = self.slide(&header_key(network));
+        let split = self.aim.as_ref().is_some_and(|aim| {
+            aim.list == network_zone(network)
+                || rooms.iter().any(|&index| channels[index].id == self.id)
+        });
+        [top, if split { 0. } else { top }]
     }
 }
 
-fn drop_line(below: bool) -> El {
-    el().key("drop-line").h(2.).radius(1.).fill(ring()).pin(
-        Some(-layout::DROPLINEOVERHANGPX),
-        (!below).then_some(-1.),
-        Some(-layout::DROPLINEOVERHANGPX),
-        below.then_some(-1.),
-    )
-}
-
-pub(super) struct DropZone {
-    rect: Live<[f32; 4]>,
-    line: Option<bool>,
-}
-
-impl DropZone {
-    pub(super) fn wrap(self, contents: El) -> El {
-        let contents = contents.drawn_rect_into(&self.rect);
-        match self.line {
-            Some(below) => contents.child(drop_line(below)),
-            None => contents,
+pub(super) fn tracked(key: String, contents: El) -> El {
+    contents.chain_on_layout_tx(move |s: &mut Window, rect, tx| {
+        let drag = &mut s.room_drag;
+        match drag.rects.get_mut(&key) {
+            Some(saved) => *saved = rect,
+            None => {
+                drag.rects.insert(key.clone(), rect);
+            }
         }
-    }
+        if drag.sort.dragging_id() == Some(key.as_str()) {
+            tx.recheck_held_drag(format!("room-{}", drag.id));
+        }
+        tx.live_only();
+    })
+}
+
+pub(super) fn header_key(network: u64) -> String {
+    format!("network-row-{network}")
 }
 
 pub(super) fn row_key(id: u64) -> String {
@@ -102,6 +114,10 @@ pub(super) fn row_key(id: u64) -> String {
 }
 
 impl Window {
+    pub(crate) fn arranging(&self) -> bool {
+        self.following_sort.is_active() || self.quiet_sort.is_active() || self.room_drag.is_active()
+    }
+
     pub(super) fn row_state(&self, id: u64) -> RowState {
         let drag = &self.room_drag;
         let lifted = drag.is_active() && drag.id == id;
@@ -109,7 +125,8 @@ impl Window {
             movable: self.chat.sidebar.arrange.is_some(),
             lift: lifted.then(|| drag.sort.lift_offset().unwrap_or_default().to_bits()),
             refused: lifted && drag.refused(),
-            line: drag.line(&row_key(id)),
+            slide: drag.slide(&row_key(id)).to_bits(),
+            dropped: drag.dragged && drag.id == id,
         }
     }
 
@@ -127,7 +144,11 @@ impl Window {
     }
 
     pub(super) fn drag_row(&self, id: u64, row: El, state: &RowState) -> El {
-        let mut row = row.drawn_rect_into(&self.room_drag.track(&row_key(id)));
+        let key = row_key(id);
+        let mut row = tracked(key.clone(), row).offset(0., f32::from_bits(state.slide));
+        if state.dropped {
+            row = row.matched(format!("fly-{key}")).matched_motion(SLIDE);
+        }
         if let Some(offset) = state.lift {
             row = row
                 .offset(0., f32::from_bits(offset))
@@ -138,17 +159,12 @@ impl Window {
                 .border(1., if state.refused { danger() } else { edge() })
                 .shadow(14., 28., Color::BLACK.alpha(0.3));
         }
-        match state.line {
-            Some(below) => row.child(drop_line(below)),
-            None => row,
-        }
+        row
     }
 
-    pub(super) fn drop_zone(&self, zone: &str) -> DropZone {
-        DropZone {
-            rect: self.room_drag.track(zone),
-            line: self.room_drag.line(zone),
-        }
+    pub(super) fn slide(&self, key: String, contents: El) -> El {
+        let by = self.room_drag.slide(&key);
+        tracked(key, contents).offset(0., by)
     }
 
     pub(super) fn empty_zone(&self, zone: &'static str, rooms: &[usize]) -> Option<El> {
@@ -173,15 +189,19 @@ impl Window {
             .border(1., sidebar_colors().border)
             .fill(sidebar_colors().bg)
             .child(sidebar_note(title, rem).pl(0.));
-        let hint = self.drop_zone(zone).wrap(hint);
         Some(if pinned {
             let top = self.network_drag.scroll.get().offset[1];
             let inset = layout::SIDEINSET * rem;
-            hint.h(2. * rem + 2.)
-                .raise()
-                .pin(Some(inset), Some(top), Some(inset), None)
+            tracked(zone.to_owned(), hint).h(2. * rem + 2.).raise().pin(
+                Some(inset),
+                Some(top),
+                Some(inset),
+                None,
+            )
         } else {
-            hint.w_full().h(layout::SIDEROW * rem)
+            self.slide(zone.to_owned(), hint)
+                .w_full()
+                .h(layout::SIDEROW * rem)
         })
     }
 
@@ -193,14 +213,16 @@ impl Window {
         let following = sidebar.following.iter().filter(|_| !collapsed.following);
         let networks = following
             .chain(sidebar.quiet.iter().filter(shown))
-            .map(|section| network_zone(section.id));
+            .filter_map(|section| {
+                let rect = self.network_drag.bounds.get(&section.id)?;
+                Some((network_zone(section.id), *rect))
+            });
         let distance = |[_, top, _, height]: [f32; 4]| (top - y).max(y - top - height).max(0.);
-        let list = [PINNED_ZONE.to_owned(), DIRECT_ZONE.to_owned()]
+        let (list, zone) = [PINNED_ZONE, DIRECT_ZONE]
             .into_iter()
+            .filter_map(|zone| Some((zone.to_owned(), drag.rect(zone)?)))
             .chain(networks)
-            .filter_map(|zone| drag.rect(&zone).map(|rect| (zone, rect)))
-            .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))?
-            .0;
+            .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))?;
         let closed =
             (list == PINNED_ZONE && collapsed.pinned) || (list == DIRECT_ZONE && collapsed.direct);
         let target = targets.iter().find(|target| target.list == list);
@@ -209,24 +231,37 @@ impl Window {
             .iter()
             .flat_map(|target| &target.rooms)
             .filter(|&&room| room != id)
-            .filter_map(|&room| Some((row_key(room), drag.rect(&row_key(room))?)))
+            .filter_map(|&room| drag.rect(&row_key(room)))
             .collect();
         let above = |rect: &[f32; 4]| rect[1] + rect[3] * 0.5 < y;
-        let index = others.iter().filter(|(_, rect)| above(rect)).count();
+        let index = others.iter().filter(|rect| above(rect)).count();
         let drop = self.chat.conversation_drop(id, &collapsed, &list, index);
-        let line = matches!(drop, Some(ConversationDrop::Move { .. })).then(|| {
-            let below = index == others.len();
-            let row = others.get(index).or(others.last());
-            Line {
-                key: row.map_or_else(|| list.clone(), |(key, _)| key.clone()),
-                below,
-            }
-        });
+        let from = drag.rect(&row_key(id))?;
+        let slides = if matches!(drop, Some(ConversationDrop::Move { .. })) {
+            let hint = (list == PINNED_ZONE && sidebar.pinned.is_empty())
+                || (list == DIRECT_ZONE
+                    && sidebar.direct.is_empty()
+                    && sidebar.direct_menu.is_empty());
+            let bottom = |rect: &[f32; 4]| rect[1] + rect[3];
+            let empty = if hint && zone[1] < from[1] {
+                zone[1]
+            } else {
+                bottom(&zone)
+            };
+            let row = others.get(index).map(|rect| rect[1]);
+            slides(
+                &drag.rects,
+                from,
+                row.or(others.last().map(bottom)).unwrap_or(empty),
+            )
+        } else {
+            HashMap::new()
+        };
         Some(Aim {
             list,
             index,
             drop,
-            line,
+            slides,
         })
     }
 
@@ -277,8 +312,8 @@ impl Window {
                 (PINNED_ZONE, !sidebar.pinned.is_empty()),
                 (DIRECT_ZONE, direct),
             ] {
-                if !drawn && let Some(rect) = state.rects.borrow().get(zone) {
-                    rect.set([0.; 4]);
+                if !drawn {
+                    state.rects.remove(zone);
                 }
             }
             state.sort.step(
@@ -295,6 +330,8 @@ impl Window {
             return tx.live_only();
         }
         let active = state.sort.is_active();
+        tx.animated();
+        tx.motion(SLIDE);
         if !active && drag.dx.hypot(drag.dy) <= layout::DRAGSLACKPX {
             point = [point[0] - drag.dx, point[1] - drag.dy];
         }

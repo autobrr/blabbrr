@@ -1,7 +1,7 @@
 import { closestCenter, DndContext, MouseSensor, TouchSensor, useDndMonitor, useDraggable, useSensor, useSensors, type Active, type Announcements, type CollisionDetection, type Modifier } from "@dnd-kit/core"
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEventHandler, type MouseEventHandler, type PointerEventHandler, type ReactNode, type TouchEventHandler } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEventHandler, type MouseEventHandler, type PointerEventHandler, type ReactNode, type TouchEventHandler } from "react"
 
 import { dragWords, layout, moved, stepped, type ConversationDrop, type DropTarget } from "@/core/presentation"
 
@@ -37,7 +37,7 @@ const AreaContext = createContext<Area | null>(null)
 const holdMs = 250
 const holdSlackPx = 6
 const mouseSlackPx = layout.dragSlackPx
-const slideMs = 180
+const slide = { duration: 180, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }
 const mouseStart = { activationConstraint: { distance: mouseSlackPx } }
 const touchStart = { activationConstraint: { delay: holdMs, tolerance: holdSlackPx } }
 
@@ -70,50 +70,69 @@ export type RowDrag = {
   readonly onDrop: (id: Id, drop: ConversationDrop) => void
 }
 
-type Line = { readonly top: number; readonly start: number; readonly width: number }
-type Aim = { readonly drop: ConversationDrop; readonly line: Line | null }
+type Rest = { readonly top: number; readonly bottom: number }
+type Gap = { readonly list: Element; readonly from: number; readonly to: number; readonly height: number }
+type Aim = { readonly drop: ConversationDrop; readonly gap: Gap | null }
 
-const hits = (element: Element, y: number) => {
-  const { top, bottom } = element.getBoundingClientRect()
-  return Math.max(top - y, y - bottom, 0)
+function restOf(area: HTMLElement, element: HTMLElement): Rest {
+  let top = 0
+  for (let at: Element | null = element; at instanceof HTMLElement && at !== area; at = at.offsetParent) top += at.offsetTop
+  return { top, bottom: top + element.offsetHeight }
+}
+
+const middle = ({ top, bottom }: Rest) => (top + bottom) / 2
+const hits = ({ top, bottom }: Rest, y: number) => Math.max(top - y, y - bottom, 0)
+
+function slideOf(top: number, { from, to, height }: Gap) {
+  if (top >= to && top < from) return height
+  return top > from && top < to ? -height : 0
+}
+
+function slideRows(area: HTMLElement, gap: Gap | null) {
+  const lifted = area.querySelector("[data-lifted][data-row]")
+  for (const element of area.querySelectorAll<HTMLElement>("[data-slide]")) {
+    const network = element.closest(".network")
+    const split = !!network && !!gap && (network.contains(gap.list) || network.contains(lifted))
+    const nested = !!element.parentElement?.closest("[data-slide]:not(.network)")
+    const still = nested || element === lifted || (element === network ? split : network && !split)
+    const by = gap && !still ? slideOf(restOf(area, element).top, gap) : 0
+    element.style.translate = by ? `0 ${String(by)}px` : ""
+    if (element.matches(".network-row")) element.parentElement?.style.setProperty("--guide-slide", `${String(by)}px`)
+  }
 }
 
 function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | null {
-  const row = area.querySelector("[data-lifted][data-row]")?.getBoundingClientRect()
+  const row = area.querySelector<HTMLElement>("[data-lifted][data-row]")
   if (!row) return null
-  const y = row.top + row.height / 2
-  const lists = [...area.querySelectorAll<HTMLElement>("[data-drop-list]")].filter((list) => list.getBoundingClientRect().height > 1)
-  const list = lists.reduce<HTMLElement | null>((best, each) => (best && hits(best, y) <= hits(each, y) ? best : each), null)
-  const key = list?.dataset["dropList"]
-  if (!list || key === undefined) return null
+  const drawn = row.getBoundingClientRect()
+  const y = drawn.top + drawn.height / 2 - area.getBoundingClientRect().top
+  const lists = [...area.querySelectorAll<HTMLElement>("[data-drop-list]")]
+    .map((element) => ({ element, rest: restOf(area, element) })).filter(({ rest }) => rest.bottom - rest.top > 1)
+  const over = lists.reduce<typeof lists[number] | null>((best, each) => (best && hits(best.rest, y) <= hits(each.rest, y) ? best : each), null)
+  const key = over?.element.dataset["dropList"]
+  if (!over || key === undefined) return null
   const others = (targets(id).find((target) => target.list === key)?.rooms ?? []).filter((room) => room !== id).flatMap((room) => {
-    const rect = list.querySelector(`[data-row="${String(room)}"]`)?.getBoundingClientRect()
-    return rect && rect.height > 1 ? [rect] : []
+    const peer = over.element.querySelector<HTMLElement>(`[data-row="${String(room)}"]`)
+    const rest = peer && restOf(area, peer)
+    return rest && rest.bottom - rest.top > 1 ? [rest] : []
   })
-  const index = others.filter((rect) => rect.top + rect.height / 2 < y).length
+  const index = others.filter((rest) => middle(rest) < y).length
   const result = drop(id, key, index)
   if (!result) return null
-  if (result.refusal !== undefined) return { drop: result, line: null }
-  const frame = area.getBoundingClientRect()
-  const zone = list.getBoundingClientRect()
-  const edge = others[index]?.top ?? others.at(-1)?.bottom ?? zone.bottom
-  const overhang = layout.dropLineOverhangPx
-  return { drop: result, line: {
-    top: Math.round(edge - frame.top),
-    start: zone.left - frame.left - overhang,
-    width: zone.width + 2 * overhang,
-  } }
+  if (result.refusal !== undefined) return { drop: result, gap: null }
+  const from = restOf(area, row).top
+  const empty = over.element.closest(".empty-list") && over.rest.top < from ? over.rest.top : over.rest.bottom
+  return { drop: result, gap: { list: over.element, from, to: others[index]?.top ?? others.at(-1)?.bottom ?? empty, height: drawn.height } }
 }
 
-const sameAim = (left: Aim | null, right: Aim | null) =>
-  left?.drop.place === right?.drop.place && left?.drop.refusal === right?.drop.refusal && left?.line?.top === right?.line?.top
+const slideMotion = { "--slide": `${String(slide.duration)}ms ${slide.easing}` } as CSSProperties
 
 export function SortableArea({ rows, children, ...rest }: Omit<HTMLAttributes<HTMLDivElement>, "children"> & { readonly rows: RowDrag; readonly children: ReactNode }) {
   const sensors = useSensors(useSensor(MouseSensor, mouseStart), useSensor(HandleTouchSensor, touchStart))
   const area = useRef<HTMLDivElement>(null)
   const dragged = useRef<Id | string | null>(null)
   const aimed = useRef<Aim | null>(null)
-  const [aim, setAim] = useState<Aim | null>(null)
+  const [refused, setRefused] = useState(false)
   const [pressing, setPressing] = useState<Id | null>(null)
   const [lifted, setLifted] = useState<Id | null>(null)
   const context = useMemo<Area>(() => ({
@@ -121,16 +140,35 @@ export function SortableArea({ rows, children, ...rest }: Omit<HTMLAttributes<HT
     press: () => { dragged.current = null },
     dropped: (id) => dragged.current === id,
   }), [pressing, lifted])
+  const settling = useRef<number | undefined>(undefined)
   const take = (id: Id) => {
-    const next = area.current && aimAt(area.current, id, rows)
+    if (!area.current) return
+    const next = aimAt(area.current, id, rows)
     aimed.current = next
-    if (!sameAim(aim, next)) setAim(next)
+    slideRows(area.current, next?.gap ?? null)
+    setRefused(next?.drop.refusal !== undefined)
+  }
+  const still = () => {
+    clearTimeout(settling.current)
+    area.current?.removeAttribute("data-sliding")
   }
   useLayoutEffect(() => { if (lifted !== null) take(lifted) })
+  useLayoutEffect(() => {
+    const list = area.current
+    if (lifted === null || !list) return
+    still()
+    list.setAttribute("data-sliding", "")
+    return () => {
+      if (aimed.current?.drop.move) still()
+      else settling.current = window.setTimeout(still, 2 * slide.duration)
+      slideRows(list, null)
+    }
+  }, [lifted])
+  useEffect(() => still, [])
   const reset = () => {
     setPressing(null)
     setLifted(null)
-    setAim(null)
+    setRefused(false)
   }
   const announcements: Announcements = {
     onDragStart: ({ active }) => {
@@ -172,6 +210,7 @@ export function SortableArea({ rows, children, ...rest }: Omit<HTMLAttributes<HT
       onDragPending={({ id, constraint }) => setPressing("delay" in constraint ? Number(id) : null)}
       onDragAbort={() => setPressing(null)}
       onDragStart={({ active, activatorEvent }) => {
+        still()
         dragged.current = active.id
         aimed.current = null
         setPressing(null)
@@ -190,12 +229,14 @@ export function SortableArea({ rows, children, ...rest }: Omit<HTMLAttributes<HT
           list.onMove(moved(list.items, list.items.indexOf(Number(active.id)), list.items.indexOf(Number(over.id))))
         }
       }}
-      onDragCancel={reset}
+      onDragCancel={() => {
+        aimed.current = null
+        reset()
+      }}
     >
       <AreaContext value={context}>
-        <div {...rest} ref={area} data-refused={aim?.drop.refusal === undefined ? undefined : ""}>
+        <div {...rest} ref={area} data-refused={refused ? "" : undefined} style={slideMotion}>
           {children}
-          {aim?.line && <div className="drop-line" aria-hidden style={{ insetBlockStart: aim.line.top, left: aim.line.start, inlineSize: aim.line.width }} />}
         </div>
       </AreaContext>
     </DndContext>
@@ -247,6 +288,7 @@ export function useDragRow(room: Id, disabled: boolean) {
       ref: setNodeRef,
       style: isDragging && transform ? { transform: `translateY(${String(transform.y)}px)` } : undefined,
       "data-row": room,
+      "data-slide": "",
       "data-lifted": isDragging ? "" : undefined,
       onPointerDownCapture: () => area?.press(),
       onClickCapture: ((event) => {
@@ -274,7 +316,7 @@ export function SortableItem({ id, children, ...rest }: ItemProps) {
     id,
     data: { list },
     disabled: { draggable: rest.inert === true, droppable: rest.inert === true },
-    transition: stillMotion() ? null : { duration: slideMs, easing: "cubic-bezier(0.25, 1, 0.5, 1)" },
+    transition: stillMotion() ? null : slide,
   })
   const sensed = (listeners ?? {}) as Partial<Pick<Grip, "onMouseDown" | "onTouchStart">>
   const grip: Grip = {

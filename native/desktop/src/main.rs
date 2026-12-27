@@ -362,7 +362,9 @@ impl Window {
         } else {
             self.read();
         }
-        tx.instant();
+        if !self.arranging() {
+            tx.instant();
+        }
     }
     fn land(&mut self, tx: &mut Tx) {
         if let Some(target) = self.chat.target.take() {
