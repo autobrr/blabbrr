@@ -17,10 +17,13 @@ const (
 	burstLimit   = 64
 	drainTimeout = 5 * time.Second
 	burstDelay   = 12 * time.Millisecond
+	sojuGoodbye  = 2 * time.Second
 )
 
 type operation struct {
 	run        func(context.Context)
+	refuse     func()
+	finish     bool
 	network    domain.NetworkID
 	generation uint64
 	update     func(context.Context, *network)
@@ -34,6 +37,7 @@ type membership struct {
 }
 
 type incomingBurst struct {
+	lines    []*ircconn.Line
 	drafts   []history.Draft
 	outbound []delivery
 	members  []memberNotice
@@ -45,6 +49,8 @@ type memberNotice struct {
 }
 
 func (b *incomingBurst) reset() {
+	clear(b.lines)
+	b.lines = b.lines[:0]
 	clear(b.drafts)
 	clear(b.outbound)
 	clear(b.members)
@@ -81,8 +87,13 @@ func (b *Bouncer) process(ctx context.Context) error {
 	receive := func(op operation) {
 		if op.run != nil {
 			flush()
-			if ctx.Err() == nil {
+			switch {
+			case ctx.Err() == nil:
 				op.run(ctx)
+			case op.finish:
+				op.run(incoming)
+			case op.refuse != nil:
+				op.refuse()
 			}
 			return
 		}
@@ -125,7 +136,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 			}
 			switch {
 			case forgotten:
+				op.line.Settle(true)
 			case err != nil:
+				op.line.Settle(false)
 				running.live.prepare(op.line).finish(err)
 				b.ingestStats.failures.Add(1)
 				b.log.Error().Err(err).Msg("could not prepare an incoming line")
@@ -134,8 +147,10 @@ func (b *Bouncer) process(ctx context.Context) error {
 				// channel. The stored lines before it go out first.
 				flush()
 				b.hub.Publish(domain.ActivityUnlogged{Message: unlogged(draft)})
+				op.line.Settle(true)
 			default:
 				pending.drafts = append(pending.drafts, draft)
+				pending.lines = append(pending.lines, op.line)
 				if b.options.Autobrr {
 					pending.outbound = append(pending.outbound, running.live.prepare(op.line))
 				}
@@ -154,6 +169,16 @@ func (b *Bouncer) process(ctx context.Context) error {
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+		case <-due:
+			flush()
+		case op := <-b.ops:
+			receive(op)
+		}
+	}
+	for heard := b.hearSojuOut(incoming); heard != nil; {
+		select {
+		case <-heard:
+			heard = nil
 		case <-due:
 			flush()
 		case op := <-b.ops:
@@ -187,6 +212,9 @@ func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 		}
 		return
 	}
+	for _, line := range burst.lines {
+		line.Settle(err == nil)
+	}
 	members := burst.members
 	for i := range burst.drafts {
 		if err == nil {
@@ -208,7 +236,7 @@ func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 }
 
 func (b *incomingBurst) only(index int) incomingBurst {
-	single := incomingBurst{drafts: b.drafts[index : index+1]}
+	single := incomingBurst{drafts: b.drafts[index : index+1], lines: b.lines[index : index+1]}
 	if len(b.outbound) > 0 {
 		single.outbound = b.outbound[index : index+1]
 	}
