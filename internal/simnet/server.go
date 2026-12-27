@@ -86,6 +86,9 @@ type Upstream struct {
 	Nick     string
 	State    string
 	Archive  *Archive
+	// ChattersOverChannels puts something else among the channels, as soju does
+	// when it has news for the person at that moment.
+	ChattersOverChannels func() bool
 }
 
 type Heard struct {
@@ -688,7 +691,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			if len(s.options.Upstreams) > 0 && message.Command == "PRIVMSG" && params[0] == "BouncerServ" {
 				for _, upstream := range s.options.Upstreams {
 					if params[1] == "channel status -network "+strconv.Quote(upstream.Name) {
-						for _, line := range upstream.Channels {
+						lines := slices.Clone(upstream.Channels)
+						if upstream.ChattersOverChannels != nil && upstream.ChattersOverChannels() {
+							lines[len(lines)-1] = "message in #away: <fern> over here"
+						}
+						for _, line := range lines {
 							s.sendLocked(c, "BouncerServ", "PRIVMSG", c.nick, line)
 						}
 					}

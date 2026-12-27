@@ -444,7 +444,7 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			return err
 		}
 		if page.Skipped {
-			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+			w.bouncer.log.Warn().Int64("network", int64(w.network)).Str("chat", chat.Name).Msg("soju can have more messages from one second than it hands out, so some of them can be missing")
 			if err := w.bouncer.store.MissSojuMessages(ctx, w.network); err != nil {
 				return err
 			}

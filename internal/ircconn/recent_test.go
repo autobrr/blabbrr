@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,6 +222,18 @@ func TestDetachedChannelsEndNoListEarly(t *testing.T) {
 				t.Errorf("it lists %d chats, want %d", len(got), len(want))
 			}
 		})
+	}
+}
+
+func TestAListAsksAgainWhenAnAnswerAboutTheChannelsIsUnclear(t *testing.T) {
+	for _, unclear := range []int32{1, 1000} {
+		var asked atomic.Int32
+		options := upstreamWith(&simnet.Archive{Chats: map[string][]simnet.Archived{"#lounge": {{At: time.Now(), Nick: "zeph", Text: "new"}}}})
+		options.Upstreams[0].ChattersOverChannels = func() bool { return asked.Add(1) <= unclear }
+		list := openOldChatsOn(t, options).ChatsSince(domain.UnixMilli(time.Now().Add(time.Hour).UnixMilli()))
+		if got := everyChat(t, list, 5, nil); len(got) != 0 || list.Unsure != (unclear > 1) || list.Crowded {
+			t.Errorf("after %d unclear answers it lists %q, unsure: %v", asked.Load(), got, list.Unsure)
+		}
 	}
 }
 

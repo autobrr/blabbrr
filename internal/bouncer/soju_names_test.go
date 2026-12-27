@@ -266,3 +266,20 @@ func TestACatchUpKnowsWhenSojuCannotHandOutAWholeSecond(t *testing.T) {
 		})
 	}
 }
+
+func TestTextLogsWithYourAddressBringNothingTwice(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true, AddsYou: true}, nil)
+	s.start(t)
+	s.catchesUp(t)
+	s.server.Say("zeph", "#lounge", "theirs")
+	s.reads(t, "#lounge", "theirs")
+	if _, err := s.b.Send(t.Context(), SendRequest{Buffer: s.buffer(t, "#lounge").ID, Text: "yours", ClientTag: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	s.reads(t, "#lounge", "theirs", "yours")
+	s.stop()
+	s.server.Say("zeph", "#lounge", "missed")
+	s.start(t)
+	s.catchesUp(t)
+	s.reads(t, "#lounge", "theirs", "yours", "missed")
+}

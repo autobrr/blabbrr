@@ -30,9 +30,12 @@ type Archive struct {
 	Chats    map[string][]Archived
 	Detached []string
 	TextLogs bool
-	Page     int
-	Asked    func(request []string)
-	Refuses  func(request []string) string
+	// AddsYou puts your address on your own lines from text logs, as soju did
+	// before 0.6.0.
+	AddsYou bool
+	Page    int
+	Asked   func(request []string)
+	Refuses func(request []string) string
 }
 
 type Archived struct {
@@ -190,7 +193,7 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 			to = c.nick
 		}
 		source := line.Nick
-		if !archive.TextLogs {
+		if !archive.TextLogs || archive.AddsYou && domain.Fold(line.Nick) == domain.Fold(c.nick) {
 			source = sourceOf(line.Nick)
 		}
 		message := ircmsg.MakeMessage(tags, source, cmp.Or(line.Command, "PRIVMSG"), to, line.Text)

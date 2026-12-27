@@ -192,6 +192,8 @@ func deleteFromSoju(ctx context.Context, tx *sql.Tx, buffer domain.Buffer, until
 		}
 	}
 	mark.Chats.Delete(buffer.Name, deleted)
+	// Nothing of it is missing any more.
+	delete(mark.Chats.Short, folded)
 	return deleted, saveSojuMark(ctx, tx, buffer.Network, mark)
 }
 

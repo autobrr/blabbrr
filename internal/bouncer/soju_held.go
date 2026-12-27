@@ -309,11 +309,13 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 }
 
 // release lets the held lines of a chat go up to an entry. What soju keeps no
-// copy of, such as a join, stays in its place that way.
+// copy of, such as a join, stays in its place that way. The entry itself is in
+// soju, so it can be fetched again if one before it cannot be saved.
 func (c *catchUp) release(entry heldEntry, chat string) {
 	c.hold.entries = slices.DeleteFunc(c.hold.entries, func(each heldEntry) bool {
 		before := each.number < entry.number && !each.line.Kind.Conversational() && sameChat(c.hold.files, each.chat, chat)
 		if before || each.number == entry.number {
+			each.missed = each.number == entry.number && each.run == nil
 			c.hand(each)
 			return true
 		}
@@ -354,8 +356,9 @@ func wholeSeconds(lines []ircconn.Line) bool {
 }
 
 // fromFiles reports whether soju can have read all of these from its text logs.
+// They have no host names, but soju before 0.6.0 adds yours.
 func fromFiles(lines []ircconn.Line) bool {
-	return wholeSeconds(lines) && !slices.ContainsFunc(lines, func(line ircconn.Line) bool { return line.User != "" || line.MsgID != "" })
+	return wholeSeconds(lines) && !slices.ContainsFunc(lines, func(line ircconn.Line) bool { return line.User != "" && !line.Self || line.MsgID != "" })
 }
 
 // held is closed once nothing is held any more. It is nil without a hold.

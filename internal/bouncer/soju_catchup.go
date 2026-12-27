@@ -370,6 +370,7 @@ func (c *catchUp) forget(chat string, deleted history.SojuDeletion) {
 		c.hold.entries = slices.DeleteFunc(c.hold.entries, belongs)
 	}
 	c.mark.Chats.Delete(chat, deleted)
+	delete(c.mark.Chats.Short, domain.Fold(chat))
 	c.write()
 	c.sift()
 }
@@ -689,7 +690,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 			}
 			c.narrow(waiting, list.Last)
 			if list.Last {
-				c.handedOut("", plan.since, !list.Crowded)
+				c.handedOut("", plan.since, !list.Crowded && !list.Unsure)
 			}
 			return struct{}{}, nil
 		}); err != nil {
@@ -698,6 +699,8 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 	}
 	if list.Crowded {
 		c.log.Warn().Msg("soju can have missed messages in more chats than it lists. This can happen with 1,000 detached channels, or after soju's text logs are restored without their modification times")
+	} else if list.Unsure {
+		c.log.Debug().Msg("soju did not say which channels are detached, so it can have missed messages in chats that it did not list")
 	}
 	return nil
 }
@@ -831,7 +834,7 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	if page.Skipped {
 		gone := len(lines) > 0 && c.isGone(name, domain.UnixMilli(lines[0].Time.UnixMilli()), page.whole)
 		chat.skipped = chat.skipped || !gone
-		c.log.Warn().Str("chat", name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
+		c.log.Warn().Str("chat", name).Msg("soju can have more messages from one second than it hands out, so some of them can be missing")
 	}
 	if !last {
 		return false, nil
@@ -922,11 +925,12 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 // stay where they are then, and while there is a hold, the missed ones stay in
 // soju.
 func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) bool {
-	b, added, flushed, doubted := c.bouncer, 0, 0, 0
+	b, added, doubted := c.bouncer, 0, 0
+	adding, releasing := false, false
 	saved := func() bool {
-		if added > flushed {
+		if adding || releasing {
 			b.intake.flush()
-			flushed = added
+			adding, releasing = false, false
 		}
 		return !c.broken
 	}
@@ -934,9 +938,11 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		line, at := next.line, domain.UnixMilli(next.line.Time.UnixMilli())
 		c.newest = max(c.newest, ircconn.Trusted(at, time.Now()))
 		if next.held != nil {
-			if !saved() {
+			// A message of your own cannot be fetched again with the others.
+			if (adding || next.held.run != nil) && !saved() || c.broken {
 				return false
 			}
+			releasing = true
 			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked, page.whole) {
 				c.drop(*next.held)
 			} else {
@@ -970,7 +976,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, page mis
 		line.Settled, c.mixed = nil, true
 		c.follow(&line)
 		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true, missed: true})
-		added++
+		added, adding = added+1, true
 	}
 	if !saved() {
 		return false
