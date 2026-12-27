@@ -645,7 +645,7 @@ impl Window {
                 .h(layout::SIDEROW * rem)
                 .pl(if grouped { 0.5 * rem } else { NAME_START * rem })
                 .gap(0.5 * rem)
-                .pr(if can_close {
+                .pr(if grouped || can_close {
                     (layout::SIDEROW + 0.25) * rem
                 } else {
                     0.5 * rem
@@ -778,10 +778,10 @@ impl Window {
 fn close_room(id: u64, name: &str, selected: bool, rem: f32) -> El {
     let colors = sidebar_colors();
     let size = layout::SIDEROW * rem - 4.;
-    let (fill, ink, hovered) = if selected {
-        (colors.active, colors.active_fg, colors.active_fg)
+    let (ink, hovered) = if selected {
+        (colors.active_fg, colors.active_fg)
     } else {
-        (colors.room_hover, colors.detail, colors.unread)
+        (colors.detail, colors.unread)
     };
     row()
         .key(format!("room-{id}-close"))
@@ -794,7 +794,6 @@ fn close_room(id: u64, name: &str, selected: bool, rem: f32) -> El {
         .size(size, size)
         .center()
         .radius(radius_lg(rem))
-        .fill(fill)
         .group_opacity(0., 1.)
         .hover_group_pointer()
         .child(

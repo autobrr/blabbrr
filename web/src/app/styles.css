@@ -1060,13 +1060,28 @@
   }
 
   @media (any-pointer: fine) {
-    .room-row:has(> .room-close) {
+    .room-row:has(> .room-close, .room-network) {
       --room-end: calc(var(--side-row) + 0.25rem);
     }
   }
 
   .room-row:has(> .room-close):where(:has(:focus-visible)) {
     --room-end: calc(var(--side-row) + 0.25rem);
+  }
+
+  .room:focus-visible:has(+ .room-close) {
+    outline: none;
+  }
+
+  .room:focus-visible:has(+ .room-close)::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: 0 calc(var(--side-row) - 2px);
+    border-radius: inherit;
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+    pointer-events: none;
   }
 
   .room-close {
@@ -1077,7 +1092,7 @@
     place-items: center;
     aspect-ratio: 1;
     border-radius: var(--radius-lg);
-    background: linear-gradient(var(--hover), var(--hover)) var(--sidebar);
+    background: transparent;
     color: var(--room-detail);
     opacity: 0;
     pointer-events: none;
@@ -1123,7 +1138,6 @@
     inset-inline-end: 0;
     inline-size: var(--close-width);
     aspect-ratio: auto;
-    background: linear-gradient(var(--press), var(--press)) var(--sidebar);
     color: var(--sidebar-foreground);
     font-size: 0.875rem;
     font-weight: 600;
@@ -1149,7 +1163,12 @@
   }
 
   .room-row[data-swipe] > .room-close > span {
-    display: inline;
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    block-size: calc(100% - 8px);
+    border-radius: inherit;
+    background: linear-gradient(var(--press), var(--press)) var(--sidebar);
   }
 
   .network-muted {
