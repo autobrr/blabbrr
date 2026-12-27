@@ -244,7 +244,7 @@ func TestAnExcludedPrivateChatKeepsItsReadsAndComesBack(t *testing.T) {
 	if _, err := r.store.SetBufferClosed(ctx, r.chat, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, r.chat); err != nil {
+	if _, err := r.store.BeginDeletion(ctx, r.chat, 0); err != nil {
 		t.Fatal(err)
 	}
 	if fresh := r.ensure(t, "zeph", domain.BufferQuery); fresh.ID == r.chat || fresh.MentionsExcluded || fresh.MentionsVersion != 0 {

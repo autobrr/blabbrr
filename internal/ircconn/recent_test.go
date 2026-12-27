@@ -212,8 +212,8 @@ func TestDetachedChannelsEndNoListEarly(t *testing.T) {
 			slices.Sort(want)
 			list := openOldChatsOn(t, upstreamWith(archive)).ChatsSince(domain.UnixMilli(at.Add(-2 * time.Hour).UnixMilli()))
 			got := everyChat(t, list, 5, nil)
-			if list.Crowded {
-				t.Error("the list is called crowded")
+			if list.Crowded != (detached == 1000) {
+				t.Errorf("the list is crowded: %v", list.Crowded)
 			}
 			// A page with nothing but detached channels names no time to go on from.
 			if detached == 1000 {
@@ -256,6 +256,17 @@ func TestAListKnowsWhenSojuCannotNameEveryChat(t *testing.T) {
 		got := everyChat(t, list, 5, nil)
 		if crowded := tied > 1000; list.Crowded != crowded || len(got) != min(tied, 1000)+1 {
 			t.Errorf("%d chats from one time: it lists %d and is crowded: %v", tied, len(got), list.Crowded)
+		}
+	}
+}
+
+func TestAMissedInviteActionStaysHidden(t *testing.T) {
+	session := ircconn.Start(t.Context(), ircconn.Config{Address: "127.0.0.1:1", Nick: "silt", InviteCommands: []string{"Gate \x01ACTION knocks\x01"}, Timing: fastTiming}, newRecorder())
+	t.Cleanup(session.Stop)
+	for text, shown := range map[string]bool{"knocks": false, "waves": true} {
+		line := ircconn.Line{Kind: domain.KindAction, Self: true, Nick: "silt", User: "silt@sim", Target: "gate", Text: text}
+		if _, got := session.Missed(line); got != shown {
+			t.Errorf("the action %q is shown: %v", text, got)
 		}
 	}
 }

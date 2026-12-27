@@ -210,10 +210,7 @@ func (c *catchUp) saves(repeats []heldEntry) []bool {
 		for _, i := range places {
 			lines = append(lines, *repeats[i].line)
 		}
-		copies, err := c.copies(chat, lines, allWhole(lines))
-		if err == nil && allWhole(lines) && copies.Milliseconds() {
-			copies, err = c.copies(chat, lines, false)
-		}
+		copies, err := c.exactCopies(chat, lines)
 		if err != nil {
 			c.log.Error().Err(err).Str("chat", chat).Msg("could not compare what soju repeated, so some of it can show twice")
 			continue

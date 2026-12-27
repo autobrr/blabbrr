@@ -60,7 +60,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, history.ErrDeleteKind)
 		}
 		saved := b.place(ctx, nil)
-		gone, err := b.store.BeginDeletion(ctx, id)
+		gone, err := b.store.BeginDeletion(ctx, id, running.catchUp.arrived(room.Name))
 		if errors.Is(err, history.ErrDeleteOpen) || errors.Is(err, history.ErrDeleteKind) {
 			return struct{}{}, fmt.Errorf("%w: %w", ErrRefused, err)
 		}
@@ -77,7 +77,7 @@ func (b *Bouncer) DeleteConversation(ctx context.Context, id domain.BufferID) er
 			running.leaving[domain.Fold(room.Name)] = left
 		}
 		b.publishRemoval(gone.Network, saved, id)
-		running.catchUp.forget(room.Name)
+		running.catchUp.forget(room.Name, gone.Soju)
 		select {
 		case b.maintenanceWake <- struct{}{}:
 		default:
@@ -121,6 +121,9 @@ func (n *network) forgets(line *ircconn.Line) bool {
 		delete(n.leaving, folded)
 		return false
 	case line.Self && line.Kind == domain.KindPart, line.Kind == domain.KindError && !line.JoinRefused:
+		if left.deleted && line.Kind == domain.KindPart {
+			n.catchUp.gone(line.Target, domain.UnixMilli(line.Time.UnixMilli()))
+		}
 		n.parted(folded)
 	}
 	return left.deleted

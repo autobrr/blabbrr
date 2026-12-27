@@ -237,6 +237,116 @@ func TestTheWayBackBringsWhatSojuStoredAfterItSaidThatTheNetworkIsOff(t *testing
 	m.reads(t, "#lounge", "before", "somebody turned it on again", "late")
 }
 
+func (m *awayMove) bringsOldMessages(t *testing.T) {
+	t.Helper()
+	if _, err := m.b.BringOldMessages(t.Context(), m.id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (m *awayMove) hasOldMessages(t *testing.T) {
+	t.Helper()
+	holds(t, "the old messages to be in place", func() bool {
+		job, err := m.b.reader.SojuJob(t.Context(), m.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job.State == domain.SojuDone
+	})
+}
+
+func TestOldMessagesMeetWhatSojuStoredWhileAnotherClientPausedTheNetwork(t *testing.T) {
+	said := []string{"ok", "one", "ok", "two", "ok"}
+	for name, late := range map[string][]string{"other words": {"three"}, "the same words": {"ok"}, "several": {"three", "ok", "ok"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+				m := startAway(t, archive, waitLimit)
+				for _, text := range said {
+					m.server.Say("zeph", "#lounge", text)
+				}
+				m.server.Say("wren", "silt", "hello")
+				m.reads(t, "#lounge", said...)
+				m.reads(t, "wren", "hello")
+				m.server.Pause("sim")
+				for _, text := range late {
+					m.server.Straggle("zeph", "#lounge", text)
+				}
+				m.server.Straggle("wren", "silt", "hello")
+				m.server.Straggle("fern", "silt", "are you there")
+				m.bringsOldMessages(t)
+				m.hasOldMessages(t)
+				m.reads(t, "#lounge", slices.Concat(said, late)...)
+				m.reads(t, "wren", "hello", "hello")
+				m.reads(t, "fern", "are you there")
+				rooms, err := m.b.reader.Buffers(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, room := range rooms {
+					if room.Name == "#lounge" && room.Unread != len(said)+len(late) {
+						t.Errorf("the channel has %d unread messages", room.Unread)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestOldMessagesMeetWhatSojuStoredWhenTheNetworkPausesDuringTheFetch(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		asked := make(chan struct{})
+		var fetching atomic.Bool
+		ask := sync.OnceFunc(func() { close(asked) })
+		archive.Asked = func(request []string) {
+			if fetching.Load() && request[0] == "BETWEEN" {
+				ask()
+			}
+		}
+		m := startAway(t, archive, waitLimit)
+		m.server.Say("zeph", "#lounge", "ok")
+		m.server.Say("zeph", "#lounge", "one")
+		m.reads(t, "#lounge", "ok", "one")
+		fetching.Store(true)
+		m.server.HoldArchive()
+		m.bringsOldMessages(t)
+		holds(t, "the job to list the chats", func() bool {
+			m.server.ReleaseArchive()
+			m.server.HoldArchive()
+			select {
+			case <-asked:
+				return true
+			default:
+				return false
+			}
+		})
+		m.server.Pause("sim")
+		m.server.Straggle("zeph", "#lounge", "ok")
+		m.server.ReleaseArchive()
+		m.hasOldMessages(t)
+		m.reads(t, "#lounge", "ok", "one", "ok")
+	})
+}
+
+func TestOldMessagesLookOnceForWhatSojuNeverSends(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		archive.Blocked = []string{"rook"}
+		m := startAway(t, archive, waitLimit, "#quiet")
+		m.server.Detach("#quiet")
+		m.server.Say("fern", "#quiet", "nobody hears this")
+		m.server.Say("rook", "#lounge", "unwanted")
+		m.server.Say("rook", "silt", "unwanted")
+		m.server.Say("zeph", "#lounge", "hello")
+		m.reads(t, "#lounge", "hello")
+		before := m.signIns.Load()
+		m.bringsOldMessages(t)
+		m.hasOldMessages(t)
+		if times := m.signIns.Load() - before; times != 2 {
+			t.Errorf("blabbrr signed in to soju %d times, want once for the job and once for the look", times)
+		}
+	})
+}
+
 func TestTheLastLookStartsOverWhenOneAlreadyRuns(t *testing.T) {
 	listed := make(chan struct{})
 	var paused atomic.Bool

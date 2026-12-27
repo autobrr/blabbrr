@@ -32,6 +32,7 @@ type sojuImport struct {
 	source  string
 	chat    string
 	fetched map[domain.BufferID]history.BackfillPlace
+	looked  bool
 	moved   bool
 	told    time.Time
 }
@@ -463,6 +464,9 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 			}
 		}
 		page.Lines = slices.DeleteFunc(page.Lines, session.Ignores)
+		if err := w.fillGaps(ctx, generation, page); err != nil {
+			return err
+		}
 		if chat.Buffer == 0 && len(page.Lines) == 0 {
 			if page.Through == through {
 				return nil
@@ -484,6 +488,18 @@ func (w *sojuImport) fetchChat(ctx context.Context, chat history.SojuChat) error
 		}
 	}
 	return nil
+}
+
+func (w *sojuImport) fillGaps(ctx context.Context, registration uint64, page ircconn.OldPage) error {
+	if w.looked {
+		return nil
+	}
+	looks, err := w.bouncer.looksAgain(ctx, w.network, registration, page)
+	if err != nil || !looks {
+		return err
+	}
+	w.looked = true
+	return w.bouncer.awaitCatchUp(ctx, w.network, registration)
 }
 
 // Two chats of soju can share one conversation here, such as nick[a] and
