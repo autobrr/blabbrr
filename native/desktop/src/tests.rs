@@ -8966,17 +8966,24 @@ fn copy_feedback() {
 
 fn text_point(rt: &Runtime<Window>, key: &str, offset: usize) -> (f32, f32) {
     let elements = rt.elements();
-    let [left, top, width, height] = elements
+    let element = elements
         .iter()
         .find(|e| e.key.as_deref() == Some(key))
-        .unwrap()
-        .rect;
-    let y = top + height / 2.;
-    let x = (1..width as usize)
-        .map(|delta| left + delta as f32)
-        .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
         .unwrap();
-    (x, y)
+    let [left, top, width, height] = element.rect;
+    let line = element.text_style.as_ref().unwrap().line_height;
+    assert!(line > 0.);
+    let mut y = top + line.min(height) / 2.;
+    while y < top + height {
+        if let Some(x) = (1..width as usize)
+            .map(|delta| left + delta as f32)
+            .find(|&x| rt.text_offset_at(key, x, y) == Some(offset))
+        {
+            return (x, y);
+        }
+        y += line;
+    }
+    panic!("No point for offset {offset} in {key}")
 }
 
 fn copy_selected(rt: &mut Runtime<Window>) -> String {

@@ -43,11 +43,13 @@ function FontSettings() {
   const panel = chatFontPanel(saved, trial)
   const headingId = useId()
   const hintId = useId()
-  const group = useRef<HTMLDivElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  const problem = useRef<HTMLParagraphElement>(null)
   const choices = useRef<HTMLDivElement>(null)
   useEffect(() => controller.cancel, [controller])
   useLayoutEffect(() => {
-    if (trial && trial.status !== "loading") group.current?.scrollIntoView({ block: "nearest" })
+    if (trial?.status === "ready") actions.current?.scrollIntoView({ block: "nearest" })
+    if (trial?.status === "failed") problem.current?.scrollIntoView({ block: "nearest" })
   }, [trial])
 
   const settle = (id: ChatFont["id"], act: () => void) => {
@@ -56,7 +58,7 @@ function FontSettings() {
   }
 
   return (
-    <div ref={group} className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
+    <div className="setting" role="group" aria-labelledby={headingId} aria-describedby={hintId}>
       <h3 id={headingId}>{chatFontLabels.title}</h3>
       <p id={hintId} className="settings-hint">{chatFontLabels.hint}</p>
       <ToggleGroup
@@ -72,14 +74,14 @@ function FontSettings() {
         }}
       >
         {panel.choices.map(({ id, label }) => (
-          <ToggleGroupItem key={id} value={id} data-font={id} className="pointer-coarse:min-h-11 max-[25rem]:px-1">
+          <ToggleGroupItem key={id} value={id} data-font={id} className="max-[25rem]:px-0.5">
             {label}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <p className="form-error" role="alert" data-shown={panel.problem === null ? undefined : ""}>{panel.problem}</p>
+      <p ref={problem} className="form-error" role="alert" data-shown={panel.problem === null ? undefined : ""}>{panel.problem}</p>
       <FontPreview font={panel.shown} />
-      <div className="sheet-actions">
+      <div ref={actions} className="sheet-actions">
         <Button type="button" variant="outline" disabled={!panel.trying} onClick={() => settle(saved, controller.cancel)}>{chatFontLabels.cancel}</Button>
         <Button type="button" disabled={!panel.ready} onClick={() => settle(panel.selected, controller.keep)}>{panel.keep}</Button>
       </div>

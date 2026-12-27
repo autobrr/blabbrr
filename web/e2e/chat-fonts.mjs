@@ -9,6 +9,7 @@ const styled = [{ text: "Run " }, { text: "make parity", mono: true }, { text: "
 export const fontLines = (messages) => messages.map((message) => {
   if (message.id === 81) return { ...message, text: "Smørbrød, naïve café, Ελληνικά, Привет, 你好 🦀 → 0O1lI" }
   if (message.id === 82) return { ...message, text: long }
+  if (message.id === 84) return { ...message, text: "Line 84 on the map stops at the ferry terminal. My train arrives at 10:35. Shall we meet at the café by the station? I can help carry the boxes of books to the library." }
   if (message.id === 83) return { ...message, text: styled.map((span) => span.text).join(""), style: styled }
   return message
 })
@@ -310,9 +311,26 @@ async function openedPicker(page) {
 }
 
 async function touchFont(url, openHistory) {
-  const { browser, page } = await openHistory(url, '.row[data-row="m84"]', "meridian", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const { browser, page } = await openHistory(url, '.row[data-row="m84"]', "catppuccin", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   try {
     const panel = await openSettings(page, "appearance")
+    const accents = panel.locator('[data-slot="toggle-group-item"][title]')
+    const swatch = await accents.first().boundingBox()
+    assert(swatch && swatch.width === swatch.height, "Touch keeps the accent swatches square")
+    await accents.last().tap()
+    assert.equal(await accents.last().getAttribute("aria-checked"), "true")
+    await look(page, { theme: "phosphor", mode: "dark" })
+    await page.setViewportSize({ width: 320, height: 640 })
+    await panel.locator('[data-size="larger"]').tap()
+    await page.evaluate(() => document.fonts.ready)
+    const clipped = await panel.locator("[data-font]").evaluateAll((items) => items.filter((item) => {
+      const range = document.createRange()
+      range.selectNodeContents(item)
+      const text = range.getBoundingClientRect()
+      const bounds = item.getBoundingClientRect()
+      return text.left < bounds.left || text.right > bounds.right
+    }).map((item) => item.textContent))
+    assert.deepEqual(clipped, [], "Every font name fits in its button")
     await panel.locator('[data-font="roboto-mono"]').tap()
     await page.waitForFunction(() => !document.querySelector(".sheet-actions button:last-child").disabled)
     await checkTrialInView(panel)

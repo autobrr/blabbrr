@@ -88,8 +88,9 @@ impl Window {
                             0,
                             1,
                         )
+                        .px(0.125 * rem)
                         .on_press(move |s: &mut Window, tx: &mut Tx| {
-                            tx.scroll_into_view("setting-2");
+                            tx.scroll_into_view("font-keep");
                             s.form.font_trial = Some(id.clone());
                             s.version += 1;
                         }),

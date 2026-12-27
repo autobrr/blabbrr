@@ -153,6 +153,30 @@ fn try_fonts(rt: &mut Runtime<Window>, web: &Value) {
     assert_eq!(rt.state.draft.text, "0O draft 🦀");
 }
 
+fn narrow_preview(rt: &mut Runtime<Window>) {
+    use_look(
+        rt,
+        &json!({"theme": "phosphor", "mode": "dark", "font": "theme", "size": 3}),
+    );
+    rt.set_viewport((320., 640.), 1.);
+    ready(rt);
+    open_appearance(rt);
+    rt.update(|_, tx| tx.scroll_into_view("font-roboto-mono"));
+    ready(rt);
+    click(rt, "font-roboto-mono");
+    ready(rt);
+    let drawer = element(rt, "drawer").rect;
+    let preview = element(rt, "font-preview").rect;
+    let save = element(rt, "font-keep").rect;
+    assert!(preview[1] >= drawer[1] - 1.);
+    assert!(save[1] + save[3] <= drawer[1] + drawer[3] + 1.);
+    click(rt, "font-cancel");
+    rt.key(Key::Escape.into());
+    ready(rt);
+    rt.set_viewport((1280., 800.), 1.);
+    ready(rt);
+}
+
 fn compare_samples(rt: &mut Runtime<Window>, web: &Value) {
     let samples = items(&web["samples"]);
     assert_eq!(samples.len(), layout::CHAT_FONTS.len() * 6);
@@ -271,6 +295,7 @@ fn chat_fonts() {
     rt.frame(0.016);
     assert_eq!(copy_selected(&mut rt), web["copied"]);
     compare_samples(&mut rt, &web);
+    narrow_preview(&mut rt);
     let rest =
         json!({"theme": "meridian", "mode": "dark", "font": "theme", "size": layout::DEFAULT_SIZE});
     use_look(&mut rt, &rest);

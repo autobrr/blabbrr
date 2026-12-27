@@ -3510,6 +3510,7 @@
 
   .settings-section[data-section="appearance"] > .setting {
     grid-template-columns: minmax(0, 1fr);
+    padding-inline: clamp(0.375rem, 50% - 8.5rem, 1rem);
   }
 
   .settings-heading {
@@ -3815,7 +3816,7 @@
 
   @media (pointer: coarse) {
     .pings-add > *,
-    .settings [data-slot="toggle-group-item"],
+    .settings [data-slot="toggle-group-item"][data-variant="outline"],
     .network-card-actions [data-slot="button"],
     .network-settings > [data-slot="button"] {
       min-block-size: 2.75rem;

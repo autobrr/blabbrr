@@ -70,7 +70,7 @@ impl Window {
             {
                 content = content.child(hint(&self.form.error).padding(rem));
             }
-            content = content.child(self.section_body(section, &panel));
+            content = content.child(self.section_body(section, &panel, width));
             page = page.child(
                 col()
                     .key("drawer")
@@ -172,7 +172,7 @@ impl Window {
             .child(el().w(1.).h_full().fill(edge()))
     }
 
-    fn section_body(&self, section: Section, panel: &SettingsPanel) -> El {
+    fn section_body(&self, section: Section, panel: &SettingsPanel, width: f32) -> El {
         let rem = self.rem();
         let mut body = stack().gap(0.);
         if section == Section::Networks {
@@ -194,10 +194,11 @@ impl Window {
             }
             Section::Appearance => {
                 let small = panel.view == SettingsView::Section;
+                let inset = (0.5 * width - 8.5 * rem).clamp(0.375 * rem, rem);
                 body = body
-                    .child(self.theme_setting(small))
-                    .child(self.size_setting(&panel.text_setting))
-                    .children(self.font_setting(small));
+                    .child(self.theme_setting(small).px(inset))
+                    .child(self.size_setting(&panel.text_setting).px(inset))
+                    .children(self.font_setting(small).map(|group| group.px(inset)));
             }
             Section::Interface => {
                 body = self.preference_controls(body, section, panel);
@@ -425,6 +426,7 @@ impl Window {
                         i,
                         TEXT_LABELS.len(),
                     )
+                    .px(0.125 * rem)
                     .on_press(move |s: &mut Window| {
                         s.settings["size"] = json!(i);
                         s.version += 1;
