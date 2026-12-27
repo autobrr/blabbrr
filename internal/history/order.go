@@ -14,6 +14,7 @@ import (
 type Arrangement struct {
 	Order  domain.ConversationsOrdered
 	Groups []domain.BuffersOrdered
+	States []domain.ConversationState
 }
 
 type spot struct {
@@ -370,6 +371,7 @@ func (s *Store) arrange(ctx context.Context, change func(placements) error, move
 		return Arrangement{}, err
 	}
 	groups := rooms.regroup(before, moved)
+	var states []domain.ConversationState
 	for _, room := range rooms {
 		if room.spot == room.saved {
 			continue
@@ -378,11 +380,18 @@ func (s *Store) arrange(ctx context.Context, change func(placements) error, move
 			room.pinned, room.ordinaryUnknown, room.ordinary, room.amongPins, room.group, room.id); err != nil {
 			return Arrangement{}, fmt.Errorf("place conversation %d: %w", room.id, err)
 		}
+		if room.pinned != room.saved.pinned {
+			changed := domain.ConversationState{ID: room.id}
+			if err := tx.QueryRowContext(ctx, `SELECT state_version FROM buffers WHERE id = ?`, room.id).Scan(&changed.StateVersion); err != nil {
+				return Arrangement{}, fmt.Errorf("read the state of conversation %d: %w", room.id, err)
+			}
+			states = append(states, changed)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Arrangement{}, fmt.Errorf("commit conversation order: %w", err)
 	}
-	return Arrangement{Order: rooms.order(), Groups: groups}, nil
+	return Arrangement{Order: rooms.order(), Groups: groups, States: states}, nil
 }
 
 func (p placements) groups() []placements {

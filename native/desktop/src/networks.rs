@@ -1,6 +1,7 @@
 use super::*;
 mod drag;
 pub(super) use drag::NetworkDrag;
+mod chats;
 mod direct;
 mod editor;
 mod picker;
@@ -196,6 +197,7 @@ impl Window {
                     self.move_network(id, over)
                 }
             }
+            Manage => self.show(Screen::Chats, tx),
             Reset => self.ask_reset(Some(id), trigger, tx),
             Edit => self.show(Screen::Network(id), tx),
             Connect | Disconnect if self.screen == Screen::Settings => {

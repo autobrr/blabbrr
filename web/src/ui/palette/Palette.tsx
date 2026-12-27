@@ -1,7 +1,7 @@
 import { BellOff } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, toolLabels, trackerWording, type Action, type Docking, type SettingsSection } from "@/core/presentation"
+import { canManageChats, jumpPlaceholder, jumpTitle, layout, paletteGroups, sidebarFor, toolLabels, trackerWording, type Action, type Docking, type SettingsSection } from "@/core/presentation"
 import type { BufferId } from "@/protocol"
 
 import { keys, NetworkMark, Panel, useSession, useSessionState } from "../kit"
@@ -16,6 +16,7 @@ type Props = {
   readonly onSearch: (text: string) => void
   readonly onUnread: () => void
   readonly onQuiet: () => void
+  readonly onManageChats: () => void
   readonly onShortcuts: () => void
   readonly onMentions: () => void
   readonly onAddNetwork: () => void
@@ -33,16 +34,17 @@ export function Palette({ open, onClose, ...actions }: Props) {
   )
 }
 
-function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
+function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onManageChats, onMentions, onAddNetwork, onAppearance, onSettings, onChannelSettings, onClose, docking }: Omit<Props, "open">) {
   const session = useSession()
   const buffers = useSessionState((state) => state.buffers)
   const networks = useSessionState((state) => state.networks)
   const active = useSessionState((state) => state.active)
   const unreadBadges = useSessionState(state => state.preferences.unreadBadges)
   const marked = useSessionState((state) => state.preferences.networkIcons)
+  const support = useSessionState((state) => state.support)
   const [query, setQuery] = useState("")
 
-  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking, trackerWording, unreadBadges)
+  const groups = paletteGroups(commandScore, buffers, networks, active, query, onChannelSettings !== null, docking, trackerWording, unreadBadges, canManageChats({ buffers, support }))
   const choices = groups.map((group) => group.items).flat()
   const [selected, setSelected] = useState("")
   const current = choices.find((choice) => choice.key === selected) ?? choices[0]
@@ -75,6 +77,7 @@ function PaletteBody({ onPick, onSearch, onUnread, onShortcuts, onQuiet, onMenti
     Bookmarks: () => onSearch("is:bookmark"),
     Shortcuts: onShortcuts,
     Quiet: onQuiet,
+    Chats: onManageChats,
     Modes: () => onChannelSettings?.(),
     Add: onAddNetwork,
     Themes: onAppearance,

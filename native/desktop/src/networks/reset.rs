@@ -44,8 +44,10 @@ impl Window {
             chrome::network_icon,
             move |s, command, tx| {
                 s.overlay = None;
-                if command == NetworkCommand::Reset {
-                    s.ask_reset(None, trigger.clone(), tx);
+                match command {
+                    NetworkCommand::Manage => s.show(Screen::Chats, tx),
+                    NetworkCommand::Reset => s.ask_reset(None, trigger.clone(), tx),
+                    _ => {}
                 }
             },
         )

@@ -24,10 +24,8 @@ export function createDrafts(port: Port) {
   const drafts = new Map<BufferId, DraftState>()
   const listeners = new Set<() => void>()
   const read = (buffer: BufferId) => drafts.get(buffer) ?? blank
-  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => {
-    const { text, replyTo } = read(id)
-    return text !== "" || replyTo !== null
-  })
+  let drafted: readonly BufferId[] = []
+  const unsent = (rooms: readonly { readonly id: BufferId }[]) => commands.running() || rooms.some(({ id }) => drafted.includes(id))
 
   function restoreSelection(buffer: BufferId) {
     const field = input.current
@@ -56,6 +54,7 @@ export function createDrafts(port: Port) {
     }
     if (patch === blank) drafts.delete(buffer)
     else drafts.set(buffer, { ...read(buffer), ...patch })
+    drafted = [...drafts].filter(([, { text, replyTo }]) => text !== "" || replyTo !== null).map(([id]) => id)
     listeners.forEach((listener) => listener())
   }
 
@@ -107,7 +106,7 @@ export function createDrafts(port: Port) {
   }
 
   return {
-    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, input, takeFocus, keepTyping, takeTyping, restoreSelection,
+    emoji: createEmojiEditor(), picker: createRef<HTMLInputElement>(), commands, change, mention, attach, takeCaret, onCaret, read, unsent, drafted: () => drafted, input, takeFocus, keepTyping, takeTyping, restoreSelection,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

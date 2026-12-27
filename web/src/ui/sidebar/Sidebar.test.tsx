@@ -11,7 +11,7 @@ import { TooltipProvider } from "../primitives"
 import { PhoneMenu, Sidebar, SidebarProvider } from "./index"
 
 const network: NetworkStatus = { id: 1, name: "North", phase: "ready", muted: false, nick: "birch", revision: 1 }
-const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, support: { "mention-controls": true, "conversation-reset": false }, active: 1 }
+const state = { networks: [network], buffers: [] as Buffer[], preferences: { linkPreviews: true, gatherMuted: false, unreadBadges: "all" }, support: { "mention-controls": true, "conversation-reset": false, "conversation-close": false }, active: 1 }
 
 vi.mock("../kit", async (original) => ({
   ...await original<typeof Kit>(),
@@ -38,6 +38,7 @@ function sidebar(phone = false) {
     state.buffers = []
     state.preferences.unreadBadges = "all"
     state.support["conversation-reset"] = false
+    state.support["conversation-close"] = false
     vi.unstubAllGlobals()
   })
   const render = () => act(() => root.render(
@@ -48,7 +49,7 @@ function sidebar(phone = false) {
           overviewSearch={phone ? () => null : undefined}
           onPick={ignore} onLeave={ignore} onJump={ignore} onSearch={ignore} onMentions={ignore}
           onQuiet={ignore} onConversation={ignore} onAddNetwork={ignore} onEditNetwork={ignore}
-          onRemoveNetwork={ignore} onResetOrder={ignore} onChannelSettings={ignore} onDelete={ignore} onAppearance={ignore} onSettings={ignore}
+          onRemoveNetwork={ignore} onResetOrder={ignore} onManageChats={ignore} onChannelSettings={ignore} onDelete={ignore} onAppearance={ignore} onSettings={ignore}
         />
       </SidebarProvider>
     </TooltipProvider>,
@@ -93,6 +94,19 @@ it.each([false, true])("puts the options for direct messages beside their headin
   render()
   expect(options()).toBe(1)
   state.buffers = [{ ...room, pinned: true }]
+  render()
+  expect(options()).toBe(0)
+})
+
+it.each([false, true])("keeps the way to manage private chats when every one is pinned, phone %s", (phone) => {
+  const { host, render } = sidebar(phone)
+  const room: Buffer = { id: 1, kind: "query", network: 1, name: "River", closed: false, muted: false, pinned: true, newest: 0, readUpTo: 0, unread: 0, mentions: 0 }
+  const options = () => host.querySelectorAll('[data-group="direct"] button[aria-label="Direct messages options"]').length
+  state.support = { ...state.support, "conversation-close": true }
+  state.buffers = [room]
+  render()
+  expect(options()).toBe(1)
+  state.buffers = [{ ...room, closed: true }]
   render()
   expect(options()).toBe(0)
 })
