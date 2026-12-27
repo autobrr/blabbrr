@@ -62,6 +62,8 @@ type catchUp struct {
 	// current is set while everything that soju stored is saved or on its way.
 	current bool
 	broken  bool
+	// skipped names a chat that the last look could not get all of.
+	skipped string
 	closed  bool
 	done    chan struct{}
 	hold    *hold
@@ -88,8 +90,7 @@ type missedChat struct {
 	last    []ircconn.Line
 	// seen counts the next messages that soju already had when blabbrr first
 	// looked.
-	seen    int
-	skipped bool
+	seen int
 }
 
 type missedPage struct {
@@ -551,7 +552,7 @@ func (c *catchUp) begin(ctx context.Context, cancel context.CancelFunc) (plan ca
 		if !c.history || c.current || running.session == nil || running.session.Generation() != c.registration {
 			return catchUpPlan{}, nil
 		}
-		c.broken, c.abandon = false, cancel
+		c.broken, c.abandon, c.skipped = false, cancel, ""
 		plan := catchUpPlan{registration: c.registration, session: running.session, marked: c.compares()}
 		plan.login = historyLogin(c.bouncer.configOf(running), c.bouncer.statusOf(running).Nick)
 		plan.since = c.since()
@@ -840,9 +841,10 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	}
 	c.read.Add(int64(len(page.Lines)))
 	last := page.Last || page.Through == chat.through
-	chat.through, chat.skipped = page.Through, chat.skipped || page.Skipped
+	chat.through = page.Through
 	chat.last, chat.seen = sameTimeAsLast(lines), chat.seen-seen
 	if page.Skipped {
+		c.skipped = name
 		c.log.Warn().Str("chat", name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
 	}
 	if !last {

@@ -547,7 +547,7 @@ func (o *OldChats) read(ctx context.Context, chat string, since domain.UnixMilli
 		}
 		read.more = true
 		if read.through == since {
-			read.crowded = true
+			read.crowded = !startsWith(backward, read.lines)
 			if len(backward) > len(read.lines) {
 				read.lines = backward
 			}
@@ -571,6 +571,12 @@ func nearer(since, through, newest domain.UnixMilli, lines []oldLine) domain.Uni
 }
 
 func inMilliseconds(line oldLine) bool { return line.at%1000 != 0 }
+
+// startsWith reports whether the last lines of a second begin with its first
+// ones, so nothing is missing between them.
+func startsWith(last, first []oldLine) bool {
+	return len(last) >= len(first) && slices.EqualFunc(last[:len(first)], first, func(a, b oldLine) bool { return a.at == b.at && a.sum == b.sum })
+}
 
 func sameLines(a, b []oldLine) bool {
 	if len(a) != len(b) {

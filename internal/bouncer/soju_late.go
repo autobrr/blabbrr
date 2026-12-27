@@ -73,21 +73,37 @@ func (w *sojuMove) collect(ctx context.Context, patience time.Duration) error {
 // doubt keeps the place of the last look at soju, however much arrives live
 // after it. While soju turns a network off, it can store a message and send it
 // to nobody.
-func (w *sojuMove) doubt(ctx context.Context) error { return w.tellCatchUp(ctx, (*catchUp).behind) }
+func (w *sojuMove) doubt(ctx context.Context) error {
+	return w.tellCatchUp(ctx, func(c *catchUp) error { c.behind(); return nil })
+}
 
 // lookAgain compares what is here since that place with what soju has.
 func (w *sojuMove) lookAgain(ctx context.Context, patience time.Duration) error {
-	if err := w.tellCatchUp(ctx, (*catchUp).again); err != nil {
+	if err := w.tellCatchUp(ctx, func(c *catchUp) error { c.again(); return nil }); err != nil {
 		return err
 	}
-	return w.collect(ctx, patience)
+	if err := w.collect(ctx, patience); err != nil {
+		return err
+	}
+	return w.gotAll(ctx)
 }
 
-func (w *sojuMove) tellCatchUp(ctx context.Context, tell func(*catchUp)) error {
+// gotAll fails when soju could not hand out everything that it has. Another
+// look would end the same way.
+func (w *sojuMove) gotAll(ctx context.Context) error {
+	return w.tellCatchUp(ctx, func(c *catchUp) error {
+		if c.skipped == "" {
+			return nil
+		}
+		return &moveError{reason: fmt.Sprintf("soju has more messages from one second in %s than it can hand out, so blabbrr could not get all of them.", c.skipped)}
+	})
+}
+
+func (w *sojuMove) tellCatchUp(ctx context.Context, tell func(*catchUp) error) error {
 	_, err := perform(ctx, w.bouncer, func(context.Context) (struct{}, error) {
 		running, err := w.bouncer.running(w.network)
 		if err == nil && running.catchUp != nil {
-			tell(running.catchUp)
+			err = tell(running.catchUp)
 		}
 		return struct{}{}, err
 	})

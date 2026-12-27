@@ -1,6 +1,7 @@
 package bouncer
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -475,6 +476,38 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 				t.Errorf("the move ended as %+v, paused %t", ended, m.server.Paused("sim"))
 			}
 		})
+	}
+}
+
+func TestAMoveNeedsEveryMessageOfACrowdedSecond(t *testing.T) {
+	for _, chat := range []string{"#lounge", "#quiet"} {
+		for _, crowd := range []int{1000, 1001} {
+			t.Run(fmt.Sprint(chat, " ", crowd), func(t *testing.T) {
+				t.Parallel()
+				m := startAway(t, &simnet.Archive{TextLogs: true}, waitLimit, "#quiet")
+				m.server.Detach("#quiet")
+				var once sync.Once
+				m.signsIn = func() {
+					once.Do(func() {
+						at := time.Now().Truncate(time.Second)
+						for i := range crowd {
+							m.server.Keep(chat, simnet.Archived{At: at, Nick: "zeph", Text: strconv.Itoa(i)})
+						}
+					})
+				}
+				m.move(t)
+				ended := m.ends(t)
+				if crowd > 1000 {
+					if ended.State != domain.MoveFailed || !strings.Contains(ended.Reason, "more messages from one second in "+chat) || ended.Paused || m.server.Paused("sim") {
+						t.Errorf("the move ended as %+v", ended)
+					}
+					return
+				}
+				if said := m.room(t, chat); ended.State != domain.MoveMoved || len(said) != crowd {
+					t.Errorf("the move ended as %+v with %d messages", ended, len(said))
+				}
+			})
+		}
 	}
 }
 

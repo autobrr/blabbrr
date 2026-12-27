@@ -733,6 +733,9 @@ func (w *sojuMove) fetchLast(ctx context.Context) error {
 	if err == nil {
 		err = w.fetchDetached(ctx, w.timing.Patience)
 	}
+	if err == nil {
+		err = w.gotAll(ctx)
+	}
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
