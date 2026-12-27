@@ -144,7 +144,7 @@ function progressRow(network: NetworkId, name: string, job: SojuJob | undefined,
   const bothFailed = failed && job?.state === "failed"
   return {
     network, name, mark: moveMark(move, fetching), detail: fetching ? history : moveDetail(move),
-    notes: [...(bothFailed ? failedReasons(reason, history) : [reason, ...joinReasons(move), moving ? "" : history]), partial].filter(Boolean),
+    notes: [...(bothFailed ? [...failedReasons(reason, history), ...joinReasons(move)] : [reason, ...joinReasons(move), moving ? "" : history]), partial].filter(Boolean),
     active: moving || (failed && running), failed, trouble: failed, moves: true,
     retry: bothFailed ? "Retry move" : failed ? "Try again" : "",
     get: bothFailed ? oldMessages.get : "",

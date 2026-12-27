@@ -204,6 +204,15 @@ describe("what a move still needs", () => {
     expect(control(draft, "invite-0")).toMatchObject({ hint: expect.stringContaining("Optional. ") as string })
   })
 
+  it("points to the key of an invite-only channel once its invite command is there", () => {
+    const draft = moving(offer({ channels: [room("#vault", { inviteOnly: true, key: "unknown" })] }))
+    expect(view(draft).issue).toMatchObject({ field: "soju-0-without-#vault", note: "#vault needs an invite command, or your OK to move without it." })
+    draft.fields["soju-0-invite-0"] = "Bot enter sesame"
+    expect(view(draft).issue).toMatchObject({ field: "soju-0-key-#vault", note: "#vault needs its key, or your OK to move without it." })
+    draft.fields["soju-0-key-#vault"] = "anchor"
+    expect(view(draft).issue).toBeNull()
+  })
+
   it("keeps a key that is hidden again out of the request", () => {
     const draft = moving(offer({ complete: false, channels: [room("#dock", { checked: false })] }))
     expect(control(draft, "incomplete")).toBeDefined()

@@ -250,7 +250,8 @@ function issueOf(draft: Draft, row: number): Issue | null {
   for (const room of offer.channels) {
     const reason = wanting(draft, row, room)
     if (reason && !on(fields, keyOf(row, "without-" + room.name))) {
-      return inChannels(room.key === "unknown" && !room.inviteOnly ? "key-" + room.name : "without-" + room.name, reason)
+      const wantsInvite = room.inviteOnly && invites(draft, row).length === 0
+      return inChannels((wantsInvite ? "without-" : "key-") + room.name, reason)
     }
   }
   const others = extras(draft, row)

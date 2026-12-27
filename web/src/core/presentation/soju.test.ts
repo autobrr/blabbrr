@@ -101,6 +101,12 @@ describe("old messages of a network whose move failed", () => {
     expect(shown({ state: "failed", reason }, { reason })).toMatchObject({ notes: [reason], retry: "Retry move", get: "Get old messages" })
   })
 
+  it("still names the channels to fix when old messages failed too", () => {
+    const channels = [{ name: "#attic", needs: "invite" }, { name: "#dock", needs: "key" }] as const
+    const row = shown({ state: "failed", reason: "Disconnected." }, { channels: [...channels] })
+    expect(row.notes).toEqual(["Old messages: Disconnected.", `Move: ${refused}`, "#attic: Invite only", "#dock: Wrong or missing key"])
+  })
+
   it("tells the earlier move from what happened to them since", () => {
     const old = "The network did not move because its old messages did not all arrive. The connection to soju dropped. Progress is saved."
     const stopped = "The move stopped while blabbrr was getting old messages."
