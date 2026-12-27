@@ -179,6 +179,7 @@ fn main() {
     ask("soju", json!({"kind":"soju","draft":null,"working":false}));
     for section in [
         "chat",
+        "appearance",
         "interface",
         "notifications",
         "networks",
@@ -191,6 +192,10 @@ fn main() {
             json!({"kind":"settings","chosen":section,"split":false,"size":1,"device":"off","now":1_797_000_000_000u64}),
         );
     }
+    ask(
+        "chatFont",
+        json!({"kind":"chatFont","saved":"theme","trial":{"id":"fira-code","status":"ready"},"now":1_797_000_000_000u64}),
+    );
     ask(
         "settings-menu",
         json!({"kind":"settings","chosen":null,"split":false,"size":1,"device":"off","now":1_797_000_000_000u64}),

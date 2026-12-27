@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,6 +44,9 @@ func (b *Bouncer) ChangePreferences(ctx context.Context, change domain.Preferenc
 			change.NeverPreview = &sites
 		}
 		next, err := prefs.Apply(current, change)
+		if errors.Is(err, prefs.ErrAppearanceShared) || errors.Is(err, prefs.ErrAppearanceUnshared) {
+			return current, fmt.Errorf("%w: %w", ErrConflict, err)
+		}
 		if err != nil {
 			return current, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}

@@ -28,7 +28,7 @@ impl Window {
         let cancel = settings::settings_button("autobrr-cancel", &prompt.cancel, false, rem)
             .on_press(Self::dismiss_autobrr);
         let confirm = prompt.action.as_ref().map(|label| {
-            let dark = scheme(selected(&self.settings)) == "dark";
+            let dark = scheme(selected(&self.look)) == "dark";
             settings::destructive_button("autobrr-confirm", label, rem, dark)
                 .on_press(|s: &mut Window| s.chat.answer_autobrr(true))
         });

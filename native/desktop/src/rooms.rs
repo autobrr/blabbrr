@@ -12,7 +12,7 @@ impl Window {
 
     pub fn room_command(&mut self, id: u64, command: RoomCommand, tx: &mut Tx) {
         self.overlay = None;
-        let Some(menu) = self.chat.room_menu(id) else {
+        let Some(menu) = self.chat.room_menu(id, &self.collapsed()) else {
             return;
         };
         if !menu
@@ -41,6 +41,10 @@ impl Window {
                 self.version += 1;
                 self.load_media();
             }
+            RoomCommand::Exclude | RoomCommand::Include => self.fetch(
+                Call::ExcludeMentions(id, command == RoomCommand::Exclude),
+                Self::finish,
+            ),
             RoomCommand::Settings => self.show(Screen::Modes(id), tx),
             RoomCommand::Close => {
                 self.chat.command(id, "/close");
@@ -50,6 +54,17 @@ impl Window {
             }
             RoomCommand::Delete => self.ask_deletion(id, Some(format!("room-{id}")), tx),
         }
+    }
+
+    pub(super) fn pinned(&self, id: u64) -> Option<bool> {
+        let room = self.chat.channels.iter().find(|room| room.id == id);
+        room.filter(|room| !room.closed).map(|room| room.pinned)
+    }
+
+    pub(super) fn focused_row(&self, tx: &Tx) -> Option<(u64, bool)> {
+        let key = tx.focused().filter(|_| tx.focus_visible())?;
+        let id = key.strip_prefix("room-")?.parse().ok()?;
+        Some((id, self.pinned(id)?))
     }
 
     pub fn preview(&mut self, room: u64, url: &str, tx: &mut Tx) {
@@ -384,7 +399,7 @@ impl Window {
                         )
                     }
                 }
-                if let Some(menu) = self.chat.room_menu(id) {
+                if let Some(menu) = self.chat.room_menu(id, &self.collapsed()) {
                     body = body.child(
                         action("mute", &menu.mute.label)
                             .on_press(move |s: &mut Window| s.mute_room(&menu.mute)),

@@ -1,24 +1,24 @@
 import { AtSign, Check, PanelLeftClose, PanelLeftOpen, Search, Users, X } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { autobrrDialog, closePrivateChat, composerPanel, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, unreadTarget, panelKeys, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
+import { autobrrDialog, catalog, closePrivateChat, composerPanel, conversationTarget, nickActions, draftReply, layout, memberButton, mentionCount, networkLocation, sidebarFor, unreadTarget, panelKeys, quickScope, sidePanels, stageBanner, stageContent, unavailable, uploadDialog, toolLabels, trackerWording } from "@/core/presentation"
 import type { Pending } from "@/core/timeline"
 import type { Buffer, BufferId, Message, MessageId, NetworkId } from "@/protocol"
 
-import { Gate } from "../account"
+import { AppearanceOffer, Gate } from "../account"
 import { ChannelSettings } from "../channel"
 import { Composer, createDrafts } from "../composer"
 import { NickActions, nickIcons, showFailure, dismissActionMenus, IconAction, applePlatform, keys, placeName, useMediaQuery, useSession, useSessionState, uploadAccess } from "../kit"
 import { MembersList, MembersPanel, useMembers, useModeration } from "../members"
-import { ConversationDialog, DeleteConversation, NetworkEditor, OperatorDialog, RemoveNetwork } from "../networks"
+import { ConversationDialog, DeleteConversation, ManageChats, NetworkEditor, OperatorDialog, RemoveNetwork, ResetOrder } from "../networks"
 import { Palette, QuietDialog, Shortcuts } from "../palette"
 import { Panes, type ShowPane } from "../panes"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, Button, dialogFocus, toast, Toaster } from "../primitives"
 import { SearchBody, SearchDialog, type SearchRequest } from "../search"
 import { Settings, type SettingsSection } from "../settings"
 import { SetupDialog } from "../setup"
-import { PhoneMenu, Sidebar, SidebarProvider } from "../sidebar"
-import { ThemePicker } from "../theme"
+import { PhoneMenu, readCollapsed, Sidebar, SidebarProvider } from "../sidebar"
+import { ThemePicker, useThemeState } from "../theme"
 import { TimelineView } from "../timeline"
 import { TopicLine } from "../topic"
 import { columns } from "./columns"
@@ -31,15 +31,21 @@ type Panel =
   | { readonly kind: "conversation"; readonly privateChat: boolean }
   | { readonly kind: "palette" }
   | { readonly kind: "shortcuts" }
-  | { readonly kind: "appearance" }
+  | { readonly kind: "appearance"; readonly from?: SettingsSection }
   | { readonly kind: "settings"; readonly section: SettingsSection | null }
   | { readonly kind: "edit"; readonly from?: SettingsSection }
   | { readonly kind: "remove"; readonly from?: SettingsSection }
+  | { readonly kind: "reset"; readonly channelsOf: NetworkId | null }
+  | { readonly kind: "chats" }
   | { readonly kind: "members" }
   | { readonly kind: "topic"; readonly buffer: BufferId }
   | { readonly kind: "channel"; readonly buffer: BufferId }
   | { readonly kind: "delete"; readonly buffer: BufferId }
   | null
+
+const layerOpen = () => document.querySelector(
+  ':is([role="menu"], [role="dialog"], [role="alertdialog"])[data-state="open"], [role="dialog"][aria-modal="true"], [data-lifted]',
+) !== null
 
 const noticeToast = "session-notice"
 const updateToast = "update"
@@ -84,6 +90,11 @@ export function AppShell() {
 function AccountView() {
   const session = useSession()
   const auth = useSessionState((state) => state.auth)
+  const offered = useSessionState((state) => state.appearance.offer?.gate === true)
+  const dressing = useThemeState().loading !== null
+  const [entered, setEntered] = useState(false)
+  if (entered && auth !== "open") setEntered(false)
+  if (!entered && auth === "open" && !offered && !dressing) setEntered(true)
   const [drafts] = useState(() => createDrafts(session))
   useEffect(() => session.guard(() => drafts.unsent(session.getState().buffers)), [session, drafts])
   switch (auth) {
@@ -106,6 +117,8 @@ function AccountView() {
         </main>
       )
     case "open":
+      if (offered) return <AppearanceOffer />
+      if (!entered && dressing) return <main className="gate" aria-busy="true" />
       return <SidebarProvider><Chat drafts={drafts} /><AutobrrDialog /></SidebarProvider>
     default:
       return auth satisfies never
@@ -143,6 +156,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const [panel, setPanel] = useState<Panel>(null)
   const showPane = useRef<ShowPane>(null)
   const [subject, setSubject] = useState<NetworkId | null>(null)
+  const appearance = useSessionState((state) => state.appearance)
+  const support = useSessionState((state) => state.support)
   const subjectStatus = useSessionState((state) => state.networks.find((entry) => entry.id === subject) ?? null)
   const content = useSessionState(stageContent)
   const banner = useSessionState(stageBanner)
@@ -208,6 +223,38 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
   }, [chatting, travel])
 
+  const showChat = useCallback(() => {
+    setPanel(null)
+    showPane.current?.("chat")
+  }, [])
+  const pick = useCallback(
+    (id: BufferId) => {
+      session.open(id)
+      showChat()
+    },
+    [session, showChat],
+  )
+  const moveConversation = useCallback((backwards: boolean) => {
+    const { networks, buffers, active, preferences } = session.getState()
+    const next = conversationTarget(networks, buffers, active, preferences.gatherMuted, readCollapsed(!wide), backwards)
+    if (next === null) return
+    drafts.keepTyping()
+    pick(next)
+  }, [drafts, pick, session, wide])
+
+  useEffect(() => {
+    const markAllRead = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+      if (!chatting || event.defaultPrevented || event.isComposing || layerOpen()) return
+      event.preventDefault()
+      if (event.repeat) return
+      const { networks, buffers, active, preferences } = session.getState()
+      session.markAllRead(sidebarFor(networks, buffers, active, preferences.gatherMuted).overview.unread)
+    }
+    window.addEventListener("keydown", markAllRead, true)
+    return () => window.removeEventListener("keydown", markAllRead, true)
+  }, [chatting, session])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return
@@ -220,6 +267,13 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       if (chatting && !event.defaultPrevented && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault()
         moveUnread(event.key === "ArrowUp")
+        return
+      }
+      const unclaimed = !event.defaultPrevented && !event.ctrlKey && !event.metaKey
+      if (unclaimed && event.altKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        if (!chatting || layerOpen()) return
+        event.preventDefault()
+        if (!event.repeat) moveConversation(event.key === "ArrowUp")
         return
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
@@ -245,7 +299,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [chatting, confirming, moveUnread, openSearch, operator, searching, travel])
+  }, [chatting, confirming, moveConversation, moveUnread, openSearch, operator, searching, travel])
 
   useEffect(() => {
     if (notice === null) {
@@ -256,17 +310,6 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     toast(notice, { id: noticeToast, duration: layout.sessionNoticeMs, onDismiss: seen, onAutoClose: seen })
   }, [notice, session])
 
-  const showChat = useCallback(() => {
-    setPanel(null)
-    showPane.current?.("chat")
-  }, [])
-  const pick = useCallback(
-    (id: BufferId) => {
-      session.open(id)
-      showChat()
-    },
-    [session, showChat],
-  )
   const jump = useCallback(
     (id: BufferId, message: MessageId) => {
       session.jump(id, message)
@@ -331,6 +374,10 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
   const roomSettings = useCallback((id: BufferId) => setPanel({ kind: "channel", buffer: id }), [])
   const deleteRoom = useCallback((id: BufferId) => setPanel({ kind: "delete", buffer: id }), [])
   const showMentions = () => openSearch({ text: "", scope: "mentions" })
+  const manageChats = () => {
+    session.manageChats()
+    setPanel({ kind: "chats" })
+  }
   const sidebar = (
     <Sidebar
       overviewSearch={wide ? undefined : scope => (
@@ -356,6 +403,8 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         setSubject(id)
         setPanel({ kind: "remove" })
       }}
+      onResetOrder={(channelsOf) => setPanel({ kind: "reset", channelsOf })}
+      onManageChats={manageChats}
       onChannelSettings={roomSettings}
       onDelete={deleteRoom}
       onAppearance={() => setPanel({ kind: "appearance" })}
@@ -519,6 +568,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         onMentions={showMentions}
         onUnread={() => moveUnread(false)}
         onQuiet={() => setPanel({ kind: "quiet", room: null })}
+        onManageChats={manageChats}
         onShortcuts={() => setPanel({ kind: "shortcuts" })}
         onAddNetwork={() => setPanel({ kind: "setup" })}
         onAppearance={() => setPanel({ kind: "appearance" })}
@@ -577,13 +627,16 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
       )}
       <NetworkEditor open={panel?.kind === "edit" && subjectStatus !== null} network={subject} name={subjectStatus?.name ?? ""} onClose={close} />
       <RemoveNetwork open={panel?.kind === "remove" && subjectStatus !== null} network={subjectStatus} onClose={close} />
+      <ResetOrder open={panel?.kind === "reset"} channelsOf={panel?.kind === "reset" ? panel.channelsOf : null} onClose={close} />
+      <ManageChats open={panel?.kind === "chats"} drafts={drafts} onClose={close} />
       <DeleteConversation room={panel?.kind === "delete" ? panel.buffer : null} onClose={close} />
-      <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} onClose={close} />
+      <ThemePicker open={panel?.kind === "appearance"} side={wide ? "right" : "bottom"} touch={touch} scopeOf={(theme) => quickScope(catalog, { appearance, support }, theme)} onClose={close} />
       <Settings
         open={panel?.kind === "settings" && !autobrr}
         section={panel?.kind === "settings" ? panel.section : null}
         onClose={close}
         onJump={jump}
+        onThemes={() => setPanel({ kind: "appearance", from: "appearance" })}
         onQuiet={() => setPanel({ kind: "quiet", room: null, from: "notifications" })}
         onAddNetwork={() => setPanel({ kind: "setup", from: "networks" })}
         onEditNetwork={(id) => {

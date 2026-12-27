@@ -10,20 +10,22 @@ pub use dates::{clock_time, full_time};
 mod presentation;
 pub use presentation::{
     AccountPanel, AlertsPanel, Appearance, AttachControl, Badge, BuildVersion, ChannelPanel,
-    Choice, CommandItem, ComposerBody, ComposerPanel, Control, ConversationForm, DeletionPrompt,
-    Destination, DestinationPanel, DeviceState, DirectControl, DirectDraft, DirectPanel, Edit,
-    EmojiAction, EmojiEdit, EmojiPicker, GateField, GatePanel, GateProblem, GifInput, GifState,
-    ImageViewer, MemberContent, MemberRow, MentionAction, MentionCursor, MentionOption,
-    MentionPanel, MentionPoint, ModeField, ModeList, ModeStatus, ModeToggle, ModerationDraft,
-    ModerationPrompt, MuteTarget, NetworkCommand, NetworkCommandRow, NetworkDraft, NetworkEditor,
-    NetworkField, NetworkForm, NetworkSection, NickAction, NickCommand, OutdatedPanel,
-    OutdatedSide, Palette, PaletteGlyph, Pane, PasswordCheck, PasswordField, People, PingAction,
-    PingHit, Placed, PreviewCommand, PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand,
-    RoomMute, SearchAction, SearchBody, SearchIcon, SearchPanel, SettingsPanel, SettingsView,
-    SetupCommand, SetupControl, SetupDraft, SetupInput, SetupPanel, SetupSegment, Sidebar,
-    SojuBody, SojuCheck, SojuControl, SojuDraft, SojuField, SojuLogin, SojuPanel, SojuPicker,
-    SojuProgress, SojuRow, SojuSection, SojuWays, ThemeMode, TrackerPicker, Trackers,
-    TransferControls, Unavailable, ViewerCommand, ViewerNotices,
+    ChatNetworks, ChatSelection, ChatView, Choice, ClosePrompt, Collapsed, CommandItem,
+    ComposerBody, ComposerPanel, Control, ConversationDrag, ConversationDrop, ConversationForm,
+    DeletionPrompt, Destination, DestinationPanel, DeviceState, DirectChat, DirectChats,
+    DirectControl, DirectDraft, DirectPanel, DropTarget, Edit, EmojiAction, EmojiEdit, EmojiPicker,
+    GateField, GatePanel, GateProblem, GifInput, GifState, ImageViewer, MemberContent, MemberRow,
+    MentionAction, MentionCursor, MentionOption, MentionPanel, MentionPoint, ModeField, ModeList,
+    ModeStatus, ModeToggle, ModerationDraft, ModerationPrompt, MuteTarget, NetworkCommand,
+    NetworkCommandRow, NetworkDraft, NetworkEditor, NetworkField, NetworkForm, NetworkSection,
+    NickAction, NickCommand, OutdatedPanel, OutdatedSide, Palette, PaletteGlyph, Pane,
+    PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
+    PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
+    SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuCheck, SojuControl, SojuDraft,
+    SojuField, SojuLogin, SojuPanel, SojuPicker, SojuProgress, SojuRow, SojuSection, SojuWays,
+    TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable, ViewerCommand,
+    ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -31,11 +33,11 @@ mod version;
 pub use version::{Build, VERSION};
 
 use rquickjs::{CatchResultExt, Context, Function, Object, Runtime, convert::List};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use transport::Connection;
-pub use transport::{Login, SessionStore, same_server, upload_approval};
+pub use transport::{Login, SessionStore, same_server, site_of, upload_approval};
 use uuid::Uuid;
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -390,6 +392,7 @@ pub struct UploadDetail {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub auth: Auth,
+    pub appearance: WornAppearance,
     pub outdated: Option<OutdatedPanel>,
     /// Whether the server has each feature that came after the first stable release.
     pub support: std::collections::HashMap<String, bool>,
@@ -416,6 +419,106 @@ pub struct View {
     /// Whether a conversation opened earlier, or one left by going back, can be returned to.
     pub can_back: bool,
     pub can_forward: bool,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct WornAppearance {
+    pub owner: u64,
+    pub theme: String,
+    pub mode: String,
+    pub variations: std::collections::BTreeMap<String, String>,
+    pub font: String,
+    pub size: String,
+    pub offer: Option<AppearanceOffer>,
+    pub share: Option<AppearanceShare>,
+    pub scopes: Option<AppearanceScopes>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceScopes {
+    pub theme: SettingScope,
+    pub mode: SettingScope,
+    pub accent: Option<SettingScope>,
+    pub size: SettingScope,
+    pub font: SettingScope,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct SettingScope {
+    pub setting: AppearanceSetting,
+    pub label: String,
+    pub scope: AppearanceScope,
+    pub choices: Vec<ScopeChoice>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct ScopeChoice {
+    pub id: AppearanceScope,
+    pub label: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceSetting {
+    Theme,
+    Mode,
+    Font,
+    Size,
+    Accent(String),
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceScope {
+    Device,
+    Shared,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceShare {
+    pub state: AppearanceSharing,
+    pub title: String,
+    pub hint: String,
+    pub action: Option<String>,
+    pub busy: bool,
+    pub status: Option<String>,
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceSharing {
+    Ready,
+    Pending,
+    Failed,
+    Saved,
+    Conflict,
+    Shared,
+    Saving,
+    Unsaved,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct AppearanceOffer {
+    pub gate: bool,
+    pub title: String,
+    pub hint: String,
+    pub actions: Vec<OfferAction>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct OfferAction {
+    pub answer: AppearanceAnswer,
+    pub label: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceAnswer {
+    Keep,
+    Later,
+    Decline,
 }
 
 #[derive(Deserialize, Default)]
@@ -648,6 +751,8 @@ struct Update {
     opened: bool,
     delay: Option<u64>,
     problem: Option<String>,
+    #[serde(default, rename = "appearanceSaved")]
+    appearance_saved: bool,
     networks: Option<Vec<Network>>,
     channels: Option<Vec<Channel>>,
     preferences: Option<Value>,
@@ -766,6 +871,14 @@ impl Model {
             drain.call(()).catch(&ctx).map_err(|e| e.to_string())
         })
     }
+
+    fn appearance_record(&self) -> Option<Value> {
+        self.0.with(|ctx| {
+            let module: Object = ctx.globals().get("Blabbrr").ok()?;
+            let record: Function = module.get("appearanceRecord").ok()?;
+            serde_json::from_str(&record.call::<_, String>(()).ok()?).ok()
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -856,6 +969,7 @@ pub struct Chat {
     uploads: u64,
     people_cache: std::cell::RefCell<presentation::PeopleCache>,
     mirror: Option<Mirror>,
+    appearance_record: Option<Value>,
     #[cfg(test)]
     effects: Vec<Effect>,
 }
@@ -930,8 +1044,20 @@ impl Chat {
     pub fn pause(&mut self, room: Option<u64>, minutes: i64) {
         self.apply(json!({"op":"pause","room":room,"minutes":minutes}));
     }
-    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<u64>) {
+    pub fn order_buffer(&mut self, room: u64, pinned: bool, over: Option<Value>) {
         self.apply(json!({"op":"orderBuffer","room":room,"pinned":pinned,"over":over}));
+    }
+    pub fn drop_conversation(&mut self, room: u64, change: &Value) {
+        self.apply(json!({"op":"dropConversation","room":room,"move":change}));
+    }
+    pub fn manage_chats(&mut self) {
+        self.apply(json!({"op":"manageChats"}));
+    }
+    pub fn choose_chats(&mut self, rooms: &[u64], chosen: bool) {
+        self.apply(json!({"op":"chooseChats","rooms":rooms,"chosen":chosen}));
+    }
+    pub fn close_chats(&mut self, drafts: &[u64], accepted: &[u64]) {
+        self.apply(json!({"op":"closeChats","drafts":drafts,"accepted":accepted}));
     }
     pub fn mark_mentions_read(&mut self) {
         self.apply(json!({"op":"markMentions"}));
@@ -1020,6 +1146,21 @@ impl Chat {
                 .set("uploadApproval", store)
                 .map_err(|e| e.to_string())
         })
+    }
+    pub fn choose_appearance(&mut self, change: Value) {
+        self.apply(json!({"op":"chooseAppearance","change":change}));
+    }
+    pub fn answer_appearance(&mut self, answer: AppearanceAnswer) {
+        self.apply(json!({"op":"answerAppearance","answer":answer}));
+    }
+    pub fn share_appearance(&mut self) {
+        self.apply(json!({"op":"shareAppearance"}));
+    }
+    pub fn scope_appearance(&mut self, setting: &AppearanceSetting, scope: AppearanceScope) {
+        self.apply(json!({"op":"scopeAppearance","setting":setting,"scope":scope}));
+    }
+    pub fn take_appearance_record(&mut self) -> Option<Value> {
+        self.appearance_record.take()
     }
     pub fn attachment_menu(&mut self, open: bool) {
         self.apply(json!({"op":"attachmentMenu","open":open}));
@@ -1149,6 +1290,9 @@ impl Chat {
         };
         if let (Some(mirror), Ok(raw)) = (&mut self.mirror, &raw) {
             mirror(raw);
+        }
+        if update.appearance_saved {
+            self.appearance_record = self.model.as_ref().and_then(Model::appearance_record);
         }
         self.running = update.running;
         self.refused = update.refused;

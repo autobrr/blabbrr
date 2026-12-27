@@ -1,6 +1,6 @@
 import { layout } from "../src/core/presentation/layout.ts"
 import { themesWithTheirOwnFont } from "../scripts/themes/compile.mjs"
-import { openPage, renderedFonts } from "./browser.mjs"
+import { kept as keptLook, openPage, renderedFonts, wear } from "./browser.mjs"
 
 const shots = process.argv.slice(2).find((arg) => !arg.startsWith("--")) ?? null
 const phone = process.argv.includes("--phone")
@@ -37,7 +37,10 @@ const painted = [
   ["send button", ".send", 3],
 ]
 
-const first = await page.evaluate(() => JSON.parse(localStorage.getItem("snug.paint") ?? "null"))
+const first = await page.evaluate(() => {
+  const key = Object.keys(localStorage).find((key) => key.startsWith("blabbrr.appearance:resume:"))
+  return JSON.parse(localStorage.getItem(key))?.paint
+})
 check(first?.theme === "blabbrr" && first.scheme === "light dark", "a first visit shows blabbrr's own theme and follows the system", JSON.stringify(first))
 
 const palette = page.locator("button[aria-label='Change the theme']")
@@ -62,7 +65,7 @@ await settled()
 if (shots !== null) {
   await page.screenshot({ path: `${shots}/picker${phone ? "-phone" : ""}.png` })
 }
-const kept = () => page.evaluate(() => ({ shown: document.documentElement.dataset.theme, kept: JSON.parse(localStorage.getItem("snug.theme") ?? "null")?.theme ?? "blabbrr" }))
+const kept = async () => ({ shown: await page.evaluate(() => document.documentElement.dataset.theme), kept: (await keptLook(page)).theme ?? "blabbrr" })
 if (phone) {
   const typing = await page.evaluate(() => document.activeElement?.tagName === "INPUT")
   check(!typing, "the picker opens on a phone without calling up the keyboard")
@@ -128,11 +131,9 @@ if (phone) {
 }
 
 const show = async (theme, mode) => {
+  await wear(page, { theme, mode, variations: {} })
   await page.evaluate(
-    async ({ theme, mode }) => {
-      const value = JSON.stringify({ theme, mode, variations: {} })
-      localStorage.setItem("snug.theme", value)
-      window.dispatchEvent(new StorageEvent("storage", { key: "snug.theme", newValue: value }))
+    async (theme) => {
       const deadline = performance.now() + 5000
       while (document.documentElement.dataset.theme !== theme && performance.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10))
@@ -140,7 +141,7 @@ const show = async (theme, mode) => {
       await document.fonts.ready
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     },
-    { theme, mode },
+    theme,
   )
   await settled()
 }

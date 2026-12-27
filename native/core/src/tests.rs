@@ -1220,6 +1220,484 @@ fn a_search_names_the_time_zone_of_this_computer() {
     }
 }
 
+fn resuming(features: Value, records: Value) -> Chat {
+    let mut chat = Chat {
+        model: Some(Model::new(Script::DESKTOP).unwrap()),
+        ..Default::default()
+    };
+    chat.input(json!({
+        "op":"start","preferred":3,"site":"http://127.0.0.1/","signedIn":true,
+        "build":Build::stamped("1.5.0", "1.2.0"),"appearance":records,
+    }));
+    let me = chat.http("/auth/me");
+    chat.response(me, json!({"username":"fox","userId":"user-fox"}));
+    let version = chat.http("/version");
+    let mut server = running("1.4.0");
+    server["features"] = features;
+    chat.response(version, server);
+    chat
+}
+
+#[test]
+fn an_earlier_look_waits_for_an_answer_and_is_saved_for_its_user() {
+    let legacy = json!({"legacy":{"username":"fox","previous":{
+        "theme":"nord","mode":"dark","variations":{},"font":"theme","size":2,
+    }}});
+    for (features, home) in [
+        (json!(["user-identity"]), "user:http://127.0.0.1/#user-fox"),
+        (json!([]), "local:http://127.0.0.1/#fox"),
+    ] {
+        let mut chat = resuming(features, legacy.clone());
+        let offer = chat.appearance.offer.clone().unwrap();
+        assert!(offer.gate);
+        assert_eq!(chat.appearance.theme, "blabbrr");
+        let answers: Vec<_> = offer.actions.iter().map(|action| action.answer).collect();
+        assert_eq!(
+            answers,
+            [
+                AppearanceAnswer::Keep,
+                AppearanceAnswer::Later,
+                AppearanceAnswer::Decline
+            ]
+        );
+        chat.answer_appearance(AppearanceAnswer::Keep);
+        assert!(chat.appearance.offer.is_none());
+        assert_eq!(
+            (
+                chat.appearance.theme.as_str(),
+                chat.appearance.size.as_str()
+            ),
+            ("nord", "large")
+        );
+        chat.choose_appearance(json!({"font":"inter"}));
+        assert_eq!(chat.appearance.font, "inter");
+        let record = chat.take_appearance_record().unwrap();
+        assert_eq!(record["legacy"], "retired");
+        assert_eq!(
+            record[home]["choices"],
+            json!({"theme":"nord","mode":"dark","size":"large","font":"inter"})
+        );
+        assert!(chat.take_appearance_record().is_none());
+        assert!(!asks_for(&chat, "/preferences"));
+
+        let resumed = resuming(json!([]), record);
+        assert_eq!(resumed.appearance.offer, None);
+        assert_eq!(resumed.appearance.theme, "nord");
+    }
+}
+
+#[test]
+fn a_look_is_shared_once_and_never_over_another_devices() {
+    let records = json!({"legacy":"retired","user:http://127.0.0.1/#user-fox":{
+        "choices":{"theme":"nord","font":"inter"},"held":{},"deferred":false,
+    }});
+    let sharing = |chat: &Chat| chat.appearance.share.clone().map(|share| share.state);
+    let worn = |chat: &Chat| [chat.appearance.theme.clone(), chat.appearance.font.clone()];
+
+    let mut older = resuming(json!(["user-identity"]), records.clone());
+    older.frame("snapshot", snapshot(0));
+    assert_eq!(sharing(&older), None);
+    older.share_appearance();
+    assert!(!asks_for(&older, "/preferences"));
+
+    let mut chat = resuming(json!(["user-identity", "shared-appearance"]), records);
+    chat.frame("snapshot", snapshot(0));
+    assert_eq!(sharing(&chat), Some(AppearanceSharing::Ready));
+    for (status, answer, state) in [
+        (
+            503,
+            json!({"error":"Unavailable"}),
+            AppearanceSharing::Failed,
+        ),
+        (409, json!({"error":"taken"}), AppearanceSharing::Conflict),
+    ] {
+        chat.share_appearance();
+        let share = chat.appearance.share.clone().unwrap();
+        assert_eq!(
+            (share.state, share.busy),
+            (AppearanceSharing::Pending, true)
+        );
+        let sent = chat.effects.iter().find_map(|effect| match effect {
+            Effect::Http {
+                method, path, body, ..
+            } if path.contains("/preferences") => Some((method.clone(), body.clone().unwrap())),
+            _ => None,
+        });
+        assert_eq!(
+            sent.unwrap(),
+            (
+                "PATCH".to_owned(),
+                json!({"shareAppearance":{"userId":"user-fox","choices":{"theme":"nord","font":"inter"}}})
+            )
+        );
+        let request = chat.http("/preferences");
+        chat.http_result(request, status, answer);
+        if status == 409 {
+            let winner = chat.http("/preferences");
+            chat.response(
+                winner,
+                json!({"revision":2,"appearance":{"theme":"dracula","size":"large"}}),
+            );
+        }
+        let share = chat.appearance.share.clone().unwrap();
+        assert_eq!((share.state, share.busy), (state, false));
+        assert_eq!(share.problem.is_some(), state == AppearanceSharing::Failed);
+        assert_eq!(share.action.is_some(), state == AppearanceSharing::Failed);
+        assert_eq!(share.status.is_some(), state == AppearanceSharing::Conflict);
+    }
+    assert_eq!(worn(&chat), ["nord", "inter"]);
+    assert_eq!(chat.appearance.size, "large");
+    chat.share_appearance();
+    assert!(!asks_for(&chat, "/preferences"));
+}
+
+#[test]
+fn one_setting_stays_here_while_the_rest_changes_the_shared_look() {
+    let features = json!([
+        "user-identity",
+        "shared-appearance",
+        "shared-appearance-edits"
+    ]);
+    let shared = |revision: u64, theme: &str, size: &str| json!({"revision":revision,"appearance":{"theme":theme,"size":size,"variations":{"catppuccin":"peach"}}});
+    let mut snapshot = snapshot(0);
+    snapshot["preferences"] = shared(4, "catppuccin", "small");
+    let mut chat = resuming(features, json!({}));
+    assert!(chat.appearance.scopes.is_none());
+    chat.frame("snapshot", snapshot);
+    let scope = |chat: &Chat| {
+        let scopes = chat.appearance.scopes.clone().unwrap();
+        [
+            scopes.theme.scope,
+            scopes.accent.unwrap().scope,
+            scopes.size.scope,
+        ]
+    };
+    let (device, follows) = (AppearanceScope::Device, AppearanceScope::Shared);
+    assert_eq!(scope(&chat), [follows; 3]);
+
+    chat.scope_appearance(&AppearanceSetting::Size, device);
+    chat.scope_appearance(&AppearanceSetting::Accent("catppuccin".into()), device);
+    chat.choose_appearance(json!({"size":"larger","variations":{"catppuccin":"green"}}));
+    assert_eq!(scope(&chat), [follows, device, device]);
+    assert!(!asks_for(&chat, "/preferences"));
+    chat.frame("preferences", shared(5, "catppuccin", "large"));
+    assert_eq!(chat.appearance.size, "larger");
+
+    chat.choose_appearance(json!({"theme":"nord"}));
+    let sent = chat.effects.iter().find_map(|effect| match effect {
+        Effect::Http { path, body, .. } if path.contains("/preferences") => body.clone(),
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(json!({"changeAppearance":{"userId":"user-fox","choices":{"theme":"nord"}}}))
+    );
+    let state = |chat: &Chat| chat.appearance.share.clone().unwrap().state;
+    assert_eq!(state(&chat), AppearanceSharing::Saving);
+    assert_eq!(chat.appearance.theme, "nord");
+    let request = chat.http("/preferences");
+    chat.http_result(request, 503, json!({"error":"Unavailable"}));
+    assert_eq!(state(&chat), AppearanceSharing::Unsaved);
+    assert_eq!(chat.appearance.theme, "catppuccin");
+    assert_eq!(scope(&chat), [follows, device, device]);
+
+    chat.scope_appearance(&AppearanceSetting::Size, follows);
+    assert_eq!(chat.appearance.size, "large");
+    assert_eq!(chat.appearance.variations["catppuccin"], "green");
+}
+
+#[test]
+fn edits_from_an_earlier_version_are_offered_on_top_of_the_saved_look() {
+    let saved = json!({"theme":"meridian","mode":"dark","font":"jetbrains-mono","size":"larger"});
+    for (features, id, home) in [
+        (
+            json!(["user-identity"]),
+            json!("user-fox"),
+            "user:http://127.0.0.1/#user-fox",
+        ),
+        (json!([]), Value::Null, "local:http://127.0.0.1/#fox"),
+    ] {
+        for (previous, answer, expected) in [
+            (
+                json!({"theme":null,"mode":"light","variations":null,"font":null,"size":0}),
+                Some(AppearanceAnswer::Keep),
+                ("light", "small"),
+            ),
+            (
+                json!({"theme":null,"mode":"light","variations":null,"font":null,"size":0}),
+                Some(AppearanceAnswer::Decline),
+                ("dark", "larger"),
+            ),
+            (
+                json!({"theme":"blabbrr","mode":"system","variations":{},"font":null,"size":null}),
+                None,
+                ("dark", "larger"),
+            ),
+        ] {
+            let mut records = json!({
+                "legacy":"retired",
+                "resume:http://127.0.0.1/":{"tag":"a","username":"fox","id":id,"choices":saved},
+                "rolledBack":{"server":"http://127.0.0.1/","username":"fox","previous":previous},
+            });
+            records[home] = json!({"choices":saved,"held":{},"deferred":false});
+            let mut chat = resuming(features.clone(), records);
+            let worn = |chat: &Chat| {
+                assert_eq!(chat.appearance.theme, "meridian");
+                assert_eq!(chat.appearance.font, "jetbrains-mono");
+                (chat.appearance.mode.clone(), chat.appearance.size.clone())
+            };
+            assert_eq!(worn(&chat), ("dark".into(), "larger".into()));
+            assert_eq!(chat.appearance.offer.is_some(), answer.is_some());
+            if let Some(answer) = answer {
+                chat.answer_appearance(answer);
+            }
+            assert!(chat.appearance.offer.is_none());
+            assert_eq!(worn(&chat), (expected.0.into(), expected.1.into()));
+            let record = chat.take_appearance_record().unwrap();
+            assert_eq!(record.get("rolledBack"), None);
+            assert_eq!(record["legacy"], "retired");
+            assert_eq!(
+                record[home],
+                json!({
+                    "choices":{"theme":"meridian","mode":expected.0,"font":"jetbrains-mono","size":expected.1},
+                    "held":{},"deferred":false,
+                })
+            );
+            assert_eq!(resuming(features.clone(), record).appearance.offer, None);
+        }
+    }
+}
+
+#[test]
+fn mention_choices_show_only_when_the_server_lists_and_sends_them() {
+    for (features, sent, offered) in [
+        (json!(["mention-controls"]), true, true),
+        (json!(["mention-controls"]), false, false),
+        (json!([]), true, false),
+    ] {
+        let listed = features != json!([]);
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = features;
+        chat.response(version, server);
+        let mut initial = snapshot(6);
+        if sent {
+            initial["buffers"][0]["mentionsExcluded"] = json!(true);
+            initial["buffers"][1]["mentionsExcluded"] = json!(false);
+        }
+        chat.frame("snapshot", initial);
+        let room = chat.room_menu(3, &Collapsed::default()).unwrap().groups;
+        let exclude = room
+            .iter()
+            .flatten()
+            .any(|item| item.command == RoomCommand::Exclude);
+        let network = chat.network_menu(1, false);
+        let notices = network
+            .iter()
+            .flatten()
+            .find(|item| item.command == NetworkCommand::Notices);
+        assert_eq!(exclude, offered);
+        assert_eq!(
+            notices.map(|item| item.checked),
+            offered.then_some(Some(false))
+        );
+        chat.request(8, Call::ExcludeMentions(3, true));
+        let asked = chat.effects.iter().any(|effect| {
+            matches!(effect, Effect::Http { method, path, body, .. }
+                if method == "PUT" && path.ends_with("/buffers/3/mentions") && *body == Some(json!({"excluded":true})))
+        });
+        assert_eq!(asked, listed);
+    }
+}
+
+#[test]
+fn pins_move_past_other_networks_only_when_the_server_lists_the_order() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order"])
+        } else {
+            json!([])
+        };
+        chat.response(version, server);
+        let pin = |id: u64, network: u64, kind: &str| json!({"id":id,"network":network,"kind":kind,"name":format!("room{id}"),"pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["networks"][1]["muted"] = json!(true);
+        initial["buffers"] = json!([
+            pin(11, 1, "channel"),
+            pin(12, 1, "channel"),
+            pin(21, 2, "query")
+        ]);
+        if listed {
+            initial["order"] = json!({"pinned":[11,21,12],"channels":[],"direct":[]});
+        }
+        chat.frame("snapshot", initial);
+        let pins = |chat: &Chat| -> Vec<u64> {
+            let rooms = chat.sidebar.pinned.iter();
+            rooms.map(|index| chat.channels[*index].id).collect()
+        };
+        assert_eq!(
+            pins(&chat),
+            if listed { [11, 21, 12] } else { [11, 12, 21] }
+        );
+        let menu = chat.room_menu(12, &Collapsed::default()).unwrap();
+        chat.order_buffer(12, menu.pinned, menu.up);
+        let (path, body) = if listed {
+            (
+                "/buffers/12/place",
+                json!({"from":"pinned","to":"pinned","view":"mixed","before":21}),
+            )
+        } else {
+            (
+                "/buffers/12/order",
+                json!({"buffers":[12,11],"pinned":true}),
+            )
+        };
+        assert!(chat.effects.iter().any(|effect| {
+            matches!(effect, Effect::Http { method, path: asked, body: sent, .. }
+                if method == "PUT" && asked.ends_with(path) && *sent == Some(body.clone()))
+        }));
+        if listed {
+            chat.frame(
+                "conversations-ordered",
+                json!({"pinned":[11,12,21],"channels":[],"direct":[]}),
+            );
+            chat.frame("buffers-ordered", json!({"buffers":[12,11],"pinned":true}));
+            assert_eq!(pins(&chat), [11, 12, 21]);
+        } else {
+            chat.frame("buffers-ordered", json!({"buffers":[12,11],"pinned":true}));
+            assert_eq!(pins(&chat), [12, 11, 21]);
+        }
+    }
+}
+
+#[test]
+fn a_pin_returns_to_its_place_only_when_the_server_remembers_it() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order", "conversation-pins"])
+        } else {
+            json!(["conversation-order"])
+        };
+        chat.response(version, server);
+        let room = |id: u64, kind: &str, pinned: bool| json!({"id":id,"network":1,"kind":kind,"name":format!("room{id}"),"pinned":pinned,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["buffers"] = json!([
+            room(11, "channel", true),
+            room(12, "channel", true),
+            room(21, "query", false),
+            room(22, "query", false)
+        ]);
+        initial["order"] = json!({"pinned":[11,12],"channels":[],"direct":[21,22]});
+        chat.frame("snapshot", initial);
+        for (id, pinned, restored, older) in [
+            (
+                21,
+                true,
+                json!({"from":"direct","to":"pinned","restore":true}),
+                json!({"buffers":[21],"pinned":true}),
+            ),
+            (
+                12,
+                false,
+                json!({"from":"pinned","to":"channels","restore":true}),
+                json!({"buffers":[12],"pinned":false}),
+            ),
+        ] {
+            chat.effects.clear();
+            chat.order_buffer(id, pinned, None);
+            let (path, body) = if listed {
+                (format!("/buffers/{id}/place"), restored)
+            } else {
+                (format!("/buffers/{id}/order"), older)
+            };
+            let sent: Vec<_> = chat
+                .effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Http {
+                        method, path, body, ..
+                    } if method == "PUT" => Some((path.as_str(), body.as_ref())),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                matches!(sent[..], [(asked, Some(sent))] if asked.ends_with(&path) && *sent == body),
+                "{sent:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_list_is_sorted_only_when_the_server_offers_it() {
+    for listed in [true, false] {
+        let mut chat = comparing();
+        let version = chat.http("/version");
+        let mut server = running("1.4.0");
+        server["features"] = if listed {
+            json!(["conversation-order", "conversation-reset"])
+        } else {
+            json!(["conversation-order"])
+        };
+        chat.response(version, server);
+        let room = |id: u64, network: u64, kind: &str| json!({"id":id,"network":network,"kind":kind,"name":format!("room{id}"),"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let mut initial = snapshot(6);
+        initial["buffers"] = json!([
+            room(11, 1, "channel"),
+            room(12, 1, "channel"),
+            room(21, 2, "query"),
+            room(13, 1, "query")
+        ]);
+        initial["order"] = json!({"pinned":[],"channels":[12,11],"direct":[21,13]});
+        chat.frame("snapshot", initial);
+        let rooms = |chat: &Chat| -> [Vec<u64>; 2] {
+            let ids = |list: &[usize]| list.iter().map(|index| chat.channels[*index].id).collect();
+            let sidebar = &chat.sidebar;
+            [
+                ids(&sidebar.section(1).unwrap().rooms),
+                ids(&sidebar.direct),
+            ]
+        };
+        assert_eq!(rooms(&chat), [[12, 11], [21, 13]]);
+        let offered = |menu: &[Vec<CommandItem<NetworkCommand>>]| {
+            let mut items = menu.iter().flatten();
+            items.any(|item| item.command == NetworkCommand::Reset)
+        };
+        assert_eq!(offered(&chat.network_menu(1, false)), listed);
+        assert!(!offered(&chat.network_menu(2, false)));
+        assert_eq!(offered(&chat.sidebar.direct_menu), listed);
+        assert!(chat.order_reset(Some(2)).is_none());
+        assert_eq!(chat.order_reset(Some(1)).is_some(), listed);
+        assert_eq!(chat.order_reset(None).is_some(), listed);
+
+        for (ticket, list, body) in [
+            (8, Some(1), json!({"list":"channels","network":1})),
+            (9, None, json!({"list":"direct"})),
+        ] {
+            chat.request(ticket, Call::ResetConversations(list));
+            let asked = chat.effects.iter().any(|effect| {
+                matches!(effect, Effect::Http { method, path, body: sent, .. }
+                    if method == "POST" && path.ends_with("/conversations/reset") && *sent == Some(body.clone()))
+            });
+            assert_eq!(asked, listed);
+        }
+        if listed {
+            chat.frame(
+                "conversations-ordered",
+                json!({"pinned":[],"channels":[12,11],"direct":[13,21]}),
+            );
+            assert_eq!(rooms(&chat), [[12, 11], [13, 21]]);
+        }
+    }
+}
+
 #[test]
 fn search_tracks_mentions_while_the_same_results_stay_open() {
     let mut chat = connected();
@@ -1791,6 +2269,7 @@ fn check_session_storage(writable: bool) {
                 store: Some(store.clone()),
                 preferred: None,
                 build: Build::default(),
+                appearance: None,
             },
             move |event| {
                 let _ = tx.send(event);
@@ -1865,6 +2344,25 @@ fn check_session_storage(writable: bool) {
             assert!(store.cookie.lock().unwrap().is_none());
         }
     }
+}
+
+#[test]
+fn chat_font_preview_keeps_the_right_lines_across_a_day_boundary() {
+    let mut chat = connected();
+    let history = chat.http("/messages?");
+    let mut today = line(6);
+    today["ts"] = json!(86_400_000);
+    chat.response(history, page(vec![line(5), today], 6, false));
+
+    let preview = chat
+        .chat_font("theme", Some("jetbrains-mono"), 86_400_000)
+        .unwrap();
+    let texts: Vec<_> = preview
+        .rows
+        .iter()
+        .map(|row| preview.lines[row.first].text.as_str())
+        .collect();
+    assert_eq!(texts, ["Line 5", "Line 6"]);
 }
 
 #[test]

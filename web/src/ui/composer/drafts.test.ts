@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest"
 import { createDrafts } from "./drafts"
 
 it("keeps a selection only when the same text and room survive a composer resize", () => {
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), drafting: vi.fn(), attach: vi.fn() })
   const mount = (room: number) => {
     const field = document.createElement("textarea")
     field.value = drafts.read(room).text
@@ -38,7 +38,7 @@ it("keeps a selection only when the same text and room survive a composer resize
 
 it("puts an uploaded link at the caret of the room on screen and at the end of a draft elsewhere", () => {
   const attach = vi.fn<(room: number, files: readonly { name: string; size: number; file: unknown }[], attached: (link: string) => void) => Promise<void>>(() => Promise.resolve())
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), drafting: vi.fn(), attach })
   const field = document.createElement("textarea")
   drafts.input.current = field
   drafts.change(1, { text: "look at this" })
@@ -94,7 +94,7 @@ it("puts an uploaded link at the caret of the room on screen and at the end of a
 })
 
 it("keeps inline operator credentials out of drafts and recalled input", () => {
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), drafting: vi.fn(), attach: vi.fn() })
   for (const [command, kept] of [
     ["/oper simop private", "/oper simop "],
     ["\uFEFF/oper simop private", "/oper simop "],
@@ -113,7 +113,7 @@ it("keeps inline operator credentials out of drafts and recalled input", () => {
 })
 
 it("lets longer raw verbs pass through while typing and drops each inline password character", () => {
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), drafting: vi.fn(), attach: vi.fn() })
   const type = (text: string) => {
     drafts.change(1, { text: "" })
     for (const character of text) drafts.change(1, { text: drafts.read(1).text + character })
@@ -125,7 +125,7 @@ it("lets longer raw verbs pass through while typing and drops each inline passwo
 })
 
 it("counts text and a reply target in any listed room as unsent, and a cleared draft as nothing", () => {
-  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), attach: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: vi.fn(), setConnected: vi.fn(), drafting: vi.fn(), attach: vi.fn() })
   const rooms = [{ id: 1 }, { id: 2 }]
   expect(drafts.unsent(rooms)).toBe(false)
   drafts.change(1, { quote: "never" })
@@ -143,7 +143,7 @@ it("counts text and a reply target in any listed room as unsent, and a cleared d
 
 it("counts a command that is still running as unsent after its text is cleared", async () => {
   const answer = Promise.withResolvers<boolean>()
-  const drafts = createDrafts({ send: vi.fn(), command: () => answer.promise, setConnected: vi.fn(), attach: vi.fn() })
+  const drafts = createDrafts({ send: vi.fn(), command: () => answer.promise, setConnected: vi.fn(), drafting: vi.fn(), attach: vi.fn() })
   const draft = { text: "/msg fir hello", quote: "auto" } as const
   drafts.change(1, draft)
   const room = { id: 1, network: 1, name: "#lounge", kind: "channel", closed: false } as Parameters<typeof drafts.commands.submit>[0]

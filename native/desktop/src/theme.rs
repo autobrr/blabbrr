@@ -29,6 +29,7 @@ struct Palette {
     shadow_md: &'static [Layer],
     shadow_lg: &'static [Layer],
     brand: &'static str,
+    chat: Typeface,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SidebarColors {
@@ -176,6 +177,7 @@ pub(super) fn style_key(rem: f32) -> impl std::hash::Hash + Copy {
         theme.id,
         theme.accent_id,
         theme.light,
+        theme.chat.0,
         rem.to_bits(),
         rune::text::font_epoch(),
     )
@@ -280,7 +282,16 @@ pub fn catalog() -> &'static [Value] {
         THEMES.get_or_init(|| serde_json::from_str(layout::THEMES).expect("web theme catalog"));
     items(data)
 }
-thread_local! {static LIGHT:Cell<bool>=const { Cell::new(false) };}
+thread_local! {
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
+    static SYSTEM_DARK: Cell<bool> = const { Cell::new(false) };
+}
+pub fn system_dark() -> bool {
+    SYSTEM_DARK.get()
+}
+pub(super) fn chat_font() -> Typeface {
+    THEME.get().chat
+}
 pub fn selected(settings: &Value) -> &'static Value {
     catalog()
         .iter()
@@ -326,6 +337,14 @@ impl Typeface {
         Self(rune::Family::Named(sans(&theme["colors"][scheme(theme)])))
     }
 
+    pub(super) fn chat(id: &str) -> Self {
+        layout::CHAT_FONTS
+            .iter()
+            .find(|(known, _)| *known == id)
+            .and_then(|(_, family)| *family)
+            .map_or_else(Self::default, |family| Self(rune::Family::Named(family)))
+    }
+
     pub(super) fn style(self, size: f32, weight: f32) -> TextStyle {
         TextStyle::new(size, weight).family(self.0)
     }
@@ -367,6 +386,7 @@ pub fn use_theme(
     dark: bool,
     appearance: Option<&blabbrr_core::Appearance>,
 ) -> El {
+    SYSTEM_DARK.set(dark);
     LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
     let theme = appearance
         .and_then(|panel| catalog().iter().find(|t| t["id"] == panel.shown))
@@ -410,6 +430,7 @@ pub fn use_theme(
         shadow_md,
         shadow_lg,
         brand: string(&colors["brand"]),
+        chat: Typeface::chat(string(&settings["chatFont"])),
         light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),

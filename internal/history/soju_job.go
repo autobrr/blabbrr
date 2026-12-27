@@ -162,7 +162,7 @@ func (s *Store) FetchSojuFrom(ctx context.Context, network domain.NetworkID, sou
 func dropFetched(ctx context.Context, tx *sql.Tx, network domain.NetworkID) ([]domain.BufferID, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.id FROM soju_job_chats c JOIN buffers b ON b.id=c.buffer_id
  WHERE c.network_id=? AND b.closed AND b.imported AND NOT b.deleting AND NOT EXISTS(SELECT 1 FROM message_log m WHERE m.buffer_id=b.id)
- AND NOT b.muted AND b.muted_until=0 AND NOT b.pinned AND b.previews='' AND b.channel_type='auto' AND b.retention IS NULL AND b.event_logging IS NULL
+ AND NOT b.muted AND b.muted_until=0 AND NOT b.pinned AND b.previews='' AND b.mentions_excluded IS NULL AND b.channel_type='auto' AND b.retention IS NULL AND b.event_logging IS NULL
  AND NOT EXISTS(SELECT 1 FROM relays r WHERE r.buffer_id=b.id AND r.chosen)`, network)
 	if err != nil {
 		return nil, fmt.Errorf("find the empty chats of a soju job: %w", err)
@@ -226,14 +226,12 @@ func (s *Store) ListSojuChats(ctx context.Context, network domain.NetworkID, cha
 }
 
 // ShowImported opens a conversation that a job added and nobody here has
-// closed. It reports whether it was hidden until now.
-func (s *Store) ShowImported(ctx context.Context, id domain.BufferID) (bool, error) {
-	shown, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed=0,imported=0 WHERE id=? AND closed AND imported`, id)
-	if err != nil {
-		return false, fmt.Errorf("show imported conversation %d: %w", id, err)
+// closed.
+func (s *Store) ShowImported(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
+	if _, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed=0,imported=0 WHERE id=? AND closed AND imported`, id); err != nil {
+		return domain.Buffer{}, fmt.Errorf("show imported conversation %d: %w", id, err)
 	}
-	rows, err := shown.RowsAffected()
-	return rows != 0, err
+	return loadBuffer(ctx, s.writer, id)
 }
 
 func (s *Store) BindSojuChat(ctx context.Context, network domain.NetworkID, chat string, buffer BufferDraft, reveal bool) (domain.BufferID, error) {

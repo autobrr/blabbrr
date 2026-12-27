@@ -395,7 +395,18 @@ function revised(timeline: Timeline, messages: readonly Message[]): Timeline {
   if (!tailChanged && chunks.every((chunk, index) => chunk === timeline.chunks[index])) {
     return timeline
   }
-  return { ...timeline, chunks, edge: edge.kind === "detached" && tail !== null ? { ...edge, tail } : edge }
+  const next = { ...timeline, chunks, edge: edge.kind === "detached" && tail !== null ? { ...edge, tail } : edge }
+  const change = unseenMentions(next) - unseenMentions(timeline)
+  return change === 0 ? next : { ...next, unseen: { ...next.unseen, mentions: Math.max(0, next.unseen.mentions + change) } }
+}
+
+function unseenMentions(timeline: Timeline): number {
+  const { edge, unseen } = timeline
+  if (unseen.count === 0) return 0
+  const lines = messagesOf(timeline)
+  const newest = lines.at(-1)?.id ?? 0
+  if (edge.kind === "detached") lines.push(...edge.tail.filter((message) => message.id > newest))
+  return lines.filter((message) => !message.self && isConversational(message.kind)).slice(-unseen.count).filter((message) => message.highlight).length
 }
 
 function showLatest(timeline: Timeline): Timeline {

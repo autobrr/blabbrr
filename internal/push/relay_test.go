@@ -249,7 +249,7 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 		{"oversize", 413, "", 1}, {"limit", 429, "", 1}, {"other error", 500, "", 1},
 		{"signed out", 503, "session", 1}, {"unregistered", 502, "drop", 1}, {"new device", 0, "rotate", 1},
 		{"newer mention", 502, "replace", 2},
-		{"read", 502, "read", 1}, {"mention read", 502, "seen", 1}, {"muted", 502, "mute", 1}, {"do not disturb", 502, "dnd", 1},
+		{"read", 502, "read", 1}, {"mention read", 502, "seen", 1}, {"muted", 502, "mute", 1}, {"left out of Mentions", 502, "exclude", 1}, {"do not disturb", 502, "dnd", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -277,13 +277,16 @@ func TestPushRetryChecksTheDeviceAndSessionAgain(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-				case "read", "mute":
+				case "read", "mute", "exclude":
 					r.mu.Lock()
 					buffer := r.buffers[1]
-					if tc.change == "read" {
+					switch tc.change {
+					case "read":
 						buffer.ReadUpTo = 1
-					} else {
+					case "mute":
 						buffer.Muted = true
+					case "exclude":
+						buffer.MentionsExcluded = true
 					}
 					r.buffers[1] = buffer
 					r.mu.Unlock()

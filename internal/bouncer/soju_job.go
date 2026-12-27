@@ -278,15 +278,13 @@ func (w *sojuImport) place(ctx context.Context) error {
 			began := time.Now()
 			step, err := w.bouncer.store.PlaceBackfill(ctx, w.network)
 			spent = time.Since(began)
+			w.bouncer.publishRooms(ctx, step.Finished...)
 			return step, err
 		})
 		if err != nil {
 			return err
 		}
 		w.moved = true
-		for _, buffer := range step.Finished {
-			w.bouncer.hub.Publish(domain.BufferChanged{Buffer: buffer})
-		}
 		if step.Done {
 			return nil
 		}
@@ -313,10 +311,9 @@ func (w *sojuImport) fetch(ctx context.Context) error {
 		if err := w.unchanged(); err != nil {
 			return struct{}{}, err
 		}
+		saved := w.bouncer.place(ctx, nil)
 		empty, err := w.bouncer.store.FetchSojuFrom(ctx, w.network, w.source)
-		for _, id := range empty {
-			w.bouncer.hub.Publish(domain.BufferRemoved{ID: id, Network: w.network})
-		}
+		w.bouncer.publishRemoval(w.network, saved, empty...)
 		return struct{}{}, err
 	}); err != nil {
 		return err

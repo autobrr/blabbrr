@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { connect } from "node:net"
 
-import { baseUrl, openPage } from "./browser.mjs"
+import { baseUrl, openPage, plainLook } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR__DEMO_PORT)
@@ -9,9 +9,9 @@ assert(process.env.BLABBRR__DEMO_DIR)
 assert.match(process.env.BLABBRR__SIM_PORT, /^\d+$/)
 const address = "127.0.0.1:" + process.env.BLABBRR__SIM_PORT
 const { browser, page, problems } = await openPage({ width: 1280, height: 900 }, { reducedMotion: "reduce" }, {
+  look: plainLook,
   async prepare(context) {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })))
   },
 })
 page.setDefaultTimeout(7500)

@@ -554,7 +554,8 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 			s.soju = false
 			s.transport = transport
 			s.loginRefused = ""
-			return gateCapabilities(transport, s.conn.RequestCaps), nil
+			s.replaceTakenNicks()
+			return gateCapabilities(reportHeldNicksAsTaken(transport), s.conn.RequestCaps), nil
 		},
 	}
 	if s.config.Account != "" && s.config.AccountPassword != "" {

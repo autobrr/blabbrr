@@ -306,7 +306,7 @@ func (b *Bouncer) hiddenRoom(ctx context.Context, network domain.NetworkID, name
 		return room, err
 	}
 	if room, err = b.store.SetBufferClosed(ctx, room.ID, true); err == nil {
-		b.hub.Publish(domain.BufferChanged{Buffer: room})
+		b.publishRooms(ctx, room)
 	}
 	return room, err
 }

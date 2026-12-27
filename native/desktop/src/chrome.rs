@@ -117,6 +117,40 @@ pub fn radio(key: &str, name: &str, active: bool) -> El {
         .focus_selected(active)
 }
 
+pub fn plain_radio(key: &str, name: &str, active: bool, rem: f32) -> El {
+    let unit = layout::SPACING * rem;
+    let ink = if active { foreground() } else { dim() };
+    radio(key, name, active)
+        .center_y()
+        .h(8. * unit)
+        .min_w(0.)
+        .px(unit)
+        .gap(2. * unit)
+        .radius(radius_md(rem))
+        .hover_group_pointer()
+        .cursor(Cursor::Pointer)
+        .child(
+            el().key(format!("{key}-marker"))
+                .size(3.5 * unit, 3.5 * unit)
+                .radius(1.75 * unit)
+                .border(if active { unit } else { 1. }, ink)
+                .group_border(foreground()),
+        )
+        .child(
+            text(name.to_owned())
+                .key(format!("{key}-label"))
+                .font(
+                    Typeface::default()
+                        .style(layout::TEXTSM * rem, layout::MEDIUM)
+                        .lh(5. * unit),
+                )
+                .color(ink)
+                .group_color(foreground())
+                .min_w(0.)
+                .truncate(),
+        )
+}
+
 pub fn segment_corners(rem: f32, index: usize, count: usize) -> [f32; 4] {
     let radius = radius_md(rem);
     let left = if index == 0 { radius } else { 0. };

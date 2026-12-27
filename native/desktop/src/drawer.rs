@@ -12,6 +12,7 @@ pub enum Screen {
     Emoji,
     Shortcuts,
     Quiet(Option<u64>),
+    Chats,
     Search,
     Settings,
     Themes,
@@ -45,6 +46,7 @@ impl Screen {
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Quiet(None) => layout::QUIET_TITLE,
             Self::Quiet(Some(_)) => layout::TEMPORARY_MUTE,
+            Self::Chats => layout::TOOL_MANAGEDIRECT,
             Self::Search => layout::TOOL_SEARCH,
             Self::Settings => layout::TOOL_SETTINGS,
             Self::Themes => layout::THEME_TITLE,
@@ -135,6 +137,7 @@ pub struct Form {
     pub invite_revision: String,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
+    pub font_trial: Option<String>,
     pub account: settings::AccountForm,
     pub destination: settings::DestinationEditor,
     pub switching: HashMap<u64, u64>,
@@ -338,6 +341,7 @@ impl Window {
             self.close_destination();
         }
         self.form.account = settings::AccountForm::default();
+        self.form.font_trial = None;
         self.form.section = section;
         if section == Some(layout::Section::Storage) {
             self.chat
@@ -372,7 +376,10 @@ impl Window {
         let previous = self.screen;
         let networks = self.form.section == Some(layout::Section::Networks);
         let alerts = self.form.section == Some(layout::Section::Notifications);
-        let returning = (networks || alerts && self.screen == Screen::Quiet(None))
+        let looks = self.form.section == Some(layout::Section::Appearance);
+        let returning = (networks
+            || alerts && self.screen == Screen::Quiet(None)
+            || looks && self.screen == Screen::Themes)
             && self.screen != Screen::Settings
             && screen == Screen::None;
         let nested = matches!(
@@ -385,6 +392,8 @@ impl Window {
         self.form = Form::default();
         if alerts && (returning || screen == Screen::Quiet(None)) {
             self.choose_section(Some(layout::Section::Notifications));
+        } else if looks && (returning || screen == Screen::Themes) {
+            self.choose_section(Some(layout::Section::Appearance));
         } else if returning || (networks && nested) {
             self.choose_section(Some(layout::Section::Networks));
         }
@@ -439,6 +448,10 @@ impl Window {
                     self.form.set("operator-name", &prompt.name);
                     self.focus_operator(tx);
                 }
+            }
+            Screen::Chats => {
+                self.chat.manage_chats();
+                tx.focus("close", false);
             }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Topic(_) => tx.focus("close", false),
@@ -516,7 +529,10 @@ impl Window {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
-        } else if matches!(self.overlay, Some(menus::Overlay::Delete { .. })) {
+        } else if matches!(
+            self.overlay,
+            Some(menus::Overlay::Delete { .. } | menus::Overlay::Reset { .. })
+        ) {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
@@ -609,6 +625,7 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Chats => Some(layout::CHATS),
             Screen::Operator => Some(layout::OPERATOR),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
@@ -706,6 +723,10 @@ impl Window {
             return backdrop
                 .justify_end()
                 .child(self.soju_drawer(drawer.max_h(h), small));
+        }
+        if self.screen == Screen::Chats {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.chats_drawer(drawer, small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

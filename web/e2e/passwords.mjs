@@ -8,7 +8,7 @@ const sample = "local fixture"
 const widths = [1280, 390, 320]
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" }
 
-function asset(path, res) {
+export function asset(path, res) {
   const file = path === "/" ? "/index.html" : path
   const body = readFileSync(new URL("../dist" + file, import.meta.url))
   res.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream" }).end(body)
@@ -86,7 +86,6 @@ export async function refusedPasswords(url, advance) {
   const visit = async (address, ready, use) => {
     const { browser, page } = await openPage(undefined, { reducedMotion: "reduce" }, {
       url: address, signedIn: false, ready,
-      prepare: (context) => context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))),
     })
     try {
       return await use(page)
