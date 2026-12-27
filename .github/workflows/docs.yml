@@ -7,6 +7,7 @@ on:
       - "site/**"
       - "compose.yaml"
       - "LICENSE"
+      - ".github/agent-docs*"
       - ".github/check-docs.mjs"
       - ".github/check-env.sh"
       - ".github/workflows/docs.yml"
@@ -21,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - run: node .github/check-docs.mjs
+      - run: node --test .github/agent-docs.test.mjs
+      - run: node .github/agent-docs.mjs HEAD^1
       - run: make check-env
