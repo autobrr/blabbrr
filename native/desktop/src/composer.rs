@@ -2,6 +2,17 @@ use super::*;
 use blabbrr_core::{AttachControl, Attached, Attachment, ComposerBody, ReplyBar, TransferControls};
 use std::path::PathBuf;
 
+fn chooses_reply(mods: rune::Mods, apple: bool, empty: bool) -> bool {
+    mods.cmd
+        && !mods.alt
+        && !mods.shift
+        && if apple {
+            !mods.ctrl && empty
+        } else {
+            !mods.logo
+        }
+}
+
 impl Window {
     fn composer_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.overlay.is_some() || self.screen != Screen::None {
@@ -44,7 +55,13 @@ impl Window {
                 self.mentions.dismissed = self.chat.mention_trigger(&text, text.len());
                 self.draft.replace_text_recorded(text);
             }
-            Key::Up | Key::Down if ev.mods.alt => {
+            Key::Up | Key::Down
+                if chooses_reply(
+                    ev.mods,
+                    cfg!(target_os = "macos"),
+                    self.draft.text.is_empty(),
+                ) =>
+            {
                 if let Some(id) = self
                     .chat
                     .reply_target(self.reply.as_ref().map(|r| r.to), ev.key == Key::Up)
@@ -370,7 +387,14 @@ fn options(s: &Window, bar: &ReplyBar, rem: f32) -> El {
     choices
 }
 
-fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem: f32) -> El {
+fn reply_bar(
+    s: &Window,
+    bar: &ReplyBar,
+    target: &PendingReply,
+    blocked: Option<&str>,
+    wide: bool,
+    rem: f32,
+) -> El {
     let text = row()
         .w_full()
         .gap(0.35 * rem)
@@ -402,11 +426,17 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .min_w(0.)
         .grow(1.)
         .child(text)
-        .child(
-            plan.key("reply-plan")
+        .child(match blocked {
+            Some(reason) => settings::body_text(reason, 0.8125 * rem, 400., foreground())
+                .key("reply-blocked")
+                .role("alert")
+                .w_full()
+                .wrap(),
+            None => plan
+                .key("reply-plan")
                 .h(0.75 * rem * layout::LINEHEIGHT)
                 .truncate(),
-        );
+        });
     let close = chrome::button("cancel-reply", &bar.cancel, &chrome::CLOSE)
         .help(&bar.cancel_hint)
         .size(2.5 * rem, 2.5 * rem)
@@ -421,7 +451,7 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .gap(0.6 * rem)
         .child(rune::icon(&chrome::ARROW, 15.).color(blue()))
         .child(main);
-    if wide {
+    if wide && blocked.is_none() {
         top = top.child(options(s, bar, rem));
     }
     let mut panel = col()
@@ -434,7 +464,7 @@ fn reply_bar(s: &Window, bar: &ReplyBar, target: &PendingReply, wide: bool, rem:
         .radius(radius_xl(rem))
         .fill(primary().alpha(layout::WASHALPHA))
         .child(top.child(close));
-    if !wide {
+    if !wide && blocked.is_none() {
         panel = panel.child(
             row()
                 .w_full()
@@ -455,10 +485,10 @@ fn refusal(reason: &str, rem: f32) -> El {
 }
 
 pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
-    let Some(panel_data) = s
-        .chat
-        .composer(&s.draft.text, s.reply.as_ref().map(|_| s.prefix.as_str()))
-    else {
+    let Some(panel_data) = s.chat.composer(
+        &s.draft.text,
+        s.reply.as_ref().map(|target| (target, s.prefix.as_str())),
+    ) else {
         return col();
     };
     let rem = s.rem();
@@ -474,6 +504,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
         placeholder,
         hint,
         reply,
+        blocked,
         attach,
     } = panel_data.body
     else {
@@ -550,7 +581,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
             contrast_text(primary())
         }))
         .on_press(Window::submit);
-    let editor = text_input(&s.draft, TextStyle::new(rem, 400.).lh(1.4 * rem))
+    let editor = text_input(&s.draft, theme::chat_font().style(rem, 400.).lh(1.4 * rem))
         .key("composer")
         .on_key_preview(Window::composer_key)
         .label(label)
@@ -612,7 +643,7 @@ pub(super) fn view(s: &Window, width: f32, expanded: bool) -> El {
     let mut body = footer(col());
     let wide = width - 2. * layout::GUTTER >= layout::REPLYWIDE;
     if let (Some(bar), Some(target)) = (reply, &s.reply) {
-        body = body.child(reply_bar(s, &bar, target, wide, rem));
+        body = body.child(reply_bar(s, &bar, target, blocked.as_deref(), wide, rem));
     }
     let mut compose = row().key("compose-row").w_full().items_end().gap(rem * 0.5);
     if let Some(control) = &attach {
@@ -730,4 +761,29 @@ fn upload_status(
                 tx.focus(focus, false);
             }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_arrows_stay_with_a_filled_message_box_on_macos() {
+        let command = rune::Mods::CMD | rune::Mods::LOGO;
+        let control = rune::Mods::CMD | rune::Mods::CTRL;
+        assert!(chooses_reply(command, true, true));
+        assert!(!chooses_reply(command, true, false));
+        assert!(!chooses_reply(rune::Mods::CTRL, true, true));
+        for empty in [false, true] {
+            assert!(chooses_reply(control, false, empty));
+            for mods in [
+                rune::Mods::ALT,
+                control | rune::Mods::ALT,
+                control | rune::Mods::SHIFT,
+                rune::Mods::LOGO,
+            ] {
+                assert!(!chooses_reply(mods, false, empty), "{mods:?}");
+            }
+        }
+    }
 }

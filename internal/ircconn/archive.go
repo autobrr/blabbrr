@@ -2,17 +2,22 @@ package ircconn
 
 import (
 	"strings"
+	"time"
 
 	"github.com/ergochat/irc-go/ircmsg"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-func ArchiveLine(raw, nick string) (Line, bool) {
+func ArchiveLine(raw, chat, nick string) (Line, bool) {
 	msg, err := ircmsg.ParseLine(raw)
 	if err != nil {
 		return Line{}, false
 	}
+	return archivedLine(msg, chat, nick)
+}
+
+func archivedLine(msg ircmsg.Message, chat, nick string) (Line, bool) {
 	p := msg.Params
 	text := ""
 	var kind domain.MessageKind
@@ -49,14 +54,40 @@ func ArchiveLine(raw, nick string) (Line, bool) {
 	line.Self = line.Nick != "" && domain.Fold(line.Nick) == domain.Fold(nick)
 	line.readIDs(msg)
 	line.readOrigin(msg)
-	if kind == domain.KindMessage {
-		ok := line.speech()
-		return line, ok
+	if kind == domain.KindMessage && !line.speech() {
+		return Line{}, false
 	}
 	if kind == domain.KindNotice || kind == domain.KindTopic {
 		line.Text, line.Style = Styled(text)
-	} else {
+	} else if kind != domain.KindMessage {
 		line.Text = Plain(text)
 	}
+	if kind.Conversational() && PartOf(p[0], chat) {
+		line.label(p[0])
+	}
 	return line, true
+}
+
+func PartOf(target, channel string) bool {
+	at := strings.IndexByte(target, '#')
+	return at > 0 && SameChat(target[at:], channel)
+}
+
+func (line *Line) label(target string) {
+	prefix := target + ": "
+	if line.Style != nil {
+		line.Style = append([]domain.Span{{Text: prefix}}, line.Style...)
+	}
+	line.Aside, line.Text = target, prefix+line.Text
+}
+
+func (line Line) Said() string {
+	if line.Aside == "" {
+		return line.Text
+	}
+	return strings.TrimPrefix(line.Text, line.Aside+": ")
+}
+
+func (line Line) WithoutTarget(channel string, at time.Time) bool {
+	return domain.IsChannelName(channel) && line.Kind.Conversational() && line.Aside == "" && line.User == "" && line.MsgID == "" && at.Nanosecond() == 0
 }

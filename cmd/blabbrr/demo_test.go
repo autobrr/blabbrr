@@ -62,8 +62,8 @@ func TestDemoHistoryIsStandaloneAndRequiresANewDirectory(t *testing.T) {
 	if secrets.AccountPassword != demoAccountPass || secrets.InviteSecrets["irc_key"] != demoInviteKey {
 		t.Fatal("the copied simulator cannot read its own login and invite key")
 	}
-	if head, err := store.Reader().Head(t.Context()); err != nil || head != 51 {
-		t.Fatalf("got head %d, want all 51 messages: %v", head, err)
+	if saved, complete, err := store.Reader().Since(t.Context(), 0, 100); err != nil || !complete || len(saved) != 51 {
+		t.Fatalf("got %d messages (complete %v), want all 51: %v", len(saved), complete, err)
 	}
 }
 

@@ -28,6 +28,29 @@ it("uses the same server and username for discovery and import, keeping the pass
   }
 })
 
+it("asks for old messages only from a server that lists the feature", async () => {
+  const requests: unknown[] = []
+  const api = createApi({
+    exchange: (_method, path, { body }) => {
+      requests.push({ path, body })
+      const job = { network: 4, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 }
+      return Promise.resolve({ status: 200, payload: path.endsWith("history") ? job : { networks: [] } })
+    },
+  })
+  const login = { address: "example.test:6697", username: "silt", password: "x", tls: true }
+  api.support([])
+  await expect(api.importSoju(login, ["Harbor"], true)).rejects.toThrow()
+  await expect(api.bringOldMessages(4)).rejects.toThrow()
+  expect(requests).toEqual([])
+  api.support(["soju-history"])
+  await api.importSoju(login, ["Harbor"], true)
+  expect(await api.bringOldMessages(4)).toMatchObject({ network: 4, state: "waiting" })
+  expect(requests).toEqual([
+    { path: "/api/soju/imports", body: { ...login, names: ["Harbor"], history: true } },
+    { path: "/api/soju/history", body: { network: 4 } },
+  ])
+})
+
 it("uses the soju login only to discover settings and submits a separate direct connection", async () => {
   const calls: unknown[]=[]
   const api=createApi({

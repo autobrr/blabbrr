@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -1023,7 +1024,7 @@ func TestAStreamThatAsksForTheFutureIsToldToStartOver(t *testing.T) {
 	started.joinLounge(t)
 	server := httptest.NewServer(started.handler)
 	t.Cleanup(server.Close)
-	opened := openStream(t, server, "?after=999999")
+	opened := openStream(t, server, "?after="+strconv.FormatInt(1<<52, 10))
 	opened.next(t, "snapshot")
 	opened.next(t, "reset")
 }
@@ -1351,6 +1352,25 @@ func TestSojuNetworksAreListedAndImportedWithoutTheirPasswordComingBack(t *testi
 	if code != http.StatusCreated || !strings.Contains(body, `"name":"Libera"`) || strings.Contains(body, "hunter2") {
 		t.Fatalf("importing answered %d %s, want Libera added and no password", code, body)
 	}
+	var added struct {
+		Networks []struct {
+			ID int64 `json:"id"`
+		} `json:"networks"`
+	}
+	if err := json.Unmarshal([]byte(body), &added); err != nil || len(added.Networks) != 1 {
+		t.Fatalf("importing answered %s: %v", body, err)
+	}
+	code, body = post("/api/soju/networks", login)
+	if want := fmt.Sprintf(`"network":%d,"history":"available"`, added.Networks[0].ID); code != http.StatusOK || !strings.Contains(body, want) {
+		t.Fatalf("listing an added network answered %d %s, want %s", code, body, want)
+	}
+	code, body = post("/api/soju/history", map[string]any{"network": added.Networks[0].ID})
+	if code != http.StatusAccepted || !strings.Contains(body, `"state":"waiting"`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("asking for old messages answered %d %s", code, body)
+	}
+	if code, body = post("/api/soju/history", map[string]any{"network": 99}); code != http.StatusBadRequest {
+		t.Fatalf("asking a network that is not there answered %d %s", code, body)
+	}
 }
 
 func TestMentionWordsAreSavedReadAndPreviewed(t *testing.T) {
@@ -1457,6 +1477,88 @@ func TestTheOtherDeviceSeesBookmarksReadMarkersAndConversationSettings(t *testin
 	if updated.ID != line.Buffer || !updated.Pinned || !updated.Muted || updated.MutedUntil == 0 || updated.Unread != 1 {
 		t.Fatalf("the mute lost a conversation change: %+v", updated)
 	}
+}
+
+func TestTheMentionChoicesReachTheOtherDeviceAndOlderClients(t *testing.T) {
+	started := startRig(t, Config{})
+	started.joinLounge(t)
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	phone := newBrowser(t, server, "/api/")
+	laptop := openStream(t, server, "")
+	laptop.next(t, "snapshot")
+	started.irc.Say("zeph", "reader", "a private hello")
+	private := laptop.lineIDs(t, "a private hello")
+	started.irc.Notice("HelpServ", "reader", "reader: a memo")
+	notice := laptop.lineIDs(t, "reader: a memo")
+	line, err := started.reader.Message(t.Context(), notice[len(notice)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := started.reader.Message(t.Context(), private[len(private)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := func(want ...string) {
+		t.Helper()
+		for _, path := range []string{"mentions?limit=10", "search?q=is%3Amention&limit=10"} {
+			var found struct {
+				Messages []domain.Message `json:"messages"`
+				Hits     []domain.Message `json:"hits"`
+			}
+			if err := json.Unmarshal([]byte(phone.expect("listing mentions", http.MethodGet, path, "", http.StatusOK)), &found); err != nil {
+				t.Fatal(err)
+			}
+			var texts []string
+			for _, message := range append(found.Messages, found.Hits...) {
+				texts = append(texts, message.Text)
+			}
+			if !slices.Equal(texts, want) {
+				t.Fatalf("%s lists %q, want %q", path, texts, want)
+			}
+		}
+	}
+	snapshot := openStream(t, server, "").next(t, "snapshot").data
+	if !strings.Contains(snapshot, `"mentionsExcluded":false`) || strings.Count(snapshot, `"mentionsExcluded":`) != strings.Count(snapshot, `"readUpTo":`) {
+		t.Fatalf("a conversation arrived without its mention choice: %s", snapshot)
+	}
+	choose := func(buffer domain.BufferID, body string) domain.Buffer {
+		t.Helper()
+		response := phone.expect("choosing "+body, http.MethodPut, "buffers/"+strconv.FormatInt(int64(buffer), 10)+"/mentions", body, http.StatusOK)
+		event := laptop.next(t, "buffer")
+		var changed domain.Buffer
+		if err := json.Unmarshal([]byte(event.data), &changed); err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(response) != event.data || changed.ID != buffer {
+			t.Fatalf("the phone got %s, the laptop %s", response, event.data)
+		}
+		return changed
+	}
+	listed("a private hello")
+	if window := choose(line.Buffer, `{"excluded":false}`); window.MentionsExcluded || window.Mentions != 1 || window.HistoryVersion != 1 {
+		t.Fatalf("including network notices gave %+v", window)
+	}
+	listed("reader: a memo", "a private hello")
+	if room := choose(chat.Buffer, `{"excluded":true}`); !room.MentionsExcluded || room.Mentions != 0 || room.Unread != 1 || room.HistoryVersion != 1 {
+		t.Fatalf("excluding the chat gave %+v", room)
+	}
+	listed("reader: a memo")
+	room := "buffers/" + strconv.FormatInt(int64(chat.Buffer), 10)
+	muted := phone.expect("an older client muting the chat", http.MethodPut, room+"/muted", `{"muted":true}`, http.StatusOK)
+	if !strings.Contains(muted, `"mentionsExcluded":true`) {
+		t.Fatalf("muting changed the mention choice: %s", muted)
+	}
+	window, err := started.reader.Buffer(t.Context(), line.Buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lounge, err := started.reader.BufferNamed(t.Context(), window.Network, "#lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone.expect("a channel", http.MethodPut, "buffers/"+strconv.FormatInt(int64(lounge.ID), 10)+"/mentions", `{"excluded":true}`, http.StatusBadRequest)
+	phone.expect("a missing conversation", http.MethodPut, "buffers/999/mentions", `{"excluded":true}`, http.StatusNotFound)
 }
 
 func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {

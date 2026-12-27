@@ -153,6 +153,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := b.sojuJobEnded(run, d.Target); err != nil {
+			return nil, err
+		}
 		if strings.EqualFold(review.address, config.Address) {
 			return nil, fmt.Errorf("%w: enter the upstream address instead of the soju address", ErrInvalid)
 		}
@@ -226,6 +229,9 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		if old != nil && old.sendingOnce {
 			return zero, errSendingOnce
 		}
+		if err := b.sojuJobEnded(run, d.Target); err != nil {
+			return zero, err
+		}
 		saved, rooms, err := b.store.SaveDirect(saveCtx, d.Target, config)
 		if err != nil {
 			return zero, cmp.Or(context.Cause(saveCtx), err)
@@ -252,8 +258,8 @@ func (b *Bouncer) MoveSoju(ctx context.Context, d DirectRequest) (_ domain.Netwo
 		}
 		for _, room := range rooms {
 			running.buffers[domain.Fold(room.Name)] = room.ID
-			b.hub.Publish(domain.BufferChanged{Buffer: room})
 		}
+		b.publishRooms(ctx, rooms...)
 		b.wakeIcons()
 		trial.live = &networkSink{bouncer: b, ctx: run, id: saved.ID, generation: running.generation}
 		go trial.release()

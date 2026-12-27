@@ -38,7 +38,7 @@ Use HTTPS to sign in from another device, even over a VPN. See [how to set up HT
 
 ### Using blabbrr
 
-- [Find conversations, use shortcuts and run IRC commands](docs/chat.md)
+- [Find conversations and run IRC commands](docs/chat.md). [Switch conversations with the keyboard](docs/chat.md#keyboard-shortcuts) using **Alt+↑** and **Alt+↓** (**Option** on Mac).
 - [Share announcements with autobrr](docs/autobrr.md)
 - [Share files](docs/uploads.md)
 - [Get phone notifications](docs/push.md)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 import { run } from "../../native/fixtures.mjs"
-import { activeWorker, baseUrl, dismissPanel, openPage, openSettings, savePreference } from "./browser.mjs"
+import { activeWorker, baseUrl, dismissPanel, openPage, openSettings, replyKey, savePreference } from "./browser.mjs"
 import { visitLounge } from "./visitor.mjs"
 
 assert.match(baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/?$/)
@@ -16,7 +16,7 @@ const options = page => page.getByRole("listbox", { name: "Emoji" }).getByRole("
 async function startReply(page, field) {
   await field.waitFor()
   await page.locator('.row[data-kind="message"]:not([data-self])').first().waitFor()
-  await field.press("Alt+ArrowUp")
+  await field.press(replyKey("Up"))
   await page.locator(".reply-bar").waitFor()
 }
 
@@ -278,7 +278,8 @@ async function desktop(page, visitor) {
   await field.fill(":sm")
   await field.press("Shift+Enter")
   assert.equal(await field.inputValue(), ":sm\n")
-  await field.press("Alt+ArrowUp")
+  await field.fill("")
+  await field.press(replyKey("Up"))
   await field.fill("reply :gri")
   await field.press("Escape")
   assert.equal(await field.inputValue(), "reply :gri")

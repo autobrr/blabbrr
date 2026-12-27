@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,13 +22,18 @@ import (
 	"github.com/s0up4200/blabbrr/internal/replies"
 )
 
+const audienceUnknown = "You can’t reply because soju didn’t save who could read this message. You can still write a new message."
+
 var (
 	ErrInvalid     = errors.New("bouncer: invalid request")
+	ErrConflict    = errors.New("bouncer: another device saved first")
 	ErrNotSendable = errors.New("bouncer: this buffer does not take messages")
 	ErrOffline     = errors.New("bouncer: the network is not connected")
 	ErrStopped     = errors.New("bouncer: stopped")
 	ErrPartialSend = errors.New("bouncer: only part of the message was sent")
 	ErrRefused     = errors.New("bouncer: the server refused the message")
+
+	ErrAudienceUnknown = fmt.Errorf("%w: %s", ErrInvalid, audienceUnknown)
 )
 
 const (
@@ -69,12 +75,16 @@ type Snapshot struct {
 	Bookmarks   []domain.MessageID     `json:"bookmarks"`
 	Head        domain.MessageID       `json:"head"`
 	Preferences domain.Preferences     `json:"preferences"`
+	SojuJobs    []domain.SojuJob       `json:"sojuJobs"`
+
+	Order domain.ConversationsOrdered `json:"order"`
 }
 
 type Options struct {
 	Autobrr         bool
 	Timing          ircconn.Timing
 	RefusedJoinWait time.Duration
+	SojuPatience    time.Duration
 	Icons           IconSource
 	Previews        PreviewSource
 	Websites        func(name, server string) string
@@ -105,6 +115,7 @@ type Bouncer struct {
 	rule            atomic.Pointer[mentions.Rule]
 	prefs           atomic.Pointer[domain.Preferences]
 	iconWake        chan struct{}
+	sojuWake        chan struct{}
 
 	mu         guard.RWMutex
 	networks   map[domain.NetworkID]*network
@@ -152,6 +163,7 @@ func New(store *history.Store, events *hub.Hub, log zerolog.Logger, options Opti
 		stopped:         make(chan struct{}),
 		ready:           make(chan struct{}),
 		iconWake:        make(chan struct{}, 1),
+		sojuWake:        make(chan struct{}, 1),
 		networks:        make(map[domain.NetworkID]*network),
 		sites:           make(map[string]domain.SiteIcon),
 		relays:          make(map[relayKey]relayVerdict),
@@ -193,6 +205,9 @@ func (b *Bouncer) Run(ctx context.Context) error {
 		go b.fetchIcons(ctx, source)
 		go b.findUpstreams(ctx)
 	}
+	var importing sync.WaitGroup
+	defer importing.Wait()
+	importing.Go(func() { b.runSojuJobs(ctx) })
 	return b.process(ctx)
 }
 
@@ -275,7 +290,16 @@ func (b *Bouncer) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences()}
+	jobs, err := b.reader.SojuJobs(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	saved, err := b.reader.Arrangement(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	saved.Place(buffers)
+	snapshot := Snapshot{Networks: []domain.NetworkStatus{}, Buffers: buffers, Bookmarks: bookmarks, Head: head, Preferences: b.preferences(), SojuJobs: jobs, Order: saved.Order}
 	if snapshot.Buffers == nil {
 		snapshot.Buffers = []domain.Buffer{}
 	}
@@ -362,8 +386,7 @@ func (b *Bouncer) MuteBuffer(ctx context.Context, buffer domain.BufferID, muted 
 		if err != nil {
 			return domain.Buffer{}, err
 		}
-		b.hub.Publish(domain.BufferChanged{Buffer: changed})
-		return changed, nil
+		return b.publishRoom(ctx, changed), nil
 	})
 }
 
@@ -382,6 +405,7 @@ func (b *Bouncer) MuteNetwork(ctx context.Context, id domain.NetworkID, muted bo
 		if err != nil {
 			return NetworkMute{}, err
 		}
+		b.place(ctx, buffers)
 		b.mu.Lock()
 		running.status.Muted = muted
 		running.status.Revision++
@@ -401,6 +425,9 @@ func (b *Bouncer) PlanReply(ctx context.Context, target domain.MessageID, mode Q
 	message, err := b.reader.Message(ctx, target)
 	if err != nil {
 		return ReplyPlan{}, err
+	}
+	if message.AudienceUnknown {
+		return ReplyPlan{}, ErrAudienceUnknown
 	}
 	buffer, err := b.reader.BufferMeta(ctx, message.Buffer)
 	if err != nil {
@@ -455,7 +482,7 @@ func newNetwork(saved domain.Network) *network {
 
 func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error {
 	running := newNetwork(saved)
-	var created []domain.Event
+	var created []domain.Buffer
 	ensure := func(name string, kind domain.BufferKind, muted bool) error {
 		buffer, isNew, err := b.store.EnsureBuffer(ctx, saved.ID, name, kind, muted)
 		if err != nil {
@@ -463,7 +490,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 		}
 		running.buffers[domain.Fold(name)] = buffer.ID
 		if isNew {
-			created = append(created, domain.BufferChanged{Buffer: buffer})
+			created = append(created, buffer)
 		}
 		return nil
 	}
@@ -481,7 +508,7 @@ func (b *Bouncer) startNetwork(ctx context.Context, saved domain.Network) error 
 	b.networks[saved.ID] = running
 	b.awayEventLocked(running, awayEvent{kind: awayClients, clients: b.presence.on(saved.ID)})
 	b.mu.Unlock()
-	b.hub.Publish(created...)
+	b.publishRooms(ctx, created...)
 	b.wakeIcons()
 	if saved.Config.Disabled {
 		b.settle(running, domain.PhaseStopped, disconnectedDetail)
@@ -505,10 +532,15 @@ func (b *Bouncer) connect(ctx context.Context, running *network, channels []ircc
 			return
 		}
 	}
+	_, _, soju := sojuBinding(config)
+	if soju {
+		ctx = context.WithoutCancel(ctx)
+	}
 	sink := networkSink{bouncer: b, ctx: ctx, id: running.id, generation: generation}
 	connection := b.connection(config, channels, away, func(support ircconn.Support) {
 		sink.enqueue(func(_ context.Context, r *network) { r.live.support(support) })
 	})
+	connection.Receipts = soju
 	connection.BeginOnce, connection.OnceSent = sink.beginOnce, sink.onceSent
 	session := ircconn.Start(ctx, connection, sink)
 	b.mu.Lock()
@@ -604,9 +636,41 @@ func (b *Bouncer) stopSessions() {
 		}
 	}
 	b.mu.RUnlock()
+	var stopping sync.WaitGroup
 	for _, session := range sessions {
-		session.Stop()
+		stopping.Go(session.Stop)
 	}
+	stopping.Wait()
+}
+
+func (b *Bouncer) hearSojuOut(ctx context.Context) <-chan struct{} {
+	sessions := make(map[domain.NetworkID]*ircconn.Session)
+	b.mu.RLock()
+	for id, running := range b.networks {
+		if _, _, soju := sojuBinding(running.config); soju && running.session != nil {
+			sessions[id] = running.session
+		}
+	}
+	b.mu.RUnlock()
+	if len(sessions) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sojuGoodbye)
+	var hearing sync.WaitGroup
+	for id, session := range sessions {
+		hearing.Go(func() {
+			if err := session.HearOut(ctx); err != nil && !errors.Is(err, ircconn.ErrOffline) {
+				b.log.Warn().Err(err).Int64("network", int64(id)).Msg("stopped before soju had handed over everything")
+			}
+		})
+	}
+	heard := make(chan struct{})
+	go func() {
+		defer close(heard)
+		defer cancel()
+		hearing.Wait()
+	}()
+	return heard
 }
 
 func (b *Bouncer) enqueue(ctx context.Context, run func(context.Context)) error {
@@ -652,13 +716,28 @@ func (b *Bouncer) settled(ctx context.Context) error {
 }
 
 func perform[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, false, work)
+}
+
+func finish[T any](ctx context.Context, b *Bouncer, work func(context.Context) (T, error)) (T, error) {
+	return submit(ctx, b, true, work)
+}
+
+func submit[T any](ctx context.Context, b *Bouncer, finish bool, work func(context.Context) (T, error)) (T, error) {
 	done := make(chan outcome[T], 1)
-	err := b.enqueue(ctx, func(runCtx context.Context) {
-		value, err := work(runCtx)
+	answer := func(value T, err error) {
 		select {
 		case done <- outcome[T]{value: value, err: err}:
 		default:
 		}
+	}
+	err := b.queue(ctx, operation{
+		finish: finish,
+		run:    func(ctx context.Context) { answer(work(ctx)) },
+		refuse: func() {
+			var zero T
+			answer(zero, ErrStopped)
+		},
 	})
 	if err != nil {
 		var zero T
@@ -807,6 +886,13 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	if err != nil {
 		return 0, "", "", err
 	}
+	if kind == domain.BufferChannel && buffer.Closed {
+		buffer, err = b.store.ShowImported(ctx, buffer.ID)
+		if err != nil {
+			return 0, "", "", err
+		}
+		changed = changed || !buffer.Closed
+	}
 	if kind == domain.BufferQuery && buffer.Closed {
 		buffer, err = b.store.SetBufferClosed(ctx, buffer.ID, false)
 		if err != nil {
@@ -816,7 +902,7 @@ func (b *Bouncer) bufferFor(ctx context.Context, running *network, target string
 	}
 	running.buffers[domain.Fold(name)] = buffer.ID
 	if changed {
-		b.hub.Publish(domain.BufferChanged{Buffer: buffer})
+		b.publishRooms(ctx, buffer)
 	}
 	return buffer.ID, name, kind, nil
 }

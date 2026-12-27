@@ -38,8 +38,10 @@ pub(super) fn height(rem: f32) -> f32 {
 
 /// What the app declares to Rune before the window opens.
 pub(super) fn declared(settings: &Value) -> Option<rune::Titlebar> {
-    chosen(settings)
-        .then(|| rune::Titlebar::new(height(settings::rem_of(settings))).own_frame(true))
+    chosen(settings).then(|| {
+        rune::Titlebar::new(height(settings::rem_of(&account::opening_look(settings))))
+            .own_frame(true)
+    })
 }
 
 fn arrow(s: &Window, key: &str, title: &str, glyph: &'static rune::Icon, back: bool) -> El {
@@ -119,7 +121,7 @@ pub(super) fn view(s: &Window, insets: rune::ChromeInsets, width: f32) -> El {
         .items_center()
         .preserve_focus_on_press(true)
         .window_drag();
-    if s.chat.auth == Auth::Open {
+    if s.chatting() {
         let gap = 0.25 * rem;
         let left = insets.leading + 2. * pad + 2. * ARROW * rem + gap;
         let right = insets.trailing + pad;

@@ -6,10 +6,11 @@ import type { Buffer } from "@/protocol"
 
 import { IconAction, useSession, useSessionState } from "../kit"
 import { Tabs } from "../primitives"
+import { SortableArea, type RowDrag } from "../sortable"
 import { useSidebar } from "./context"
 
-function UnreadNumber({ value, personal }: { value: number; personal: boolean }) {
-  return value > 0 ? <span aria-hidden className="phone-number badge" data-personal={personal ? "" : undefined}>{value > 999 ? "999+" : value}</span> : null
+function UnreadNumber({ badge }: { badge: { count: number; personal: boolean } | null }) {
+  return badge && <span aria-hidden className="phone-number badge" data-personal={badge.personal ? "" : undefined}>{badge.count > 999 ? "999+" : badge.count}</span>
 }
 
 export function PhoneMenu({ onOpen }: { onOpen: (started: number) => void }) {
@@ -23,7 +24,7 @@ export function PhoneMenu({ onOpen }: { onOpen: (started: number) => void }) {
       onClick={event => onOpen(event.timeStamp)}
     >
       <Menu aria-hidden />
-      {backBadge && <UnreadNumber value={backBadge.count} personal={backBadge.personal} />}
+      <UnreadNumber badge={backBadge} />
     </IconAction>
   )
 }
@@ -43,6 +44,8 @@ type Props = {
   channels: ReactNode
   direct: ReactNode
   quietAction: ReactNode
+  editButton: ReactNode
+  rows: RowDrag
   onJump: () => void
   search: OverviewSearch
   onAddNetwork: () => void
@@ -50,10 +53,16 @@ type Props = {
   onSettings: () => void
 }
 
-export function PhoneOverview({ current, overview, channels, direct, quietAction, onJump, search, onAddNetwork, onAppearance, onSettings }: Props) {
+export function PhoneOverview({ current, overview, channels, direct, quietAction, editButton, rows, onJump, search, onAddNetwork, onAppearance, onSettings }: Props) {
   const session = useSession()
   const marking = useSessionState(state => state.markingAll)
   const { counts, unread } = overview
+  const badges = {
+    channels: null,
+    direct: counts.directTab,
+    mentions: counts.mentions > 0 ? { count: counts.mentions, personal: true } : null,
+    history: null,
+  }
   const rooms = (entries: ReactNode) => (
     <>
       <div className="overview-tools">
@@ -67,12 +76,13 @@ export function PhoneOverview({ current, overview, channels, direct, quietAction
             Mark all read
           </button>
         )}
+        {editButton}
       </div>
       <div className="sidebar-scroll">
-        <div className="network-groups">
+        <SortableArea className="network-groups" rows={rows}>
           {entries}
           {quietAction}
-        </div>
+        </SortableArea>
       </div>
     </>
   )
@@ -87,12 +97,12 @@ export function PhoneOverview({ current, overview, channels, direct, quietAction
         </div>
         <Tabs.List className="sidebar-foot overview-dock" aria-label="Browse conversations">
           {tabs.map(({ key, label, icon: Icon }) => {
-            const count = key === "direct" || key === "mentions" ? counts[key] : 0
+            const badge = badges[key]
             return (
-              <Tabs.Trigger key={key} value={key} aria-description={count ? `${count} unread` : undefined}>
+              <Tabs.Trigger key={key} value={key} aria-description={badge ? `${badge.count} unread` : undefined}>
                 <span className="overview-icon">
                   <Icon aria-hidden size={20} />
-                  <UnreadNumber value={count} personal />
+                  <UnreadNumber badge={badge} />
                 </span>
                 <span>{label}</span>
               </Tabs.Trigger>

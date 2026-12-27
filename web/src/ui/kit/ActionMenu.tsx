@@ -21,11 +21,12 @@ export type Action = {
   readonly opensDialog?: boolean
   readonly takesFocus?: boolean
   readonly destructive?: boolean
+  readonly checked?: boolean | undefined
 }
 
 export type Actions = ReadonlyArray<ReadonlyArray<Action>>
 
-type ItemProps = { readonly variant: "default" | "destructive"; readonly onSelect: () => void; readonly children: ReactNode }
+type ItemProps = { readonly variant: "default" | "destructive"; readonly checked: boolean | undefined; readonly onSelect: () => void; readonly children: ReactNode }
 
 const openMenus = new Set<() => void>()
 
@@ -74,7 +75,7 @@ function Entries({ actions, Item, Separator, run }: {
     .flatMap((group, index) => [
       ...(index > 0 ? [<Separator key={`gap ${index}`} />] : []),
       ...group.map((action) => (
-        <Item key={action.label} variant={action.destructive === true ? "destructive" : "default"} onSelect={() => run(action)}>
+        <Item key={action.label} variant={action.destructive === true ? "destructive" : "default"} checked={action.checked} onSelect={() => run(action)}>
           <action.icon aria-hidden />
           {action.label}
         </Item>
@@ -196,9 +197,11 @@ type ButtonProps = {
   readonly className?: string
   readonly initiallyOpen?: boolean
   readonly waitForTap?: boolean
+  readonly align?: "start" | "end"
+  readonly edgeGap?: number
 }
 
-export function ActionMenuButton({ actions, label, className, initiallyOpen, waitForTap = false }: ButtonProps) {
+export function ActionMenuButton({ actions, label, className, initiallyOpen, waitForTap = false, align = "end", edgeGap = 0 }: ButtonProps) {
   const menu = useActionMenu(initiallyOpen)
   const tapping = useRef(false)
   if (!hasAny(actions)) return null
@@ -219,7 +222,7 @@ export function ActionMenuButton({ actions, label, className, initiallyOpen, wai
       >
         <Ellipsis aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={menu.closed}>
+      <DropdownMenuContent align={align} collisionPadding={edgeGap} onCloseAutoFocus={menu.closed}>
         <Entries actions={actions} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} run={menu.run} />
       </DropdownMenuContent>
     </DropdownMenu>

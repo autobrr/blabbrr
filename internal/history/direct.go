@@ -50,6 +50,11 @@ func (s *Store) SaveDirect(ctx context.Context, id domain.NetworkID, config doma
 	if err != nil {
 		return domain.Network{}, nil, fmt.Errorf("save direct connection: %w", err)
 	}
+	if id == 0 {
+		if err := reserveIDs(ctx, tx, saved.ID); err != nil {
+			return domain.Network{}, nil, err
+		}
+	}
 	var changed []domain.Buffer
 	open := func(name string, kind domain.BufferKind) error {
 		folded := domain.Fold(name)

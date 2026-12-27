@@ -134,8 +134,8 @@ fn playback() {
         &["meridian".to_owned(), "darcula".to_owned()],
         |v| v["theme"].as_str().unwrap().to_owned(),
     ) {
-        rt.state.settings["theme"] = view["theme"].clone();
-        rt.state.settings["light"] = json!(false);
+        rt.state.look["theme"] = view["theme"].clone();
+        rt.state.look["light"] = json!(false);
         rt.state.version += 1;
         rt.update(|_, tx| tx.focus("card-84-0", true));
         rt.frame(0.016);

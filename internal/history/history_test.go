@@ -40,6 +40,7 @@ func openRooms(t *testing.T) rooms {
 	if err != nil {
 		t.Fatal(err)
 	}
+	forgetReservedIDs(t, store.writer)
 	opened := rooms{store: store, reader: store.Reader()}
 	for name, room := range map[string]*domain.BufferID{"#lounge": &opened.lounge, "#help": &opened.help} {
 		buffer, _, err := store.EnsureBuffer(ctx, network.ID, name, domain.BufferChannel, false)
@@ -225,7 +226,8 @@ func TestConversationOrder(t *testing.T) {
 		}
 	}
 	move := func(id domain.BufferID, pinned bool, ordered ...domain.BufferID) error {
-		return r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+		_, err := r.store.OrderBuffers(ctx, id, domain.BuffersOrdered{Buffers: ordered, Pinned: pinned})
+		return err
 	}
 	if err := move(r.help, false, r.help, r.lounge); err != nil {
 		t.Fatal(err)

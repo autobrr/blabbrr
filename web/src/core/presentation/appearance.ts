@@ -34,12 +34,15 @@ export function resolveTarget(catalog: Catalog, choice: Choice, previewing: stri
 
 export const appearance = {
   title: "Appearance",
+  theme: "Theme",
   search: "Find a theme",
   hint: "Move through the list to try a theme on. It is kept when you pick it.",
   empty: "No theme has that name.",
   singleAccent: "One accent colour",
   inUse: "In use",
 } as const
+
+export const appearanceHeadings = { mode: "Color mode", accent: "Accent" } as const
 
 export const appearanceKeys = [
   { keys: ["↑", "↓"], meaning: "try on" },

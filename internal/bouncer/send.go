@@ -45,6 +45,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if already, err := b.reader.ByClientTag(ctx, request.ClientTag); err != nil || len(already) > 0 {
 		return Sent{Messages: already}, err
 	}
+	if deleted, err := b.reader.DeletedClientTag(ctx, request.ClientTag); err != nil {
+		return Sent{}, err
+	} else if deleted {
+		return Sent{}, fmt.Errorf("%w: this message was already sent in a conversation you deleted", ErrInvalid)
+	}
 	buffer, err := b.reader.BufferMeta(ctx, request.Buffer)
 	if err != nil {
 		return Sent{}, err
@@ -56,6 +61,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	parsed, err := parseCommand(text, buffer)
 	if err != nil {
 		return Sent{}, err
+	}
+	if request.ReplyTo != 0 && (parsed.kind == commandSay || parsed.kind == commandAction) {
+		if target, err := b.reader.Message(ctx, request.ReplyTo); err == nil && target.AudienceUnknown {
+			return Sent{}, ErrAudienceUnknown
+		}
 	}
 	switch parsed.kind {
 	case commandOpenQuery:
@@ -203,7 +213,7 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		}
 		tag := lineTag(clientTag, len(stored))
 		var message domain.Message
-		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
+		message, storeErr = finish(ctx, b, func(ctx context.Context) (domain.Message, error) {
 			return b.ingest(ctx, id, line, tag, replyTo)
 		})
 		if storeErr != nil {

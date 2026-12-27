@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct Keyring {
+pub(super) struct Keyring {
     items: Mutex<HashMap<String, String>>,
     block_removal: AtomicBool,
     prompt: Mutex<Option<mpsc::Receiver<()>>>,

@@ -1,5 +1,3 @@
-export const textKey = "snug.text"
-
 export function textStored(doc: Document, stored: string | null): void {
   let size: unknown
   try {
@@ -12,7 +10,6 @@ export function textStored(doc: Document, stored: string | null): void {
   }
 }
 
-export function textScript(key: string): string {
-  const stored = `(function(){try{return localStorage.getItem(${JSON.stringify(key)})}catch(error){return null}})()`
+export function textScript(stored: string): string {
   return `(${textStored.toString()})(document,${stored})`
 }

@@ -2,6 +2,15 @@ export type Needs = Readonly<Record<string, readonly string[]>>
 
 export const featureNeeds = {
   "search-zone": ["search.4"],
+  "mention-controls": ["excludeMentions"],
+  "conversation-order": ["moveConversation"],
+  "conversation-reset": ["resetConversations"],
+  "conversation-pins": ["pinConversation"],
+  "user-identity": [],
+  "conversation-close": ["closeChats"],
+  "shared-appearance": ["shareAppearance", "preferences"],
+  "shared-appearance-edits": ["changeAppearance"],
+  "soju-history": ["importSoju.2", "bringOldMessages"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

@@ -7,7 +7,7 @@ use reqwest::{
     cookie::{CookieStore, Jar},
     header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
@@ -62,6 +62,7 @@ pub struct Login {
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
     pub build: crate::Build,
+    pub appearance: Option<Value>,
 }
 
 static CODEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -176,6 +177,11 @@ pub(crate) struct Connection {
 
 pub fn same_server(left: &str, right: &str) -> bool {
     matches!((endpoint(left), endpoint(right)), (Ok(a), Ok(b)) if a == b)
+}
+
+pub fn site_of(server: &str) -> Option<String> {
+    let api = endpoint(server).ok()?;
+    Some(format!("{}/", api.strip_suffix("/api")?))
 }
 
 fn endpoint(server: &str) -> Result<String, String> {
@@ -387,6 +393,7 @@ impl Connection {
                     json!({
                         "op":"start", "preferred":login.preferred, "signedIn":signed_in, "site":site,
                         "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
+                        "appearance":login.appearance,
                     })
                     .into(),
                 ));
@@ -907,7 +914,6 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     fn upload_connection() -> (Connection, mpsc::Receiver<(u64, i32, String)>) {
         let (send, received) = mpsc::channel();
@@ -920,6 +926,7 @@ mod tests {
                 store: None,
                 preferred: None,
                 build: crate::Build::default(),
+                appearance: None,
             },
             move |event| {
                 if let Event::Input(Input::Response { id, status, body }) = event {
@@ -1433,6 +1440,7 @@ mod tests {
                 store: None,
                 preferred: None,
                 build: crate::Build::default(),
+                appearance: None,
             },
             move |event| {
                 tx.send(event).unwrap();

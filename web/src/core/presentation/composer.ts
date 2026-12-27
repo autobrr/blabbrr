@@ -9,7 +9,7 @@ export function recentSpeakers(timeline: Timeline | null) {
 }
 
 export function draftReply(message: Message): PendingReply {
-  return { to: message.id, nick: message.nick, snippet: message.reply?.body ?? message.text }
+  return { to: message.id, nick: message.nick, snippet: message.reply?.body ?? message.text, audienceUnknown: message.audienceUnknown }
 }
 
 export function replyTarget(speakers: readonly Message[], reply: number | null, direction: -1 | 1) {
@@ -35,18 +35,22 @@ const waitingPhases = {
   waiting: "is reconnecting",
 } as const
 
-export const replyBar = {
-  target: "Replying to",
-  label: "How to point at the message",
-  cancel: "Stop replying",
-  cancelHint: "Stop replying (Esc)",
-  choices: quoteChoices,
+export function replyBar(reply: PendingReply | null = null) {
+  return {
+    target: reply?.audienceUnknown ? "Message from" : "Replying to",
+    label: "How to point at the message",
+    cancel: "Stop replying",
+    cancelHint: "Stop replying (Esc)",
+    choices: quoteChoices,
+  }
 }
 
 export function replyExplanation(value: string | undefined) {
   const prefix = value?.trim()
   return prefix ? { before: "Recipients see ", prefix, after: " before your text." } : null
 }
+
+const blockedReply = "You can’t reply because soju didn’t save who could read this message. Close this bar to send a new message."
 
 export type ComposerUploads = { readonly access: "ready" | "setup" | "off"; readonly progress: UploadProgress | null; readonly mode?: ImageMode | null }
 
@@ -56,6 +60,7 @@ export function composerPanel(
   text: string,
   running: boolean,
   uploads: ComposerUploads = { access: "off", progress: null },
+  reply: PendingReply | null = null,
 ) {
   const phase = network?.phase ?? "connecting"
   const name = network?.name ?? "This network"
@@ -82,6 +87,7 @@ export function composerPanel(
   const command = server || isCommand(text) || operator !== null
   const delivery = command ? "Commands won’t be retried." : "What you send now goes out when it is back."
   const message = `Message ${buffer.name}`
+  const blocked = reply?.audienceUnknown ? blockedReply : null
   return {
     kind: "write",
     server,
@@ -90,7 +96,8 @@ export function composerPanel(
     label: server ? `Command for ${name}` : message,
     action: server ? "Run command" : "Send message",
     hint: "Send (Enter)",
-    disabled: running || text.trim() === "",
+    blocked,
+    disabled: running || blocked !== null || text.trim() === "",
     override: uploads.mode ? nextImage(uploads.mode) : null,
     attach: server ? null : ready ? attachment : uploads.access === "setup" ? { label: "Set up uploads", hint: "Add an upload destination in Settings", setup: true } : null,
     transfer,
@@ -104,6 +111,7 @@ type ComposerPort = {
   send(room: BufferId, draft: Draft): boolean
   command(room: BufferId, text: string): Promise<boolean>
   setConnected(network: NetworkId, connected: boolean): Promise<void>
+  drafting(room: BufferId): void
 }
 type CommandState =
   | { running: true; refusal: null }
@@ -148,6 +156,7 @@ export function createComposer(port: ComposerPort) {
   }
 
   function edited(room: BufferId, recalling = false) {
+    port.drafting(room)
     const recent = history.get(room)
     if (recent && !recalling) {
       recent.position = recent.lines.length
@@ -161,7 +170,7 @@ export function createComposer(port: ComposerPort) {
   async function submit(buffer: Buffer, network: NetworkStatus | null, draft: Draft | null, clear: () => void) {
     const room = buffer.id
     const text = draft?.text ?? ""
-    const panel = composerPanel(buffer, network, text, state(room).running)
+    const panel = composerPanel(buffer, network, text, state(room).running, undefined, draft?.replyTo)
     if (panel.disabled) return
     if (panel.kind === "write") {
       if (!draft) return

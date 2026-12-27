@@ -91,8 +91,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 	initial := struct {
 		bouncer.Snapshot
-		Uploads *destinationList `json:"uploads,omitzero"`
-	}{Snapshot: snapshot}
+		Features []string         `json:"features"`
+		Uploads  *destinationList `json:"uploads,omitzero"`
+	}{Snapshot: snapshot, Features: s.compat.Features}
 	var changes <-chan domain.Event
 	var lagged <-chan struct{}
 	if s.destinations != nil {
@@ -195,6 +196,11 @@ func (w *eventWriter) event(event domain.Event) error {
 		}
 		return w.message(event.Message)
 	case domain.BufferChanged:
+		if event.Order != nil {
+			if err := w.event(*event.Order); err != nil {
+				return err
+			}
+		}
 		return w.write("buffer", "", event.Buffer)
 	case domain.ReadChanged:
 		return w.write("read", "", event.State)
@@ -211,10 +217,14 @@ func (w *eventWriter) event(event domain.Event) error {
 		return w.write("preferences", "", event.Preferences)
 	case domain.BuffersOrdered:
 		return w.write("buffers-ordered", "", event)
+	case domain.ConversationsOrdered:
+		return w.write("conversations-ordered", "", event)
 	case domain.NetworksOrdered:
 		return w.write("networks-ordered", "", struct {
 			Networks []domain.NetworkID `json:"networks"`
 		}{event.Networks})
+	case domain.SojuJobChanged:
+		return w.write("soju-job", "", event.Job)
 	case domain.NetworkRemoved:
 		return w.write("network-removed", "", struct {
 			ID domain.NetworkID `json:"id"`

@@ -28,6 +28,28 @@ blabbrr now checks two sign-in passwords at a time and lets the others wait up t
 
 To try alerts, turn on notifications on your phone, write in a demo channel and lock the screen. One member answers within 3 seconds, and another mentions you 15 to 25 seconds after your last message.
 
+### Arrange channels and private chats
+
+You can now drag a channel or private chat to move it, pin it or put it back. On a touch screen, choose **Edit sidebar** first. Rearranging pins on one tab leaves the other tab’s pins in place.
+
+When you [move a channel or private chat](chat.md#arrange-channels-and-private-chats), new conversations go to the bottom of that list in the order they arrive. You can switch a single network’s channels or all of **Direct messages** back to alphabetical order. Your pins stay in place.
+
+### One list for all your pins
+
+You can now [arrange pinned channels and private chats](chat.md#arrange-your-pins) together across networks. Muted pins stay in **Pinned**.
+
+Pin a chat for the day and it goes back to its place when you unpin it. Pin it again and it returns to its spot among your pins. Closing a private chat also keeps its pin and position.
+
+When you update the server, a few names may change places if your devices sorted them differently. Updated apps follow the same order.
+
+If you roll back, [restore the backup you took before upgrading](upgrading.md#restart-and-check-the-clients). If you run the older server on the upgraded database, moves you make there can disappear the next time you upgrade.
+
+### Switch conversations from the keyboard
+
+In your browser and Rune, **Alt+↑** and **Alt+↓** now open the conversation above or below in the sidebar. To choose a message to reply to, use **Ctrl+↑** and **Ctrl+↓** instead. On Mac, switch with **Option** and choose a reply with **⌘** while the message box is empty.
+
+Press **Shift+Esc** to [mark all as read](chat.md#keyboard-shortcuts). It keeps your draft and leaves muted conversations and server messages alone.
+
 ### Names from a relay
 
 In a wide chat, a small icon now marks a name that comes through a relay, so “via” and the relay’s name no longer cut the name short. Point at the icon to see which relay it is.
@@ -35,6 +57,20 @@ In a wide chat, a small icon now marks a name that comes through a relay, so “
 ### Phone alerts after a quiet day
 
 A phone now keeps getting alerts when nobody mentions you in the first 24 hours after you turn on notifications. Before, its alerts stopped without a notice until you opened the app again.
+
+### Use the same appearance on your other devices
+
+Choose [**Share this device’s appearance**](chat.md#share-your-appearance-across-devices) in **Settings → Appearance** to give your other devices the same theme, color mode, accents, chat font and text size. Each device keeps any settings you’ve already changed there.
+
+For larger text on your laptop, set **Text size** to **This device only** before changing it. You can still share your theme and chat font. Choose [**Use shared default**](chat.md#keep-one-setting-on-this-device) to follow the shared text size again.
+
+### Keep your appearance on a shared computer
+
+On an updated server, the web and desktop apps remember your colors and text settings separately for each account. If you’ve customized blabbrr, [choose whether to keep those settings](chat.md#keep-your-appearance-after-an-update) the next time chat opens.
+
+### Choose a font for chat
+
+You can now [preview a chat font](chat.md#choose-a-chat-font) in **Settings → Appearance** and keep it when you switch themes. Your sidebar and menus keep the theme’s font. **Text size** moved here from **Interface**.
 
 ### One text font for the themes
 
@@ -62,6 +98,12 @@ The macOS disk image is now signed with an Apple Developer ID and notarized. It 
 
 The disk image now opens with a picture that shows where to drag blabbrr to install it.
 
+### Choose which notices and private chats count as mentions
+
+After a server update, sign-in notices and other network notices leave **Mentions**. You can still read them in the network window and find them in **Everywhere**. Personal invitations stay in **Mentions**.
+
+Use the network menu to [include matching notices](chat.md#choose-what-appears-in-mentions) on that network. You can also exclude a private chat from **Mentions** and keep its unread count. Both choices apply to your history and sync across devices.
+
 ### Mentions you have read
 
 A mention is now marked as read once you see it, for example when you open it from **Mentions** or a notification. Before, it stayed unread until you scrolled to the bottom of the conversation. Other messages in the conversation stay unread.
@@ -79,6 +121,14 @@ Add an S3-compatible bucket in **Settings → Uploads**. With external uploads e
 ### Run commands on connect
 
 In **Edit network**, turn on [Run commands on connect](chat.md#run-commands-on-connect) to run `/mode`, `/msg`, `/oper` and `/sajoin` in order after sign-in, even with every client closed. The list starts off on each network. Automatic `/oper` needs separate permission to save and reuse your operator password. Manual `/oper` stays temporary.
+
+### Close a private chat from the sidebar
+
+You can now close a private chat while you read another conversation. Point to the chat and choose **×**, or swipe left and tap **Close**. Closing it clears its unread count on all devices and keeps its history.
+
+### Close several private chats
+
+In [Manage direct messages](chat.md#close-several-private-chats), filter by network or nickname and select chats across several networks. You can include pins, unread chats and drafts. Check the totals before you close them. A message that arrives in the meantime keeps its chat open and unread.
 
 ### Delete a conversation
 

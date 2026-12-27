@@ -1,0 +1,91 @@
+# Reserve message IDs for older history
+
+A message ID is also a position. The clients page through a conversation by ID, resume a live connection after the last ID they saw and keep read positions as IDs. Mentions and search sort by it. When someone adds a network that soju already kept for them, blabbrr starts saving live messages at once, and older ones can no longer get lower IDs. The offline importers solve this by renumbering a copy of the database while blabbrr is stopped. That is too much to ask of a running server.
+
+So every network that is added in the app gets 2^28 message IDs, about 268 million, set aside below its first live message. Older messages go in from the top of that range downwards, newest first, across all conversations of the network. A live message never waits for them and never changes its ID.
+
+IDs have to stay below 2^53, because the web client and the shared session read them as JavaScript numbers. blabbrr stops reserving at half of that, which is after about 16 million added networks. A network added after that works but takes no older messages.
+
+## Considered Options
+
+- **Renumber the live messages when the older ones arrive.** Every client would have to throw away what it loaded, and live chat would wait while the database is rewritten.
+- **Sort by time instead of by ID.** Released clients page, resume and mark messages read by ID, and they stay supported for 12 months.
+- **Reserve a range for each conversation.** Mentions and search across a network would then list one conversation after the other instead of following time.
+- **Use negative IDs.** Released clients treat 0 as the start of history, so they would never ask for anything below it.
+
+## Consequences
+
+Older messages wait in the database until all conversations of the network have been fetched. Only then is the newest one known, and only then can they go in by time. Each step moves up to 128 messages with their search entries and the progress in one transaction, so a crash continues where it stopped.
+
+A message that arrived both ways is kept once, but only when blabbrr is sure. An older message is left out if live chat holds its copy, and in every doubtful case both stay, because a message that shows twice does less harm than one that is lost.
+
+blabbrr walks backwards from the newest older message. The same message ID, speaker and text always make a copy. Without IDs, a copy has the same speaker, text and time. soju's text logs have whole seconds and no message IDs, so there the copies also have to come in the same order. At the first message without a copy, the walk stops trusting times, and from there on only a message ID counts. It also stops where soju's clock went back, and a live message from after such a step proves nothing.
+
+A live message without a shared ID only counts if it was saved before that page of older messages was. soju stores a message before it sends it, so such a copy must turn up in that page or a later one.
+
+A message that you send from blabbrr normally comes back from the server with its time. When it does not come back within five seconds, or the connection drops first, blabbrr saves it with its own time and marks it. A marked message never stands in for an older one. If an older message has the same speaker and text and the two times are within a minute, both stay and the walk goes on, because the older one is probably the same message.
+
+This asks a few things of the fetch:
+
+- blabbrr is connected before the first page is asked for. Before a page is stored, every live message that soju sent before its answer is saved.
+- Pages are asked for with `CHATHISTORY BETWEEN` and an end far in the future. `AFTER` ends at the current time, so it hides messages after the clock has gone back.
+- A conversation is fetched until a page brings nothing. The store refuses to compare before that, and refuses a page that does not follow the last stored one. In a busy conversation the fetch picks a whole second shortly after now as the end and ignores anything later, so an empty page always comes. It ignores those itself, because soju's text log reader stops at the first message past the end it is given.
+- soju's text log reader gives up after 100 days without a file. An empty answer from further back than that means the fetch has to go on from 100 days later. A page that only moves the place does not finish the conversation. The reader also skips a message from exactly 00:00:00. Only a request backwards in time returns it. So where every time is a whole second, the fetch asks for each stretch in both directions and stores the backward answer when the two differ.
+- The place of a page is the time of its newest message and a fingerprint of each message from that time, because several messages can share it.
+- `CHATHISTORY TARGETS` returns at most 1,000 conversations, the oldest first. It counts detached channels and then leaves them out, so a page can be full and look short. A channel can also detach while the fetch is asking. So the fetch asks BouncerServ for every channel first, pages by time and stops at a page that had room for all channels. Channels that no page named are fetched by name. Only text logs, which have whole seconds, can list a channel under another name, that of its file. If soju does not name its channels, or has a thousand of them, the fetch stops after three pages without a new conversation and the job says that some messages could not be fetched.
+- Text logs list a conversation by the time its file was written. When they are restored without their times, more than 1,000 conversations can share one second. soju then picks 1,000 of them, and no request returns the rest. The job adds the others and says that some messages could not be fetched.
+- soju is asked without event playback. The store takes only messages, not joins and other activity.
+
+Some messages show twice: those from around a step of soju's clock, those before a message that only one side has, such as one from somebody blocked in soju, and those from around a lost connection. Your own messages can also show twice if soju stamps them itself and its clock differs from the server's, or if blabbrr never got them back from the server.
+
+soju lets ten messages through to the network at once and then one every two seconds, and signing in uses the same allowance. A message that waits longer than five seconds for that is saved with blabbrr's time and shows twice. Your own message and one that arrives within the same few milliseconds can be stored in the other order. In text logs, and on networks without message IDs, the messages before them that arrived both ways then show twice. The same happens with soju before 0.6.0, whose text logs have whole seconds while its live messages have milliseconds.
+
+Three rare cases can lose a message. All of them need the same person to write the same text twice at the same time, which means the same second in text logs and the same millisecond otherwise:
+
+- soju fails to store a live message, and the equal one is older.
+- soju returns something that blabbrr does not keep, such as a CTCP request, and its clock then goes back to the time of an equal message from before that.
+- The connection drops while old messages are fetched, and soju's clock goes back or differs from the server's. soju sends what was missed in order of time, so a message that belongs before the place of the fetch looks like an older one. Simulated chats that were built to be hard showed this twice in about 20 million.
+
+After a lost connection, live chat can hold a message twice. If an equal message from the same moment came before live chat began, one of the two live copies stands in for it. The number of messages is right, but that one shows slightly later than it was written.
+
+An earlier version gave each possible way to line up the two sides a score and took the best. Simulated chats showed that it lost messages in about 3% of the chats from text logs, and in 5 to 10% of all chats when the clock stepped. Better weights fixed some cases and broke others, because a score has to guess where the evidence runs out.
+
+A resumed connection skips the reserved IDs, so it never replays older messages as new ones. They count as read, keep their mentions and send no alerts.
+
+After copying older messages into a network offline, use the offline importer for any more history on that network. The app can only put messages below the first live line. Those copied offline go above the reserved IDs, so the offline importer releases an unused range as soon as it adds a message. A copy that adds nothing keeps it. A job that waited or had failed cannot go on after that, so it reads as unavailable and names the offline importer.
+
+Keep a backup from before the upgrade. Once blabbrr has filled a reserved range, an earlier server can replay old messages as new events or ask clients to reload. Restoring the backup also discards messages received since it was taken.
+
+Networks from before this change, and those that an offline importer creates, have no reserved IDs. They keep using the offline importers.
+
+### The job
+
+Each network that brings its older messages has one saved job: waiting, fetching, adding, and then done, failed or unavailable. The worker takes one network at a time. The pages, the place in each conversation and the state are in the user's database, so a restart continues with the next page and ends with the same result.
+
+The fetch uses a second connection with its own client name. Asking for `draft/chathistory` on the live connection would make soju stop replaying what that connection missed. soju's replay has a gap of its own, with or without this job: it skips a conversation that another client already used and in which blabbrr has received nothing live yet. A message that arrives there while blabbrr is disconnected stays in soju, unless the job fetches it later.
+
+soju asks for a receipt after every live message and repeats what has none after a reconnect. blabbrr answers once the message is saved, so a stop or a crash in between leaves it to be repeated. A receipt covers everything before it in that conversation, so a message that could not be saved holds back the later receipts of its conversation. soju repeats it after the next reconnect. soju repeats at most 4,000 messages, so blabbrr stops waiting once that many have followed. A stop asks soju for one last answer, saves everything before it, sends the receipts and takes nothing more, for at most two seconds. After a lost connection blabbrr still knows which saved messages have no receipt and skips them when soju repeats them. After a crash it does not, so messages from the last few milliseconds can show twice. A receipt that was sent but never reached soju has the same effect.
+
+soju asks for no receipt for what it repeats and takes it for delivered as it sends it. The IRC library hands over a conversation's repeat once it is complete. A crash or a lost connection before that can lose the whole repeat from live chat, although soju still holds it. The job reads the network's own encrypted login each time it connects and keeps no copy.
+
+A lost connection is tried again for five minutes. After that the job fails with a reason and keeps what it fetched, so Try again continues there. A soju that keeps messages in memory answers that it does not know the command, and that ends the job as unavailable. One conversation that soju cannot read fails the whole network, because the messages of a network are placed together. The reason names it.
+
+The job remembers which soju network it reads. When someone points the network at another one before the messages are added, the job drops what it fetched, with the empty conversations it made and nobody changed, and starts over, so the two never mix. The job checks this one last time in the step that starts the adding. A restart after that step goes on without soju. A soju that moves to another kind of message store between a failure and Try again looks the same, and messages from exactly 00:00:00 or behind a gap of 100 days can then stay behind.
+
+soju hands out at most 1,000 messages from one second. If a conversation holds more, the rest stays in soju and the job says that some messages could not be fetched.
+
+Adding rests four times as long as each step took, so live chat keeps most of the database.
+
+Conversations that only soju knows start hidden. When the messages are in place, private chats with a message from the last 30 days open. Channels that were left or detached stay hidden, because soju is not in them or was asked to keep them out of sight, and search finds them. A hidden channel opens with its first live message or join, unless the person left it here. A private chat that the person closes during the job stays closed.
+
+On networks that treat `nick[a]` and `nick{a}` as two people, blabbrr keeps both in one conversation. Their older messages then follow one another instead of mixing by time, and the ones that arrived both ways can show twice.
+
+A conversation tells the clients which change of its history only added older messages. A client that saw every change before it keeps what it shows and asks for more when the reader scrolls up. Older clients load the conversation again.
+
+## Replies to imported messages
+
+A reply can quote the original text. Preserve the channel rank when soju supplies it, so a reply to the operators stays with the operators. Text logs lose the rank. A public message and a message to the operators then look alike. A database can contain the same lines after a migration from text logs, and the IRC capabilities give no way to tell which storage soju uses.
+
+When a text log repeats a message we already have, compare its text without the rank and keep the original. For channel chat from soju history, a bare nick, a whole-second timestamp and no rank or message ID leave the audience unknown. Save that fact with the message, even after a restart or a move to direct IRC. Private chats and live messages keep their normal reply behavior.
+
+The server refuses both a reply plan and a send that names one of these messages as its reply target. That also protects someone using an older app. Web and Rune explain the restriction when the reader chooses Reply and keep the draft until the reader closes the reply bar. Sending a new message remains possible.

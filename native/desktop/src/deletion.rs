@@ -106,7 +106,7 @@ impl Window {
         } else {
             &prompt.confirm.label
         };
-        let dark = scheme(selected(&self.settings)) == "dark";
+        let dark = scheme(selected(&self.look)) == "dark";
         let mut confirm = settings::destructive_button("confirm-delete", label, rem, dark)
             .on_press(Self::submit_deletion);
         if !prompt.ready {

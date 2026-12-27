@@ -1,8 +1,22 @@
 import { emojiCatalog } from "@/core/emoji"
 import {
   catalog,
+  chatFontFor,
+  chatFontPanel,
+  type ChatFont,
+  type FontTrial,
+  fontPreview,
+  messageBody,
   matchingThemes,
   resolveTarget,
+  appearanceOffer,
+  appearanceScopes,
+  appearanceShare,
+  quickScope,
+  shownAppearance,
+  previousAppearance,
+  themeChoice,
+  textSizeFor,
   themeModes,
   type Choice,
   paletteGroups,
@@ -48,6 +62,7 @@ import {
   timelineJumps,
   buildRows,
   landingRow,
+  messageActions,
   type Docking,
   memberButton,
   placeName,
@@ -62,13 +77,22 @@ import {
   networkControls,
   sidebarFor,
   unreadTarget,
+  conversationTarget,
+  type Collapsed,
   quietPanel,
   conversationForm,
   operatorPanel,
   nickActions,
   roomMenu,
+  conversationDrop,
+  dragWords,
+  dropTargets,
   deletionFor,
   roomMoves,
+  orderReset,
+  canManageChats,
+  directChats,
+  type ChatView,
   searchPlan,
   searchHistory,
   searchCleanupRunning,
@@ -110,14 +134,18 @@ import {
   directMove,
   sojuLogin,
   sojuPicker,
+  sojuProgress,
+  startsWithProgress,
   startOfDay,
   withoutSite,
   withSite,
 } from "@/core/presentation"
+import { documentFor, documentStore, holding, type AppearanceAnswer, type AppearanceChoices, type AppearanceScope, type AppearanceSetting } from "@/core/appearance"
 import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
+import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -148,6 +176,8 @@ let storage: ReturnType<typeof createStorageEditor>
 let cachedStorage: ReturnType<typeof storagePanel> | undefined
 let session: Session
 let signingOut = false
+let savedAppearance: Record<string, unknown> = {}
+let appearanceSaved = false
 let site = ""
 let edition: Edition
 let last: {
@@ -254,8 +284,30 @@ export function configure(chosen: Edition) {
   api = chosen.api(serverApi)
 }
 
+type PreviousLook = Record<string, unknown>
+type SavedAppearance = Record<string, unknown> & {
+  readonly legacy?: { readonly server?: string; readonly username?: string; readonly previous?: PreviousLook }
+  readonly rolledBack?: { readonly server: string; readonly username: string; readonly previous: PreviousLook }
+}
+
+const choicesFrom = (previous: PreviousLook) =>
+  previousAppearance(catalog, { ...previous, size: typeof previous.size === "number" ? textSizes[previous.size] : previous.size })
+
+function appearanceDocument({ legacy, rolledBack, ...records }: SavedAppearance) {
+  const edits = rolledBack && choicesFrom(rolledBack.previous)
+  const saved = edits ? holding(records, rolledBack, edits) : records
+  if (!legacy?.previous) return legacy ? { ...saved, legacy } : saved
+  const { previous, ...owner } = legacy
+  const choices = choicesFrom(previous)
+  return choices ? { ...saved, legacy: { ...owner, choices } } : saved
+}
+
 type Input =
-  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "chooseAppearance"; change: AppearanceChoices }
+  | { op: "answerAppearance"; answer: AppearanceAnswer }
+  | { op: "shareAppearance" }
+  | { op: "scopeAppearance"; setting: AppearanceSetting; scope: AppearanceScope }
+  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; appearance?: SavedAppearance; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -278,11 +330,15 @@ type Input =
   | { op: "imageMode"; mode: ImageMode | null }
   | { op: "cancelUpload"; room: number }
   | { op: "attach"; room: number; picked: boolean; retry: number | null; files: { path: string; name: string; size: number; header: number[] | null }[] }
+  | { op: "manageChats" }
+  | { op: "chooseChats"; rooms: number[]; chosen: boolean }
+  | { op: "closeChats"; drafts: number[]; accepted?: number[] }
   | { op: "markMentions" }
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
   | { op: "pause"; room: number | null; minutes: number }
-  | { op: "orderBuffer"; room: number; pinned: boolean; over: number | null }
+  | { op: "orderBuffer"; room: number; pinned: boolean; over: ConversationMove | null }
+  | { op: "dropConversation"; room: number; move: ConversationMove }
   | { op: "open" | "warm"; room: number }
   | { op: "travel"; back: boolean }
   | { op: "followChannel"; room: number; channel: string }
@@ -318,6 +374,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       presets: async () => edition.presets(await api.presets()),
       signOut: async (): Promise<undefined> => {
         signingOut = true
+        session.forgetAppearance()
         session.stop()
         outstanding.clear()
         try {
@@ -334,6 +391,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: async (room, command) => { await session.submitForm(session.command(room, command)) },
+      resetConversations: (channelsOf) => session.submitForm(session.resetConversations(channelsOf)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
@@ -378,7 +436,14 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       },
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
-      importSoju: async (login, names) => ({ note: importedNetworks(await session.submitForm(session.importSoju(login, names))) }),
+      importSoju: async (login, names, history) => {
+        const count = await session.submitForm(session.importSoju(login, names, history || undefined))
+        return history ? { progress: true } : { note: importedNetworks(count) }
+      },
+      bringOldMessages: async (network) => {
+        await session.submitForm(session.bringOldMessages(network))
+        return { progress: true }
+      },
       pushKey: async () => {
         await refuseOutdated()
         return api.pushKey()
@@ -391,6 +456,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       markUnread: (buffer, from) => session.markUnread(buffer, from),
       muteBuffer: (buffer, muted) => session.mute({ buffer }, muted),
       muteNetwork: (network, muted) => session.mute({ network }, muted),
+      excludeMentions: (buffer, excluded) => session.excludeMentions(buffer, excluded),
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
     } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
@@ -427,7 +493,14 @@ export function input(raw: string) {
   switch (event.op) {
     case "start": {
       site = event.site
+      savedAppearance = documentFor(site, appearanceDocument(event.appearance ?? {}))
+      appearanceSaved = JSON.stringify(savedAppearance) !== JSON.stringify(event.appearance ?? {})
       session = createSession({
+        appearance: event.appearance && documentStore(savedAppearance, (saved) => {
+          savedAppearance = saved
+          appearanceSaved = true
+        }),
+        shownAppearance: (choices) => shownAppearance(catalog, choices),
         api, newTag, build: event.build, preferred: event.preferred, signedIn: event.signedIn, autobrrDialogs: event.autobrrDialogs === true,
         prepareUpload: (attachment, onCancel) => {
           if (attachment.header || !attachment.size) return Promise.resolve(attachment)
@@ -502,6 +575,10 @@ export function input(raw: string) {
       session.start()
       return
     }
+    case "chooseAppearance": session.chooseAppearance(event.change); return
+    case "answerAppearance": void session.answerAppearance(event.answer); return
+    case "shareAppearance": session.shareAppearance(); return
+    case "scopeAppearance": session.scopeAppearance(event.setting, event.scope); return
     case "restoreSends": { session.restoreSends(event.sends); return; }
     case "operator": void session.signInOperator(event.name, event.password); return
     case "answerAutobrr": session.answerAutobrr(event.accept); return
@@ -583,7 +660,14 @@ export function input(raw: string) {
       return
     }
     case "pause": session.pause(event.room, event.minutes); return
-    case "orderBuffer": session.orderBuffer(event.room, event.pinned, event.over ?? undefined); return
+    case "orderBuffer":
+      if (event.over) session.moveConversation(event.room, event.over)
+      else session.orderBuffer(event.room, event.pinned)
+      return
+    case "dropConversation": session.dropConversation(event.room, event.move); return
+    case "manageChats": session.manageChats(); return
+    case "chooseChats": session.chooseChats(event.rooms, event.chosen); return
+    case "closeChats": void session.closeChats(event.drafts, event.accepted); return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -643,6 +727,18 @@ function stageFor(state: SessionState) {
   return stage.kind === "welcome" ? { ...stage, description: edition.wording.welcome } : stage
 }
 
+function appearanceFor(state: SessionState) {
+  const { owner, choices, offer } = state.appearance
+  return {
+    owner, offer: appearanceOffer(offer), share: appearanceShare(state), scopes: appearanceScopes(catalog, state), ...themeChoice(catalog, choices),
+    font: chatFontFor(choices.font).id, size: textSizeFor(choices.size),
+  }
+}
+
+export function appearanceRecord() {
+  return JSON.stringify(savedAppearance)
+}
+
 export function drain() {
   const opened = session.followNotification()
   const previous = last?.state
@@ -689,7 +785,7 @@ export function drain() {
     completed, running: command?.running ?? false, refused: command !== null && command.refusal !== null,
     effects: effects.splice(0), notifications: notifications.splice(0), opened,
     delay: !signingOut && Number.isFinite(due) ? Math.max(0, Math.ceil(due - Date.now())) : null,
-    problem,
+    problem, appearanceSaved: appearanceSaved || undefined,
     transcript: transcript(timeline, preferences.statusMessages, roster.names, me, room),
     ...roomChanges(state, previous, day !== last?.day),
     networks: networks !== previous?.networks ? networks.map((network) => ({ ...network, initial: initialOf(network.name), controls: networkControls(network) })) : undefined,
@@ -697,6 +793,7 @@ export function drain() {
     preferences: preferences !== previous?.preferences ? preferences : undefined,
     target: landing, flash,
     view: state !== previous ? {
+      appearance: appearanceFor(state),
       auth: state.auth, username: state.username, active, link: state.link, synced: state.synced,
       upload: active === null ? null : uploadDialog(state.uploads.get(active) ?? null, state.attachmentMenu),
       outdated: state.outdated && outdatedPanel(state.outdated), support: state.support,
@@ -718,6 +815,7 @@ export function drain() {
   completed = undefined
   last = { state, name, me, day, room, command }
   problem = undefined
+  appearanceSaved = false
   return result
 }
 
@@ -727,7 +825,7 @@ export type QueryInput =
   | { kind: "finishCopy"; id: number; attempt: number; accepted: boolean }
   | { kind: "copySelection"; parts: [string, string][] }
   | { kind: "draftReply"; id: number }
-  | { kind: "composer"; text: string; prefix: string | null }
+  | { kind: "composer"; text: string; prefix: string | null; reply?: PendingReply | null }
   | ({ kind: "composerPaste" } & Parameters<typeof composerPaste>[0])
   | { kind: "attachLink"; text: string; caret: number | null; link: string }
   | { kind: "initialNetwork"; settings: NetworkSettings }
@@ -739,10 +837,13 @@ export type QueryInput =
   | { kind: "unavailable" }
   | { kind: "secure" }
   | { kind: "checkPassword"; lengths: Parameters<typeof checkPassword>[0]; same: boolean }
-  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number }
+  | { kind: "settings"; chosen: SettingsSection | null; split: boolean; size: number; device: "off" | "on" | "checking" | "enabling" | "blocked" | "unavailable"; now: number; look?: { theme: string; font: ChatFont["id"] } }
+  | { kind: "chatFont"; saved: ChatFont["id"]; trial: FontTrial | null; now: number }
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
+  | { kind: "orderReset"; channelsOf: number | null }
+  | { kind: "directChats"; drafts: number[]; view?: ChatView }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
@@ -752,7 +853,9 @@ export type QueryInput =
   | { kind: "anchor"; id: number }
   | { kind: "conversation"; id: number; privateChat: boolean; name: string; key: string; saving: boolean }
   | { kind: "nickActions"; nick: string }
-  | { kind: "roomMenu"; id: number }
+  | { kind: "roomMenu"; id: number; collapsed?: Collapsed }
+  | { kind: "conversationDrag"; id: number; collapsed: Collapsed }
+  | { kind: "conversationDrop"; id: number; collapsed: Collapsed; list: string; index: number }
   | { kind: "deletion"; id: number; messages: number | null }
   | { kind: "channelPanel"; id: number; drafts: ChannelDrafts }
   | { kind: "people"; filter: string }
@@ -760,12 +863,14 @@ export type QueryInput =
   | { kind: "directMove"; draft: directMove.Draft; working: boolean }
   | { kind: "directStep"; draft: directMove.Draft; stage: string }
   | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
+  | { kind: "sojuProgress" }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
   | { kind: "whole"; draft: networkSetup.Draft; key: string }
   | { kind: "wheel"; origin: Pane; dx: number; at: number }
   | { kind: "quiet"; room: number | null }
   | { kind: "unreadTarget"; backwards: boolean }
+  | { kind: "conversationTarget"; collapsed: Collapsed; backwards: boolean }
   | { kind: "jump"; query: string; docking: Docking | null }
   | { kind: "appendSearchFilter"; text: string; example: string }
   | { kind: "appendMention"; text: string; nick: string }
@@ -820,7 +925,9 @@ export function answer(request: QueryInput) {
     const status = {
       off: "off", enabling: "off", on: "on", checking: "checking", blocked: "systemBlocked", unavailable: "unsupported",
     } as const
-    const summaries = settingsSummaries(state, size, pings.get().words.length, status[request.device])
+    const theme = catalog.themes.find((entry) => entry.id === request.look?.theme)?.name ?? null
+    const look = { theme, font: chatFontFor(request.look?.font).id, size }
+    const summaries = settingsSummaries(state, look, pings.get().words.length, status[request.device])
     const menu = sections.map((item) => ({ ...item, summary: summaries[item.id] }))
     const example = panel.shown === "chat"
       ? buildRows(statusExample(request.now), null, null, state.preferences.statusMessages).flatMap((row) => {
@@ -860,26 +967,49 @@ export function answer(request: QueryInput) {
       variation,
       swatch: choice.mode === "system" ? system : choice.mode,
       modes: themeModes(theme, choice.mode, system),
+      scope: quickScope(catalog, session.getState(), theme.id),
     }
+  }
+  if (request.kind === "chatFont") {
+    const { active, timelines, buffers, networks, roster } = session.getState()
+    const room = buffers.find((entry) => entry.id === active)
+    const timeline = active === null ? undefined : timelines.get(active)
+    const nicks = trackNicks(transcriptNames(room, roster.names), networks.find((entry) => entry.id === room?.network)?.nick ?? "").find
+    const lines = fontPreview(timeline ? messagesOf(timeline) : [], request.now)
+    const rows = buildRows(lines, null, null, "hidden")
+      .filter((row) => row.kind === "message")
+      .map((row, first) => ({
+        first, lead: row.lead, mark: row.lead ? roleMark(row.message.role) : null,
+        actions: messageActions(row.message, row.showReply), ...messageBody(row.message, row.showReply, nicks), previews: [],
+      }))
+    const saved = chatFontFor(request.saved).id
+    return { ...chatFontPanel(saved, request.trial), saved, lines, rows }
   }
   if (request.kind === "appendSearchFilter") return appendSearchFilter(request.text, request.example)
   if (request.kind === "appendMention") return appendMention(request.text, request.nick)
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
   if (request.kind === "directMove") return directMove.panel(request.draft, request.working, edition.wording)
   if (request.kind === "soju") {
-    return request.networks === null
-      ? sojuLogin(request.working, edition.wording)
-      : sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording)
+    if (request.networks === null) return sojuLogin(request.working, edition.wording)
+    const { support, sojuJobs } = session.getState()
+    return sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording, support["soju-history"] ? sojuJobs : null)
+  }
+  if (request.kind === "sojuProgress") {
+    const { networks, sojuJobs } = session.getState()
+    return { ...sojuProgress(sojuJobs, networks, edition.wording), starts: startsWithProgress(sojuJobs) }
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)
   if (request.kind === "whole") return networkSetup.startWhole(request.draft, request.key)
-  const { active, timelines, buffers, networks, preferences, roster } = session.getState()
+  const { active, timelines, buffers, networks, preferences, roster, support } = session.getState()
+  const mentionControls = support["mention-controls"]
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
-    return section ? networkMenu(section, request.folded) : []
+    return section ? networkMenu(section, request.folded, mentionControls, support["conversation-reset"]) : []
   }
+  if (request.kind === "orderReset") return orderReset(session.getState(), request.channelsOf)
+  if (request.kind === "directChats") return directChats(session.getState(), session.unfinished, request.drafts, (ts) => dayLabel(ts, Date.now()), request.view)
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
     const room = buffers.find((entry) => entry.id === active)
@@ -903,8 +1033,17 @@ export function answer(request: QueryInput) {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)
     if (!room || !network) return null
-    const peers = buffers.filter((entry) => !entry.closed && entry.network === room.network && entry.kind === room.kind)
-    return roomMenu(room, network, preferences, roomMoves(room, peers, peers.indexOf(room)))
+    return roomMenu(room, network, preferences, { ...roomMoves(session.getState(), room.id, request.collapsed ?? { overview: false, networks: [] }), mentionControls })
+  }
+  if (request.kind === "conversationDrag" || request.kind === "conversationDrop") {
+    const { id, collapsed } = request
+    const name = buffers.find((entry) => entry.id === id)?.name ?? ""
+    if (request.kind === "conversationDrag") {
+      const targets = dropTargets(session.getState(), collapsed, id)
+      return targets.length ? { targets, lifted: dragWords.lifted(name), back: dragWords.back(name) } : null
+    }
+    const drop = conversationDrop(session.getState(), collapsed, id, request.list, request.index)
+    return drop?.move ? { ...drop, over: dragWords.over(name, drop.place), dropped: dragWords.dropped(name, drop.place) } : drop
   }
   if (request.kind === "deletion") return deletionFor(buffers, networks, request.id, request.messages)
   if (request.kind === "previewOptions") {
@@ -920,9 +1059,12 @@ export function answer(request: QueryInput) {
     const target = unreadTarget(networks, buffers, active, preferences.gatherMuted, request.backwards)
     return target && [target.room, target.after]
   }
+  if (request.kind === "conversationTarget") {
+    return conversationTarget(networks, buffers, active, preferences.gatherMuted, request.collapsed, request.backwards)
+  }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges, canManageChats({ buffers, support }))
   }
   if (!room) return null
   if (request.kind === "gif") {
@@ -953,10 +1095,10 @@ export function answer(request: QueryInput) {
     const network = networks.find((entry) => entry.id === room.network) ?? null
     const { running, refusal } = composer.state(room.id)
     const state = session.getState()
-    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode })
+    const panel = composerPanel(room, network, request.text, running, { access: uploadAccess(state), progress: state.uploads.get(room.id) ?? null, mode: state.imageMode }, request.reply)
     return {
       ...panel, error: refusal, checkingUploads: state.localHosting.status === "checking",
-      reply: request.prefix === null ? null : { ...replyBar, plan: replyExplanation(request.prefix) },
+      reply: request.prefix === null ? null : { ...replyBar(request.reply), plan: replyExplanation(request.prefix) },
     }
   }
   if (request.kind === "people" || request.kind === "moderation") {

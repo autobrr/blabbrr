@@ -14,7 +14,7 @@ export type Target = { readonly row: MessageId | "latest"; readonly unread?: boo
 
 export type PendingStatus = "sending" | "waiting" | "sent" | "failed"
 
-export type PendingReply = { readonly to: MessageId; readonly nick: string; readonly snippet: string }
+export type PendingReply = { readonly to: MessageId; readonly nick: string; readonly snippet: string; readonly audienceUnknown?: boolean }
 
 export type Draft = { readonly text: string; readonly quote: QuoteMode; readonly replyTo?: PendingReply }
 
@@ -65,6 +65,7 @@ export type TimelineEvent =
   | { type: "live"; message: Message }
   | { type: "gap"; head: MessageId }
   | { type: "expired"; head: MessageId; through: MessageId; mention?: MessageId }
+  | { type: "olderAdded" }
   | { type: "revised"; messages: readonly Message[] }
   | { type: "follow"; following: boolean }
   | { type: "jump"; id: MessageId; marker?: "visible" | "missing" }
@@ -247,6 +248,11 @@ export function reduce(timeline: Timeline, event: TimelineEvent): Timeline {
       const anchor = loaded.find(retained)?.id
       return anchor === undefined ? kept : { ...kept, load: { kind: "around", id: anchor }, following: false }
     }
+    case "olderAdded":
+      if (timeline.status !== "ready" || oldestId(timeline) === null) {
+        return replaceWindow(timeline, { ...timeline.load })
+      }
+      return { ...timeline, load: { ...timeline.load }, hasOlder: true, inflight: idle, failed: { ...timeline.failed, older: false } }
     case "gap":
       return {
         ...timeline,
@@ -389,7 +395,18 @@ function revised(timeline: Timeline, messages: readonly Message[]): Timeline {
   if (!tailChanged && chunks.every((chunk, index) => chunk === timeline.chunks[index])) {
     return timeline
   }
-  return { ...timeline, chunks, edge: edge.kind === "detached" && tail !== null ? { ...edge, tail } : edge }
+  const next = { ...timeline, chunks, edge: edge.kind === "detached" && tail !== null ? { ...edge, tail } : edge }
+  const change = unseenMentions(next) - unseenMentions(timeline)
+  return change === 0 ? next : { ...next, unseen: { ...next.unseen, mentions: Math.max(0, next.unseen.mentions + change) } }
+}
+
+function unseenMentions(timeline: Timeline): number {
+  const { edge, unseen } = timeline
+  if (unseen.count === 0) return 0
+  const lines = messagesOf(timeline)
+  const newest = lines.at(-1)?.id ?? 0
+  if (edge.kind === "detached") lines.push(...edge.tail.filter((message) => message.id > newest))
+  return lines.filter((message) => !message.self && isConversational(message.kind)).slice(-unseen.count).filter((message) => message.highlight).length
 }
 
 function showLatest(timeline: Timeline): Timeline {

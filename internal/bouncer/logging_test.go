@@ -25,6 +25,7 @@ func TestEventLoggingFiltersEachDestinationBeforeBatching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := savedHead(t, b)
 	second := networkSink{ctx: ctx, bouncer: b, id: other.ID}
 	send := func(s networkSink, target string, k domain.MessageKind, text string) {
 		s.Line(ircconn.Line{Target: target, Kind: k, Nick: "ivy", Text: text, Time: time.Now()})
@@ -80,10 +81,10 @@ func TestEventLoggingFiltersEachDestinationBeforeBatching(t *testing.T) {
 	}
 	send(first, "#lounge", "join", "after")
 	head, err := perform(ctx, b, b.reader.Head)
-	if err != nil || head != 136 {
+	if err != nil || head != before+136 {
 		t.Fatal(head, err)
 	}
-	var sent domain.MessageID = 2
+	sent := before + 2
 	unlogged := make(map[domain.MessageKind]int)
 	for len(events.Events()) > 0 {
 		switch item := (<-events.Events()).(type) {
@@ -125,6 +126,7 @@ func TestEventLoggingFiltersEachDestinationBeforeBatching(t *testing.T) {
 
 func TestSkippedEventsPreserveJoinedFeedAndLiveOrder(t *testing.T) {
 	b, sink, password := feedFixture(t)
+	before := savedHead(t, b)
 	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	if err := b.SetLogging(ctx, history.LoggingChange{Rule: history.EventRule{"join": "skip", "quit": "skip", "kick": "skip"}}); err != nil {
@@ -160,7 +162,7 @@ func TestSkippedEventsPreserveJoinedFeedAndLiveOrder(t *testing.T) {
 		t.Fatal(len(page), complete, err)
 	}
 	for i, got := range page {
-		if got.ID != domain.MessageID(i+1) || got.Text != "announce "+strconv.Itoa(i) {
+		if got.ID != before+domain.MessageID(i+1) || got.Text != "announce "+strconv.Itoa(i) {
 			t.Fatal(i, got)
 		}
 	}
@@ -169,6 +171,7 @@ func TestSkippedEventsPreserveJoinedFeedAndLiveOrder(t *testing.T) {
 func TestEventRuleSurvivesRestartWithoutSavingPlayback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.db")
 	var id domain.NetworkID
+	var before domain.MessageID
 	for pass := range 3 {
 		if !t.Run(strconv.Itoa(pass), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
@@ -195,7 +198,7 @@ func TestEventRuleSurvivesRestartWithoutSavingPlayback(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				id = n.ID
+				id, before = n.ID, savedHead(t, b)
 				if err := b.SetLogging(ctx, history.LoggingChange{Network: id, Rule: history.EventRule{"part": "skip"}}); err != nil {
 					t.Fatal(err)
 				}
@@ -208,7 +211,7 @@ func TestEventRuleSurvivesRestartWithoutSavingPlayback(t *testing.T) {
 			sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindPart, Nick: "ivy", Text: "unrecorded", Time: time.Unix(42, 0), Quiet: true})
 			sink.Line(ircconn.Line{Target: "#lounge", Kind: domain.KindNotice, Nick: "ivy", Text: "recorded", Time: time.Unix(43, 0), Quiet: true})
 			head, err := perform(ctx, b, b.reader.Head)
-			if err != nil || head != domain.MessageID(pass) {
+			if err != nil || head != before+domain.MessageID(pass) {
 				t.Fatal(head, err)
 			}
 			hits, err := b.reader.Search(ctx, history.SearchRequest{Text: "unrecorded", Limit: 10})
