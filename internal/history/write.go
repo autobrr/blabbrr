@@ -316,6 +316,11 @@ func (s *Store) Append(ctx context.Context, drafts ...Draft) ([]domain.Message, 
 		if err != nil {
 			return nil, rollbackAppend(tx, err)
 		}
+		if message.Reply == nil && message.Origin.ReplyTo != "" && message.Kind.Conversational() {
+			if err := (question{message.Buffer, message.Origin.ReplyTo}).await(ctx, tx, message.ID); err != nil {
+				return nil, rollbackAppend(tx, err)
+			}
+		}
 		messages = append(messages, message)
 	}
 	window := rows.received / 300 * 300
