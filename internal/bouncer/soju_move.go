@@ -828,6 +828,7 @@ func (w *sojuMove) finish(ctx, saveCtx context.Context, session *ircconn.Session
 		return errSendingOnce
 	}
 	config := movedConfig(b.configOf(running), w.plan.Config)
+	saved := b.place(ctx, nil)
 	done, err := b.store.FinishSojuMove(saveCtx, w.network, config, trial.leftOutLocked())
 	if err != nil {
 		return cmp.Or(context.Cause(saveCtx), err)
@@ -835,8 +836,8 @@ func (w *sojuMove) finish(ctx, saveCtx context.Context, session *ircconn.Session
 	w.move.SojuMove = done.Move
 	for _, room := range done.Emptied {
 		maps.DeleteFunc(running.buffers, func(_ string, id domain.BufferID) bool { return id == room })
-		b.hub.Publish(domain.BufferRemoved{ID: room, Network: w.network})
 	}
+	b.publishRemoval(w.network, saved, done.Emptied...)
 	b.goDirectLocked(ctx, running, config, session, trial, done.Rooms)
 	b.releaseSends(running)
 	b.hub.Publish(domain.SojuMoveChanged{Move: done.Move})

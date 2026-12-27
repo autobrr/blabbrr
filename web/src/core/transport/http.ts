@@ -1,6 +1,7 @@
 import {
   destination, uploadGrant, sameVersion, validAddress, type Destination, type DestinationChange, type UploadVersion,
   cleanupPreview,
+  closedChats,
   cleanupStatus,
   deletionSize,
   type CleanupRequest,
@@ -10,6 +11,8 @@ import {
   storageReport,
   retentionPreview,
   type StorageReport,
+  type ConversationMove,
+  type PinChange,
   type LoggingChange,
   type ChannelType,
   type RetentionChange,
@@ -54,6 +57,8 @@ import {
   type Attachment,
   type Buffer,
   type BufferId,
+  type ChatState,
+  type ClosedChats,
   type MemberList,
   type ChannelSettings,
   type LinkPreview,
@@ -70,6 +75,7 @@ import {
   type PageCursor,
   type Preferences,
   type PreferencesChange,
+  type SharedAppearance,
   type PreviewChoice,
   type PresetCatalog,
   type QuoteMode,
@@ -238,11 +244,16 @@ export type Api = {
   readonly markUnread: (buffer: BufferId, from: MessageId) => Promise<ReadState>
   readonly muteFor: (buffer: BufferId, minutes: number) => Promise<Buffer | null>
   readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer | null>
+  readonly excludeMentions: (buffer: BufferId, excluded: boolean) => Promise<Buffer | null>
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer | null>
   readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview | null>
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
   readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
   readonly orderBuffers: (room: BufferId, buffers: readonly BufferId[], pinned: boolean) => Promise<void>
+  readonly moveConversation: (room: BufferId, move: ConversationMove) => Promise<void>
+  readonly pinConversation: (room: BufferId, change: PinChange) => Promise<void>
+  readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
+  readonly closeChats: (chats: readonly ChatState[]) => Promise<ClosedChats>
   readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
   readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
   readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
@@ -280,6 +291,9 @@ export type Api = {
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
+  readonly preferences: () => Promise<Preferences>
+  readonly shareAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
+  readonly changeAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
@@ -570,11 +584,18 @@ export function createApi(options: ApiOptions = {}): Api {
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted } }),
+    excludeMentions: (buffer, excluded) => request("PUT", `/api/buffers/${buffer}/mentions`, listedBuffer, { body: { excluded } }),
     choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, listedBuffer, { body: { previews: choice ?? "" } }),
     linkPreview: previewLookup(exchange),
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),
+    moveConversation: (room, move) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: move }),
+    pinConversation: (room, change) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: change }),
+    resetConversations: (channelsOf) => request("POST", "/api/conversations/reset", nothing, {
+      body: channelsOf === null ? { list: "direct" } : { list: "channels", network: channelsOf },
+    }),
+    closeChats: async (chats) => (await request("POST", "/api/conversations/close", closedChats, { body: { chats }, timeoutMs: 20_000 })).chats,
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     deletionSize: (buffer, signal) => request("GET", `/api/buffers/${buffer}/deletion`, deletionSize, { signal }),
@@ -603,6 +624,9 @@ export function createApi(options: ApiOptions = {}): Api {
       emojiTone: change.emojiTone === undefined ? preferences.shape.emojiTone : preferences.shape.emojiTone.unwrap(),
       emoticons: change.emoticons === undefined ? preferences.shape.emoticons : preferences.shape.emoticons.unwrap(),
     }), { body: change }),
+    preferences: () => request("GET", "/api/preferences", preferences),
+    shareAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { shareAppearance: { userId, choices } } }),
+    changeAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { changeAppearance: { userId, choices } } }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")

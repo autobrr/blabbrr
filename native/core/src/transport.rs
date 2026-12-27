@@ -7,7 +7,7 @@ use reqwest::{
     cookie::{CookieStore, Jar},
     header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
@@ -62,6 +62,7 @@ pub struct Login {
     pub store: Option<Arc<dyn SessionStore>>,
     pub preferred: Option<u64>,
     pub build: crate::Build,
+    pub appearance: Option<Value>,
 }
 
 static CODEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -160,6 +161,7 @@ fn file_body(file: Arc<std::fs::File>, size: u64) -> reqwest::Body {
 
 pub(crate) struct Connection {
     client: Client,
+    pool_suspect: bool,
     name: HeaderValue,
     api: String,
     notify: Arc<Notify>,
@@ -175,6 +177,11 @@ pub(crate) struct Connection {
 
 pub fn same_server(left: &str, right: &str) -> bool {
     matches!((endpoint(left), endpoint(right)), (Ok(a), Ok(b)) if a == b)
+}
+
+pub fn site_of(server: &str) -> Option<String> {
+    let api = endpoint(server).ok()?;
+    Some(format!("{}/", api.strip_suffix("/api")?))
 }
 
 fn endpoint(server: &str) -> Result<String, String> {
@@ -319,6 +326,25 @@ fn upload_client() -> reqwest::ClientBuilder {
         .connect_timeout(Duration::from_secs(6))
 }
 
+/// How long an event stream may stay silent before its read ends and lets go of
+/// the connection. The shared client gives up on a silent stream after 40 s.
+const STREAM_SILENCE: Duration = Duration::from_secs(45);
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn server_client(name: &HeaderValue, jar: &Arc<Jar>, silence: Duration) -> reqwest::Result<Client> {
+    Client::builder()
+        .default_headers(HeaderMap::from_iter([(
+            HeaderName::from_static(CLIENT_HEADER),
+            name.clone(),
+        )]))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .cookie_provider(jar.clone())
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(silence)
+        .build()
+}
+
 impl Connection {
     pub fn connect(
         login: Login,
@@ -329,17 +355,7 @@ impl Connection {
         let jar = Arc::new(Jar::default());
         let name = HeaderValue::from_str(&format!("{}/{}", login.client, login.build.version))
             .map_err(|_| "Couldn’t read this build’s version")?;
-        let client = Client::builder()
-            .default_headers(HeaderMap::from_iter([(
-                HeaderName::from_static(CLIENT_HEADER),
-                name.clone(),
-            )]))
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .cookie_provider(jar.clone())
-            .connect_timeout(Duration::from_secs(6))
-            .timeout(Duration::from_secs(15))
-            .build()
+        let client = server_client(&name, &jar, STREAM_SILENCE)
             .map_err(|_| "Couldn’t start the HTTP client")?;
         let notify: Arc<Notify> = Arc::new(notify);
         let (timer, rx) = mpsc::channel();
@@ -347,6 +363,7 @@ impl Connection {
         thread::spawn(move || clock(rx, target));
         let connection = Self {
             client,
+            pool_suspect: false,
             name,
             api: api.clone(),
             notify,
@@ -376,6 +393,7 @@ impl Connection {
                     json!({
                         "op":"start", "preferred":login.preferred, "signedIn":signed_in, "site":site,
                         "autobrrDialogs":login.autobrr_dialogs, "build":login.build,
+                        "appearance":login.appearance,
                     })
                     .into(),
                 ));
@@ -405,8 +423,10 @@ impl Connection {
                 self.client.get(format!("{}/previews/{token}", self.api))
             }
         };
+        let client = self.client.clone();
         thread::spawn(move || {
             let result = req
+                .timeout(PICTURE_TIMEOUT)
                 .send()
                 .and_then(Response::error_for_status)
                 .ok()
@@ -417,6 +437,7 @@ impl Connection {
                     (bytes.len() <= MAX as usize).then_some(bytes)
                 });
             done(result);
+            drop(client);
         });
     }
     pub fn hold(&mut self, handle: String, file: Attachment) {
@@ -520,8 +541,12 @@ impl Connection {
             Effect::Result { id, error, value } => {
                 (self.notify)(Event::Response(id, error.map_or(Ok(value), Err)))
             }
-            Effect::Hangup => self.stream = None,
+            Effect::Hangup => {
+                self.stream = None;
+                self.pool_suspect = true;
+            }
             Effect::Stream { id, path } => {
+                self.replace_suspect_pool();
                 let lease = Arc::new(());
                 let token = Arc::downgrade(&lease);
                 self.stream = Some(lease);
@@ -529,8 +554,7 @@ impl Connection {
                 let req = self
                     .client
                     .get(self.url(&path))
-                    .header(ACCEPT_ENCODING, "identity")
-                    .timeout(Duration::from_secs(86400));
+                    .header(ACCEPT_ENCODING, "identity");
                 thread::spawn(move || {
                     let inbox = Inbox::default();
                     let mut deliver = |kind, data| {
@@ -576,6 +600,9 @@ impl Connection {
                     );
                     return;
                 }
+                if session != Some(SessionChange::Clear) {
+                    self.replace_suspect_pool();
+                }
                 let timeout = Duration::from_millis(timeout_ms);
                 let mut req = self
                     .client
@@ -588,6 +615,7 @@ impl Connection {
                 if let Some(body) = body {
                     req = req.json(&body)
                 }
+                let client = self.client.clone();
                 let target = Arc::downgrade(&self.notify);
                 let (finished, finishing) = mpsc::channel::<()>();
                 let earlier = session
@@ -635,7 +663,8 @@ impl Connection {
                     {
                         send(Event::Notice("Couldn’t update the system keyring.".into()));
                     }
-                    send(Event::Input(Input::Response { id, status, body }))
+                    send(Event::Input(Input::Response { id, status, body }));
+                    drop(client);
                 });
             }
         }
@@ -709,6 +738,16 @@ impl Connection {
                 send(Event::Input(Input::Response { id, status, body }));
             }
         });
+    }
+    fn replace_suspect_pool(&mut self) {
+        if !self.pool_suspect {
+            return;
+        }
+        if let Ok(client) = server_client(&self.name, &self.jar, STREAM_SILENCE) {
+            let retired = std::mem::replace(&mut self.client, client);
+            thread::spawn(move || drop(retired));
+            self.pool_suspect = false;
+        }
     }
     fn url(&self, path: &str) -> String {
         format!(
@@ -875,7 +914,6 @@ fn clock(rx: mpsc::Receiver<Option<u64>>, notify: Weak<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     fn upload_connection() -> (Connection, mpsc::Receiver<(u64, i32, String)>) {
         let (send, received) = mpsc::channel();
@@ -888,6 +926,7 @@ mod tests {
                 store: None,
                 preferred: None,
                 build: crate::Build::default(),
+                appearance: None,
             },
             move |event| {
                 if let Event::Input(Input::Response { id, status, body }) = event {
@@ -897,6 +936,183 @@ mod tests {
         )
         .unwrap();
         (connection, received)
+    }
+
+    fn get(id: u64, path: &str, session: Option<SessionChange>) -> Effect {
+        Effect::Http {
+            id,
+            method: "GET".into(),
+            path: path.into(),
+            body: None,
+            file: None,
+            size: None,
+            media_type: None,
+            provider: None,
+            timeout_ms: 2_000,
+            session,
+        }
+    }
+
+    fn kept_alive_server() -> (String, mpsc::Receiver<(usize, String, std::net::TcpStream)>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/api", listener.local_addr().unwrap());
+        let (seen, requests) = mpsc::channel();
+        thread::spawn(move || {
+            for (number, stream) in listener.incoming().enumerate() {
+                let (stream, seen) = (stream.unwrap(), seen.clone());
+                thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    loop {
+                        let head: Vec<String> = lines
+                            .by_ref()
+                            .map_while(Result::ok)
+                            .take_while(|line| !line.is_empty())
+                            .collect();
+                        if head.is_empty() {
+                            return;
+                        }
+                        let _ = seen.send((number, head.join("\n"), stream.try_clone().unwrap()));
+                    }
+                });
+            }
+        });
+        (api, requests)
+    }
+
+    fn answer(mut stream: &std::net::TcpStream, headers: &str) {
+        use std::io::Write;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\n{headers}Content-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_reconnect_leaves_the_old_connections_and_finishes_their_requests() {
+        let (mut connection, received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        let request = || requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        let status = || {
+            let (id, status, _) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+            (id, status)
+        };
+
+        connection.perform(get(1, "/api/first", None));
+        let (first, _, stream) = request();
+        answer(&stream, "Set-Cookie: session=kept; Path=/\r\n");
+        assert_eq!(status(), (1, 200));
+        connection.perform(get(2, "/api/slow", None));
+        let (reused, _, slow) = request();
+        assert_eq!(reused, first);
+        connection.perform(get(3, "/api/beside", None));
+        let (beside, _, stream) = request();
+        answer(&stream, "");
+        assert_eq!(status(), (3, 200));
+
+        connection.perform(Effect::Hangup);
+        connection.perform(get(4, "/api/version", None));
+        let (fresh, head, stream) = request();
+        assert!(fresh != first && fresh != beside);
+        assert!(head.to_lowercase().contains("cookie: session=kept"));
+        answer(&stream, "");
+        assert_eq!(status(), (4, 200));
+        connection.perform(get(5, "/api/after", None));
+        let (after, _, stream) = request();
+        assert_eq!(after, fresh);
+        answer(&stream, "");
+        assert_eq!(status(), (5, 200));
+
+        answer(&slow, "");
+        assert_eq!(status(), (2, 200));
+        assert!(requests.try_recv().is_err());
+    }
+
+    fn open_stream(connection: &mut Connection, id: u64) {
+        connection.perform(Effect::Stream {
+            id,
+            path: "/api/events".into(),
+        });
+    }
+
+    #[test]
+    fn a_new_event_stream_leaves_the_old_connections() {
+        let (mut connection, received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        let request = || requests.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        connection.perform(get(1, "/api/first", None));
+        let (first, _, stream) = request();
+        answer(&stream, "Set-Cookie: session=kept; Path=/\r\n");
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap().1,
+            200
+        );
+        connection.perform(Effect::Hangup);
+        open_stream(&mut connection, 2);
+        let (fresh, head, _stream) = request();
+        assert_ne!(fresh, first);
+        assert!(head.to_lowercase().contains("cookie: session=kept"));
+    }
+
+    #[test]
+    fn a_silent_event_stream_lets_go_and_a_live_one_stays() {
+        use std::io::{Read, Write};
+        let (mut connection, _received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        connection.client = server_client(
+            &connection.name,
+            &connection.jar,
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        let mut open = |id| {
+            open_stream(&mut connection, id);
+            let (_, _, mut stream) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+            )
+            .unwrap();
+            stream
+        };
+
+        let mut live = open(1);
+        for _ in 0..15 {
+            live.write_all(b"event: ping\ndata: {}\n\n").unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+        live.set_nonblocking(true).unwrap();
+        assert_eq!(
+            live.read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        live.set_nonblocking(false).unwrap();
+        live.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(live.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn signing_out_uses_the_connection_that_is_already_open() {
+        let (mut connection, received) = upload_connection();
+        let (api, requests) = kept_alive_server();
+        connection.api = api;
+        let mut used = Vec::new();
+        for (id, session) in [(1, None), (2, Some(SessionChange::Clear))] {
+            connection.perform(get(id, "/api/auth", session));
+            let (number, _, stream) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+            used.push(number);
+            answer(&stream, "");
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(5)).unwrap().1,
+                200
+            );
+            connection.perform(Effect::Hangup);
+        }
+        assert_eq!(used, [0, 0]);
     }
 
     #[cfg(unix)]
@@ -1224,6 +1440,7 @@ mod tests {
                 store: None,
                 preferred: None,
                 build: crate::Build::default(),
+                appearance: None,
             },
             move |event| {
                 tx.send(event).unwrap();

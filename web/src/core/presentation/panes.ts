@@ -16,6 +16,8 @@ export function drag(origin: Pane, offset: number, hasEnd: boolean): number {
   return Math.max(min, Math.min(max, offset))
 }
 
+export const slop = 8
+
 const idleMs = 150
 const threshold = 40
 

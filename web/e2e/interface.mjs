@@ -22,11 +22,11 @@ const until = async (test, limit = 5_000) => {
 
 await openSettings(page, "interface")
 const order = await page.locator(".settings-nav [data-section]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-section")))
-check(order[0] === "chat" && order[1] === "interface", "Interface comes right after Chat in Settings", JSON.stringify(order))
+check(order.slice(0, 3).join() === "chat,appearance,interface", "Appearance and Interface come right after Chat in Settings", JSON.stringify(order))
 const headings = await page.locator(".settings-section h3").allTextContents()
 check(
-  JSON.stringify(headings) === JSON.stringify(["Text size", "Muted networks", "Clicking a network’s name", "Network icons", "Unread badges"]),
-  "Interface holds the text size and the sidebar choices",
+  JSON.stringify(headings) === JSON.stringify(["Muted networks", "Clicking a network’s name", "Network icons", "Unread badges"]),
+  "Interface holds the sidebar choices",
   JSON.stringify(headings),
 )
 const all = page.getByRole("radio", { name: "All unread", exact: true })
@@ -35,9 +35,15 @@ check(await all.isChecked(), "unread badges default to all unread")
 await savePreference(page, "unreadBadges", "mentions", () => mentions.click())
 const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
 const before = await size()
+const pickSection = (id) => page.locator(`.settings-nav [data-section='${id}']`).click()
+await pickSection("appearance")
+const looks = await page.locator(".settings-section h3").allTextContents()
+check(JSON.stringify(looks) === JSON.stringify(["Theme", "Text size", "Chat font", "Shared appearance"]), "Appearance holds the theme, the text size, the chat font and sharing", JSON.stringify(looks))
 await page.getByRole("radio", { name: "Large", exact: true }).click()
 check(await until(async () => (await size()) > before), "choosing Large text makes everything bigger at once", `${before}px to ${await size()}px`)
-await page.locator(".settings-nav [data-section='networks']").click()
+const summaryOf = (id) => page.locator(`.settings-nav [data-section='${id}'] small`).textContent()
+check((await summaryOf("appearance")).endsWith("Large text.") && !(await summaryOf("interface")).includes("text"), "the text size is summed up under Appearance", await summaryOf("appearance"))
+await pickSection("networks")
 const networkHeadings = await page.locator(".settings-section h3").allTextContents()
 check(!networkHeadings.includes("Network icons") && !networkHeadings.includes("Clicking a network’s name"), "Networks no longer repeats the sidebar choices", JSON.stringify(networkHeadings))
 await dismissPanel(page, "settings")
@@ -99,9 +105,11 @@ check(
 )
 await openSettings(page, "interface")
 await page.getByRole("radio", { name: "Gathered at the end" }).click()
+await pickSection("appearance")
 await page.getByRole("radio", { name: "Larger", exact: true }).click()
+await pickSection("interface")
 await page.setViewportSize({ width: 320, height: 640 })
-const overflow = () => page.locator(".settings-section[data-section='interface']").evaluate((section) => {
+const overflow = () => page.locator(".settings-section").evaluate((section) => {
   let element = section
   while (!/auto|scroll/.test(getComputedStyle(element).overflowY)) {
     element = element.parentElement
@@ -110,11 +118,18 @@ const overflow = () => page.locator(".settings-section[data-section='interface']
 })
 check(await until(async () => (await overflow()) === 0), "Interface fits a 320 pixel phone with the largest text", `${await overflow()}px over`)
 await page.setViewportSize({ width: 1280, height: 800 })
+await pickSection("appearance")
+await page.setViewportSize({ width: 320, height: 640 })
+check(await until(async () => (await overflow()) === 0), "Appearance fits a 320 pixel phone with the largest text", `${await overflow()}px over`)
+const clipped = await page.locator(".settings-section [role=radio]").evaluateAll((options) => options.filter((item) => item.scrollWidth > item.clientWidth + 1).map((item) => item.textContent))
+check(clipped.length === 0, "Appearance labels fit their controls", JSON.stringify(clipped))
+await page.setViewportSize({ width: 1280, height: 800 })
 await page.getByRole("radio", { name: "Default", exact: true }).click()
 check(await until(async () => (await size()) === before), "Default puts the text size back", `${await size()}px`)
 await dismissPanel(page, "settings")
-for (const [search, entry] of [
-  ["text size", "Change the text size"],
+for (const [search, entry, section = "interface"] of [
+  ["text size", "Change the text size", "appearance"],
+  ["chat font", "Change the chat font", "appearance"],
   ["muted networks", "Choose where muted networks go"],
   ["network name", "Choose what clicking a network’s name does"],
   ["network icons", "Show or hide network icons"],
@@ -124,11 +139,19 @@ for (const [search, entry] of [
   await page.keyboard.type(search)
   await page.getByRole("option", { name: entry }).click()
   const shown = await page
-    .locator("[data-panel='settings'] .settings-section[data-section='interface']")
+    .locator(`[data-panel='settings'] .settings-section[data-section='${section}']`)
     .waitFor({ timeout: 3_000 })
     .then(() => true)
     .catch(() => false)
-  check(shown, `the palette entry “${entry}” opens Interface`)
+  check(shown, `the palette entry “${entry}” opens ${section}`)
+  if (search === "text size") {
+    const sizes = page.getByRole("group", { name: "Text size", exact: true }).getByRole("radio")
+    check(await until(() => sizes.evaluateAll((buttons) => buttons.length === 4 && buttons.every((button) => {
+      const panel = button.closest(".settings-section").getBoundingClientRect()
+      const rect = button.getBoundingClientRect()
+      return rect.top >= panel.top && rect.bottom <= panel.bottom
+    }))), "all four text sizes are in view when opened from Jump to")
+  }
   await dismissPanel(page, "settings")
 }
 if (added !== null) {

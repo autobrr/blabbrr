@@ -7,15 +7,17 @@ import { createPortal } from "react-dom"
 import { createRoot } from "react-dom/client"
 
 import { createAlerts } from "@/core/alerts"
+import { shownAppearance } from "@/core/presentation"
 import { createSession } from "@/core/session"
 import { browserStreamPlatform, createApi, openStream, siteRoot } from "@/core/transport"
 import { followVisibleHeight, ServicesProvider, stored } from "@/ui/kit"
 import { TooltipProvider } from "@/ui/primitives"
 import { announceUpdate, AppNotices, AppShell } from "@/ui/shell"
-import { catalog, createThemeController, ThemeProvider } from "@/ui/theme"
+import { catalog, createChatFontController, createThemeController, fontLoader, ThemeProvider } from "@/ui/theme"
 
+import { appearanceSource, appearanceStore, followTextSize } from "./appearance"
 import { prepareImage } from "./image"
-import { browserSignIn } from "./oidc"
+import { browserSignIn, returnedFromProvider } from "./oidc"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
 import { engaged, followUpdates } from "./update"
@@ -24,13 +26,6 @@ const lastRoom = stored<number | null>("snug.lastRoom", (value) => typeof value 
 const tooltipDelayMs = 350
 const tooltipGraceMs = 250
 
-const theme = createThemeController({
-  document,
-  storage: { getItem: (key) => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
-  systemDark: matchMedia("(prefers-color-scheme: dark)"),
-  catalog,
-})
-theme.start()
 followVisibleHeight(window)
 
 const site = siteRoot(document.baseURI)
@@ -40,6 +35,9 @@ const remembered = lastRoom.read()
 const asked = openTarget(location.search)
 const streamPlatform = browserStreamPlatform(site)
 const session = createSession({
+  appearance: appearanceStore(window),
+  shownAppearance: (choices) => shownAppearance(catalog, choices),
+  justSignedIn: returnedFromProvider(location.search),
   api, openStream: (handlers) => openStream(handlers, streamPlatform), preferred: asked?.buffer ?? remembered,
   image: prepareImage,
   async prepareUpload(attachment) {
@@ -56,6 +54,13 @@ const session = createSession({
     },
   },
 })
+const source = appearanceSource(session)
+const theme = createThemeController({ document, source, systemDark: matchMedia("(prefers-color-scheme: dark)"), catalog })
+theme.start()
+const chatFont = createChatFontController({ document, source, load: fontLoader(document) })
+chatFont.start()
+followTextSize(document.documentElement, session)
+const looks = { controller: theme, chatFont }
 const signIn = await browserSignIn(session)
 if (signIn) followNotifications(session, asked)
 const alerts = createAlerts({ api, port: browserPushPort() })
@@ -85,7 +90,7 @@ if (signIn === null) {
     <StrictMode>
       <QueryClientProvider client={queries}>
         <ServicesProvider services={{ session, lookups: api, alerts, signIn }}>
-          <ThemeProvider controller={theme}>
+          <ThemeProvider controllers={looks}>
             <TooltipProvider delayDuration={tooltipDelayMs} skipDelayDuration={tooltipGraceMs}>
               <AppShell />
               {createPortal(<AppNotices />, document.body)}

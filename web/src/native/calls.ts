@@ -2,7 +2,7 @@ import type { DestinationDraft, directMove, networkEditor, networkSetup } from "
 import type { Api, SojuLogin } from "@/core/transport"
 import type { QuoteMode } from "@/protocol"
 
-export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwork" | "moveSoju" | "importSoju" | "search"> & {
+export type DialogApi = Omit<Api, "saveDestination" | "editNetwork" | "addNetwork" | "moveSoju" | "importSoju" | "search" | "closeChats"> & {
   saveDestination: (draft: DestinationDraft) => Promise<void>
   search: (text: string, scope: number | null, before: number | null, refreshReads: number) => ReturnType<Api["search"]>
   moveSoju: (draft: directMove.Draft) => Promise<void>
@@ -26,7 +26,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "secure" | "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "support" | "awaitSupport" | "serverVersion" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "orderBuffers" | "muteFor" | "members" | "channelSettings" | "planMove" | "startMove" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
+type Internal = "secure" | "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "support" | "awaitSupport" | "serverVersion" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "orderBuffers" | "moveConversation" | "pinConversation" | "muteFor" | "members" | "channelSettings" | "planMove" | "startMove" | "preferences" | "shareAppearance" | "changeAppearance" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
 type PhoneMethod = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal>
 
@@ -43,6 +43,7 @@ export const calls = {
   markUnread: ["MarkUnread", "u64", "u64"],
   muteBuffer: ["MuteRoom", "u64", "bool"],
   choosePreviews: ["Previews", "u64", "String"],
+  excludeMentions: ["ExcludeMentions", "u64", "bool"],
   linkPreview: ["Preview", "u64", "String"],
   setRelay: ["Relay", "u64", "String", "bool"],
   replyPlan: ["Reply", "u64", "QuoteMode"],
@@ -54,6 +55,7 @@ export const calls = {
   setConnected: ["Connect", "u64", "bool"],
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
+  resetConversations: ["ResetConversations", "Option<u64>"],
   removeNetwork: ["Remove", "u64"],
   deletionSize: ["DeletionSize", "u64"],
   deleteConversation: ["DeleteConversation", "u64"],

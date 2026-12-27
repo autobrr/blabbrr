@@ -27,8 +27,7 @@ func (b *Bouncer) ChoosePreviews(ctx context.Context, buffer domain.BufferID, ch
 		if err != nil {
 			return domain.Buffer{}, err
 		}
-		b.hub.Publish(domain.BufferChanged{Buffer: changed})
-		return changed, nil
+		return b.publishRoom(ctx, changed), nil
 	})
 }
 

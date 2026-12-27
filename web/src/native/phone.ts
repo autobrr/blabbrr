@@ -26,6 +26,7 @@ const unnamed = (report: StorageReport): StorageReport => ({
 export function withoutCatalog(api: Api): Api {
   return {
     ...api,
+    support: (listed) => ({ ...api.support(listed), "mention-controls": false }),
     networkSettings: async (...args) => ({ ...await api.networkSettings(...args), guessedWebsite: "" }),
     reviewSoju: async (...args) => ({ ...await api.reviewSoju(...args), templates: [] }),
     storage: async () => unnamed(await api.storage()),

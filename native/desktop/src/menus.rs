@@ -24,6 +24,14 @@ pub enum Overlay {
         id: u64,
         context: Option<NetworkContext>,
     },
+    Direct(Option<NetworkContext>),
+    Reset {
+        channels_of: Option<u64>,
+        trigger: String,
+    },
+    CloseChats {
+        accepted: Vec<u64>,
+    },
     Room {
         id: u64,
         point: rune::PointerPress,
@@ -81,13 +89,15 @@ pub fn commands<C: Copy + std::fmt::Debug + 'static>(
         for item in group {
             let command = item.command;
             let run = run.clone();
-            menu = menu.item(
-                MenuItem::new(item.label)
-                    .key(format!("{name}-action-{command:?}"))
-                    .icon(icon(command))
-                    .danger(item.destructive)
-                    .on_select_tx(move |s: &mut Window, tx| run(s, command, tx)),
-            );
+            let mut entry = MenuItem::new(item.label)
+                .key(format!("{name}-action-{command:?}"))
+                .icon(icon(command))
+                .danger(item.destructive)
+                .on_select_tx(move |s: &mut Window, tx| run(s, command, tx));
+            if let Some(checked) = item.checked {
+                entry = entry.checked(checked);
+            }
+            menu = menu.item(entry);
         }
     }
     menu
@@ -107,6 +117,13 @@ impl Window {
                     || (point.is_none() && self.chat.member_moves(*room, nick).is_empty())
             }
             Some(Overlay::Network { id, .. }) => self.chat.sidebar.section(*id).is_none(),
+            Some(Overlay::Direct(_)) => self.chat.sidebar.direct_menu.is_empty(),
+            Some(Overlay::Reset { channels_of, .. }) => {
+                self.chat.order_reset(*channels_of).is_none()
+            }
+            Some(Overlay::CloseChats { .. }) => self
+                .direct_chats()
+                .is_none_or(|panel| panel.prompt.is_none()),
             Some(Overlay::Room { id, .. }) => {
                 !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)
             }
@@ -119,7 +136,10 @@ impl Window {
             _ => false,
         };
         if stale {
-            if matches!(self.overlay, Some(Overlay::Delete { .. })) {
+            if matches!(
+                self.overlay,
+                Some(Overlay::Delete { .. } | Overlay::Reset { .. })
+            ) {
                 self.form.error.clear();
             }
             self.overlay = None;
@@ -169,6 +189,15 @@ impl Window {
                 let dialog =
                     self.deletion_dialog(*room, *messages, pressed.as_ref(), width, height);
                 return frame(root.child(dialog));
+            }
+            Some(Overlay::Reset { channels_of, .. }) => {
+                return frame(root.child(self.reset_dialog(*channels_of, width, height)));
+            }
+            Some(Overlay::CloseChats { .. }) => {
+                return frame(root.child(self.close_chats_dialog(width, height)));
+            }
+            Some(Overlay::Direct(context)) => {
+                self.direct_menu(menu("manage-direct".to_owned()), context.as_ref())
             }
             Some(Overlay::Member { room, nick, point }) => {
                 self.member_menu(menu(format!("moderate-{nick}")), *room, nick, *point)
@@ -241,7 +270,7 @@ impl Window {
             }
             Some(Overlay::Room { id, point }) => {
                 let id = *id;
-                let Some(actions) = self.chat.room_menu(id) else {
+                let Some(actions) = self.chat.room_menu(id, &self.collapsed()) else {
                     return frame(root);
                 };
                 commands(
@@ -267,7 +296,7 @@ impl Window {
         };
         let rem = self.rem();
         let mut kit =
-            Kit::neutral(scheme(selected(&self.settings)) == "dark").with_text_scale(rem / 14.);
+            Kit::neutral(scheme(selected(&self.look)) == "dark").with_text_scale(rem / 14.);
         kit.ty.ui_compact = TextStyle::new(0.875 * rem, 400.).lh(1.25 * rem);
         kit.radius.md = radius_md(rem);
         kit.radius.sm = radius_sm(rem);

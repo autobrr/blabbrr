@@ -277,8 +277,8 @@ func (b *Bouncer) goDirectLocked(ctx context.Context, running *network, config d
 	}
 	for _, room := range rooms {
 		running.buffers[domain.Fold(room.Name)] = room.ID
-		b.hub.Publish(domain.BufferChanged{Buffer: room})
 	}
+	b.publishRooms(ctx, rooms...)
 	b.wakeIcons()
 	trial.live = &networkSink{bouncer: b, ctx: ctx, id: running.id, generation: running.generation}
 	go trial.release()

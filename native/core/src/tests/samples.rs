@@ -91,7 +91,10 @@ fn rooms() -> Value {
             {"id":5,"network":2,"kind":"server","name":"South","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":6,"network":2,"kind":"channel","name":"#quiet","muted":true,"readUpTo":0,"newest":27,"unread":4,"mentions":0},
             {"id":7,"network":3,"kind":"server","name":"East","readUpTo":0,"newest":0,"unread":0,"mentions":0},
-            {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0}]})
+            {"id":8,"network":3,"kind":"channel","name":"#east","readUpTo":28,"newest":28,"unread":0,"mentions":0},
+            {"id":9,"network":3,"kind":"query","name":"lark","pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0}],
+        "features":["search-zone","mention-controls","conversation-order","conversation-reset","conversation-pins","conversation-close"],
+        "order":{"pinned":[9,3],"channels":[2,6,8],"direct":[4]}})
 }
 
 fn history() -> Vec<Value> {
@@ -284,6 +287,12 @@ fn questions(session: &mut Session) {
         json!({"kind":"appearance","choice":{"theme":"meridian","mode":"dark","variations":{}},"preview":"darcula","dark":true}),
         json!({"kind":"networkMenu","id":1,"folded":false}),
         json!({"kind":"networkMenu","id":2,"folded":true}),
+        json!({"kind":"orderReset","channelsOf":1}),
+        json!({"kind":"orderReset","channelsOf":null}),
+        json!({"kind":"orderReset","channelsOf":999}),
+        json!({"kind":"directChats","drafts":[]}),
+        json!({"kind":"directChats","drafts":[3]}),
+        json!({"kind":"directChats","drafts":[3],"view":{"network":1,"text":"no such chat","accepted":[3]}}),
         json!({"kind":"order","id":1,"over":3}),
         json!({"kind":"order","id":1,"over":2}),
         json!({"kind":"searchPanel","text":"","place":"here","status":{"failed":false,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),
@@ -304,6 +313,12 @@ fn questions(session: &mut Session) {
         json!({"kind":"roomMenu","id":3}),
         json!({"kind":"roomMenu","id":4}),
         json!({"kind":"roomMenu","id":6}),
+        json!({"kind":"roomMenu","id":9,"collapsed":{"networks":[]}}),
+        json!({"kind":"conversationDrag","id":2,"collapsed":{"networks":[]}}),
+        json!({"kind":"conversationDrag","id":1,"collapsed":{"networks":[]}}),
+        json!({"kind":"conversationDrop","id":2,"collapsed":{"networks":[]},"list":"pinned","index":1}),
+        json!({"kind":"conversationDrop","id":2,"collapsed":{"networks":[]},"list":"network:3","index":0}),
+        json!({"kind":"conversationDrop","id":2,"collapsed":{"networks":[]},"list":"direct","index":0}),
         json!({"kind":"deletion","id":2,"messages":null}),
         json!({"kind":"deletion","id":2,"messages":40}),
         json!({"kind":"deletion","id":3,"messages":1}),
@@ -328,6 +343,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"quiet","room":null}),
         json!({"kind":"quiet","room":2}),
         json!({"kind":"unreadTarget","backwards":false}),
+        json!({"kind":"conversationTarget","collapsed":{"pinned":false,"direct":false,"following":false,"muted":false,"networks":[]},"backwards":false}),
         json!({"kind":"jump","query":"","docking":null}),
         json!({"kind":"jump","query":"help","docking":null}),
         json!({"kind":"jump","query":"zzzz no match","docking":null}),
@@ -359,6 +375,7 @@ fn questions(session: &mut Session) {
     for chosen in [
         Value::Null,
         json!("chat"),
+        json!("appearance"),
         json!("interface"),
         json!("notifications"),
         json!("networks"),
@@ -370,6 +387,24 @@ fn questions(session: &mut Session) {
             session.ask(json!({"kind":"settings","chosen":chosen,"split":false,"size":1,"device":device,"now":DAY}));
         }
     }
+    let look = json!({"theme":"meridian","font":"fira-code"});
+    let panel = session.ask(json!({"kind":"settings","chosen":"appearance","split":false,"size":1,"device":"off","now":DAY,"look":look}));
+    assert_eq!(
+        panel["menu"][1]["summary"],
+        "Meridian. Chat in Fira Code. Default text."
+    );
+    for status in ["loading", "ready", "failed"] {
+        let panel = session.ask(json!({"kind":"chatFont","saved":"inter","trial":{"id":"fira-code","status":status},"now":DAY}));
+        let shown = if status == "ready" {
+            "fira-code"
+        } else {
+            "inter"
+        };
+        assert_eq!(panel["shown"], shown);
+        assert_eq!(panel["ready"], status == "ready");
+        assert!(!panel["rows"].as_array().unwrap().is_empty());
+    }
+    session.ask(json!({"kind":"chatFont","saved":"unknown","trial":null,"now":DAY}));
     session.chat.storage(crate::storage::StorageAction::Enter);
     let report = session.chat.http("/storage");
     let forever = json!({"days":0,"count":0,"includeEarlier":false});
