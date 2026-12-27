@@ -80,6 +80,7 @@ type catchUpPlan struct {
 
 type missedChat struct {
 	name    string
+	since   domain.UnixMilli
 	through string
 	last    []ircconn.Line
 	// seen counts the next messages that soju already had when blabbrr first
@@ -163,7 +164,7 @@ func (b *Bouncer) awaitCatchUp(ctx context.Context, network domain.NetworkID, re
 	case <-done:
 		return nil
 	case <-timer.C:
-		return ircconn.ErrOffline
+		return errCatchingUp
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
@@ -176,23 +177,6 @@ func (b *Bouncer) sent(network domain.NetworkID, line *ircconn.Line, kept bool) 
 		running.catchUp.mixed = true
 		running.catchUp.saved(line, kept)
 	}
-}
-
-func (b *Bouncer) pruned(ctx context.Context, room domain.Buffer) {
-	running, err := b.running(room.Network)
-	if err != nil || running.catchUp == nil {
-		return
-	}
-	oldest, err := b.reader.OldestSaid(ctx, room.ID)
-	if err != nil {
-		b.log.Error().Err(err).Str("chat", room.Name).Msg("could not see how much history is left")
-		return
-	}
-	until := running.catchUp.mark.At
-	if oldest != 0 {
-		until = min(until, oldest)
-	}
-	running.catchUp.gone(room.Name, until)
 }
 
 func (c *catchUp) registered(ctx context.Context, registration uint64, hasHistory bool) {
@@ -302,8 +286,8 @@ func (c *catchUp) lost(line *ircconn.Line) {
 }
 
 func (c *catchUp) first(line *ircconn.Line) {
-	if chat := chatOf(line); !slices.ContainsFunc(c.mark.Chats.First, isChat(chat)) {
-		c.mark.Chats.First = append(c.mark.Chats.First, domain.Fold(chat))
+	if chat := domain.Fold(chatOf(line)); !slices.Contains(c.mark.Chats.First, chat) {
+		c.mark.Chats.First = append(c.mark.Chats.First, chat)
 		c.write()
 	}
 }
@@ -331,7 +315,7 @@ func (c *catchUp) write() {
 }
 
 // outdated is the time before which nothing is fetched again.
-func (c *catchUp) outdated() domain.UnixMilli { return c.mark.At - 2*catchUpOverlap }
+func (c *catchUp) outdated() domain.UnixMilli { return c.mark.From() - 2*catchUpOverlap }
 
 // hides remembers when soju got something from blabbrr that live chat never
 // shows, such as an invite command with its key.
@@ -355,14 +339,14 @@ func (c *catchUp) arrived(chat string) domain.UnixMilli {
 	}
 	for _, each := range waiting {
 		if each.waitsIn(chat) {
-			until = max(until, domain.UnixMilli(each.line.Time.UnixMilli()))
+			until = max(until, ircconn.Trusted(domain.UnixMilli(each.line.Time.UnixMilli()), time.Now()))
 		}
 	}
 	return until
 }
 
 func (e heldEntry) waitsIn(chat string) bool {
-	return e.run == nil && ircconn.SameChat(e.chat, chat)
+	return e.run == nil && domain.Fold(e.chat) == domain.Fold(chat)
 }
 
 // forget keeps what was deleted here from coming back out of soju.
@@ -387,21 +371,34 @@ func (c *catchUp) forget(chat string, deleted history.SojuDeletion) {
 	c.sift()
 }
 
+func (c *catchUp) expired(chat string, newest domain.UnixMilli) {
+	if c != nil {
+		c.gone(chat, min(newest, c.mark.At))
+	}
+}
+
 func (c *catchUp) gone(chat string, until domain.UnixMilli) {
-	if c != nil && until >= max(c.outdated(), c.mark.Chats.Gone[domain.Fold(chat)]+1) {
+	if until = ircconn.Trusted(until, time.Now()); c != nil && until >= max(c.outdated(), c.mark.Chats.Gone[domain.Fold(chat)]+1) {
 		c.mark.Chats.Delete(chat, history.SojuDeletion{Until: until})
 		c.write()
 	}
 }
 
-// leavesOut reports whether a message from soju stays there, because it was
-// removed here or live chat hid it.
-func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool) bool {
-	at := domain.UnixMilli(line.Time.UnixMilli())
+func (c *catchUp) isGone(chat string, at domain.UnixMilli, files bool) bool {
 	for gone, until := range c.mark.Chats.Gone {
-		if at <= until && ircconn.SameChat(gone, chat) {
+		if at <= until && sameChat(files, gone, chat) {
 			return true
 		}
+	}
+	return false
+}
+
+// leavesOut reports whether a message from soju stays there, because it was
+// removed here or live chat hid it.
+func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]bool, files bool) bool {
+	at := domain.UnixMilli(line.Time.UnixMilli())
+	if c.isGone(chat, at, files) {
+		return true
 	}
 	if !line.Self {
 		return blocked[domain.Fold(line.Nick)]
@@ -414,7 +411,7 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 		return (at == each.At || at == each.At-each.At%1000) && len(line.Said()) == each.Length
 	}
 	for target, all := range c.mark.Chats.Hidden {
-		if (target == to || said(line).Unaddressed() && ircconn.PartOf(target, chat)) && slices.ContainsFunc(all, hidden) {
+		if (sameChat(files, target, to) || said(line).Unaddressed() && partOf(files, target, chat)) && slices.ContainsFunc(all, hidden) {
 			return true
 		}
 	}
@@ -423,8 +420,8 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 
 // hidesRepeat reports whether something that soju sent again stays out. It can
 // lack what live chat needs to tell, such as the host of an ignored person.
-func (c *catchUp) hidesRepeat(chat string, line ircconn.Line, blocked map[string]bool) bool {
-	if c.leavesOut(chat, line, blocked) {
+func (c *catchUp) hidesRepeat(chat string, line ircconn.Line, blocked map[string]bool, files bool) bool {
+	if c.leavesOut(chat, line, blocked, files) {
 		return true
 	}
 	running, err := c.bouncer.running(c.network)
@@ -637,6 +634,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 		if err := asking.Wait(); err != nil {
 			return err
 		}
+		whole = whole && !slices.ContainsFunc(pages, func(page ircconn.OldPage) bool { return !fromFiles(page.Lines) })
 		if len(round) > 0 {
 			if err := plan.session.Heard(ctx, plan.registration); err != nil {
 				return err
@@ -656,12 +654,18 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 			whole = whole && !slices.ContainsFunc(more, func(chat ircconn.OldChat) bool { return chat.Latest%1000 != 0 })
 			for _, chat := range more {
 				if whole || chat.Latest >= plan.since {
-					waiting = append(waiting, &missedChat{name: chat.Name, through: plan.start, seen: plan.seen[chat.Name]})
+					waiting = append(waiting, &missedChat{name: chat.Name, since: plan.since, through: plan.start, seen: plan.seen[chat.Name]})
 				}
 			}
 		}
 		if _, err := step(ctx, c, plan, func(context.Context) (struct{}, error) {
+			if c.hold != nil {
+				c.hold.files = whole
+			}
 			c.narrow(waiting, list.Last)
+			if list.Last {
+				c.handedOut("", plan.since, !list.Crowded)
+			}
 			return struct{}{}, nil
 		}); err != nil {
 			return err
@@ -720,7 +724,7 @@ func (c *catchUp) copies(chat string, lines []ircconn.Line, whole bool) (*histor
 		return nil, err
 	}
 	for name, id := range running.buffers {
-		if ircconn.SameChat(name, chat) && !slices.Contains(search.Rooms, id) {
+		if sameChat(whole, name, chat) && !slices.Contains(search.Rooms, id) {
 			search.Rooms = append(search.Rooms, id)
 		}
 	}
@@ -743,25 +747,33 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 	if err != nil {
 		return false, err
 	}
-	name := running.nameOf(page.OldPage)
+	name := page.Name
 	lines, before, seen := slices.Concat(chat.last, page.Lines), len(chat.last), 0
+	if page.whole = page.whole && fromFiles(lines); page.whole {
+		name = running.nameOf(page.OldPage)
+	}
+	here := func(each string) bool {
+		return sameChat(page.whole, each, name) || sameChat(page.whole, each, chat.name)
+	}
+	if c.hold != nil {
+		c.hold.files = page.whole
+	}
 	var held []heldEntry
 	if len(lines) > 0 {
-		page.whole = page.whole && allWhole(lines)
 		copies, err := c.copies(name, lines, page.whole)
 		if err != nil {
 			return false, err
 		}
 		if c.hold != nil {
 			for _, entry := range c.hold.entries {
-				if entry.line.Kind.Conversational() && (ircconn.SameChat(entry.chat, name) || ircconn.SameChat(entry.chat, chat.name)) {
+				if !entry.heldBefore && entry.line.Kind.Conversational() && here(entry.chat) {
 					copies.Hold(said(*entry.line))
 					held = append(held, entry)
 				}
 			}
 		}
 		seen = min(chat.seen, sentAt(page.Lines, c.mark.Floor))
-		switch first := slices.ContainsFunc(c.mark.Chats.First, func(each string) bool { return ircconn.SameChat(each, name) }); {
+		switch first := slices.ContainsFunc(c.mark.Chats.First, func(each string) bool { return sameChat(page.whole, each, name) }); {
 		case before > 0:
 			before += seen
 		case first || seen > 0:
@@ -776,24 +788,46 @@ func (c *catchUp) deliver(chat *missedChat, page missedPage) (finished bool, err
 		if !sure {
 			return false, nil
 		}
-		if !c.place(running, name, steps, page.blocked) {
+		if !c.place(running, name, steps, page) {
 			return false, errUnsaved
 		}
 	}
 	last := page.Last || page.Through == chat.through
-	chat.through, chat.skipped = page.Through, chat.skipped || page.Skipped
+	chat.through = page.Through
 	chat.last, chat.seen = sameTimeAsLast(lines), chat.seen-seen
 	if page.Skipped {
+		gone := len(lines) > 0 && c.isGone(name, domain.UnixMilli(lines[0].Time.UnixMilli()), page.whole)
+		chat.skipped = chat.skipped || !gone
 		c.log.Warn().Str("chat", name).Msg("soju holds more messages from one second than it can hand out, so some of them stay there")
 	}
 	if !last {
 		return false, nil
 	}
+	c.handedOut(name, chat.since, !chat.skipped)
 	if c.hold != nil {
 		c.hold.done = append(c.hold.done, chat.name, name)
-		c.finishChats(func(each string) bool { return ircconn.SameChat(each, name) || ircconn.SameChat(each, chat.name) })
+		c.finishChats(here)
 	}
 	return true, nil
+}
+
+// handedOut remembers whether soju could hand out everything of a chat since a
+// time.
+func (c *catchUp) handedOut(chat string, since domain.UnixMilli, whole bool) {
+	chat = domain.Fold(chat)
+	before, short := c.mark.Chats.Short[chat]
+	switch {
+	case whole && short && since <= before:
+		delete(c.mark.Chats.Short, chat)
+	case !whole && (!short || since < before):
+		if c.mark.Chats.Short == nil {
+			c.mark.Chats.Short = make(map[string]domain.UnixMilli)
+		}
+		c.mark.Chats.Short[chat] = since
+	default:
+		return
+	}
+	c.write()
 }
 
 type placing struct {
@@ -852,8 +886,9 @@ func take(copies *history.Copies, line ircconn.Line) (history.Copy, bool) {
 }
 
 // place reports false when a message could not be saved. The held ones after it
-// stay where they are then.
-func (c *catchUp) place(running *network, name string, steps []placing, blocked map[string]bool) bool {
+// stay where they are then, and while there is a hold, the missed ones stay in
+// soju.
+func (c *catchUp) place(running *network, name string, steps []placing, page missedPage) bool {
 	b, added, flushed := c.bouncer, 0, 0
 	saved := func() bool {
 		if added > flushed {
@@ -869,14 +904,17 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 			if !saved() {
 				return false
 			}
-			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, blocked) {
+			if next.held.line.Repeated && c.hidesRepeat(name, *next.held.line, page.blocked, page.whole) {
 				c.drop(*next.held)
 			} else {
 				c.release(*next.held, name)
 			}
 			continue
 		}
-		if c.leavesOut(name, line, blocked) {
+		if c.broken && c.hold != nil && c.hold.covers(name) {
+			return false
+		}
+		if c.leavesOut(name, line, page.blocked, page.whole) {
 			continue
 		}
 		line.Target = name
@@ -889,7 +927,7 @@ func (c *catchUp) place(running *network, name string, steps []placing, blocked 
 		}
 		line.Settled, c.mixed = nil, true
 		c.follow(&line)
-		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true})
+		b.intake.receive(operation{network: c.network, generation: running.generation, line: &line, released: true, missed: true})
 		added++
 	}
 	if !saved() {

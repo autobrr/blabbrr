@@ -33,6 +33,8 @@ type awaySoju struct {
 	id      domain.NetworkID
 	signIns atomic.Int64
 	log     zerolog.Logger
+	// patience is how long an import waits, or 0 for the usual time.
+	patience time.Duration
 
 	b    *Bouncer
 	stop func()
@@ -69,7 +71,7 @@ func (s *awaySoju) start(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.b = New(store, hub.New(), s.log, Options{Timing: fastTiming})
+	s.b = New(store, hub.New(), s.log, Options{Timing: fastTiming, SojuPatience: s.patience})
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() {
@@ -683,6 +685,44 @@ func TestMessagesSavedTogetherWaitForTheOneThatWasRefused(t *testing.T) {
 	})
 }
 
+func TestMissedMessagesWaitForTheOneThatWasRefused(t *testing.T) {
+	for _, forever := range []bool{false, true} {
+		t.Run(fmt.Sprint("refused forever ", forever), func(t *testing.T) {
+			inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+				s := sojuThatKeeps(t, archive, nil)
+				s.start(t)
+				s.catchesUp(t)
+				s.server.Say("zeph", "#lounge", "seen")
+				s.reads(t, "#lounge", "seen")
+				s.stop()
+				at := time.Now().Truncate(time.Second).Add(time.Second)
+				for _, text := range []string{"before", "refused", "ok", "ok"} {
+					s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text})
+				}
+				s.server.Keep("wren", simnet.Archived{At: at, Nick: "wren", Text: "elsewhere"})
+				s.refuses(t, "refused")
+				began := time.Now()
+				s.start(t)
+				holds(t, "a second look", func() bool { return s.b.ingestStats.failures.Load() > 2 })
+				if time.Since(began) < holdLimit/2 {
+					s.reads(t, "#lounge", "seen", "before")
+				}
+				if forever {
+					s.reads(t, "#lounge", "seen", "before", "ok", "ok")
+					if waited := time.Since(began); waited > 2*holdLimit+waitLimit/10 {
+						t.Errorf("the other messages waited %s", waited)
+					}
+					return
+				}
+				backlogtest.Alter(t, s.path, `DROP TRIGGER refuse`)
+				s.catchesUp(t)
+				s.reads(t, "#lounge", "seen", "before", "refused", "ok", "ok")
+				s.reads(t, "wren", "elsewhere")
+			})
+		})
+	}
+}
+
 func TestAChatGoesOnWhenItsMessageCanNeverBeSaved(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)
@@ -738,6 +778,7 @@ func TestOldMessagesWaitForTheMissedOnes(t *testing.T) {
 		s.catchesUp(t)
 		s.server.Keep("#lounge", simnet.Archived{At: moment, Nick: "zeph", Text: "ok"})
 		s.do(t, func(c *catchUp) { c.behind() })
+		before := s.signIns.Load()
 		if _, err := s.b.BringOldMessages(t.Context(), s.id); err != nil {
 			t.Fatal(err)
 		}
@@ -752,6 +793,9 @@ func TestOldMessagesWaitForTheMissedOnes(t *testing.T) {
 		if done() || len(s.room(t, "#lounge")) > 0 {
 			t.Error("the old messages did not wait")
 		}
+		if s.signIns.Load() != before {
+			t.Error("the import took a connection that the catch-up can need")
+		}
 		s.do(t, func(c *catchUp) { c.start() })
 		holds(t, "the old messages", done)
 		s.reads(t, "#lounge", "ok", "ok")
@@ -761,6 +805,37 @@ func TestOldMessagesWaitForTheMissedOnes(t *testing.T) {
 		s.catchesUp(t)
 		s.reads(t, "#lounge", "ok", "ok", "missed")
 	})
+}
+
+func TestAnImportThatWaitedTooLongSaysWhatForAndGoesOnLater(t *testing.T) {
+	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
+	s.patience = 200 * time.Millisecond
+	s.server.Keep("#lounge", simnet.Archived{At: time.Now().Add(-time.Hour), Nick: "zeph", Text: "old"})
+	s.start(t)
+	s.catchesUp(t)
+	s.do(t, func(c *catchUp) { c.behind() })
+	ends := func(state domain.SojuState) domain.SojuJob {
+		t.Helper()
+		if _, err := s.b.BringOldMessages(t.Context(), s.id); err != nil {
+			t.Fatal(err)
+		}
+		var job domain.SojuJob
+		holds(t, "the import to be "+string(state), func() bool {
+			var err error
+			if job, err = s.b.reader.SojuJob(t.Context(), s.id); err != nil {
+				t.Fatal(err)
+			}
+			return job.State == state
+		})
+		return job
+	}
+	if job := ends(domain.SojuFailed); !strings.Contains(job.Reason, "still catching up with soju") {
+		t.Errorf("the import ended with %q", job.Reason)
+	}
+	s.do(t, func(c *catchUp) { c.start() })
+	s.catchesUp(t)
+	ends(domain.SojuDone)
+	s.reads(t, "#lounge", "old")
 }
 
 func TestOlderMessagesFromTheSecondOfTheFirstLiveOneStayOut(t *testing.T) {
@@ -1117,6 +1192,73 @@ func TestLiveChatWaitsForAMissedMessageAfterEveryReconnect(t *testing.T) {
 	s.reads(t, "#lounge", "ok", "ok", "later")
 }
 
+func TestAHeldMessageThatSojuRepeatsAfterAReconnectLeavesEqualOnesAlone(t *testing.T) {
+	for _, held := range []struct {
+		name   string
+		letGo  bool
+		msgids bool
+	}{{name: "text logs"}, {name: "message ids", msgids: true}, {name: "after the limit", letGo: true}} {
+		t.Run(held.name, func(t *testing.T) {
+			t.Parallel()
+			s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: !held.msgids}, nil)
+			s.start(t)
+			s.catchesUp(t)
+			s.server.Say("zeph", "#lounge", "hello")
+			s.reads(t, "#lounge", "hello")
+			at := time.UnixMilli(int64(s.room(t, "#lounge")[0].Time)).Truncate(time.Second).Add(time.Second)
+			said := func(text, msgid string) ircconn.Line {
+				line := loungeLine(text, at)
+				if held.msgids {
+					line.MsgID = msgid
+				}
+				s.server.Keep("#lounge", simnet.Archived{At: at, Nick: "zeph", Text: text, MsgID: line.MsgID})
+				return line
+			}
+			again := func(line ircconn.Line) ircconn.Line {
+				line.Repeated = true
+				return line
+			}
+			var before uint64
+			signsInAgain := func() {
+				t.Helper()
+				s.do(t, func(c *catchUp) { before = c.registration })
+				s.server.DropConnections()
+				holds(t, "the hold of another sign-in", func() (held bool) {
+					s.do(t, func(c *catchUp) { held = c.registration != before && c.hold != nil })
+					return held
+				})
+			}
+			s.server.HoldArchive()
+			signsInAgain()
+			first, second := said("ok", "one"), said("ok", "two")
+			s.do(t, func(*catchUp) {
+				s.receives(first)
+				s.receives(second)
+			})
+			signsInAgain()
+			missed, another, live, later := said("missed", "three"), said("ok", "four"), said("ok", "five"), said("later", "six")
+			s.do(t, func(c *catchUp) {
+				for _, line := range []ircconn.Line{again(first), again(second), again(missed), again(another), live, later} {
+					s.receives(line)
+				}
+				if c.hold == nil || len(c.hold.entries) < 8 {
+					t.Error("the messages are not held")
+				}
+				if held.letGo {
+					c.giveUp()
+				}
+			})
+			want := []string{"hello", "ok", "ok", "missed", "ok", "ok", "later"}
+			if held.letGo {
+				s.reads(t, "#lounge", want...)
+			}
+			s.server.ReleaseArchive()
+			s.catchesUp(t)
+			s.reads(t, "#lounge", want...)
+		})
+	}
+}
+
 func TestWhatSojuRepeatsIsComparedHoweverItIsLetGo(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true}, nil)
 	s.start(t)
@@ -1159,6 +1301,10 @@ func TestAFailedSaveEndsWhatLiveMessagesProve(t *testing.T) {
 	s := sojuThatKeeps(t, &simnet.Archive{Live: true, TextLogs: true}, nil)
 	s.start(t)
 	s.catchesUp(t)
+	holds(t, "the end of the first look", func() (ended bool) {
+		s.do(t, func(c *catchUp) { ended = c.earliest.Load() != 0 })
+		return ended
+	})
 	at := time.Now().Truncate(time.Second)
 	for name, fail := range map[string]func(*catchUp, *ircconn.Line){
 		"a failed save": func(c *catchUp, line *ircconn.Line) { c.saved(line, false) },

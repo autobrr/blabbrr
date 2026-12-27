@@ -300,7 +300,7 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	if l.rooms == nil {
 		discovery.Go(func() { l.rooms = discoverChannels(discovering, l.old.conn, l.old.network) })
 	}
-	listed, err := l.old.targets(ctx, l.since)
+	listed, err := l.old.targets(ctx, max(l.since, historyStart)-1, historyEnd)
 	if err != nil {
 		stop()
 	}
@@ -338,8 +338,8 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	return fresh, nil
 }
 
-func (o *OldChats) targets(ctx context.Context, since domain.UnixMilli) ([]OldChat, error) {
-	batches, err := o.ask(ctx, []string{"TARGETS", stamped(max(since, historyStart) - 1), stamped(historyEnd), strconv.Itoa(o.page)})
+func (o *OldChats) targets(ctx context.Context, from, to domain.UnixMilli) ([]OldChat, error) {
+	batches, err := o.ask(ctx, []string{"TARGETS", stamped(from), stamped(to), strconv.Itoa(o.page)})
 	if err != nil {
 		return nil, err
 	}
@@ -619,8 +619,12 @@ func sameLines(a, b []oldLine) bool {
 	return true
 }
 
+func betweenRequest(chat string, from, to domain.UnixMilli, limit int) []string {
+	return []string{"BETWEEN", chat, stamped(from), stamped(to), strconv.Itoa(limit)}
+}
+
 func (o *OldChats) between(ctx context.Context, chat string, from, to domain.UnixMilli, limit int) ([]oldLine, error) {
-	batches, err := o.ask(ctx, []string{"BETWEEN", chat, stamped(from), stamped(to), strconv.Itoa(limit)})
+	batches, err := o.ask(ctx, betweenRequest(chat, from, to, limit))
 	if err != nil {
 		return nil, err
 	}

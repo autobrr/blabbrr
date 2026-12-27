@@ -262,7 +262,7 @@ func TestTheActivityTimeFollowsTheNewestKeptLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return room
+		return room.Buffer
 	}
 	if room := expire(0, Retention{Count: 1}); room.Newest == 0 || room.NewestAt != early {
 		t.Errorf("after most lines expired the chat is %+v, want the time of the line that stayed", room)

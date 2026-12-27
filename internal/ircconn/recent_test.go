@@ -268,3 +268,66 @@ func TestAMissedInviteActionStaysHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestDetachedChannelsThatFillAPageMoveNoEdge(t *testing.T) {
+	yesterday := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	for name, more := range map[string]map[string][]simnet.Archived{
+		"nothing older": nil,
+		"an older chat": {"oak": {{At: yesterday.AddDate(0, -7, 0), Nick: "oak", Text: "ancient"}}},
+	} {
+		for _, texts := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, ", text logs ", texts), func(t *testing.T) {
+				archive := &simnet.Archive{TextLogs: texts, Chats: map[string][]simnet.Archived{"wren": {{At: yesterday, Nick: "wren", Text: "hi"}}}}
+				maps.Copy(archive.Chats, more)
+				for i := range 1000 {
+					room := fmt.Sprint("#away", i)
+					archive.Chats[room] = []simnet.Archived{{At: yesterday.AddDate(0, -6, 0).Add(time.Duration(i) * time.Second), Nick: "zeph", Text: "old"}}
+					archive.Detached = append(archive.Detached, room)
+				}
+				edge, err := openOldChatsOn(t, upstreamWith(archive)).Edge(t.Context())
+				if err != nil || edge.At != domain.UnixMilli(yesterday.UnixMilli()) || !maps.Equal(edge.Seen, map[string]int{"wren": 1}) {
+					t.Errorf("the edge is %+v, %v, want %d", edge, err, yesterday.UnixMilli())
+				}
+			})
+		}
+	}
+}
+
+func TestAFileWithOnlyJoinsIsNotTheEdge(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	said := func(ago time.Duration, nick string) simnet.Archived {
+		return simnet.Archived{At: now.Add(-ago), Nick: nick, Text: "hi"}
+	}
+	joined := simnet.Archived{At: now.Add(-time.Minute), Nick: "silt", Command: "JOIN"}
+	day := 24 * time.Hour
+	for name, test := range map[string]struct {
+		chats map[string][]simnet.Archived
+		want  time.Duration
+		seen  map[string]int
+	}{
+		"only joins":            {map[string][]simnet.Archived{"#lounge": {joined}, "wren": {said(9*day, "wren")}, "oak": {said(10*day, "oak")}}, 9 * day, map[string]int{"wren": 1}},
+		"old messages and join": {map[string][]simnet.Archived{"#lounge": {said(30*day, "zeph"), joined}, "wren": {said(9*day, "wren")}}, 9 * day, map[string]int{"wren": 1}},
+		"two from one moment":   {map[string][]simnet.Archived{"#lounge": {joined}, "wren": {said(9*day, "wren")}, "oak": {said(9*day, "oak")}}, 9 * day, map[string]int{"wren": 1, "oak": 1}},
+	} {
+		for _, texts := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, ", text logs ", texts), func(t *testing.T) {
+				edge, err := openOldChatsOn(t, upstreamWith(&simnet.Archive{TextLogs: texts, Chats: test.chats})).Edge(t.Context())
+				if want := domain.UnixMilli(now.Add(-test.want).UnixMilli()); err != nil || edge.At != want || !maps.Equal(edge.Seen, test.seen) {
+					t.Errorf("the edge is %+v, %v, want %d", edge, err, want)
+				}
+			})
+		}
+	}
+	crowd := make(map[string][]simnet.Archived)
+	for i := range 100 {
+		crowd[fmt.Sprint("#quiet", i)] = []simnet.Archived{joined}
+	}
+	crowd["wren"] = []simnet.Archived{said(9*day, "wren")}
+	chats := openOldChatsOn(t, upstreamWith(&simnet.Archive{TextLogs: true, Chats: crowd}))
+	if edge, err := chats.Edge(t.Context()); err != nil || edge.At != domain.UnixMilli(now.Add(-9*day).UnixMilli()) {
+		t.Errorf("a hundred files with joins move the edge to %+v, %v", edge, err)
+	}
+	if asked := chats.Requests(); asked > 110 {
+		t.Errorf("it asked %d times", asked)
+	}
+}

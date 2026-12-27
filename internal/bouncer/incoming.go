@@ -29,6 +29,7 @@ type operation struct {
 	update     func(context.Context, *network)
 	line       *ircconn.Line
 	released   bool
+	missed     bool
 	members    *membership
 }
 

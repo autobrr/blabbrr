@@ -236,13 +236,19 @@ func wordingOf(m domain.Message) wording {
 func (f fingerprint) of(words wording) uint64 { return maphash.Comparable(f.seed, words) }
 
 func (f fingerprint) withoutLabel(words wording, channel string) uint64 {
-	target, text, labeled := strings.Cut(words.text, ": ")
-	at := strings.IndexByte(target, '#')
-	if !labeled || at < 1 || domain.Fold(target[at:]) != channel || strings.ContainsFunc(target[:at], notARank) {
+	_, text, labeled := cutLabel(words.text, channel)
+	if !labeled {
 		return 0
 	}
 	words.text = text
 	return f.of(words)
+}
+
+func cutLabel(text, channel string) (target, said string, labeled bool) {
+	target, said, labeled = strings.Cut(text, ": ")
+	at := strings.IndexByte(target, '#')
+	labeled = labeled && at > 0 && domain.Fold(target[at:]) == channel && !strings.ContainsFunc(target[:at], notARank)
+	return target, said, labeled
 }
 
 func notARank(symbol rune) bool {
