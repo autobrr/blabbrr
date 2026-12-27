@@ -220,6 +220,7 @@ async function severalTabs(url) {
     assert.equal(await shownTheme(left), "dracula")
     assert.deepEqual((await profile(left, `user:${url}/#user-elm`)).choices, { theme: "dracula" })
     await left.keyboard.press("Escape")
+    await left.locator('[data-panel="settings"]').waitFor({ state: "detached" })
     assert.equal(await composer.inputValue(), "Unsent")
     await signOut(left)
   } finally {
