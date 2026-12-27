@@ -132,7 +132,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
     const shut = folded.has(network.id)
 
     return (
-      <section key={network.id} className="network" data-slide="" data-drop-list={networkList(network.id)}>
+      <section key={network.id} className="network" data-slide="" data-drop-list={networkList(network.id)} data-closed={shut ? "" : undefined}>
         <NetworkRow
           section={section}
           shut={shut}
@@ -324,7 +324,7 @@ export function Sidebar({ overviewSearch, onPick, onLeave, onJump, onSearch, onM
               <ul>{direct.map(entry => room(entry, true))}</ul>
             </SidebarGroup>
           ) : directActions.length > 0 && (
-            <section className="sidebar-group" data-group="direct" data-drop-list="direct" aria-label={groupLabels.direct}>
+            <section className="sidebar-group" data-group="direct" data-drop-list="direct" data-closed={sectionFolds.direct.read() ? "" : undefined} aria-label={groupLabels.direct}>
               {directHead(<h2 className="list-label"><span>{groupLabels.direct}</span></h2>)}
             </section>
           )}
@@ -438,7 +438,7 @@ const emptyHints = { pinned: arrangeLabels.empty, direct: arrangeLabels.unpin }
 function EmptyList({ name, editing, accepts, inTabs }: { readonly inTabs: boolean; readonly name: "pinned" | "direct"; readonly editing: boolean; readonly accepts: (id: BufferId) => boolean }) {
   const lifted = useLifted()
   if (!editing && (lifted === null || !accepts(lifted))) return null
-  const closed = !inTabs && sectionFolds.pinned.read()
+  const closed = !inTabs && sectionFolds[name].read()
   return (
     <section className="empty-list" data-group={name} data-over={editing ? undefined : ""} data-closed={closed ? "" : undefined} aria-label={groupLabels[name]}>
       {editing && <h2 className="list-label" data-slide="">{groupLabels[name]}</h2>}
@@ -468,7 +468,7 @@ function SidebarGroup({ name, badge, emptied, head = (label) => label, children 
   const unread = useSidebar().groups.unreadGroups[name] && closed
   const id = useId()
   return (
-    <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} data-emptied={emptied} aria-label={groupLabels[name]}>
+    <section className="sidebar-group" data-group={name} data-drop-list={name === "following" ? undefined : name} data-closed={closed ? "" : undefined} data-emptied={emptied} aria-label={groupLabels[name]}>
       {head(<button
         className="list-label" type="button" data-slide="" aria-expanded={!closed} aria-controls={id}
         data-unread={unread ? "" : undefined} aria-description={unread && !badge ? toolLabels.unread : undefined}

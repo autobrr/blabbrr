@@ -28,6 +28,7 @@ const drags = [
   { id: 12, list: "pinned", index: 0, first: true, cancel: true },
   { id: 12, list: "pinned", index: 0, first: true, sent: { ...pins, from: "channels", edge: "start" }, order: { pinned: [12], channels: [11, 3, 5, 13] } },
   { id: 11, list: "pinned", index: 0, first: true, folded: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8, 10, 6, 9, 7] }, sent: { ...pins, from: "channels", edge: "start" }, order: { pinned: [11], channels: [3, 12, 5, 13] } },
+  { id: 12, list: "pinned", index: 0, folded: true, sent: { ...pins, from: "channels", before: 11 }, order: { pinned: [12, 11], channels: [3, 5, 13] } },
   { id: 8, list: "pinned", index: 0, first: true, swaps: true, stage: { pinned: [], channels: [11, 3, 12, 5, 13], direct: [8], closed: [6, 9] }, sent: { ...pins, from: "direct", edge: "start" }, order: { pinned: [8], direct: [] } },
 ]
 
@@ -105,7 +106,7 @@ const leaves = ({ id }) => {
 const spot = ({ id, list, index }) => {
   const zone = document.querySelector(list === "muted" ? ".sidebar .muted-head" : `.sidebar [data-drop-list="${list}"]`)
   const box = zone.getBoundingClientRect()
-  const others = [...zone.querySelectorAll("[data-row]")].filter(row => row.dataset.row !== String(id)).map(row => row.getBoundingClientRect())
+  const others = [...zone.querySelectorAll("[data-row]")].filter(row => row.dataset.row !== String(id)).map(row => row.getBoundingClientRect()).filter(rect => rect.height > 1)
   return others[index] ? others[index].top + 1 : others.length ? others.at(-1).bottom - 2 : box.top + box.height / 2
 }
 
@@ -246,6 +247,14 @@ export async function draggedRooms({ browser, page }, advance) {
       if (!refused) await page.waitForFunction(() => [...document.querySelectorAll(".sidebar [data-slide]")].some(node => node.style.translate))
       await page.waitForFunction(resting)
       const preview = await page.evaluate(places)
+      const slot = order && !folded ? await page.evaluate(({ list, index, first }) => {
+        const area = document.querySelector(".sidebar .network-groups").getBoundingClientRect().top
+        if (first) return document.querySelector(".sidebar .added-label").getBoundingClientRect().bottom - area
+        const zone = document.querySelector(`.sidebar [data-drop-list="${list}"]`)
+        const rows = zone.querySelectorAll("[data-row]:not([data-lifted])")
+        const neighbor = rows[Math.max(0, index - 1)].getBoundingClientRect()
+        return (index ? neighbor.bottom : neighbor.top - neighbor.height) - area
+      }, drag) : null
       const guided = await page.evaluate(guides)
       const slid = Object.fromEntries(Object.entries(preview).map(([key, top]) => [key, Math.round(top - rest[key])]).filter(([, by]) => by))
       assert.equal(Object.keys(slid).length === 0, refused || !!swaps, "rows open a gap only where the conversation can go")
@@ -255,7 +264,8 @@ export async function draggedRooms({ browser, page }, advance) {
           return { x: x + 40, y: y + height / 2 }
         }, drag)
         if (first) {
-          await page.mouse.move(at.x, at.y + 15)
+          const heading = await page.locator(".sidebar .added-label").boundingBox()
+          await page.mouse.move(at.x, folded ? at.y + 15 : heading.y + heading.height + box.height / 2)
           await page.waitForFunction(resting)
           assert.deepEqual(await page.evaluate(places), preview, "the edge of Pinned keeps the target")
         }
@@ -282,6 +292,7 @@ export async function draggedRooms({ browser, page }, advance) {
       if (order) assert.equal(await page.evaluate(({ list, index }) => document.querySelectorAll(`.sidebar [data-drop-list="${list}"] .room-name`)[index].textContent, drag), names[id], "the conversation lands in the gap")
       if (order) {
         const landed = await page.evaluate(places)
+        if (slot !== null) assert(Math.abs(landed["room-row-" + id] - slot) < 1, `${id} landed at ${landed["room-row-" + id]} outside its slot at ${slot}`)
         for (const [key, top] of Object.entries(preview)) assert(Math.abs(landed[key] - top) < 1, `${key} jumped from ${top} to ${landed[key]} on the drop of ${id}`)
         const lines = await page.evaluate(guides)
         for (const [key, [top, bottom]] of Object.entries(guided)) assert(Math.abs(lines[key][0] - top) < 1 && Math.abs(lines[key][1] - bottom) < 1, `the line beside ${key} jumped`)

@@ -770,6 +770,7 @@ fn dragged_rooms() {
         let others = |rt: &Runtime<Window>| -> Vec<[f32; 4]> {
             let sidebar = &rt.state.chat.sidebar;
             let rooms = match list {
+                "pinned" if step["folded"] == true => return Vec::new(),
                 "pinned" => &sidebar.pinned,
                 "direct" => &sidebar.direct,
                 "muted" => return Vec::new(),
@@ -811,6 +812,9 @@ fn dragged_rooms() {
             (Some(row), _) => row[1] + 1.,
             (None, Some(last)) => bottom(last) - 2.,
             _ if list == "muted" => rt.find("muted-networks").unwrap().1,
+            _ if step["folded"] == true && step["first"] != true => {
+                rt.find("pinnedClosed").unwrap().1
+            }
             _ => {
                 let zone = rect(&rt, "empty-pinned").expect("Pinned should open for its first row");
                 zone[1] + zone[3] * 0.5
@@ -850,7 +854,12 @@ fn dragged_rooms() {
             assert!(zone[0] + zone[2] < list[0] + list[2], "{zone:?} {list:?}");
         }
         if step["first"] == true {
-            rt.pointer_move(x, target + 15.);
+            let slot = if step["folded"] == true {
+                target + 15.
+            } else {
+                bottom(&rect(&rt, "added-pinned").unwrap()) + rect(&rt, &row_key).unwrap()[3] / 2.
+            };
+            rt.pointer_move(x, slot);
             for _ in 0..6 {
                 rt.frame(0.016);
                 assert!(

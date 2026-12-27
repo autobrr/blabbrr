@@ -33,16 +33,18 @@ struct Aim {
     drop: Option<ConversationDrop>,
     emptied: Option<Shift>,
     added: Option<Shift>,
+    removed: f32,
     slides: HashMap<String, f32>,
 }
 
 fn slides(
     rects: &HashMap<String, [f32; 4]>,
     from: [f32; 4],
-    to: f32,
+    to: Option<f32>,
     shifts: [Option<Shift>; 2],
 ) -> HashMap<String, f32> {
     let [_, from, _, height] = from;
+    let to = to.unwrap_or(f32::INFINITY);
     let slide = |top: f32| {
         let shifted: f32 = shifts.iter().flatten().map(|shift| shift.at(top)).sum();
         shifted
@@ -120,8 +122,9 @@ impl RoomDrag {
                 || rooms.iter().any(|&index| channels[index].id == self.id)
         });
         let shifts = [self.emptied(), self.added()];
-        let shifted = shifts.iter().flatten().map(|shift| shift.by).sum();
-        [top, if split { shifted } else { top }]
+        let shifted: f32 = shifts.iter().flatten().map(|shift| shift.by).sum();
+        let removed = self.aim.as_ref().map_or(0., |aim| aim.removed);
+        [top, if split { shifted - removed } else { top }]
     }
 }
 
@@ -301,15 +304,21 @@ impl Window {
                 Some((network_zone(section.id), *rect))
             });
         let at = |top: f32| y - emptied.map_or(0., |emptied| emptied.at(top));
-        let distance = |[_, top, _, height]: [f32; 4]| {
+        let from = drag.rect(&row_key(id))?;
+        let distance = |list: &str, [_, top, _, height]: [f32; 4]| {
             let y = at(top);
+            let height = if list == PINNED_ZONE && drag.added().is_some() && !collapsed.pinned {
+                layout::SIDEROW * self.rem() + from[3]
+            } else {
+                height
+            };
             (top - y).max(y - top - height).max(0.)
         };
         let (list, zone) = [PINNED_ZONE, DIRECT_ZONE]
             .into_iter()
             .filter_map(|zone| Some((zone.to_owned(), drag.rect(zone)?)))
             .chain(networks)
-            .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))?;
+            .min_by(|a, b| distance(&a.0, a.1).total_cmp(&distance(&b.0, b.1)))?;
         let closed =
             (list == PINNED_ZONE && collapsed.pinned) || (list == DIRECT_ZONE && collapsed.direct);
         let target = targets.iter().find(|target| target.list == list);
@@ -323,18 +332,25 @@ impl Window {
         let above = |rect: &[f32; 4]| rect[1] + rect[3] * 0.5 < at(rect[1]);
         let index = others.iter().filter(|rect| above(rect)).count();
         let drop = self.chat.conversation_drop(id, &collapsed, &list, index);
-        let from = drag.rect(&row_key(id))?;
+        let hidden = closed
+            || (!self.folded.is_empty()
+                && self.chat.active != Some(id)
+                && self.chat.channels.iter().any(|room| {
+                    room.id == id
+                        && !room.waiting
+                        && self.folded.contains(&room.network)
+                        && list == network_zone(room.network)
+                }));
         let adds = list == PINNED_ZONE && sidebar.pinned.is_empty();
         let direct_hint =
             list == DIRECT_ZONE && sidebar.direct.is_empty() && sidebar.direct_menu.is_empty();
         let hint = adds || direct_hint;
         let moves = matches!(drop, Some(ConversationDrop::Move { .. }));
-        let emptied = emptied.filter(|emptied| moves && !direct_hint && emptied.zone != list);
-        let hidden = if closed { from[3] } else { 0. };
+        let emptied = emptied.filter(|emptied| moves && emptied.zone != list);
         let added = (moves && adds).then(|| Shift {
             zone: PINNED_ZONE,
             below: zone[1],
-            by: (layout::SIDEROW + GROUP_GAP) * self.rem() - hidden,
+            by: (layout::SIDEROW + GROUP_GAP) * self.rem(),
         });
         let slides = if moves {
             let bottom = |rect: &[f32; 4]| rect[1] + rect[3];
@@ -344,12 +360,8 @@ impl Window {
                 bottom(&zone)
             };
             let row = others.get(index).map(|rect| rect[1]);
-            slides(
-                &drag.rects,
-                from,
-                row.or(others.last().map(bottom)).unwrap_or(empty),
-                [emptied, added],
-            )
+            let to = row.or(others.last().map(bottom)).unwrap_or(empty);
+            slides(&drag.rects, from, (!hidden).then_some(to), [emptied, added])
         } else {
             HashMap::new()
         };
@@ -359,6 +371,7 @@ impl Window {
             drop,
             emptied,
             added,
+            removed: if moves && hidden { from[3] } else { 0. },
             slides,
         })
     }

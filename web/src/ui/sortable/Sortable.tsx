@@ -72,7 +72,7 @@ export type RowDrag = {
 
 type Rest = { readonly top: number; readonly bottom: number }
 type Shift = { readonly below: number; readonly by: number }
-type Gap = { readonly list: Element; readonly from: number; readonly to: number; readonly height: number; readonly emptied: Shift | null; readonly added: Shift | null }
+type Gap = { readonly list: Element; readonly from: number; readonly to: number | null; readonly height: number; readonly emptied: Shift | null; readonly added: Shift | null }
 type Aim = { readonly drop: ConversationDrop; readonly gap: Gap | null }
 
 function restOf(area: HTMLElement, element: HTMLElement): Rest {
@@ -87,23 +87,24 @@ const hits = ({ top, bottom }: Rest, y: number) => Math.max(top - y, y - bottom,
 function emptiedBy(area: HTMLElement, row: HTMLElement): Shift | null {
   const group = row.closest<HTMLElement>("[data-emptied]")
   const next = group?.nextElementSibling
-  if (!group || !(next instanceof HTMLElement)) return null
+  if (!group) return null
   const { top, bottom } = restOf(area, group)
   const hint = group.querySelector<HTMLElement>(".left-hint")
-  return { below: bottom, by: hint ? hint.offsetHeight : row.offsetHeight + top - restOf(area, next).top }
+  const after = next instanceof HTMLElement ? restOf(area, next).top : bottom
+  return { below: bottom, by: hint ? hint.offsetHeight : row.offsetHeight + top - after }
 }
 
-function addedBy(area: HTMLElement, hint: Element, row: HTMLElement, { top: below, bottom }: Rest): Shift | null {
+function addedBy(area: HTMLElement, hint: Element, { top: below, bottom }: Rest): Shift | null {
   if (!hint.hasAttribute("data-over")) return { below, by: below - bottom }
   const label = hint.querySelector<HTMLElement>(".added-label")
   if (!label) return null
-  const by = label.offsetHeight + parseFloat(getComputedStyle(area).rowGap)
-  return { below, by: hint.hasAttribute("data-closed") ? by - row.offsetHeight : by }
+  return { below, by: label.offsetHeight + parseFloat(getComputedStyle(area).rowGap) }
 }
 
 const shiftAt = (shift: Shift | null, top: number) => (shift && top >= shift.below ? shift.by : 0)
 
 function slideOf(top: number, { from, to, height }: Gap) {
+  if (to === null) return top > from ? -height : 0
   if (top >= to && top < from) return height
   return top > from && top < to ? -height : 0
 }
@@ -123,7 +124,8 @@ function slideRows(area: HTMLElement, gap: Gap | null) {
     element.style.translate = by ? `0 ${String(by)}px` : ""
     if (element.matches(".network-row")) {
       network?.style.setProperty("--guide-start", `${String(by)}px`)
-      network?.style.setProperty("--guide-end", `${String(shift ?? 0)}px`)
+      const removed = split && gap.to === null ? gap.height : 0
+      network?.style.setProperty("--guide-end", `${String((shift ?? 0) - removed)}px`)
     }
   }
 }
@@ -136,10 +138,15 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
   const emptied = emptiedBy(area, row)
   const lists = [...area.querySelectorAll<HTMLElement>("[data-drop-list]")]
     .filter((element) => !element.closest("[inert]") && element.offsetHeight > 1)
-    .map((element) => ({ element, rest: restOf(area, element) }))
+    .map((element) => {
+      const rest = restOf(area, element)
+      const label = element.closest(".empty-list[data-added]:not([data-closed])")?.querySelector<HTMLElement>(".added-label")
+      const bounds = label ? { top: rest.top, bottom: rest.top + label.offsetHeight + row.offsetHeight } : rest
+      return { element, rest, bounds }
+    })
   const aim = (shifted: Shift | null): Aim | null => {
     const at = ({ top }: Rest) => y - shiftAt(shifted, top)
-    const over = lists.reduce<typeof lists[number] | null>((best, each) => (best && hits(best.rest, at(best.rest)) <= hits(each.rest, at(each.rest)) ? best : each), null)
+    const over = lists.reduce<typeof lists[number] | null>((best, each) => (best && hits(best.bounds, at(best.rest)) <= hits(each.bounds, at(each.rest)) ? best : each), null)
     const key = over?.element.dataset["dropList"]
     if (!over || key === undefined) return null
     const others = (targets(id).find((target) => target.list === key)?.rooms ?? []).filter((room) => room !== id).flatMap((room) => {
@@ -154,9 +161,11 @@ function aimAt(area: HTMLElement, id: Id, { targets, drop }: RowDrag): Aim | nul
     const from = restOf(area, row).top
     const hint = over.element.closest(".empty-list")
     const empty = hint && over.rest.top < from ? over.rest.top : over.rest.bottom
-    const added = hint && addedBy(area, hint, row, over.rest)
-    const leaves = !over.element.contains(row) && (!hint || added)
-    return { drop: result, gap: { list: over.element, from, to: others[index]?.top ?? others.at(-1)?.bottom ?? empty, height: drawn.height, emptied: leaves ? emptied : null, added } }
+    const added = hint && addedBy(area, hint, over.rest)
+    const closed = (hint ?? over.element).hasAttribute("data-closed")
+    const hidden = closed && !(over.element.matches(".network") && row.querySelector(".room[aria-current], .room[data-unread]"))
+    const to = hidden ? null : others[index]?.top ?? others.at(-1)?.bottom ?? empty
+    return { drop: result, gap: { list: over.element, from, to, height: drawn.height, emptied: over.element.contains(row) ? null : emptied, added } }
   }
   const next = aim(emptied)
   return !emptied || next?.gap?.emptied ? next : aim(null)
