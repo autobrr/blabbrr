@@ -117,11 +117,19 @@ function joinReason({ reason, needs }: SojuMove["channels"][number]) {
   return joinErrors.get(mode ?? "") ?? reason
 }
 
-function joinReasons({ channels }: SojuMove) {
+const namedAtMost = 5
+
+function inOneLine(names: readonly string[], reason: string) {
+  const more = names.length > namedAtMost ? ` and ${names.length - namedAtMost} more` : ""
+  const said = names.length > 1 ? reason.replace(/^This channel has /, "These channels have ").replace(/^This channel lets /, "These channels let ") : reason
+  return `${names.slice(0, namedAtMost).join(", ")}${more}: ${said}`
+}
+
+function joinReasons({ state, channels }: SojuMove) {
   const rooms = channels.map((room) => ({ name: room.name, reason: joinReason(room) }))
-  const reasons = new Set(rooms.map((room) => room.reason))
-  if (reasons.size === 1) return [...reasons].filter(Boolean)
-  return rooms.flatMap((room) => room.reason ? [`${room.name}: ${room.reason}`] : [])
+  const reasons = [...new Set(rooms.map((room) => room.reason))]
+  const named = state === "moved" && reasons.length === 1
+  return reasons.filter(Boolean).map((reason) => named ? reason : inOneLine(rooms.filter((room) => room.reason === reason).map((room) => room.name), reason))
 }
 
 function failedReasons(moved: string, history: string) {

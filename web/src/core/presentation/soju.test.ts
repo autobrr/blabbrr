@@ -132,6 +132,27 @@ describe("old messages of a network whose move failed", () => {
   })
 })
 
+describe("the channels that stopped a move", () => {
+  const key = "This channel has a key that soju does not share."
+  const invite = "This channel lets in only people with an invite."
+  const why = "Some channels would keep you out."
+  const room = (name: string, reason = key) => ({ name, reason })
+  const many = ["#one", "#two", "#three", "#four", "#five", "#six", "#seven"].map((name) => room(name))
+
+  it.each([
+    ["one channel", [room("#den")], ["#den: " + key]],
+    ["two with the same reason", [room("#den"), room("#vip")], ["#den, #vip: These channels have a key that soju does not share."]],
+    ["two that need an invite", [room("#den", invite), room("#vip", invite)], ["#den, #vip: These channels let in only people with an invite."]],
+    ["two with different reasons", [room("#den"), room("#vip", invite)], ["#den: " + key, "#vip: " + invite]],
+    ["a shared reason next to another", [room("#den"), room("#ops", invite), room("#vip")], ["#den, #vip: These channels have a key that soju does not share.", "#ops: " + invite]],
+    ["a long list", many, ["#one, #two, #three, #four, #five and 2 more: These channels have a key that soju does not share."]],
+  ])("are named: %s", (_, channels, named) => {
+    const notes = (jobs: SojuJobs) => sojuProgress(jobs, movesOf({ state: "failed", reason: why, channels }), networks, trackerWording).rows[0]?.notes
+    expect(notes(new Map())).toEqual([why, ...named])
+    expect(notes(jobsOf({ state: "failed", reason: "Disconnected." }))).toEqual(["Old messages: Disconnected.", "Move: " + why, ...named])
+  })
+})
+
 it("counts old messages that failed apart from the moves", () => {
   const summary = (jobs: SojuJobs, moves: SojuMoves) => sojuProgress(jobs, moves, networks, trackerWording).summary
   expect(summary(jobsOf({ state: "failed" }), new Map())).toBe("Couldn’t get old messages for 1 network.")
