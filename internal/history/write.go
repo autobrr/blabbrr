@@ -174,10 +174,12 @@ func (s *Store) SetTopic(ctx context.Context, id domain.BufferID, topic domain.T
 	return buffer, changed > 0, err
 }
 
+const closeQuery = `UPDATE buffers SET closed = 1,
+	read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
+	WHERE id = ? AND kind = 'query'`
+
 func (s *Store) CloseQuery(ctx context.Context, id domain.BufferID) (domain.Buffer, error) {
-	result, err := s.writer.ExecContext(ctx, `UPDATE buffers SET closed = 1,
-		read_upto = (SELECT coalesce(max(id), 0) FROM message_log WHERE buffer_id = buffers.id)
-		WHERE id = ? AND kind = 'query'`, id)
+	result, err := s.writer.ExecContext(ctx, closeQuery, id)
 	if err != nil {
 		return domain.Buffer{}, fmt.Errorf("close private chat %d: %w", id, err)
 	}

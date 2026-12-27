@@ -1,4 +1,4 @@
-import { behind, canLoadPreviews, closeSwipe, directMenu, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
+import { behind, canManageChats, canLoadPreviews, closeSwipe, directMenu, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
 import type { Buffer, NetworkId, NetworkStatus } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
@@ -23,7 +23,7 @@ function sidebar({ link, active, networks, buffers, preferences, support }: Stat
     channelPins: groups.overview.channelPins.map(indexOf), directPins: groups.overview.directPins.map(indexOf),
     directRooms: groups.overview.directRooms.map(indexOf),
     pinned: groups.pinned.map(indexOf), direct: groups.direct.map(indexOf),
-    directMenu: directMenu(groups.overview.directRooms.length, support["conversation-reset"]),
+    directMenu: directMenu(groups.overview.directRooms.length, support["conversation-reset"], canManageChats({ buffers, support })),
     pinnedBadge: groups.pinnedBadge, directBadge: groups.directBadge, networksBadge: groups.networksBadge,
     following: groups.following.map(section), quiet: groups.quiet.map(section), mentions: mentionCount(buffers),
     place, topic: room && network ? topicFor(room, place) : null,

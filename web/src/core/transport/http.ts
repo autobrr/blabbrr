@@ -1,6 +1,7 @@
 import {
   destination, uploadGrant, sameVersion, validAddress, type Destination, type DestinationChange, type UploadVersion,
   cleanupPreview,
+  closedChats,
   cleanupStatus,
   deletionSize,
   type CleanupRequest,
@@ -50,6 +51,8 @@ import {
   type Attachment,
   type Buffer,
   type BufferId,
+  type ChatState,
+  type ClosedChats,
   type MemberList,
   type ChannelSettings,
   type LinkPreview,
@@ -226,6 +229,7 @@ export type Api = {
   readonly moveConversation: (room: BufferId, move: ConversationMove) => Promise<void>
   readonly pinConversation: (room: BufferId, change: PinChange) => Promise<void>
   readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
+  readonly closeChats: (chats: readonly ChatState[]) => Promise<ClosedChats>
   readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
   readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
   readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
@@ -558,6 +562,7 @@ export function createApi(options: ApiOptions = {}): Api {
     resetConversations: (channelsOf) => request("POST", "/api/conversations/reset", nothing, {
       body: channelsOf === null ? { list: "direct" } : { list: "channels", network: channelsOf },
     }),
+    closeChats: async (chats) => (await request("POST", "/api/conversations/close", closedChats, { body: { chats }, timeoutMs: 20_000 })).chats,
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     deletionSize: (buffer, signal) => request("GET", `/api/buffers/${buffer}/deletion`, deletionSize, { signal }),

@@ -261,6 +261,7 @@ type Buffer struct {
 	Position       int           `json:"position,omitzero"`
 	Closed         bool          `json:"closed,omitzero"`
 	ReadVersion    int64         `json:"readVersion,omitzero"`
+	StateVersion   int64         `json:"stateVersion,omitzero"`
 	MentionsUpTo   MessageID     `json:"mentionsUpTo,omitzero"`
 	ReadMentions   []MessageID   `json:"readMentions,omitempty"`
 	ReadUpTo       MessageID     `json:"readUpTo"`
@@ -375,9 +376,15 @@ type BuffersOrdered struct {
 type NetworksOrdered struct{ Networks []NetworkID }
 
 type ConversationsOrdered struct {
-	Pinned   []BufferID `json:"pinned"`
-	Channels []BufferID `json:"channels"`
-	Direct   []BufferID `json:"direct"`
+	Pinned   []BufferID          `json:"pinned"`
+	Channels []BufferID          `json:"channels"`
+	Direct   []BufferID          `json:"direct"`
+	States   []ConversationState `json:"states,omitempty"`
+}
+
+type ConversationState struct {
+	ID           BufferID `json:"id"`
+	StateVersion int64    `json:"stateVersion"`
 }
 
 type ConversationList string
@@ -472,6 +479,39 @@ type ConversationReset struct {
 
 func (r ConversationReset) Valid() bool {
 	return r.List == ListDirect && r.Network == 0 || r.List == ListChannels && r.Network > 0
+}
+
+type ChatState struct {
+	ID             BufferID  `json:"id"`
+	Newest         MessageID `json:"newest"`
+	HistoryVersion int64     `json:"historyVersion"`
+	ReadUpTo       MessageID `json:"readUpTo"`
+	ReadVersion    int64     `json:"readVersion"`
+	Unread         int       `json:"unread"`
+	Mentions       int       `json:"mentions"`
+	Pinned         bool      `json:"pinned"`
+	StateVersion   int64     `json:"stateVersion"`
+}
+
+func (b Buffer) ChatState() ChatState {
+	return ChatState{
+		ID: b.ID, Newest: b.Newest, HistoryVersion: b.HistoryVersion, ReadUpTo: b.ReadUpTo, ReadVersion: b.ReadVersion,
+		Unread: b.Unread, Mentions: b.Mentions, Pinned: b.Pinned, StateVersion: b.StateVersion,
+	}
+}
+
+type CloseOutcome string
+
+const (
+	CloseDone    CloseOutcome = "closed"
+	CloseChanged CloseOutcome = "changed"
+	CloseInvalid CloseOutcome = "invalid"
+	CloseFailed  CloseOutcome = "failed"
+)
+
+type ChatClosed struct {
+	ID      BufferID     `json:"id"`
+	Outcome CloseOutcome `json:"outcome"`
 }
 
 type NickChange struct {

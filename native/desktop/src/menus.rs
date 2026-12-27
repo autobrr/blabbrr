@@ -29,6 +29,7 @@ pub enum Overlay {
         channels_of: Option<u64>,
         trigger: String,
     },
+    CloseChats,
     Room {
         id: u64,
         point: rune::PointerPress,
@@ -118,6 +119,9 @@ impl Window {
             Some(Overlay::Reset { channels_of, .. }) => {
                 self.chat.order_reset(*channels_of).is_none()
             }
+            Some(Overlay::CloseChats) => self
+                .direct_chats()
+                .is_none_or(|panel| panel.prompt.is_none()),
             Some(Overlay::Room { id, .. }) => {
                 !self.chat.channels.iter().any(|c| c.id == *id && !c.closed)
             }
@@ -186,6 +190,9 @@ impl Window {
             }
             Some(Overlay::Reset { channels_of, .. }) => {
                 return frame(root.child(self.reset_dialog(*channels_of, width, height)));
+            }
+            Some(Overlay::CloseChats) => {
+                return frame(root.child(self.close_chats_dialog(width, height)));
             }
             Some(Overlay::Direct(context)) => {
                 self.direct_menu(menu("manage-direct".to_owned()), context.as_ref())

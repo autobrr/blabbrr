@@ -49,6 +49,7 @@ func (b *Bouncer) arrange(ctx context.Context, stale error, save func(context.Co
 		if err != nil {
 			return struct{}{}, err
 		}
+		saved.Order.States = saved.States
 		events := []domain.Event{saved.Order}
 		for _, group := range saved.Groups {
 			events = append(events, group)

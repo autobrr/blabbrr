@@ -83,6 +83,8 @@ import {
   deletionFor,
   roomMoves,
   orderReset,
+  canManageChats,
+  directChats,
   searchPlan,
   searchHistory,
   searchCleanupRunning,
@@ -316,6 +318,9 @@ type Input =
   | { op: "imageMode"; mode: ImageMode | null }
   | { op: "cancelUpload"; room: number }
   | { op: "attach"; room: number; picked: boolean; retry: number | null; files: { path: string; name: string; size: number; header: number[] | null }[] }
+  | { op: "manageChats" }
+  | { op: "chooseChats"; rooms: number[]; chosen: boolean }
+  | { op: "closeChats"; drafts: number[] }
   | { op: "markMentions" }
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
@@ -636,6 +641,9 @@ export function input(raw: string) {
       if (event.over) session.moveConversation(event.room, event.over)
       else session.orderBuffer(event.room, event.pinned)
       return
+    case "manageChats": session.manageChats(); return
+    case "chooseChats": session.chooseChats(event.rooms, event.chosen); return
+    case "closeChats": void session.closeChats(event.drafts); return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -810,6 +818,7 @@ export type QueryInput =
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
   | { kind: "orderReset"; channelsOf: number | null }
+  | { kind: "directChats"; drafts: number[] }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
@@ -967,6 +976,7 @@ export function answer(request: QueryInput) {
     return section ? networkMenu(section, request.folded, mentionControls, support["conversation-reset"]) : []
   }
   if (request.kind === "orderReset") return orderReset(session.getState(), request.channelsOf)
+  if (request.kind === "directChats") return directChats(session.getState(), session.unfinished, request.drafts)
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
     const room = buffers.find((entry) => entry.id === active)
@@ -1011,7 +1021,7 @@ export function answer(request: QueryInput) {
   }
   if (request.kind === "jump") {
     const channel = room?.kind === "channel" && !room.closed
-    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges)
+    return paletteGroups(commandScore, buffers, networks, active, request.query, channel, request.docking, edition.wording, preferences.unreadBadges, canManageChats({ buffers, support }))
   }
   if (!room) return null
   if (request.kind === "gif") {
