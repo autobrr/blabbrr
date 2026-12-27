@@ -338,17 +338,37 @@ func (c *catchUp) hides(target string, hidden history.HiddenMessage) {
 	c.write()
 }
 
+func (c *catchUp) arrived(chat string) domain.UnixMilli {
+	if c == nil {
+		return 0
+	}
+	until := c.mark.At
+	waiting := c.repeats
+	if c.hold != nil {
+		waiting = slices.Concat(waiting, c.hold.entries)
+	}
+	for _, each := range waiting {
+		if each.waitsIn(chat) {
+			until = max(until, domain.UnixMilli(each.line.Time.UnixMilli()))
+		}
+	}
+	return until
+}
+
+func (e heldEntry) waitsIn(chat string) bool {
+	return e.run == nil && ircconn.SameChat(e.chat, chat)
+}
+
 // forget keeps what was deleted here from coming back out of soju.
-func (c *catchUp) forget(chat string) {
+func (c *catchUp) forget(chat string, deleted history.SojuDeletion) {
 	if c == nil {
 		return
 	}
-	until := max(c.newest, c.mark.At)
+	deleted.Until = max(deleted.Until, c.arrived(chat))
 	belongs := func(each heldEntry) bool {
-		if each.run != nil || !ircconn.SameChat(each.chat, chat) {
+		if !each.waitsIn(chat) {
 			return false
 		}
-		until = max(until, domain.UnixMilli(each.line.Time.UnixMilli()))
 		each.line.Settle(true)
 		return true
 	}
@@ -356,16 +376,14 @@ func (c *catchUp) forget(chat string) {
 	if c.hold != nil {
 		c.hold.entries = slices.DeleteFunc(c.hold.entries, belongs)
 	}
-	c.gone(chat, until)
+	c.mark.Chats.Delete(chat, deleted)
+	c.write()
 	c.sift()
 }
 
 func (c *catchUp) gone(chat string, until domain.UnixMilli) {
-	if c.mark.Chats.Gone == nil {
-		c.mark.Chats.Gone = make(map[string]domain.UnixMilli)
-	}
-	if chat = domain.Fold(chat); until >= max(c.outdated(), c.mark.Chats.Gone[chat]+1) {
-		c.mark.Chats.Gone[chat] = until
+	if c != nil && until >= max(c.outdated(), c.mark.Chats.Gone[domain.Fold(chat)]+1) {
+		c.mark.Chats.Delete(chat, history.SojuDeletion{Until: until})
 		c.write()
 	}
 }
@@ -382,9 +400,15 @@ func (c *catchUp) leavesOut(chat string, line ircconn.Line, blocked map[string]b
 	if !line.Self {
 		return blocked[domain.Fold(line.Nick)]
 	}
-	hidden, to := history.HiddenMessage{At: at, Length: len(line.Said())}, domain.Fold(cmp.Or(line.Aside, chat))
+	to := domain.Fold(cmp.Or(line.Aside, chat))
+	hidden := func(each history.HiddenMessage) bool {
+		if each.Unechoed {
+			return max(at-each.At, each.At-at) <= catchUpOverlap && history.UnechoedMessage(each.At, withoutSecrets(line.Said())) == each
+		}
+		return (at == each.At || at == each.At-each.At%1000) && len(line.Said()) == each.Length
+	}
 	for target, all := range c.mark.Chats.Hidden {
-		if (target == to || said(line).Unaddressed() && ircconn.PartOf(target, chat)) && slices.Contains(all, hidden) {
+		if (target == to || said(line).Unaddressed() && ircconn.PartOf(target, chat)) && slices.ContainsFunc(all, hidden) {
 			return true
 		}
 	}
@@ -635,7 +659,7 @@ func (c *catchUp) fetch(ctx context.Context, old *ircconn.OldChats, plan catchUp
 		}
 	}
 	if list.Crowded {
-		c.log.Warn().Msg("more than 1,000 chats have the same time in soju, so it can leave some of them out of the list. This can happen after soju's text logs are restored without their modification times")
+		c.log.Warn().Msg("soju can have missed messages in more chats than it lists. This can happen with 1,000 detached channels, or after soju's text logs are restored without their modification times")
 	}
 	return nil
 }

@@ -9,12 +9,16 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
 
-const clockDrift = 60_000
+const (
+	clockDrift = 60_000
+	clockAhead = 10 * time.Minute
+)
 
 type overlap struct {
 	cut     int64

@@ -171,7 +171,7 @@ func (s *Session) Missed(line Line) (Line, bool) {
 func (s *Session) commands(line Line) bool {
 	to, said := domain.Fold(cmp.Or(line.Aside, line.Target)), line.Said()
 	sends := func(targets, text string) bool {
-		return Plain(text) == said && slices.ContainsFunc(strings.Split(targets, ","), func(target string) bool { return domain.Fold(target) == to })
+		return wordsOf(text) == said && slices.ContainsFunc(strings.Split(targets, ","), func(target string) bool { return domain.Fold(target) == to })
 	}
 	for _, command := range s.config.InviteCommands {
 		if bot, text, _ := strings.Cut(strings.TrimSpace(command), " "); sends(bot, text) {

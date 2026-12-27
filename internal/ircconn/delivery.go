@@ -181,8 +181,16 @@ func (s *Session) claim(message ircmsg.Message) bool {
 
 func (s *Session) hid(message ircmsg.Message) {
 	if s.config.OnHidden != nil {
-		s.config.OnHidden(message.Params[0], Plain(message.Params[len(message.Params)-1]), sentAt(message))
+		s.config.OnHidden(message.Params[0], wordsOf(message.Params[len(message.Params)-1]), sentAt(message))
 	}
+}
+
+func wordsOf(payload string) string {
+	line := Line{Text: payload}
+	if line.speech() {
+		return line.Text
+	}
+	return Plain(payload)
 }
 
 func (s *Session) claimedLocked(command, target, payload, id string) int {

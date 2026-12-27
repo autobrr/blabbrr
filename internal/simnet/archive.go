@@ -142,7 +142,7 @@ func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (
 		chat = domain.Fold(nick)
 	}
 	archive.keep(chat, Archived{At: at, Nick: nick, Target: target, Command: command, Text: text, MsgID: said.msgid})
-	return slices.Contains(archive.Blocked, nick)
+	return slices.ContainsFunc(archive.Blocked, func(blocked string) bool { return domain.Fold(blocked) == domain.Fold(nick) })
 }
 
 func (s *Server) metadataLocked(c *client) {

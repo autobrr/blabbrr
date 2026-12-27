@@ -776,7 +776,7 @@ func TestTheLogSaysOnceThatSojuCannotNameEveryChat(t *testing.T) {
 			if tied > 1000 {
 				want = 1
 			}
-			if got := strings.Count(logged.String(), "have the same time in soju"); got != want || strings.Contains(logged.String(), "friend") {
+			if got := strings.Count(logged.String(), "in more chats than it lists"); got != want || strings.Contains(logged.String(), "friend") {
 				t.Errorf("the log has %d warnings, want %d:\n%s", got, want, logged.String())
 			}
 		})
@@ -817,7 +817,7 @@ func TestADeletedChatStaysGoneUnderTheNameOfItsLog(t *testing.T) {
 	moment := time.Now()
 	s.server.Say("zeph", "#lounge", "one")
 	s.reads(t, "#lounge", "one")
-	s.do(t, func(c *catchUp) { c.forget("#a/b") })
+	s.do(t, func(c *catchUp) { c.forget("#a/b", history.SojuDeletion{}) })
 	s.stop()
 	s.server.Keep("#a-b", simnet.Archived{At: moment, Nick: "zeph", Text: "deleted"})
 	s.start(t)

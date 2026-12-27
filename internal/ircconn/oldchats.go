@@ -283,8 +283,8 @@ type ChatList struct {
 	partial bool
 
 	Last bool
-	// Crowded is set when more chats share one time than fit in a page. soju
-	// picks some of them, and no request returns the rest.
+	// Crowded is set when more chats share one time than fit in a page, or when
+	// detached channels fill one. No request returns the chats that soju left out.
 	Crowded bool
 }
 
@@ -328,7 +328,7 @@ func (l *ChatList) More(ctx context.Context) (fresh []OldChat, err error) {
 	case l.rooms.Complete && len(listed)+len(l.rooms.Rooms) < l.old.page:
 		l.Last = true
 	case len(listed) == 0 || l.stale == staleLists:
-		l.Last, l.partial = true, true
+		l.Last, l.partial, l.Crowded = true, true, l.Crowded || len(listed) == 0 && detached >= l.old.page
 	case newest == l.since:
 		l.Crowded, l.partial = l.Crowded || len(listed)+detached >= l.old.page, true
 		l.since++
