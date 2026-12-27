@@ -96,17 +96,33 @@ func (b *Bouncer) holdsBack(op operation) bool {
 		op.line.Settle(true)
 		return true
 	}
-	entry := heldEntry{operation: op, chat: chat, registration: c.registration}
 	if !holds {
-		c.repeat(entry)
+		c.repeat(heldEntry{operation: op, chat: chat, registration: c.registration})
 		return true
 	}
-	entry.number = c.hold.next
-	c.hold.next++
-	c.hold.entries = append(c.hold.entries, entry)
-	if len(c.hold.entries) > holdLines {
+	if c.keep(op, chat); len(c.hold.entries) > holdLines {
 		c.giveUp()
 	}
+	return true
+}
+
+func (c *catchUp) keep(op operation, chat string) {
+	c.hold.entries = append(c.hold.entries, heldEntry{operation: op, chat: chat, number: c.hold.next, registration: c.registration})
+	c.hold.next++
+}
+
+// holdsAfterAll holds a line back that was about to be saved together with
+// one that could not be saved.
+func (b *Bouncer) holdsAfterAll(op operation) bool {
+	running := b.currentNetwork(op.network, op.generation)
+	if op.released || running == nil || running.catchUp == nil {
+		return false
+	}
+	c, chat := running.catchUp, chatOf(op.line)
+	if c.hold == nil || !c.hold.covers(chat) {
+		return false
+	}
+	c.keep(op, chat)
 	return true
 }
 

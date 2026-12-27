@@ -38,7 +38,7 @@ type membership struct {
 }
 
 type incomingBurst struct {
-	lines    []*ircconn.Line
+	ops      []operation
 	drafts   []history.Draft
 	outbound []delivery
 	members  []memberNotice
@@ -50,8 +50,8 @@ type memberNotice struct {
 }
 
 func (b *incomingBurst) reset() {
-	clear(b.lines)
-	b.lines = b.lines[:0]
+	clear(b.ops)
+	b.ops = b.ops[:0]
 	clear(b.drafts)
 	clear(b.outbound)
 	clear(b.members)
@@ -154,7 +154,7 @@ func (b *Bouncer) process(ctx context.Context) error {
 				op.line.Settle(true)
 			default:
 				pending.drafts = append(pending.drafts, draft)
-				pending.lines = append(pending.lines, op.line)
+				pending.ops = append(pending.ops, op)
 				if b.options.Autobrr {
 					pending.outbound = append(pending.outbound, running.live.prepare(op.line))
 				}
@@ -215,12 +215,19 @@ func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 	longest(time.Since(started), &b.ingestStats.longestWrite)
 	if len(burst.drafts) > 1 && errors.Is(err, history.ErrAppendRolledBack) && ctx.Err() == nil {
 		for i := range burst.drafts {
-			b.storeIncoming(ctx, burst.only(i))
+			single := burst.only(i)
+			if !b.holdsAfterAll(single.ops[0]) {
+				b.storeIncoming(ctx, single)
+				continue
+			}
+			for _, notice := range single.members {
+				b.hub.Publish(notice.event)
+			}
 		}
 		return
 	}
-	for _, line := range burst.lines {
-		line.Settle(err == nil)
+	for _, op := range burst.ops {
+		op.line.Settle(err == nil)
 	}
 	members := burst.members
 	for i := range burst.drafts {
@@ -243,7 +250,7 @@ func (b *Bouncer) storeIncoming(ctx context.Context, burst incomingBurst) {
 }
 
 func (b *incomingBurst) only(index int) incomingBurst {
-	single := incomingBurst{drafts: b.drafts[index : index+1], lines: b.lines[index : index+1]}
+	single := incomingBurst{drafts: b.drafts[index : index+1], ops: b.ops[index : index+1]}
 	if len(b.outbound) > 0 {
 		single.outbound = b.outbound[index : index+1]
 	}
