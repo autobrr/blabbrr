@@ -59,7 +59,7 @@ Before the pause this changes nothing in soju. After it, the network goes back. 
 
 This cannot find a message that never arrived live and that soju stamped more than a minute earlier than the newest one here. That takes a clock that goes back, as [ADR 0012](0012-reserve-message-ids-for-older-history.md) describes. In a detached channel, only the messages of that channel count, or the moment blabbrr began if it has none of them. So a move after such a step can leave a missed message in soju. A move never deletes soju's history, so it can still be read there.
 
-soju can also store a message without sending it when another client changes the network over BouncerServ while blabbrr is connected. blabbrr does not notice that. The last look finds such a message only if it is from the last minute before the pause, or in a detached channel.
+soju can also store a message without sending it when another client changes the network over BouncerServ while blabbrr is connected. blabbrr does not notice that at once. The last look and [the job for old messages](0012-reserve-message-ids-for-older-history.md#the-job) find such a message only if it is from the last minute before the newest one here. The last look also finds it in a detached channel.
 
 When a channel is detached right after blabbrr came back and before the catch-up has read it, blabbrr can have a newer message from it than the ones it missed. The ones from more than a minute before that message then stay in soju, too.
 
