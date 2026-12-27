@@ -208,3 +208,66 @@ func TestAnUpgradeCountsChangesFromOlderStatements(t *testing.T) {
 		t.Errorf("a mute moved the chat to %d", got)
 	}
 }
+
+func TestTheActivityTimeFollowsTheNewestKeptLine(t *testing.T) {
+	a := openArranged(t, "one/#den", "one/pat", "two/pat")
+	activity := func(name string) domain.UnixMilli {
+		t.Helper()
+		return a.room(t, name).NewestAt
+	}
+	said := func(name string, minute int) domain.UnixMilli {
+		t.Helper()
+		stored, err := a.store.Append(t.Context(), line(a.rooms[name], minute, "pat", "hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored[0].Time
+	}
+	if at := activity("one/pat"); at != 0 {
+		t.Fatalf("a chat without history was active at %d", at)
+	}
+	late := said("one/pat", 9)
+	early := said("one/pat", 2)
+	if said("two/pat", 5); activity("one/pat") != early || early >= late {
+		t.Errorf("the chat was active at %d, want the time %d of the line that came last", activity("one/pat"), early)
+	}
+	if again := said("one/pat", 2); activity("one/pat") != again || again != early {
+		t.Errorf("two lines in the same minute left %d, want %d", activity("one/pat"), again)
+	}
+	if said("one/#den", 3); activity("one/#den") != 0 {
+		t.Error("a channel got an activity time")
+	}
+
+	wanted := a.states(t, "two/pat")
+	a.execute(t, `UPDATE message_log SET ts = ts + 1000 WHERE buffer_id = ?`, a.rooms["two/pat"])
+	if got := a.closes(t, wanted); got != "closed" {
+		t.Errorf("a new display time answered %q, want it to stay out of the comparison", got)
+	}
+
+	now := time.Now().Add(48 * time.Hour)
+	expire := func(revision int64, rule Retention) domain.Buffer {
+		t.Helper()
+		if err := a.store.SetRetention(t.Context(), RetentionChange{Buffer: a.rooms["one/pat"], Rule: &rule}, revision, now); err != nil {
+			t.Fatal(err)
+		}
+		jobs, err := a.reader.Due(t.Context(), now)
+		if err != nil || len(jobs) != 1 {
+			t.Fatalf("expiry jobs %+v (%v)", jobs, err)
+		}
+		batch, ok, err := jobs[0].Next(t.Context())
+		if err != nil || !ok {
+			t.Fatalf("no lines to expire (%v)", err)
+		}
+		room, _, err := a.store.PruneStep(t.Context(), batch, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	if room := expire(0, Retention{Count: 1}); room.Newest == 0 || room.NewestAt != early {
+		t.Errorf("after most lines expired the chat is %+v, want the time of the line that stayed", room)
+	}
+	if room := expire(1, Retention{Days: 1}); room.Newest != 0 || room.NewestAt != 0 {
+		t.Errorf("after every line expired the chat is %+v", room)
+	}
+}

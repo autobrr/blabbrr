@@ -286,6 +286,7 @@ fn questions(session: &mut Session) {
         json!({"kind":"orderReset","channelsOf":999}),
         json!({"kind":"directChats","drafts":[]}),
         json!({"kind":"directChats","drafts":[3]}),
+        json!({"kind":"directChats","drafts":[3],"view":{"network":1,"text":"no such chat","accepted":[3]}}),
         json!({"kind":"order","id":1,"over":3}),
         json!({"kind":"order","id":1,"over":2}),
         json!({"kind":"searchPanel","text":"","place":"here","status":{"failed":false,"empty":false,"count":null,"more":false,"loadingMore":false,"query":null}}),

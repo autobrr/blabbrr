@@ -13,9 +13,11 @@ Closing a chat clears its unread count and hides it on all devices. To reopen it
 
 ## Close several private chats
 
-Open **Manage direct messages** from **Jump to** or the menu beside **Direct messages**. You’ll see private chats from all your networks, including pins and muted chats. Selecting a chat here leaves its messages unread.
+Open **Manage direct messages** from **Jump to** or the menu beside **Direct messages**. Find a nickname or choose a network to narrow the list. Each row shows the network and the date of the last message, or **No history** if the chat is empty. Older servers may leave the date blank.
 
-Choose individual chats or **Select all read**. You can close read chats without pins. When you confirm, blabbrr leaves your current chat open, along with chats that have drafts, unsent messages or uploads on this device. A reply counts as a draft even before you type.
+**Select all read** adds the read chats that match your filters. Choose pinned chats, unread chats, your current chat and chats with drafts individually. Selecting a chat here leaves its messages unread. Changing filters keeps your selection. The **Close** button counts all selected chats, including any hidden by a filter.
+
+Check the totals before you confirm. You’ll need to tick an extra box to close chats with drafts. A reply counts as a draft even before you type. Reopen the chat in the same session to return to your draft. Chats with unsent messages or unfinished uploads stay open.
 
 Check your other devices for unfinished messages before you confirm. Closing hides the chats and clears their unread counts on every device. You can still search their history or reopen them by nickname in **Jump to**.
 

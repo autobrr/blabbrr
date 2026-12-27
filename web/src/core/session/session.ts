@@ -276,7 +276,8 @@ export type Session = {
   readonly unfinished: (buffer: BufferId) => "sending" | "failed" | "upload" | null
   readonly manageChats: () => void
   readonly chooseChats: (ids: readonly BufferId[], chosen: boolean) => void
-  readonly closeChats: (drafted: readonly BufferId[]) => Promise<void>
+  readonly closeChats: (drafted: readonly BufferId[], accepted?: readonly BufferId[]) => Promise<void>
+  readonly drafting: (buffer: BufferId) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -1079,7 +1080,7 @@ export function createSession(options: SessionOptions): Session {
           entry.id === message.buffer
             ? {
                 ...entry,
-                newest: Math.max(entry.newest, message.id),
+                ...(message.id > entry.newest && { newest: message.id, newestAt: message.ts }),
                 unread: counts ? Math.min(entry.unread + 1, unreadCap) : entry.unread,
                 mentions: counts && message.highlight ? Math.min(entry.mentions + 1, unreadCap) : entry.mentions,
               }
@@ -2044,6 +2045,7 @@ export function createSession(options: SessionOptions): Session {
     manageChats: closing.begin,
     chooseChats: closing.choose,
     closeChats: closing.close,
+    drafting: closing.drafting,
     bookmark(message, saved) {
       const connection = stream
       const refused = requestFailure()

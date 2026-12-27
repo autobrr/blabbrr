@@ -85,6 +85,7 @@ import {
   orderReset,
   canManageChats,
   directChats,
+  type ChatView,
   searchPlan,
   searchHistory,
   searchCleanupRunning,
@@ -320,7 +321,7 @@ type Input =
   | { op: "attach"; room: number; picked: boolean; retry: number | null; files: { path: string; name: string; size: number; header: number[] | null }[] }
   | { op: "manageChats" }
   | { op: "chooseChats"; rooms: number[]; chosen: boolean }
-  | { op: "closeChats"; drafts: number[] }
+  | { op: "closeChats"; drafts: number[]; accepted?: number[] }
   | { op: "markMentions" }
   | { op: "markAll"; rooms: number[] }
   | { op: "mark"; rooms: number[] }
@@ -643,7 +644,7 @@ export function input(raw: string) {
       return
     case "manageChats": session.manageChats(); return
     case "chooseChats": session.chooseChats(event.rooms, event.chosen); return
-    case "closeChats": void session.closeChats(event.drafts); return
+    case "closeChats": void session.closeChats(event.drafts, event.accepted); return
     case "markMentions": session.markMentionsRead(); return
     case "markAll": session.markAllRead(event.rooms); return
     case "mark":
@@ -818,7 +819,7 @@ export type QueryInput =
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
   | { kind: "orderReset"; channelsOf: number | null }
-  | { kind: "directChats"; drafts: number[] }
+  | { kind: "directChats"; drafts: number[]; view?: ChatView }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
@@ -976,7 +977,7 @@ export function answer(request: QueryInput) {
     return section ? networkMenu(section, request.folded, mentionControls, support["conversation-reset"]) : []
   }
   if (request.kind === "orderReset") return orderReset(session.getState(), request.channelsOf)
-  if (request.kind === "directChats") return directChats(session.getState(), session.unfinished, request.drafts)
+  if (request.kind === "directChats") return directChats(session.getState(), session.unfinished, request.drafts, (ts) => dayLabel(ts, Date.now()), request.view)
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
     const room = buffers.find((entry) => entry.id === active)

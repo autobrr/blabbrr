@@ -1188,6 +1188,10 @@ pub struct DirectChats {
     pub hint: String,
     pub list: String,
     pub empty: String,
+    pub find: String,
+    pub networks: Option<ChatNetworks>,
+    pub none: String,
+    pub hidden: String,
     pub rows: Vec<DirectChat>,
     pub all: ChatSelection,
     pub clear: ChatSelection,
@@ -1197,11 +1201,32 @@ pub struct DirectChats {
     pub prompt: Option<ClosePrompt>,
 }
 
+#[derive(Default, serde::Serialize)]
+pub struct ChatView {
+    pub network: Option<u64>,
+    pub text: String,
+    pub accepted: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetworks {
+    pub label: String,
+    pub choices: Vec<ChatNetwork>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetwork {
+    pub id: Option<u64>,
+    pub label: String,
+    pub checked: bool,
+}
+
 #[derive(Deserialize)]
 pub struct DirectChat {
     pub id: u64,
     pub name: String,
     pub network: String,
+    pub activity: String,
     pub detail: String,
     pub checked: bool,
     pub disabled: bool,
@@ -1219,8 +1244,17 @@ pub struct ClosePrompt {
     pub title: String,
     pub counts: String,
     pub warning: String,
+    pub drafts: Option<DraftConsent>,
+    pub disabled: bool,
     pub cancel: String,
     pub confirm: String,
+}
+
+#[derive(Deserialize)]
+pub struct DraftConsent {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub checked: bool,
 }
 
 #[derive(Deserialize)]
@@ -1560,8 +1594,8 @@ impl Chat {
     pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
         self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
     }
-    pub fn direct_chats(&self, drafts: &[u64]) -> Option<DirectChats> {
-        self.query(json!({"kind":"directChats","drafts":drafts}))
+    pub fn direct_chats(&self, drafts: &[u64], view: &ChatView) -> Option<DirectChats> {
+        self.query(json!({"kind":"directChats","drafts":drafts,"view":view}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

@@ -1477,6 +1477,96 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_filters_chats_and_confirms_drafts() {
+        let version = r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-close"]}"#;
+        let snapshot = |dated: bool| {
+            let room = |id: u64, network: u64, extra: Value| {
+                let mut room = json!({"id":id,"network":network,"kind":"query","name":"Fiona","readUpTo":7,"newest":7,"unread":0,"mentions":0});
+                room.as_object_mut()
+                    .unwrap()
+                    .extend(extra.as_object().unwrap().clone());
+                if dated {
+                    room["newestAt"] = json!(1_700_000_000_000_u64);
+                }
+                room
+            };
+            let network = |id: u64, name: &str| json!({"id":id,"name":name,"nick":"fox","phase":"ready","revision":1});
+            let snapshot = json!({
+                "head": 7,
+                "networks": [network(1, "North"), network(2, "South")],
+                "buffers": [
+                    room(21, 2, json!({"pinned":true,"muted":true})), room(14, 1, json!({})),
+                    room(15, 1, json!({"name":"elm","newest":0,"readUpTo":0})),
+                    {"id":11,"network":1,"kind":"channel","name":"#lounge","pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0},
+                ],
+                "order": {"pinned":[11, 21],"channels":[],"direct":[14, 15]},
+            });
+            Box::leak(format!("event: snapshot\ndata: {snapshot}\n\n").into_boxed_str())
+                as &'static str
+        };
+        for dated in [true, false] {
+            let sent = snapshot(dated);
+            let (_host, client, asked) = phone_with_pins(version, move |_| sent);
+            let panel = |drafts: &[u64], network: Value, text: &str, accepted: &[u64]| {
+                client.ask(json!({"kind":"directChats","drafts":drafts,"view":{"network":network,"text":text,"accepted":accepted}}))
+            };
+            let ids = |panel: &Value| {
+                let rows = panel["rows"].as_array().unwrap().iter();
+                rows.map(|row| row["id"].as_u64().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            client.send(json!({"op":"manageChats"}));
+            let all = client.ask(json!({"kind":"directChats","drafts":[]}));
+            assert_eq!(ids(&all), [21, 14, 15]);
+            assert_eq!(all["rows"][2]["activity"], "No history");
+            let time = all["rows"][0]["activity"].as_str().unwrap();
+            assert_eq!(!time.is_empty(), dated);
+            let networks = all["networks"]["choices"].as_array().unwrap();
+            let labels: Vec<_> = networks.iter().map(|choice| &choice["label"]).collect();
+            assert_eq!(labels, ["All networks", "North", "South"]);
+            assert_eq!(ids(&panel(&[], Value::Null, "FIO", &[])), [21, 14]);
+            assert_eq!(ids(&panel(&[], json!(2), "fio", &[])), [21]);
+
+            client.send(json!({"op":"chooseChats","rooms":[21],"chosen":true}));
+            client.send(json!({"op":"chooseChats","rooms":[14],"chosen":true}));
+            let hidden = panel(&[14], json!(2), "none", &[]);
+            assert_eq!(hidden["none"], "No chats match.");
+            assert_eq!(
+                hidden["hidden"],
+                "2 selected chats are hidden by your filters."
+            );
+            let prompt = &hidden["prompt"];
+            assert_eq!(prompt["counts"], "Pinned: 1 · Unread: 0 · Drafts: 1");
+            assert_eq!(prompt["disabled"], true);
+            assert_eq!(
+                prompt["drafts"],
+                json!({"label":"Close 1 chat with a draft","rooms":[14],"checked":false})
+            );
+            assert_eq!(
+                panel(&[14], Value::Null, "", &[14])["prompt"]["disabled"],
+                false
+            );
+            let mut close = json!({"op":"closeChats","drafts":[14]});
+            if dated {
+                close["accepted"] = json!([14]);
+            }
+            client.send(close);
+            let until = Instant::now() + Duration::from_secs(20);
+            while panel(&[], Value::Null, "", &[])["result"] == "" {
+                assert!(Instant::now() < until, "the result never came");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let [(_, body)] = &asked.lock().unwrap()[..] else {
+                panic!("one request closes the whole selection");
+            };
+            let sent = body["chats"].as_array().unwrap();
+            let sent: Vec<_> = sent.iter().map(|chat| chat["id"].as_u64()).collect();
+            let expected = [Some(21), Some(14)];
+            assert_eq!(sent, expected[..if dated { 2 } else { 1 }]);
+        }
+    }
+
+    #[test]
     fn the_phone_hides_sorting_on_an_older_server() {
         let (host, client, asked) = phone_with_pins(
             r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,

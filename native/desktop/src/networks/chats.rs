@@ -1,5 +1,5 @@
 use super::*;
-use blabbrr_core::{DirectChat, DirectChats};
+use blabbrr_core::{ChatNetworks, ChatView, DirectChat, DirectChats};
 use settings::{body_text, settings_button};
 
 impl Window {
@@ -20,7 +20,19 @@ impl Window {
     }
 
     pub(crate) fn direct_chats(&self) -> Option<DirectChats> {
-        self.chat.direct_chats(&self.drafted())
+        let view = ChatView {
+            network: self.form.get("chats-network").parse().ok(),
+            text: self.form.get("chats-filter").to_owned(),
+            accepted: self.accepted_drafts().to_vec(),
+        };
+        self.chat.direct_chats(&self.drafted(), &view)
+    }
+
+    fn accepted_drafts(&self) -> &[u64] {
+        match &self.overlay {
+            Some(Overlay::CloseChats { accepted }) => accepted,
+            _ => &[],
+        }
     }
 
     fn ask_close_chats(&mut self, tx: &mut Tx) {
@@ -28,7 +40,7 @@ impl Window {
             .direct_chats()
             .is_some_and(|panel| panel.prompt.is_some() && !panel.disabled)
         {
-            self.overlay = Some(Overlay::CloseChats);
+            self.overlay = Some(Overlay::CloseChats { accepted: vec![] });
             tx.focus_when_shown("cancel-close-chats", false);
         }
     }
@@ -39,8 +51,13 @@ impl Window {
     }
 
     fn submit_close_chats(&mut self, tx: &mut Tx) {
+        let prompt = self.direct_chats().and_then(|panel| panel.prompt);
+        if prompt.is_none_or(|prompt| prompt.disabled) {
+            return;
+        }
+        let accepted = self.accepted_drafts().to_vec();
         self.overlay = None;
-        self.chat.close_chats(&self.drafted());
+        self.chat.close_chats(&self.drafted(), &accepted);
         tx.focus("close", false);
     }
 
@@ -52,21 +69,35 @@ impl Window {
         let cancel = settings_button("cancel-close-chats", &prompt.cancel, false, rem)
             .on_press(Self::cancel_close_chats);
         let confirm = settings_button("confirm-close-chats", &prompt.confirm, true, rem)
+            .disabled(prompt.disabled)
+            .opacity(if prompt.disabled { 0.5 } else { 1. })
             .on_press(Self::submit_close_chats);
-        self.alert_dialog(
-            "close-chats-prompt",
-            [width, height],
-            &prompt.title,
-            &prompt.warning,
-            Self::cancel_close_chats,
-        )
-        .field(
-            body_text(&prompt.counts, 0.875 * rem, 400., foreground())
-                .key("close-chats-counts")
-                .w_full()
-                .wrap(),
-        )
-        .finish(cancel, None, Some(confirm))
+        let mut dialog = self
+            .alert_dialog(
+                "close-chats-prompt",
+                [width, height],
+                &prompt.title,
+                &prompt.warning,
+                Self::cancel_close_chats,
+            )
+            .field(
+                body_text(&prompt.counts, 0.875 * rem, 400., foreground())
+                    .key("close-chats-counts")
+                    .w_full()
+                    .wrap(),
+            );
+        if let Some(drafts) = prompt.drafts {
+            let accepted = if drafts.checked { vec![] } else { drafts.rooms };
+            dialog = dialog.field(
+                self.form_check("close-drafts", &drafts.label, drafts.checked)
+                    .on_press(move |s: &mut Window| {
+                        s.overlay = Some(Overlay::CloseChats {
+                            accepted: accepted.clone(),
+                        });
+                    }),
+            );
+        }
+        dialog.finish(cancel, None, Some(confirm))
     }
 
     pub(crate) fn chats_drawer(&self, drawer: El, small: bool) -> El {
@@ -90,7 +121,14 @@ impl Window {
                     .wrap()
                     .key("chats-hint"),
             );
-        if !panel.rows.is_empty() {
+        if panel.empty.is_empty() {
+            body = body.child(
+                self.form_input("chats-filter", &panel.find, small)
+                    .placeholder(panel.find, dim()),
+            );
+            if let Some(networks) = panel.networks {
+                body = body.child(self.chat_networks(networks, rem));
+            }
             let choose = |key, group: blabbrr_core::ChatSelection, chosen| {
                 settings_button(key, &group.label, false, rem)
                     .h(2. * rem)
@@ -99,6 +137,26 @@ impl Window {
                     .opacity(if group.disabled { 0.5 } else { 1. })
                     .on_press(move |s: &mut Window| s.chat.choose_chats(&group.rooms, chosen))
             };
+            body = body.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(0.5 * rem)
+                    .child(choose("choose-read-chats", panel.all, true))
+                    .child(choose("clear-chats", panel.clear, false)),
+            );
+            for (key, note) in [("chats-hidden", panel.hidden), ("chats-none", panel.none)] {
+                if !note.is_empty() {
+                    body = body.child(
+                        body_text(&note, 0.875 * rem, 400., dim())
+                            .w_full()
+                            .wrap()
+                            .key(key),
+                    );
+                }
+            }
+        }
+        if !panel.rows.is_empty() {
             let mut list = col()
                 .key("chats-list")
                 .role("list")
@@ -113,16 +171,7 @@ impl Window {
                 }
                 list = list.child(self.chat_option(chat, rem));
             }
-            body = body
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(0.5 * rem)
-                        .child(choose("choose-read-chats", panel.all, true))
-                        .child(choose("clear-chats", panel.clear, false)),
-                )
-                .child(list);
+            body = body.child(list);
         }
         let submit = settings_button("close-chats", &panel.action, true, rem)
             .disabled(panel.disabled)
@@ -146,16 +195,41 @@ impl Window {
         self.network_form(drawer, body, footer, "chats", small)
     }
 
+    fn chat_networks(&self, networks: ChatNetworks, rem: f32) -> El {
+        let count = networks.choices.len();
+        let mut options = chrome::radios("chats-networks", &networks.label)
+            .w_full()
+            .center_y()
+            .gap(0.375 * rem)
+            .flex_wrap();
+        for (index, choice) in networks.choices.into_iter().enumerate() {
+            let value = choice.id.map(|id| id.to_string()).unwrap_or_default();
+            let key = format!("chats-network-{value}");
+            options = options.child(
+                chrome::Segment::Moderation
+                    .render(&key, &choice.label, choice.checked, rem, index, count)
+                    .on_press(move |s: &mut Window| s.form.set("chats-network", &value)),
+            );
+        }
+        options
+    }
+
     fn chat_option(&self, chat: DirectChat, rem: f32) -> El {
         let DirectChat {
             id,
             name,
             network,
+            activity,
             detail,
             checked,
             disabled,
         } = chat;
-        let label = [name.as_str(), &network, &detail]
+        let origin = [network, activity]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let label = [name.as_str(), &origin, &detail]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -165,7 +239,7 @@ impl Window {
             .min_w(0.)
             .gap(0.1 * rem)
             .child(body_text(&name, 0.9375 * rem, 650., foreground()).wrap());
-        for (key, value) in [("network", &network), ("detail", &detail)] {
+        for (key, value) in [("network", &origin), ("detail", &detail)] {
             if !value.is_empty() {
                 info = info.child(
                     body_text(value, 0.8125 * rem, 400., dim())

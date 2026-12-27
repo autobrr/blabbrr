@@ -123,6 +123,11 @@ func TestHistoryIndexesWithBoundValues(t *testing.T) {
 	for _, index := range []string{"messages_buffer_mentions", "messages_unread"} {
 		checkIndex(t, opened.reader, index, bufferSelect+" WHERE b.id = ?", opened.lounge)
 	}
+	for _, step := range queryPlan(t, opened.reader, bufferSelect) {
+		if strings.Contains(step, "messages_buffer_time") || strings.Contains(step, "SCAN message_log") {
+			t.Errorf("listing conversations reads their history with %s", step)
+		}
+	}
 }
 
 func TestUnreadCountsKeepTheirIndexBesideARoomWithoutChat(t *testing.T) {

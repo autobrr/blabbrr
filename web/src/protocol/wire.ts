@@ -84,6 +84,7 @@ export const buffer = z.object({
   mutedUntil: id.optional(),
   position: id.optional(),
   newest: id,
+  newestAt: z.number().optional().catch(undefined),
   unread: z.number().int(),
   mentions: z.number().int(),
   topic: topic.optional().catch(undefined),

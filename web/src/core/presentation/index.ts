@@ -35,7 +35,7 @@ export { behind, waiting, initialOf, roomActivity, roomMenu, type RoomCommand, n
 export { placed, networkOrder } from "./groups"
 export { moved, stepped } from "./order"
 export { orderReset } from "./orderReset"
-export { canManageChats, directChats, type LocalWork } from "./directChats"
+export { canManageChats, directChats, everyChat, type ChatView, type LocalWork } from "./directChats"
 export { roomLists, roomMoves, roomNeighbors } from "./moves"
 export { backToChat, drag, nearest, position, paneWheel, slop, type Pane } from "./panes"
 export { panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels, type TextSize } from "./layout"

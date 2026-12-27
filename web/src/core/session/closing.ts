@@ -38,6 +38,8 @@ export function createClosing(
   let turn = 0
   let heard: (() => void) | null = null
   let keepUnsent: ((id: BufferId) => void) | null = null
+  let allowedDrafts: ReadonlySet<BufferId> = new Set()
+  const chosenWhileOpen = new Set<BufferId>()
   const roomOf = (id: BufferId) => state().buffers.find((room) => room.id === id)
   const publish = (change: Partial<ChatClosing>) => patch({ closing: { ...state().closing, ...change } })
 
@@ -49,20 +51,26 @@ export function createClosing(
   }
 
   function choose(ids: readonly BufferId[], chosen: boolean) {
-    const { closing } = state()
+    const { closing, active } = state()
     if (closing.stage !== "choosing") return
     const next = new Map(closing.chosen)
     for (const id of ids) {
       const room = roomOf(id)
       if (!chosen) next.delete(id)
-      else if (room?.kind === "query" && !room.closed && !next.has(id)) next.set(id, stateOf(room))
+      else if (room?.kind === "query" && !room.closed && !next.has(id) && !busy(id)) {
+        next.set(id, stateOf(room))
+        if (id === active) chosenWhileOpen.add(id)
+        else chosenWhileOpen.delete(id)
+      }
     }
     publish({ chosen: next })
   }
 
-  async function close(drafted: readonly BufferId[]) {
+  async function close(drafted: readonly BufferId[], accepted: readonly BufferId[] = []) {
     const { closing, active, support } = state()
     if (closing.stage !== "choosing" || !support["conversation-close"]) return
+    allowedDrafts = new Set(accepted)
+    const unconfirmed = (id: BufferId) => id === active && !chosenWhileOpen.has(id) || drafted.includes(id) && !allowedDrafts.has(id)
     let closed = 0
     const left = new Map<BufferId, "skipped" | "failed">()
     const waiting: ChatState[] = []
@@ -70,7 +78,7 @@ export function createClosing(
     for (const [id, chat] of closing.chosen) {
       const room = roomOf(id)
       if (!room || room.closed) continue
-      if (id === active || drafted.includes(id) || busy(id)) left.set(id, "skipped")
+      if (unconfirmed(id) || busy(id)) left.set(id, "skipped")
       else waiting.push(chat)
     }
     const own = ++turn
@@ -83,12 +91,15 @@ export function createClosing(
       else held.delete(chat.id)
       if (outcome === "failed") again.set(chat.id, chat)
     }
-    keepUnsent = (id) => {
+    const keep = (id: BufferId) => {
       const at = waiting.findIndex((chat) => chat.id === id)
       if (at >= 0) waiting.splice(at, 1).forEach((chat) => settle(chat, "skipped"))
     }
+    keepUnsent = keep
     publish({ stage: "closing", result: null })
     while (waiting.length) {
+      for (const { id } of waiting.filter((chat) => busy(chat.id))) keep(id)
+      if (!waiting.length) break
       const batch = waiting.splice(0, chatsPerRequest)
       const refused = requestFailure()
       try {
@@ -125,6 +136,9 @@ export function createClosing(
     reconcile,
     holds: (id: BufferId) => held.has(id),
     opened: (id: BufferId) => keepUnsent?.(id),
+    drafting: (id: BufferId) => {
+      if (!allowedDrafts.has(id)) keepUnsent?.(id)
+    },
     snapshot() {
       heard?.()
       heard = null

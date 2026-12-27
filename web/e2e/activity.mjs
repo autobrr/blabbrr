@@ -3761,6 +3761,79 @@ function chatStream() {
   return Object.assign(respond, { verify: () => assert.deepEqual(waiting, [], "Missing requests") })
 }
 
+const settledChats = (node) => node.evaluate(async element => {
+  do {
+    await new Promise(requestAnimationFrame)
+    await Promise.allSettled(element.getAnimations({ subtree: true }).map(animation => animation.finished))
+  } while (element.getBoundingClientRect().bottom > innerHeight)
+})
+
+const readChats = (page) => page.locator('[data-panel="chats"]').evaluate((node) => {
+  const boxes = {}
+  const box = (key, element) => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    boxes[key] = [x, y, width, height]
+    return element.textContent
+  }
+  const read = (selector) => node.querySelector(selector)
+  read(".sheet-body").scrollTop = 0
+  box("panel-frame", node)
+  box("chats-header", read(".sheet-head"))
+  box("drawer", read(".sheet-body"))
+  box("chats-footer", read(".sheet-foot"))
+  for (const [key, selector] of [["chats-list", ".soju-list"], ["chats-filter", "[role=searchbox]"], ["chats-networks", ".moderate-reach"]]) {
+    if (read(selector)) box(key, read(selector))
+  }
+  const title = box("panel-title", read(".sheet-title"))
+  const hint = box("chats-hint", read(".setup-hint"))
+  const hints = Array.from(node.querySelectorAll(".sheet-fields .setup-hint"), (line) => line.textContent)
+  const networks = Array.from(node.querySelectorAll(".moderate-choice"), (option, index) => {
+    box("network-" + index, option)
+    return { label: option.textContent, checked: option.getAttribute("aria-checked") === "true" }
+  })
+  const find = read("[role=searchbox]").placeholder
+  const [all, clear] = Array.from(node.querySelectorAll(".sheet-fields > div:not(.moderate-reach) button"), (button) => ({ label: button.textContent, disabled: button.disabled }))
+  const submit = read("button[type=submit]")
+  const rows = Array.from(node.querySelectorAll(".soju-network"), (row, index) => {
+    box("row-" + index, row)
+    const check = row.querySelector("button")
+    return {
+      name: row.querySelector(".soju-name").textContent,
+      detail: Array.from(row.querySelectorAll(".soju-detail"), (line) => line.textContent),
+      checked: check.getAttribute("aria-checked") === "true", disabled: check.disabled,
+    }
+  })
+  return { boxes, title, hint, notes: hints.slice(1), find, networks, all, clear, rows, action: { label: submit.textContent, disabled: submit.disabled }, result: read("[role=status]").textContent }
+})
+
+async function chatWidths(page, node, read) {
+  const widths = {}
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.locator('[data-panel="chats"][data-slot="' + (width === 390 ? "drawer" : "dialog") + '-content"]').waitFor()
+    await settledChats(node)
+    widths[width] = await read(page)
+  }
+  return widths
+}
+
+const readClosePrompt = (page) => page.locator('[data-panel="close-chats"]').evaluate((node) => {
+  const boxes = {}
+  const box = (key, element) => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    boxes[key] = [x, y, width, height]
+    return element.textContent
+  }
+  box("close-chats-prompt", node)
+  const title = box("alert-title", node.querySelector("[data-slot=alert-dialog-title]"))
+  const [warning, counts] = Array.from(node.querySelectorAll("[data-slot=alert-dialog-description] p"), (line, i) => box(["alert-warning", "close-chats-counts"][i], line))
+  const check = node.querySelector(".form-check")
+  const drafts = check && { label: box("close-drafts", check), checked: check.querySelector("button").getAttribute("aria-checked") === "true" }
+  const footer = Array.from(node.querySelectorAll("[data-slot=alert-dialog-footer] button"))
+  const buttons = footer.map((button, i) => box(["cancel-close-chats", "confirm-close-chats"][i], button))
+  return { boxes, title, warning, counts, drafts, buttons, blocked: footer.at(-1).disabled }
+})
+
 async function manageChats(url) {
   const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
   try {
@@ -3773,71 +3846,12 @@ async function manageChats(url) {
     const action = panel.locator("button[type=submit]")
     const choice = (name) => panel.getByRole("checkbox", { name: new RegExp("^" + name + " ") })
     const result = panel.getByRole("status")
-    const settled = (node) => node.evaluate(async element => {
-      do {
-        await new Promise(requestAnimationFrame)
-        await Promise.allSettled(element.getAnimations({ subtree: true }).map(animation => animation.finished))
-      } while (element.getBoundingClientRect().bottom > innerHeight)
-    })
-    const capture = () => panel.evaluate((node) => {
-      const boxes = {}
-      const box = (key, element) => {
-        const { x, y, width, height } = element.getBoundingClientRect()
-        boxes[key] = [x, y, width, height]
-        return element.textContent
-      }
-      const read = (selector) => node.querySelector(selector)
-      read(".sheet-body").scrollTop = 0
-      box("panel-frame", node)
-      box("chats-header", read(".sheet-head"))
-      box("drawer", read(".sheet-body"))
-      box("chats-footer", read(".sheet-foot"))
-      box("chats-list", read(".soju-list"))
-      const title = box("panel-title", read(".sheet-title"))
-      const hint = box("chats-hint", read(".setup-hint"))
-      const [all, clear] = Array.from(node.querySelectorAll(".sheet-fields > div button"), (button) => ({ label: button.textContent, disabled: button.disabled }))
-      const submit = read("button[type=submit]")
-      const rows = Array.from(node.querySelectorAll(".soju-network"), (row, index) => {
-        box("row-" + index, row)
-        const check = row.querySelector("button")
-        return {
-          name: row.querySelector(".soju-name").textContent,
-          detail: Array.from(row.querySelectorAll(".soju-detail"), (line) => line.textContent),
-          checked: check.getAttribute("aria-checked") === "true", disabled: check.disabled,
-        }
-      })
-      return { boxes, title, hint, all, clear, rows, action: { label: submit.textContent, disabled: submit.disabled }, result: read("[role=status]").textContent }
-    })
-    const atWidths = async (node, read) => {
-      const widths = {}
-      for (const width of [390, 1280]) {
-        await page.setViewportSize({ width, height: 800 })
-        await page.locator('[data-panel="chats"][data-slot="' + (width === 390 ? "drawer" : "dialog") + '-content"]').waitFor()
-        await settled(node)
-        widths[width] = await read()
-      }
-      return widths
-    }
     const openPrompt = async () => {
       await action.click()
       await prompt.waitFor()
       assert.equal(await prompt.getAttribute("role"), "alertdialog")
       await focused(prompt.getByRole("button", { name: "Cancel", exact: true }))
     }
-    const readPrompt = () => prompt.evaluate((node) => {
-      const boxes = {}
-      const box = (key, element) => {
-        const { x, y, width, height } = element.getBoundingClientRect()
-        boxes[key] = [x, y, width, height]
-        return element.textContent
-      }
-      box("close-chats-prompt", node)
-      const title = box("alert-title", node.querySelector("[data-slot=alert-dialog-title]"))
-      const [warning, counts] = Array.from(node.querySelectorAll("[data-slot=alert-dialog-description] p"), (line, i) => box(["alert-warning", "close-chats-counts"][i], line))
-      const buttons = Array.from(node.querySelectorAll("button"), (button, i) => box(["cancel-close-chats", "confirm-close-chats"][i], button))
-      return { boxes, title, warning, counts, buttons }
-    })
-
     await page.evaluate(() => document.fonts.ready)
     await room("pine").click()
     await composer.fill("kept while closing")
@@ -3848,34 +3862,34 @@ async function manageChats(url) {
     const entry = await command.textContent()
     await command.click()
     await panel.waitFor()
-    const initial = await atWidths(panel, capture)
+    const initial = await chatWidths(page, panel, readChats)
 
     await choice("fir").focus()
     await page.keyboard.press("Space")
     await panel.getByRole("button", { name: "Clear selection" }).click()
-    const cleared = await capture()
+    const cleared = await readChats(page)
     assert.deepEqual(cleared.rows, initial[1280].rows)
     await panel.getByRole("button", { name: /^Select all read/ }).click()
     for (const name of ["ash", "alder"]) await choice(name).click()
-    const selected = await capture()
+    const selected = await readChats(page)
 
     await openPrompt()
-    const asked = await atWidths(prompt, readPrompt)
+    const asked = await chatWidths(page, prompt, readClosePrompt)
     await page.keyboard.press("Escape")
     await prompt.waitFor({ state: "detached" })
     await panel.waitFor()
     await focused(action)
-    assert.deepEqual((await capture()).rows, selected.rows, "cancelling keeps the selection")
+    assert.deepEqual((await readChats(page)).rows, selected.rows, "cancelling keeps the selection")
     await openPrompt()
     await advance(url)
     await prompt.getByText(/Unread: 1/).waitFor()
-    const changed = await readPrompt()
+    const changed = await readClosePrompt(page)
     await prompt.getByRole("button").last().click()
     await prompt.waitFor({ state: "detached" })
     await result.filter({ hasText: "Closed 2" }).waitFor()
     await choice("fir").waitFor({ state: "detached" })
-    await settled(panel)
-    const closed = await atWidths(panel, capture)
+    await settledChats(panel)
+    const closed = await chatWidths(page, panel, readChats)
     const detail = (shown, name) => shown.rows.find((row) => row.name === name).detail.at(-1)
     assert.equal(detail(closed[1280], "elm"), "Skipped · 1 unread")
     await page.keyboard.press("Escape")
@@ -3893,7 +3907,7 @@ async function manageChats(url) {
     await prompt.getByRole("button").last().click()
     await result.filter({ hasText: "Could not close" }).waitFor()
     await choice("ash").waitFor({ state: "detached" })
-    const retried = await capture()
+    const retried = await readChats(page)
     assert.equal(detail(retried, "alder"), "Not closed")
     await advance(url)
     await advance(url)
@@ -3905,6 +3919,165 @@ async function manageChats(url) {
     await room("pine").click()
     await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "kept while closing")
     return { entry, initial, selected, asked, changed, closed, jump, retried, older }
+  } finally {
+    await browser.close()
+  }
+}
+
+const filteredChats = [
+  { id: 8, network: 1, name: "Fiona", newest: 40, readUpTo: 40, newestAt: midnight },
+  { id: 9, network: 2, name: "Fiona", newest: 41, readUpTo: 41, newestAt: midnight },
+  { id: 10, network: 1, name: "fir", newest: 42, readUpTo: 42, newestAt: midnight - 1, pinned: true, muted: true },
+  { id: 11, network: 2, name: "ash", pinned: true },
+  { id: 12, network: 1, name: "elm" },
+  { id: 13, network: 2, name: "alder", newest: 43, newestAt: midnight, unread: 2 },
+  { id: 14, network: 1, name: "birch", newest: 44, newestAt: midnight, unread: 1, mentions: 1 },
+  { id: 15, network: 2, name: "oak", newest: 45, readUpTo: 45, newestAt: midnight },
+  { id: 16, network: 1, name: "pine", newest: 46, readUpTo: 46, newestAt: midnight },
+].map((chat) => ({ kind: "query", newest: 0, readUpTo: 0, unread: 0, mentions: 0, stateVersion: chat.id, ...chat }))
+
+function filterStream() {
+  const networks = ["North", "South"].map((name, i) => ({ ...north.networks[0], id: i + 1, name }))
+  const buffers = [
+    { ...north.buffers[0], kind: "channel", name: "#test" },
+    { ...north.buffers[0], id: 4, kind: "server", name: "North", newest: 0, readUpTo: 0 },
+    ...filteredChats,
+  ]
+  const order = { pinned: [10, 11], channels: [3], direct: [8, 9, 12, 13, 14, 15, 16] }
+  const features = ["mention-controls", "conversation-order", "conversation-reset", "conversation-close"]
+  const chat = (id) => filteredChats.find((entry) => entry.id === id)
+  const late = { id: head + 1, buffer: 9, nick: "Fiona", kind: "message", text: "One more thing", ts: midnight + 26 * 3_600_000 }
+  const stream = controlledStream([
+    { ...snapshot, networks, preferences: { revision: 1, gatherMuted: true }, buffers, order, features },
+    emit => emit("message", late),
+    emit => { for (const id of [10, 15]) emit("buffer", { ...chat(id), stateVersion: 200 + id }) },
+  ])
+  const chosen = [9, 8, 10, 13, 14, 15, 16]
+  let closed = false
+  const respond = (path, res) => {
+    if (path === "/api/version") {
+      res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
+      return true
+    }
+    const page = /^\/api\/buffers\/(\d+)\/messages$/.exec(path)
+    if (page && page[1] !== "3") {
+      const { id, name, newest, newestAt } = chat(Number(page[1])) ?? { newest: 0 }
+      const lines = newest ? [{ id: newest, buffer: id, nick: name, kind: "message", text: "Kept history", ts: newestAt }] : []
+      res.end(JSON.stringify({ head, messages: lines, hasOlder: false, hasNewer: false }))
+      return true
+    }
+    if (path !== "/api/conversations/close") return stream(path, res)
+    let raw = ""
+    res.req.on("data", chunk => { raw += chunk })
+    res.req.on("end", () => {
+      assert(!closed, "Unexpected " + raw)
+      closed = true
+      assert.deepEqual(JSON.parse(raw).chats, chosen.map((id) => {
+        const { newest, readUpTo, unread, mentions, pinned = false } = chat(id)
+        return { ...chatState(id), newest, readUpTo, unread, mentions, pinned }
+      }), "Closing sends each chat as it was when the person chose it")
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify({ chats: chosen.map(id => ({ id, outcome: id === 9 ? "changed" : "closed" })) }))
+      for (const id of chosen.slice(1)) stream.emit("buffer", { ...chat(id), closed: true, unread: 0, mentions: 0, stateVersion: 100 + id })
+    })
+    return true
+  }
+  return Object.assign(respond, { verify: () => assert(closed, "Nothing was closed") })
+}
+
+async function filterChats(url) {
+  const { browser, page } = await openHistory(url, '.sidebar .room[aria-current="page"]')
+  try {
+    const room = (name) => page.locator(".sidebar .room", { has: page.locator(".room-name", { hasText: name }) })
+    const composer = page.locator(".composer textarea")
+    const panel = page.locator('[data-panel="chats"]')
+    const prompt = page.locator('[data-panel="close-chats"]')
+    const focused = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 3000 })
+    const action = panel.locator("button[type=submit]")
+    const filter = panel.getByRole("searchbox", { name: "Find a nickname" })
+    const network = (name) => panel.getByRole("radio", { name, exact: true })
+    const choice = (name) => panel.getByRole("checkbox", { name: new RegExp("^" + name + " ") })
+    const names = (shown) => shown.rows.map((row) => row.name)
+    const picked = (shown) => shown.rows.filter((row) => row.checked).map((row) => row.name)
+
+    await page.evaluate(() => document.fonts.ready)
+    await room("oak").click()
+    await composer.fill("kept for oak")
+    await room("pine").click()
+    await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "")
+    await page.locator('.sidebar [data-group="direct"]').getByRole("button", { name: "Direct messages options" }).click()
+    await page.getByRole("menuitem").first().click()
+    await panel.waitFor()
+    const everything = await chatWidths(page, panel, readChats)
+    assert.deepEqual(names(everything[1280]), ["fir", "ash", "Fiona", "Fiona", "elm", "alder", "birch", "oak", "pine"])
+    assert.equal(everything[1280].rows.find((row) => row.name === "elm").detail[0], "North · No history")
+
+    await filter.click()
+    await page.keyboard.type("fio")
+    await page.keyboard.press("Enter")
+    await focused(filter)
+    assert.equal(await prompt.count(), 0, "Enter in the filter asks nothing")
+    const duplicates = await readChats(page)
+    assert.deepEqual(duplicates.rows.map((row) => row.detail[0].split(" · ")[0]), ["North", "South"])
+    await network("South").click()
+    await choice("Fiona").click()
+    const south = await readChats(page)
+    assert.deepEqual([names(south), picked(south)], [["Fiona"], ["Fiona"]])
+
+    await filter.fill("zzz")
+    const none = await chatWidths(page, panel, readChats)
+    assert.equal(none[1280].rows.length, 0)
+    assert.equal(none[1280].action.label, "Close 1 chat")
+    await network("All networks").click()
+    await filter.fill("fi")
+    await panel.getByRole("button", { name: /^Select all read/ }).click()
+    const added = await readChats(page)
+    assert.deepEqual(picked(added), ["Fiona", "Fiona"], "Select all read adds to the selection and leaves the pinned chat")
+    await filter.fill("")
+    for (const name of ["fir", "alder", "birch", "oak", "pine"]) await choice(name).click()
+    const exceptions = await chatWidths(page, panel, readChats)
+    assert.equal(exceptions[1280].action.label, "Close 7 chats")
+
+    await advance(url)
+    const before = exceptions[1280].rows[3].detail[0]
+    await page.waitForFunction((before) => document.querySelectorAll('[data-panel="chats"] .soju-network')[3].querySelector(".soju-detail").textContent !== before, before)
+    const arrived = await readChats(page)
+    assert.deepEqual(picked(arrived), picked(exceptions[1280]))
+
+    const openPrompt = async () => {
+      await action.click()
+      await focused(prompt.getByRole("button", { name: "Cancel", exact: true }))
+    }
+    const consent = prompt.getByRole("checkbox", { name: "Close 1 chat with a draft" })
+    await openPrompt()
+    const asked = await chatWidths(page, prompt, readClosePrompt)
+    assert(asked[1280].blocked, "drafts need their own confirmation")
+    await consent.click()
+    const accepted = await readClosePrompt(page)
+    assert.deepEqual([accepted.drafts.checked, accepted.blocked], [true, false])
+    await page.keyboard.press("Escape")
+    await prompt.waitFor({ state: "detached" })
+    await focused(action)
+    await openPrompt()
+    assert((await readClosePrompt(page)).blocked, "cancelling forgets the confirmed draft")
+    await consent.click()
+    await prompt.getByRole("button").last().click()
+    await panel.getByRole("status").filter({ hasText: "Closed 6" }).waitFor()
+    await choice("pine").waitFor({ state: "detached" })
+    await settledChats(panel)
+    const closed = await chatWidths(page, panel, readChats)
+    assert.deepEqual(names(closed[1280]), ["ash", "Fiona", "elm"])
+    const next = await page.locator(".stage-title h1").textContent()
+    await advance(url)
+    await choice("oak").waitFor()
+    const reopened = await readChats(page)
+    assert.deepEqual(names(reopened), ["fir", "ash", "Fiona", "elm", "oak"])
+    await page.keyboard.press("Escape")
+    await panel.waitFor({ state: "detached" })
+    await room("oak").click()
+    await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "kept for oak")
+    await page.locator('.row[data-row="m45"]').waitFor()
+    return { everything, duplicates, south, none, added, exceptions, arrived, asked, accepted, closed, next, reopened }
   } finally {
     await browser.close()
   }
@@ -5685,6 +5858,7 @@ try {
   await run("sidebar::mixed_pins", mixedPins, pinnedStream)
   await run("sidebar::list_orders", listOrders, listStream)
   await run("sidebar::manage_chats", manageChats, chatStream)
+  await run("sidebar::filter_chats", filterChats, filterStream)
   const phaseNetworks = {
     head,
     networks: [
