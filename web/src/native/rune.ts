@@ -78,6 +78,7 @@ import {
   roomMenu,
   deletionFor,
   roomMoves,
+  orderReset,
   searchPlan,
   searchHistory,
   searchCleanupRunning,
@@ -344,6 +345,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       removeDestination: version => session.submitForm(session.removeDestination(version)),
       moderate: (room, action) => session.submitForm(session.moderate(room, action)),
       openConversation: async (room, command) => { await session.submitForm(session.command(room, command)) },
+      resetConversations: (channelsOf) => session.submitForm(session.resetConversations(channelsOf)),
       removeNetwork: (id) => session.submitForm(session.removeNetwork(id)),
       deleteConversation: (id) => session.submitForm(session.deleteConversation(id)),
       setConnected: (id, connected) => session.submitForm(session.setConnected(id, connected)),
@@ -758,6 +760,7 @@ export type QueryInput =
   | { kind: "themes"; query: string }
   | { kind: "appearance"; choice: Choice; preview: string | null; dark: boolean }
   | { kind: "networkMenu"; id: number; folded: boolean }
+  | { kind: "orderReset"; channelsOf: number | null }
   | { kind: "order"; id: number; over: number }
   | { kind: "searchPanel"; text: string; place: string; status: SearchStatus }
   | { kind: "search"; text: string; place: string; move: number }
@@ -912,8 +915,9 @@ export function answer(request: QueryInput) {
   if (request.kind === "networkMenu") {
     const { following, quiet } = sidebarFor(networks, buffers, active, preferences.gatherMuted)
     const section = [...following, ...quiet].find((entry) => entry.network.id === request.id)
-    return section ? networkMenu(section, request.folded, mentionControls) : []
+    return section ? networkMenu(section, request.folded, mentionControls, support["conversation-reset"]) : []
   }
+  if (request.kind === "orderReset") return orderReset(session.getState(), request.channelsOf)
   if (request.kind === "order") return networkOrder(networks, preferences.gatherMuted, request.id, request.over)
   if (request.kind === "searchPanel") {
     const room = buffers.find((entry) => entry.id === active)

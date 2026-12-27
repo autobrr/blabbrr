@@ -4,6 +4,7 @@ export const featureNeeds = {
   "search-zone": ["search.4"],
   "mention-controls": ["excludeMentions"],
   "conversation-order": ["moveConversation"],
+  "conversation-reset": ["resetConversations"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

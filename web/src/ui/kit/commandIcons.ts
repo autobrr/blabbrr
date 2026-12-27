@@ -1,4 +1,4 @@
-import { Download, Ellipsis, ExternalLink, Image as ImageIcon, Info, Link, ZoomIn, ZoomOut, UserRoundSearch, UserRoundMinus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
+import { Download, Ellipsis, ExternalLink, Image as ImageIcon, Info, Link, ZoomIn, ZoomOut, UserRoundSearch, UserRoundMinus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowDownAZ, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
 
 import type { NickCommand, NetworkCommand, PreviewCommand, RoomCommand, ViewerCommand } from "@/core/presentation"
 
@@ -8,7 +8,7 @@ export function relayIcon(enable: boolean) {
 
 export const networkIcons: Record<NetworkCommand, LucideIcon> = {
   join: Hash, chat: MessageSquare, server: SquareTerminal, expand: ChevronsUpDown, collapse: ChevronsDownUp, read: CheckCheck, mute: BellOff, unmute: Bell, notices: AtSign,
-  up: ArrowUp, down: ArrowDown, edit: Pencil, connect: Plug, disconnect: Unplug, remove: Trash2,
+  up: ArrowUp, down: ArrowDown, reset: ArrowDownAZ, edit: Pencil, connect: Plug, disconnect: Unplug, remove: Trash2,
 }
 
 export const previewIcons: Record<PreviewCommand, LucideIcon> = {

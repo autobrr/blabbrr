@@ -63,7 +63,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     me: () => Promise.resolve({ username: "silt", uploadLimit, localHosting: hosting }),
     setupState: () => Promise.resolve({ setupRequired: false }),
     serverVersion: () => Promise.reject(new Error("Unexpected version check")),
-    support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": true }),
+    support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": true, "conversation-reset": true }),
     awaitSupport: () => {},
     setUp: (credentials) => Promise.resolve({ username: credentials.username, uploadLimit }),
     signIn: (signIn) => Promise.resolve({ username: "username" in signIn ? signIn.username : "silt", uploadLimit, localHosting: hosting }),
@@ -76,6 +76,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
     orderBuffers: () => Promise.resolve(),
     moveConversation: () => Promise.resolve(),
+    resetConversations: () => Promise.resolve(),
     bookmark: () => Promise.resolve(),
     markMentionsRead: () => Promise.reject(new Error("Unexpected mention read")),
     readMentions: () => Promise.reject(new Error("Unexpected mention read")),
@@ -3109,6 +3110,41 @@ describe("signing in", () => {
       expect(built.session.getState().notice).toContain("Could not move")
     })
 
+    it("sorts one list on request and keeps every row still when chat arrives", async () => {
+      const sent: unknown[] = []
+      const built = await opened({ resetConversations: (...args) => { sent.push(args); return Promise.resolve() } })
+      await built.session.submitForm(built.session.resetConversations(null))
+      await built.session.submitForm(built.session.resetConversations(2))
+      expect(sent).toEqual([[null], [2]])
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      const sorted = { ...order, direct: [4, 5] }
+      built.emit({ type: "conversationsOrdered", order: sorted })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "message", message: message(9, { buffer: 5 }) })
+      expect(built.session.getState().buffers.find((entry) => entry.id === 5)).toMatchObject({ newest: 9, unread: 1 })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+      built.emit({ type: "snapshot", resumed: true, snapshot: { networks: [network, second], buffers, order: sorted, head: 9, preferences: defaultPreferences } })
+      expect(listed(built)).toEqual([[1, 3, 2], [4, 5]])
+    })
+
+    it("leaves the order alone and passes on the reason when a reset is refused", async () => {
+      const built = await opened({ resetConversations: () => Promise.reject(new ApiError("rejected", "those conversations are no longer in the list")) })
+      await expect(built.session.submitForm(built.session.resetConversations(2))).rejects.toThrow("those conversations are no longer in the list")
+      expect(listed(built)).toEqual([[1, 3, 2], [5, 4]])
+      expect(built.session.getState().notice).toBeNull()
+    })
+
+    it("offers a reset to a web tab only while its server sends one order", async () => {
+      const built = await opened()
+      const snapshot = { networks: [network, second], buffers, head: 0, preferences: defaultPreferences }
+      const offered = () => built.session.getState().support["conversation-reset"]
+      expect(offered()).toBe(true)
+      built.emit({ type: "snapshot", resumed: true, snapshot })
+      expect(offered()).toBe(false)
+      built.emit({ type: "snapshot", resumed: true, snapshot: { ...snapshot, order } })
+      expect(offered()).toBe(true)
+    })
+
     it("switches move requests when a web tab reconnects across server versions", async () => {
       const sent: unknown[] = []
       const built = await opened({
@@ -3129,7 +3165,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})

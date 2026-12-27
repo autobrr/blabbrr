@@ -11,10 +11,13 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
-const conversationsChanged = "the conversation list changed. Try moving it again"
+const (
+	conversationsChanged = "the conversation list changed. Try moving it again"
+	nothingToReset       = "those conversations are no longer in the list, so there is nothing to put in order"
+)
 
 func (b *Bouncer) OrderBuffers(ctx context.Context, id domain.BufferID, order domain.BuffersOrdered) error {
-	return b.arrange(ctx, ErrInvalid, func(ctx context.Context) (history.Arrangement, error) {
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrInvalid, conversationsChanged), func(ctx context.Context) (history.Arrangement, error) {
 		return b.store.OrderBuffers(ctx, id, order)
 	})
 }
@@ -23,8 +26,17 @@ func (b *Bouncer) MoveConversation(ctx context.Context, id domain.BufferID, move
 	if !move.Valid() {
 		return fmt.Errorf("%w: choose one place in the list that shows the conversation", ErrInvalid)
 	}
-	return b.arrange(ctx, ErrRefused, func(ctx context.Context) (history.Arrangement, error) {
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrRefused, conversationsChanged), func(ctx context.Context) (history.Arrangement, error) {
 		return b.store.MoveConversation(ctx, id, move)
+	})
+}
+
+func (b *Bouncer) ResetConversations(ctx context.Context, reset domain.ConversationReset) error {
+	if !reset.Valid() {
+		return fmt.Errorf("%w: choose the channels of one network or the direct messages", ErrInvalid)
+	}
+	return b.arrange(ctx, fmt.Errorf("%w: %s", ErrRefused, nothingToReset), func(ctx context.Context) (history.Arrangement, error) {
+		return b.store.ResetConversations(ctx, reset)
 	})
 }
 
@@ -32,7 +44,7 @@ func (b *Bouncer) arrange(ctx context.Context, stale error, save func(context.Co
 	_, err := perform(ctx, b, func(ctx context.Context) (struct{}, error) {
 		saved, err := save(ctx)
 		if errors.Is(err, history.ErrNotFound) {
-			return struct{}{}, fmt.Errorf("%w: %s", stale, conversationsChanged)
+			return struct{}{}, stale
 		}
 		if err != nil {
 			return struct{}{}, err

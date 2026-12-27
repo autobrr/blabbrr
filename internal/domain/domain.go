@@ -453,6 +453,15 @@ func (m ConversationMove) Shows(network NetworkID, kind BufferKind) bool {
 	return false
 }
 
+type ConversationReset struct {
+	List    ConversationList `json:"list"`
+	Network NetworkID        `json:"network,omitzero"`
+}
+
+func (r ConversationReset) Valid() bool {
+	return r.List == ListDirect && r.Network == 0 || r.List == ListChannels && r.Network > 0
+}
+
 type NickChange struct {
 	Added   string  `json:"added,omitempty"`
 	Removed string  `json:"removed,omitempty"`

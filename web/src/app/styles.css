@@ -242,7 +242,7 @@
       scale 120ms ease-out;
   }
 
-  :where(.room, .network-row button, .member, .member-menu) {
+  :where(.room, .network-row button, .direct-row button, .member, .member-menu) {
     transition-property: scale;
   }
 
@@ -680,7 +680,8 @@
     padding-block-start: 0.375rem;
   }
 
-  .network-row {
+  .network-row,
+  .direct-row {
     position: relative;
     display: flex;
     align-items: center;
@@ -693,7 +694,8 @@
     min-inline-size: 0;
   }
 
-  .network-menu {
+  .network-menu,
+  .direct-options {
     display: grid;
     place-items: center;
     flex: none;
@@ -703,18 +705,22 @@
     color: var(--quiet-ink);
   }
 
-  .network-menu svg {
+  .network-menu svg,
+  .direct-options svg {
     inline-size: 1rem;
     block-size: 1rem;
   }
 
   .network-menu:hover,
-  .network-menu[data-state="open"] {
+  .direct-options:hover,
+  .network-menu[data-state="open"],
+  .direct-options[data-state="open"] {
     background: var(--hover);
     color: var(--foreground);
   }
 
-  .network-menu:active {
+  .network-menu:active,
+  .direct-options:active {
     background: var(--press);
   }
 
@@ -791,11 +797,13 @@
       display: none;
     }
 
-    .network-menu {
+    .network-menu,
+    .direct-options {
       inline-size: 2.75rem;
     }
 
     .network-menu,
+    .direct-options,
     .network-fold,
     .network-head[data-mode="fold"] {
       block-size: 2.75rem;
@@ -1056,7 +1064,8 @@
   }
 
   .room,
-  .network-row {
+  .network-row,
+  .direct-row {
     -webkit-touch-callout: none;
     user-select: none;
   }
@@ -1091,11 +1100,13 @@
     }
 
     .network-menu,
+    .direct-options,
     .network-fold {
       block-size: var(--side-row);
     }
 
-    .network-menu {
+    .network-menu,
+    .direct-options {
       inline-size: var(--side-row);
     }
   }

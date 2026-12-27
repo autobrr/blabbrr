@@ -54,6 +54,7 @@ export const calls = {
   setConnected: ["Connect", "u64", "bool"],
   muteNetwork: ["Mute", "u64", "bool"],
   orderNetworks: ["Order", "Vec<u64>"],
+  resetConversations: ["ResetConversations", "Option<u64>"],
   removeNetwork: ["Remove", "u64"],
   deletionSize: ["DeletionSize", "u64"],
   deleteConversation: ["DeleteConversation", "u64"],

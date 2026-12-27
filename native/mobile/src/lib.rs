@@ -786,7 +786,9 @@ mod tests {
                     live.push(stream);
                     continue;
                 }
-                if line.starts_with("PUT /api/buffers/") {
+                if line.starts_with("PUT /api/buffers/")
+                    || line.starts_with("POST /api/conversations/reset ")
+                {
                     live.clear();
                 }
                 let _ = write!(
@@ -926,7 +928,7 @@ mod tests {
 
     fn phone_with_pins(
         features: &'static str,
-        sent: fn(bool) -> &'static str,
+        sent: impl Fn(bool) -> &'static str + Send + Sync + 'static,
     ) -> (Recorder, Client, Requests) {
         let moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -938,7 +940,9 @@ mod tests {
                 "200 OK",
                 sent(moved.load(std::sync::atomic::Ordering::Relaxed)),
             ),
-            _ if line.starts_with("PUT /api/buffers/") => {
+            _ if line.starts_with("PUT /api/buffers/")
+                || line.starts_with("POST /api/conversations/reset ") =>
+            {
                 let path = line.split(' ').nth(1).unwrap().to_owned();
                 let body = serde_json::from_slice(body).unwrap();
                 requests.lock().unwrap().push((path, body));
@@ -1046,6 +1050,99 @@ mod tests {
             *asked.lock().unwrap(),
             [("/api/buffers/21/place".to_owned(), menu["up"].clone())]
         );
+    }
+
+    fn listed(channels: [u64; 2], direct: [u64; 2]) -> &'static str {
+        let room = |id: u64, network: u64, kind: &str, name: &str| json!({"id":id,"network":network,"kind":kind,"name":name,"pinned":id == 11,"readUpTo":0,"newest":0,"unread":0,"mentions":0});
+        let network = |id: u64, name: &str| json!({"id":id,"name":name,"nick":"fox","phase":"ready","revision":1});
+        let snapshot = json!({
+            "head": 0,
+            "networks": [network(1, "North"), network(2, "South")],
+            "buffers": [
+                room(11, 1, "channel", "#lounge"), room(12, 1, "channel", "#help"), room(13, 1, "channel", "#den"),
+                room(21, 2, "query", "wren"), room(14, 1, "query", "ash"),
+            ],
+            "order": {"pinned":[11],"channels":channels,"direct":direct},
+        });
+        Box::leak(format!("event: snapshot\ndata: {snapshot}\n\n").into_boxed_str())
+    }
+
+    #[test]
+    fn the_phone_sorts_one_list_after_asking() {
+        for (list, channels, direct, sorted, body) in [
+            (
+                json!(1),
+                [13, 12],
+                [21, 14],
+                [["#den", "#help"], ["wren", "ash"]],
+                json!({"list":"channels","network":1}),
+            ),
+            (
+                Value::Null,
+                [12, 13],
+                [14, 21],
+                [["#help", "#den"], ["ash", "wren"]],
+                json!({"list":"direct"}),
+            ),
+        ] {
+            let before = listed([12, 13], [21, 14]);
+            let after = listed(channels, direct);
+            let (host, client, asked) = phone_with_pins(
+                r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order","conversation-reset"]}"#,
+                move |sorted| if sorted { after } else { before },
+            );
+            let first = host.wait("update", |update| update["sidebar"]["pinned"] == json!([0]));
+            let shown = |update: &Value| {
+                let sidebar = &update["sidebar"];
+                let channels = update.get("channels").unwrap_or(&first["channels"]);
+                [&sidebar["following"][0]["rooms"], &sidebar["direct"]].map(|rooms| {
+                    let rooms = rooms.as_array().into_iter().flatten();
+                    let name = |room: &Value| channels[room.as_u64()? as usize]["name"].as_str();
+                    rooms
+                        .filter_map(name)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+            };
+            assert_eq!(shown(&first), [["#help", "#den"], ["wren", "ash"]]);
+            let menu = client.ask(json!({"kind":"networkMenu","id":1,"folded":false}));
+            assert!(step(&json!({"groups":menu}), "reset").is_some());
+            let direct = &first["sidebar"]["directMenu"];
+            assert!(step(&json!({"groups":direct}), "reset").is_some());
+            let nothing = client.ask(json!({"kind":"orderReset","channelsOf":2}));
+            assert_eq!(nothing, Value::Null);
+            let prompt = client.ask(json!({"kind":"orderReset","channelsOf":list}));
+            for text in ["title", "warning", "cancel"] {
+                assert!(prompt[text].as_str().is_some_and(|text| !text.is_empty()));
+            }
+            assert!(asked.lock().unwrap().is_empty(), "asking sorted the list");
+
+            client.send(json!({"op":"call","id":1,"method":"resetConversations","args":[list]}));
+            let last = host.wait("update", |update| shown(update) == sorted);
+            assert_eq!(last["sidebar"]["pinned"], json!([0]));
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [("/api/conversations/reset".to_owned(), body)]
+            );
+        }
+    }
+
+    #[test]
+    fn the_phone_hides_sorting_on_an_older_server() {
+        let (host, client, asked) = phone_with_pins(
+            r#"{"version":"1.5.0","minimumClientVersion":"1.0.0","features":["conversation-order"]}"#,
+            |_| listed([12, 13], [21, 14]),
+        );
+        let first = host.wait("update", |update| update["sidebar"]["pinned"] == json!([0]));
+        assert_eq!(first["sidebar"]["directMenu"], json!([]));
+        let menu = client.ask(json!({"kind":"networkMenu","id":1,"folded":false}));
+        assert!(step(&json!({"groups":menu}), "edit").is_some());
+        assert_eq!(step(&json!({"groups":menu}), "reset"), None);
+        for list in [json!(1), Value::Null] {
+            let prompt = client.ask(json!({"kind":"orderReset","channelsOf":list}));
+            assert_eq!(prompt, Value::Null);
+        }
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     #[test]

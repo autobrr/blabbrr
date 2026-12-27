@@ -1,12 +1,12 @@
-import { behind, canLoadPreviews, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
+import { behind, canLoadPreviews, directMenu, mentionCount, networkLocation, placeName, roomActivity, roomMenu, searchRevision, sidebarFor, waiting, type NetworkSection, type RoomCommand } from "@/core/presentation"
 import type { Buffer, NetworkId, NetworkStatus } from "@/protocol"
 import type { SessionState } from "@/core/session"
 
 import { topicFor } from "./topic"
 
-type State = Pick<SessionState, "link" | "active" | "networks" | "buffers" | "preferences" | "savedPreferences" | "pendingPreviews">
+type State = Pick<SessionState, "link" | "active" | "networks" | "buffers" | "preferences" | "savedPreferences" | "pendingPreviews" | "support">
 
-function sidebar({ link, active, networks, buffers, preferences }: State) {
+function sidebar({ link, active, networks, buffers, preferences, support }: State) {
   const groups = sidebarFor(networks, buffers, active, preferences.gatherMuted, preferences.unreadBadges)
   const indices = new Map(buffers.map((room, index) => [room.id, index]))
   const indexOf = ({ buffer }: NetworkSection["rooms"][number]) => indices.get(buffer.id)
@@ -23,6 +23,7 @@ function sidebar({ link, active, networks, buffers, preferences }: State) {
     channelPins: groups.overview.channelPins.map(indexOf), directPins: groups.overview.directPins.map(indexOf),
     directRooms: groups.overview.directRooms.map(indexOf),
     pinned: groups.pinned.map(indexOf), direct: groups.direct.map(indexOf),
+    directMenu: directMenu(groups.overview.directRooms.length, support["conversation-reset"]),
     pinnedBadge: groups.pinnedBadge, directBadge: groups.directBadge, networksBadge: groups.networksBadge,
     following: groups.following.map(section), quiet: groups.quiet.map(section), mentions: mentionCount(buffers),
     place, topic: room && network ? topicFor(room, place) : null,
@@ -68,7 +69,7 @@ export function roomChanges(state: State, previous?: State, newDay = false) {
       state.pendingPreviews !== previous.pendingPreviews ||
       (networks !== previous.networks && networks.some((network) => network.muted !== previous.networks.find((entry) => entry.id === network.id)?.muted))) return full()
 
-  let regroup = newDay || state.link !== previous.link || networks !== previous.networks || active !== previous.active ||
+  let regroup = newDay || state.link !== previous.link || state.support !== previous.support || networks !== previous.networks || active !== previous.active ||
     preferences.gatherMuted !== previous.preferences.gatherMuted
   const changed = new Set<NetworkId>()
   const edits = []

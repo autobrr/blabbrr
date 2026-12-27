@@ -34,6 +34,7 @@ export const questions = {
   themes: { query: "String" },
   appearance: { choice: "Value", preview: "Option<String>", dark: "bool" },
   networkMenu: { id: "u64", folded: "bool" },
+  orderReset: { channelsOf: "Option<u64>" },
   order: { id: "u64", over: "u64" },
   searchPanel: { text: "String", place: "String", status: "Value" },
   search: { text: "String", place: "String", move: "i64" },
