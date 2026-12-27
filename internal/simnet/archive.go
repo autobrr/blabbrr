@@ -160,13 +160,13 @@ func (s *Server) SetOutdated(outdated bool) {
 	s.DropConnections()
 }
 
-func (s *Server) historySupportLocked(c *client) []string {
+func (s *Server) historySupportLocked() []string {
 	limit := func(page int) string { return "CHATHISTORY=" + strconv.Itoa(page) }
 	if s.options.Outdated {
 		return []string{limit(archivePage)}
 	}
-	if bound, _ := s.boundLocked(c); bound.Archive != nil {
-		return []string{limit(cmp.Or(bound.Archive.Page, archivePage)), "MSGREFTYPES=timestamp"}
+	if archive := s.liveArchiveLocked(); archive != nil {
+		return []string{limit(cmp.Or(archive.Page, archivePage)), "MSGREFTYPES=timestamp"}
 	}
 	return nil
 }
