@@ -43,7 +43,7 @@ type simSoju struct {
 	textLogs, msgids bool
 	tick             int
 	gap, vocabulary  int
-	now, clock       int
+	now, clock       int64
 	log              []simLine
 	said             int
 	live             map[int]bool
@@ -58,7 +58,7 @@ func newSimSoju(random *rand.Rand, trouble simTrouble) *simSoju {
 	return &simSoju{
 		tick: []int{1, 250}[random.IntN(2)], random: random, trouble: trouble, textLogs: random.IntN(2) == 0, msgids: random.IntN(2) == 0,
 		gap: []int{5, 60, 400, 1500}[random.IntN(4)], vocabulary: 1 + random.IntN(4),
-		now: 20_000*aDay - random.IntN(8000), live: make(map[int]bool), missed: make(map[shownLine]bool),
+		now: 20_000*aDay - int64(random.IntN(8000)), live: make(map[int]bool), missed: make(map[shownLine]bool),
 	}
 }
 
@@ -66,13 +66,14 @@ func (s *simSoju) chance(oneIn int) bool { return s.random.IntN(oneIn) == 0 }
 
 func (s *simSoju) time() domain.UnixMilli {
 	now := s.now + s.clock
-	return domain.UnixMilli(now - now%s.tick + s.tick/2)
+	tick := int64(s.tick)
+	return domain.UnixMilli(now - now%tick + tick/2)
 }
 
 func (s *simSoju) speak() {
-	s.now += 1 + s.random.IntN(s.gap)
+	s.now += int64(1 + s.random.IntN(s.gap))
 	if s.trouble.clockSteps && s.chance(12) {
-		s.clock += (1 + s.random.IntN(4000)) * []int{-1, 1}[s.random.IntN(2)]
+		s.clock += int64((1 + s.random.IntN(4000)) * []int{-1, 1}[s.random.IntN(2)])
 	}
 	if s.up && s.chance(5) {
 		for range 1 + s.random.IntN([]int{2, 20}[s.random.IntN(2)]) {
@@ -175,7 +176,7 @@ func (s *simSoju) fetch() {
 	}
 	for finished := false; !finished; {
 		s.requests++
-		s.now += 20 + s.random.IntN(40)
+		s.now += int64(20 + s.random.IntN(40))
 		newest, atNewest, skip := since, taken, taken
 		var page []simLine
 		for _, line := range s.after(since) {

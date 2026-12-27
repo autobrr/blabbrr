@@ -15,10 +15,10 @@ import (
 	"github.com/s0up4200/blabbrr/internal/history"
 )
 
-const importedMoment = 1711846800
+const importedMoment int64 = 1711846800
 
 func importedLine(room domain.BufferID, second int, text string) history.Draft {
-	return history.Draft{Buffer: room, Kind: domain.KindMessage, Time: domain.UnixMilli((importedMoment + second) * 1000), Nick: "ivy", Text: text}
+	return history.Draft{Buffer: room, Kind: domain.KindMessage, Time: domain.UnixMilli((importedMoment + int64(second)) * 1000), Nick: "ivy", Text: text}
 }
 
 func sojuArchive(ctx context.Context, t *testing.T) (*backlog.Snapshot, error) {
@@ -42,7 +42,7 @@ func loungeArchive(ctx context.Context, t *testing.T) (*backlog.Snapshot, error)
 	var statement strings.Builder
 	statement.WriteString(`CREATE TABLE messages(id INTEGER PRIMARY KEY,network TEXT,channel TEXT,time INTEGER,type TEXT,msg TEXT,msgid TEXT);`)
 	for i, text := range []string{"oldest", "old one", "old two", "live"} {
-		fmt.Fprintf(&statement, `INSERT INTO messages VALUES(%d,'l','#chat',%d,'message','{"from":{"nick":"ivy"},"text":%q}',NULL);`, i+1, (importedMoment+i)*1000, text)
+		fmt.Fprintf(&statement, `INSERT INTO messages VALUES(%d,'l','#chat',%d,'message','{"from":{"nick":"ivy"},"text":%q}',NULL);`, i+1, (importedMoment+int64(i))*1000, text)
 	}
 	return backlog.OpenLounge(ctx, backlogtest.SQLite(t, statement.String()), "l")
 }
