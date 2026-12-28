@@ -332,6 +332,7 @@ type NetworkStatus struct {
 	Nick       string       `json:"nick"`
 	Detail     string       `json:"detail,omitempty"`
 	Muted      bool         `json:"muted,omitzero"`
+	Ignored    []string     `json:"ignored,omitempty"`
 	Icon       string       `json:"icon,omitempty"`
 	IconTone   string       `json:"iconTone,omitempty"`
 	Revision   uint64       `json:"revision"`

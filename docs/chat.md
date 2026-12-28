@@ -7,7 +7,7 @@ To close a private chat from the sidebar, point to it or use **Tab** to reach it
 Closing a chat clears its unread count and hides it on all devices. To reopen it with its history, search for the nickname in **Jump to** (**Ctrl+K** or **⌘+K** on Mac). The next incoming message also brings it back.
 
 - Use the conversation menu to pin, move or mute a chat. To pause alerts everywhere, open **Settings → Notifications → Do Not Disturb**.
-- Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. Type `/unignore nick` to receive them again.
+- Choose **Whois** from a nickname’s menu to see their details in the server buffer. **Ignore** drops their messages and notices on that network. To receive them again, choose **Unignore** from the same menu or type `/unignore nick`. Type `/ignore` to see everyone you ignore on that network.
 - Open a message’s **…** menu to bookmark it, copy a link or mark a received message unread. Find **Show bookmarks** in **Jump to**.
 - Type `/` to see commands and syntax. Press **Tab** to complete a suggestion or choose one with **↑** and **↓** and press **Enter**. Pressing **Enter** without choosing runs what you typed. When the list is closed, **↑** and **↓** recall recent input in this conversation.
 

@@ -81,8 +81,10 @@ func (b *Bouncer) dressLocked(running *network) bool {
 	if site == "" {
 		known = domain.SiteIcon{}
 	}
-	changed := running.site != site || running.status.Icon != known.Hash || running.status.IconTone != known.Tone
+	changed := running.site != site || running.status.Icon != known.Hash || running.status.IconTone != known.Tone ||
+		!slices.Equal(running.status.Ignored, running.config.Ignored)
 	running.site, running.status.Icon, running.status.IconTone = site, known.Hash, known.Tone
+	running.status.Ignored = slices.Clone(running.config.Ignored)
 	return changed
 }
 

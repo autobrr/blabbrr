@@ -348,9 +348,10 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
     [bufferId, drafts, peopleDocked, showChat, touch],
   )
 
+  const ignored = network?.ignored
   const forNick = useCallback((nick: string) => {
     if (bufferId === undefined) return []
-    return [nickActions(nick).map(({ command, label, value }) => ({
+    return [nickActions(nick, ignored).map(({ command, label, value }) => ({
       label, icon: nickIcons[command], takesFocus: true,
       run: () => {
         if (command === "mention") {
@@ -362,7 +363,7 @@ function Chat({ drafts }: { readonly drafts: ReturnType<typeof createDrafts> }) 
         }
       },
     }))]
-  }, [bufferId, mention, openSearch, session, showChat])
+  }, [bufferId, ignored, mention, openSearch, session, showChat])
 
   const leave = useCallback((room: Buffer, command: "/part" | "/close") => {
     session.command(room.id, command).catch((error: unknown) => showFailure(error, `Could not close ${room.name}.`))

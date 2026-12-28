@@ -244,10 +244,17 @@ fn everyday_chat() {
                     .as_deref()
                     .is_some_and(|text| text.starts_with("Ignoring CopperComet!*@*."))
             });
-            click(rt, "composer");
-            rt.key(Key::Text("/unignore CopperComet".into()).into());
+            wait_for(rt, |s| {
+                s.chat
+                    .nick_actions("CopperComet")
+                    .iter()
+                    .any(|entry| entry.label == "Unignore")
+            });
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
             rt.frame(0.016);
-            rt.key(Key::Enter.into());
+            assert!(rt.find("ignore-nick").is_none());
+            click(rt, "unignore-nick");
             wait_for(rt, |s| {
                 s.chat.session_notice.as_deref() == Some("No longer ignoring CopperComet!*@*.")
             });

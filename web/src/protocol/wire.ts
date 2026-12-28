@@ -119,6 +119,7 @@ export const networkStatus = z.object({
   detail: z.string().optional(),
   untrusted: fingerprint.optional(),
   muted: z.boolean().default(false),
+  ignored: z.array(z.string()).optional(),
   icon: z.string().optional(),
   iconTone: known(["dark", "light"], undefined).optional(),
   revision: z.number().int(),
