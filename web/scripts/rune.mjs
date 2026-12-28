@@ -86,7 +86,7 @@ await writeFile(resolve(process.argv[2], "../destinations.rs"),
 
 const { catalog } = await import("../src/core/presentation/catalog.gen.ts")
 const { backToChat } = await import("../src/core/presentation/panes.ts")
-const { panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
+const { marginKeys, panels, layout, sidePanels, groupLabels, messageLabels, toolLabels, peopleLabels, channelLabels, networkLabels, actionLabels, sections, textSizes, textLabels } = await import("../src/core/presentation/layout.ts")
 const css = await readFile("src/app/styles.css", "utf8")
 const timeline = css.match(/@container timeline \(min-width: ([\d.]+)rem\)/)?.[1]
 if (!timeline) throw new Error("Set the timeline container breakpoint in web/src/app/styles.css in rem")
@@ -195,7 +195,7 @@ await writeFile(resolve(process.argv[2], "../layout.rs"), [
   ...Object.entries(appearanceHeadings).map(([key, text]) => "pub const HEADING_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   ...Object.entries(chatFontLabels).map(([key, text]) => "pub const FONT_" + key.toUpperCase() + ":&str=" + JSON.stringify(text) + ";"),
   "pub const CHAT_FONTS:&[(&str,Option<&str>)]=&[" + chatFonts.map(({ id, family }) => "(" + JSON.stringify(id) + "," + (family === null ? "None" : "Some(" + JSON.stringify(nativeFonts(fontNames(family))) + ")") + ")").join(",") + "];",
-  ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys]].map(([name, hints]) =>
+  ...[["SEARCH", searchKeys], ["APPEARANCE", appearanceKeys], ["MARGIN", marginKeys]].map(([name, hints]) =>
     "pub const " + name + "_KEYS:&[(&[&str],&str)]=&[" + hints.map(({ keys, meaning }) => "(&" + JSON.stringify(keys) + "," + JSON.stringify(meaning) + ")").join(",") + "];"),
   "pub const TIPS:&[(&str,&str)]=&[" + searchTips.map((tip) => "(" + JSON.stringify(tip.example) + "," + JSON.stringify(tip.meaning) + ")").join(",") + "];",
   "pub const DEFAULT_SIZE:u64=" + textSizes.indexOf("default") + ";",

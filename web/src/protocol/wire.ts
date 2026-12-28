@@ -7,7 +7,7 @@ export const messageKinds = ["message", "action", "notice", "join", "part", "qui
 export const networkPhases = ["connecting", "authenticating", "joining", "ready", "waiting", "stopped"] as const
 export const replyCertainties = ["explicit", "tagged", "quoted", "addressed"] as const
 export const roles = ["owner", "admin", "op", "halfop", "voice"] as const
-export const statusModes = ["grouped", "each", "hidden"] as const
+export const statusModes = ["grouped", "each", "hidden", "margin"] as const
 
 const id = z.number().int().nonnegative()
 

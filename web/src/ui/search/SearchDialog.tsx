@@ -1,12 +1,12 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query"
 import { AtSign, CheckCheck, Globe, Hash, Search, X } from "lucide-react"
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 
 import { appendSearchFilter, searchCleanupRunning, searchHistory, searchPage, groupLabels, searchTips, searchKeys, searchPanel, highlight, layout, searchPlan, type SearchScope, toolLabels } from "@/core/presentation"
 import type { Buffer, BufferId, Message, MessageId } from "@/protocol"
 
 import { clockTime, dayLabel, filterDate, NetworkMark, nickHue, noAutofill, Panel, placeName, stored, useDebounced, useLookups, useMediaQuery, useSession, useSessionState } from "../kit"
-import { Button, DialogClose, Kbd, ToggleGroup, ToggleGroupItem } from "../primitives"
+import { Button, DialogClose, Kbd, KeyHints, ToggleGroup, ToggleGroupItem } from "../primitives"
 
 export type SearchRequest = { readonly text: string; readonly scope?: SearchScope }
 
@@ -368,14 +368,7 @@ export function SearchBody({ request, scope, onJump, embedded = false }: {
         )}
       </div>
       {fine && !embedded && (
-        <p className="search-keys">
-          {searchKeys.map(({ keys, meaning }) => (
-            <Fragment key={meaning}>
-              {keys.map((key) => <Kbd key={key}>{key}</Kbd>)}
-              <span>{meaning}</span>
-            </Fragment>
-          ))}
-        </p>
+        <KeyHints hints={searchKeys} className="search-keys" />
       )}
     </>
   )

@@ -17,6 +17,7 @@ struct Palette {
     selection_ink: Color,
     danger: Color,
     danger_ink: Color,
+    success: Color,
     card: Color,
     popover: Color,
     popover_ink: Color,
@@ -139,6 +140,9 @@ pub fn danger() -> Color {
 }
 pub fn danger_ink() -> Color {
     THEME.get().danger_ink
+}
+pub fn success() -> Color {
+    THEME.get().success
 }
 pub fn popover() -> Color {
     THEME.get().popover
@@ -436,6 +440,7 @@ pub fn use_theme(
         fg: color("foreground"),
         danger: color("destructive"),
         danger_ink: readable("destructive", 0.52, 0.72),
+        success: color("success"),
         primary: color("primary"),
         primary_ink: color("primary-foreground"),
         accent: readable("primary", 0.52, 0.72),

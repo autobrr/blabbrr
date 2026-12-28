@@ -28,6 +28,7 @@ mod emoji;
 mod frame;
 mod gate;
 mod history;
+mod margin;
 mod media;
 mod mentions;
 mod menus;
@@ -133,6 +134,7 @@ struct Window {
     prefix: String,
     plan_id: Option<u64>,
     expanded: std::collections::HashSet<u64>,
+    margin: margin::Bar,
     version: u64,
 }
 
@@ -421,6 +423,7 @@ impl Window {
         }
         self.seen_divider = None;
         self.expanded.clear();
+        self.margin.clear();
         self.copied.clear();
         let anchor = self.chat.active.and_then(|id| self.anchors.remove(&id));
         if self.chat.target.is_none() {
@@ -900,8 +903,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .grow(1.)
                 .min_h(0.)
                 .w_full()
-                .child(timeline(s, compact, device));
-            chat = s.timeline_jumps(chat);
+                .child(s.margin_scroll(timeline(s, compact, device)));
+            chat = s.timeline_jumps(s.margin_bar(chat));
+            if let Some((spot, callout)) = s.margin_spot().zip(s.margin_callout(compact)) {
+                chat = chat.child(spot).child(callout);
+            }
             if let Some(panel) = suggestions {
                 chat = chat.child(mentions::popup(panel, transcript, height, s.rem()));
             }

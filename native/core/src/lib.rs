@@ -591,6 +591,26 @@ pub enum Activity {
         text: String,
         lines: Vec<ActivityLine>,
     },
+    Margin {
+        text: String,
+        lines: Vec<MarginLine>,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MarginMark {
+    Came,
+    Left,
+    Other,
+}
+
+#[derive(Deserialize)]
+pub struct MarginLine {
+    pub id: u64,
+    pub ts: i64,
+    pub mark: MarginMark,
+    pub text: String,
 }
 
 #[derive(Deserialize)]

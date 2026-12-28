@@ -113,6 +113,25 @@ fn running(version: &str) -> Value {
     json!({"version":version,"minimumClientVersion":"1.0.0","features":[]})
 }
 
+#[test]
+fn the_margin_is_offered_once_the_server_lists_it() {
+    for (features, offered) in [(json!([]), false), (json!(["margin"]), true)] {
+        let mut chat = comparing();
+        let offers = |chat: &Chat| {
+            chat.controls
+                .iter()
+                .any(|control| control.choices.iter().any(|choice| choice.id == "margin"))
+        };
+        assert!(!offers(&chat));
+        let version = chat.http("/version");
+        chat.response(
+            version,
+            json!({"version":"1.4.0","minimumClientVersion":"1.0.0","features":features}),
+        );
+        assert_eq!(offers(&chat), offered);
+    }
+}
+
 fn asks_for(chat: &Chat, wanted: &str) -> bool {
     chat.effects
         .iter()

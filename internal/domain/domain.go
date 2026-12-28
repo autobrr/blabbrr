@@ -637,6 +637,7 @@ const (
 	StatusGrouped StatusMode = "grouped"
 	StatusEach    StatusMode = "each"
 	StatusHidden  StatusMode = "hidden"
+	StatusMargin  StatusMode = "margin"
 )
 
 type NetworkClick string

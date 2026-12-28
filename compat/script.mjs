@@ -534,6 +534,12 @@ export async function play({ root, irc, version }) {
     assert.equal(state().preferencesProblem, null)
     await api.changePreferences({ emoticons: !emoticons })
     await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
+    if (state().support.margin) {
+      session.changePreferences({ statusMessages: "margin" })
+      await until(() => state().savedPreferences.statusMessages === "margin", "the saved margin")
+      await api.changePreferences({ statusMessages: "grouped" })
+      await until(() => state().savedPreferences.statusMessages === "grouped", "the events back in the chat")
+    }
 
     if (state().support["shared-appearance"]) {
       const [userId] = ids

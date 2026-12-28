@@ -270,3 +270,53 @@ describe("timeline jumps", () => {
     expect(timelineJumps({ ...ready, edge }, "channel").latest?.text).toBe("Jump to latest")
   })
 })
+
+describe("joins and leaves in the margin", () => {
+  const margin = (messages: Message[], divider: number | null = null) => buildRows(messages, null, divider, "margin")
+  const lines = (rows: ReturnType<typeof buildRows>) =>
+    rows.flatMap((row) => row.kind === "activity" && row.activity.kind === "margin" ? [row.activity.lines] : [])
+
+  it("sets every event after the message it follows and keeps the author's messages together", () => {
+    const rows = margin([
+      line(1),
+      line(2, { kind: "join", nick: "ash", text: "" }),
+      line(3, { kind: "part", nick: "ash", text: "" }),
+      line(4, { kind: "nick", nick: "ash", text: "birch" }),
+      line(5),
+    ])
+    expect(rows.map((row) => row.kind)).toEqual(["message", "activity", "message"])
+    expect(lines(rows)[0]?.map(({ id, mark }) => [id, mark])).toEqual([[2, "came"], [3, "left"], [4, "other"]])
+    expect(rows.at(-1)).toMatchObject({ kind: "message", lead: false })
+  })
+
+  it.each(["kick", "topic", "error"] as const)("leaves a %s in the conversation", (kind) => {
+    const rows = margin([line(1), line(2, { kind, text: "news" })])
+    expect(rows.at(-1)).toMatchObject({ kind: "activity", activity: { kind: "event" } })
+  })
+
+  it("puts the unread line on the next message", () => {
+    const rows = margin([line(1), line(2, { kind: "join", text: "" }), line(3)], 1)
+    expect(rows.map((row) => row.kind)).toEqual(["message", "activity", "unread", "message"])
+  })
+
+  it("keeps one group when its events fall in several chunks", () => {
+    const join = (id: number) => line(id, { kind: "join", nick: `n${id}`, text: "" })
+    const chunks = [
+      { key: "a", messages: [line(1), join(2)] },
+      { key: "b", messages: [join(3), join(4)] },
+      { key: "c", messages: [join(5), line(6)] },
+    ]
+    const timeline = { chunks, divider: null, hasOlder: false }
+    const blocks = rowBlocks(timeline, "margin")
+    const rows = blocks.flatMap(({ chunk, before, divider }) => buildRows(chunk.messages, before, divider, "margin"))
+    expect(rows.map((row) => row.kind)).toEqual(["message", "activity", "message"])
+    expect(lines(rows)[0]?.map(({ id }) => id)).toEqual([2, 3, 4, 5])
+    expect(rowBlocks(timeline, "margin").every(({ chunk }, i) => chunk === blocks[i]?.chunk)).toBe(true)
+  })
+
+  it("reads out the newest seven and counts the rest", () => {
+    const rows = margin([line(1), ...Array.from({ length: 9 }, (_, i) => line(i + 2, { kind: "join", nick: `n${i}`, text: "" }))])
+    const row = rows.at(-1)
+    expect(row?.kind === "activity" && row.activity.text).toMatch(/n2.*n8.*, and 2 earlier$/)
+  })
+})

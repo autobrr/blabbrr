@@ -13,6 +13,7 @@ export const featureNeeds = {
   "soju-history": ["importSoju.2", "bringOldMessages"],
   "soju-move": ["planMove", "startMove"],
   "soju-setup": ["previewSoju", "moveFromSoju"],
+  margin: ["changePreferences.0.statusMessages=margin"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

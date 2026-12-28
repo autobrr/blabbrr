@@ -124,7 +124,7 @@ function projectBlock(segments: Segment[], block: Block, context: Context, cache
     if (offset === undefined) throw new Error("Row outside its chunk")
     const item: NativeRow = { first: offset - start, dayLabel: day, unread }
     const old = cached?.rows.get(offset)
-    const count = row.kind === "activity" && row.activity.kind === "group" ? row.activity.lines.length : 1
+    const count = row.kind === "activity" && "lines" in row.activity ? row.activity.lines.length : 1
     if (cached && old && old.day === day && old.unread === unread &&
       (row.kind === "activity"
         ? "activity" in old && old.activity === count && sameActivity(messages, cached.chunk.messages, offset, count)

@@ -93,6 +93,11 @@ impl Window {
 
     pub(super) fn paint_line(&self, row: El, m: &Message) -> El {
         let id = m.id;
+        let row = if self.in_margin() {
+            row.corners([0., layout::MSGSCROLLROUND, layout::MSGSCROLLROUND, 0.])
+        } else {
+            row
+        };
         let row = if let Some(flash) = self
             .flash
             .as_ref()

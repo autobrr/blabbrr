@@ -20,7 +20,7 @@ var imageFormats = []domain.ImageFormat{domain.ImageWebP, domain.ImageJPEG, doma
 var imageQualities = []int{70, 85, 95}
 var imageEdges = []int{1024, 2048, 4096}
 
-var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, domain.StatusHidden}
+var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, domain.StatusHidden, domain.StatusMargin}
 
 var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.NetworkClickFold}
 var unreadBadges = []domain.UnreadBadges{domain.BadgesAll, domain.BadgesMentions}
@@ -182,7 +182,7 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 	}
 	if change.StatusMessages != nil {
 		if !validStatus(*change.StatusMessages) {
-			return current, fmt.Errorf("status messages can be %q, %q or %q, not %q", domain.StatusGrouped, domain.StatusEach, domain.StatusHidden, *change.StatusMessages)
+			return current, fmt.Errorf("status messages can be %q, %q, %q or %q, not %q", domain.StatusGrouped, domain.StatusEach, domain.StatusHidden, domain.StatusMargin, *change.StatusMessages)
 		}
 		next.StatusMessages = *change.StatusMessages
 	}
