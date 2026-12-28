@@ -2,8 +2,8 @@ import { expect, it } from "vitest"
 
 import type { SojuReview } from "@/protocol"
 
-import { initial, panel, refused, request, step } from "./directMove"
-import { sojuPicker } from "./soju"
+import { initial, networksOf, panel, refused, request, step } from "./directMove"
+import { panel as picker, request as asked } from "./sojuSetup"
 import { trackerWording } from "./wording"
 
 const room = { name: "#help", state: "joined", join: true, hidden: false, detached: false } as const
@@ -19,14 +19,22 @@ const review: SojuReview = {
   }],
 }
 
-it("keeps the normal import available and only offers the switch for networks with an id that still use soju", () => {
-  const net = { name: "Lantern", nick: "silt", host: "irc.example.test", state: "connected", added: false }
-  for (const added of [true, false]) {
-    const picker = sojuPicker([{ ...net, added, id: "42" }], "silt", new Set(), false, trackerWording)
-    expect(picker.names).toEqual(added ? [] : ["Lantern"])
-    expect(picker.rows[0]?.move).toBe("Move to direct IRC")
-  }
-  expect(sojuPicker([net, { ...net, added: true, id: "42", direct: true }], "silt", new Set(), false, trackerWording).rows.map((n) => n.move)).toEqual(["", ""])
+it("lists the networks of a server that cannot preview them, and leads to its own way of moving one", () => {
+  const draft = networksOf([
+    { id: "7", name: "Harbor", host: "irc.harbor.test", nick: "silt", state: "disconnected", added: false },
+    { id: "8", name: "Lantern", host: "irc.lantern.test", nick: "silt", state: "connected", added: true, network: 5, history: "available" },
+    { name: "Meadow", host: "irc.meadow.test", nick: "silt", state: "connected", added: false },
+  ])
+  const status = (bringsHistory = true) => ({ jobs: new Map(), moves: new Map(), bringsHistory })
+  const shown = picker(draft, status(), false, trackerWording)
+  expect(shown).toMatchObject({ ways: null, action: "Import 2 networks" })
+  expect(shown.rows.map(({ detail, status, get, review }) => ({ detail, status, get, review }))).toEqual([
+    { detail: "irc.harbor.test", status: "soju is not connected to it right now", get: "", review: { id: "7", label: "Move to direct IRC" } },
+    { detail: "irc.lantern.test", status: "Already using soju in blabbrr", get: "Get old messages", review: { id: "8", label: "Move to direct IRC" } },
+    { detail: "irc.meadow.test", status: "", get: "", review: null },
+  ])
+  expect(asked(draft, status())).toEqual({ kind: "import", names: ["Harbor", "Meadow"], history: true })
+  expect(asked(draft, status(false))).toEqual({ kind: "import", names: ["Harbor", "Meadow"], history: false })
 })
 
 it("separates IRC registration from SASL, keys, confirmation and the original soju login", () => {

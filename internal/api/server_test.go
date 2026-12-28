@@ -215,7 +215,7 @@ func freshRig(t *testing.T, config Config, network simnet.Options, log zerolog.L
 			t.Error(err)
 		}
 	})
-	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Timing: fastTiming})
+	chat := bouncer.New(store, hub.New(), log, bouncer.Options{Timing: fastTiming, Move: bouncer.MoveTiming{Hold: 200 * time.Millisecond}})
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {

@@ -608,6 +608,10 @@ fn example(panel: &SettingsPanel, rem: f32) -> El {
         .px(0.75 * rem + 1.);
     for (i, line) in panel.example.iter().enumerate() {
         let key = format!("example-{i}");
+        if !line.marks.is_empty() {
+            sample = sample.child(margin::sample(&line.marks));
+            continue;
+        }
         if line.nick.is_empty() {
             let mut event = row().w_full().py(1.);
             if line.folded {
@@ -679,6 +683,14 @@ pub(super) fn settings_button(key: &str, value: &str, primary: bool, rem: f32) -
         button = button.px(rem + 1.).border(1., edge());
     }
     button
+}
+
+pub(super) fn dimmed(control: El, disabled: bool) -> El {
+    if disabled {
+        control.disabled(true).opacity(0.5)
+    } else {
+        control
+    }
 }
 
 pub(super) fn button_base(key: &str, value: &str, ink: Color, rem: f32) -> El {

@@ -1,7 +1,7 @@
 import { Check, LoaderCircle } from "lucide-react"
-import { Fragment, useEffect, useState, type CSSProperties } from "react"
+import { useEffect, useState, type CSSProperties } from "react"
 
-import { Button, cn, Command, commandScore, CommandEmpty, CommandInput, CommandItem, CommandList, Kbd, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, dialogFocus } from "../primitives"
+import { Button, cn, Command, commandScore, CommandEmpty, CommandInput, CommandItem, CommandList, KeyHints, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, dialogFocus } from "../primitives"
 import { appearance, appearanceKeys, catalog, layout, matchingThemes } from "@/core/presentation"
 import { SchemeChoice, Swatch, ThemeDetails } from "./choices"
 import { useThemeController, useThemeState } from "./context"
@@ -111,14 +111,7 @@ function PickerBody({ touch, scopeOf, onClose }: Omit<Props, "open" | "side">) {
           </Button>
         </div>
       ) : (
-        <p className="flex items-center gap-1.5 border-t px-4 py-2.5 text-xs text-muted-foreground">
-          {appearanceKeys.map(({ keys, meaning }) => (
-            <Fragment key={meaning}>
-              {keys.map((key) => <Kbd key={key}>{key}</Kbd>)}
-              <span className="not-last:mr-2">{meaning}</span>
-            </Fragment>
-          ))}
-        </p>
+        <KeyHints hints={appearanceKeys} className="flex items-center gap-1.5 border-t px-4 py-2.5 text-xs text-muted-foreground" />
       )}
     </div>
   )

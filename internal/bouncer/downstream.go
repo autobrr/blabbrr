@@ -211,8 +211,6 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 	case len(speech.ReplyTo) > maxReplyMsgIDLength || strings.ContainsAny(speech.ReplyTo, " ;\r\n\x00"):
 		return nil, fmt.Errorf("%w: the reply target is not a message id", ErrInvalid)
 	}
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-	defer cancel()
 	if err := b.mayAnswer(ctx, id, speech); err != nil {
 		return nil, err
 	}
@@ -221,7 +219,11 @@ func (b *Bouncer) Say(ctx context.Context, id domain.NetworkID, speech Speech) (
 		kept = withoutSecrets
 	}
 	options := ircconn.SayOptions{Notice: speech.Notice, Action: speech.Action && !speech.Notice, ReplyMsgID: speech.ReplyTo}
-	return b.say(ctx, id, speech.Target, speech.Text, options, speech.ClientTag, 0, kept)
+	return afterMove(ctx, b, id, gateWaitIRC, func() ([]domain.Message, error) {
+		ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+		defer cancel()
+		return b.say(ctx, id, speech.Target, speech.Text, options, speech.ClientTag, 0, kept)
+	})
 }
 
 func (b *Bouncer) mayAnswer(ctx context.Context, network domain.NetworkID, speech Speech) error {
@@ -247,7 +249,7 @@ func (b *Bouncer) Join(ctx context.Context, id domain.NetworkID, channel, key st
 	if !domain.IsChannelName(channel) || strings.ContainsAny(channel, " ,\r\n\x00") || strings.ContainsAny(key, " \r\n\x00") {
 		return fmt.Errorf("%w: choose one channel", ErrInvalid)
 	}
-	_, err := b.joinChannel(ctx, id, channel, key, false)
+	_, err := afterMove(ctx, b, id, gateWaitIRC, func() (domain.BufferID, error) { return b.joinChannel(ctx, id, channel, key, false) })
 	return err
 }
 
@@ -256,7 +258,8 @@ func (b *Bouncer) Part(ctx context.Context, id domain.NetworkID, channel, reason
 	if !domain.IsChannelName(channel) || strings.ContainsAny(channel, " ,\r\n\x00") || strings.ContainsAny(reason, "\r\n\x00") {
 		return fmt.Errorf("%w: choose one channel", ErrInvalid)
 	}
-	return b.partChannels(ctx, id, []string{channel}, reason, "")
+	_, err := afterMove(ctx, b, id, gateWaitIRC, func() (struct{}, error) { return struct{}{}, b.partChannels(ctx, id, []string{channel}, reason, "") })
+	return err
 }
 
 // Rename changes the nick on a network and keeps it for the next connection.
@@ -266,5 +269,5 @@ func (b *Bouncer) Rename(ctx context.Context, id domain.NetworkID, nick string) 
 	if nick == "" || len(nick) > maxNickLength || strings.ContainsAny(nick, " ,:!@*?#&\r\n\x00") {
 		return "", fmt.Errorf("%w: that is not a nick", ErrInvalid)
 	}
-	return b.rename(ctx, id, nick)
+	return afterMove(ctx, b, id, gateWaitIRC, func() (string, error) { return b.rename(ctx, id, nick) })
 }

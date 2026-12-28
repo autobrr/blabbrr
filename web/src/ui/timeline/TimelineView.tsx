@@ -10,6 +10,8 @@ import { ActionMenuArea, messageMenu, NickActions, showFailure, useSession, useS
 import { relayActions } from "./relay"
 import { BeforeCommit } from "./BeforeCommit"
 import { ChunkView } from "./ChunkView"
+import { MarginBar } from "./MarginBar"
+import { ScrollBar } from "./ScrollBar"
 import { currentSpeed, edgeMargin, pageToward, quietGapMs, scrollSpeed, stillSpeed, type Direction, type Speed } from "./edge"
 import { scrollMemory, type Anchor } from "./memory"
 import { PendingRow } from "./PendingRow"
@@ -400,7 +402,7 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
         aria-label={`Messages in ${name}`}
         aria-live="off"
       >
-        <div ref={content} className="content" onCopy={copySelection} data-settling={settling ? "" : undefined}>
+        <div ref={content} className="content" data-margin={statusMode === "margin" ? "" : undefined} onCopy={copySelection} data-settling={settling ? "" : undefined}>
           <Edge edge={before} retry={() => retry("older")} />
           <BeforeCommit watch={shape} onBeforeChange={holdBeforeChange} onChanged={restore}>
             {shown.map(({ chunk, before, divider, edge }) => (
@@ -425,6 +427,12 @@ export function TimelineView({ noHover, hasBanner, buffer, name, timeline, nick,
           {timeline.pending.map((pending) => (
             <PendingRow key={pending.tag} pending={pending} nick={nick} onResend={resend} onEdit={onEdit} onDiscard={discard} />
           ))}
+          {statusMode === "margin" && (
+            <>
+              <ScrollBar scroller={scroller} />
+              <MarginBar blocks={shown} scroller={scroller} />
+            </>
+          )}
         </div>
       </div>
       {unread !== null && !unreadSeen && (

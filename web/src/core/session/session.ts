@@ -2,6 +2,7 @@ import {
   defaultPreferences,
   isConversational,
   sojuJobActive,
+  sojuMoveActive,
   operatorCommand,
   operatorHint,
   operatorName,
@@ -23,6 +24,7 @@ import {
   type ReadState,
   type MembersChanged,
   type SojuJob,
+  type SojuMove,
   type Account,
   type SetupState,
   type Attachment,
@@ -38,10 +40,13 @@ import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, r
 import {
   ApiError,
   type Api,
+  type MoveRequest,
   type NetworkEdit,
   type NetworkSetup,
   type SetUp,
   type SignIn,
+  type SojuAttempt,
+  type SojuChoice,
   type SojuLogin,
   type Stream,
   type StreamEvent,
@@ -123,6 +128,8 @@ export type SessionState = {
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
   readonly sojuJobs: ReadonlyMap<NetworkId, SojuJob>
+  readonly sojuMoves: ReadonlyMap<NetworkId, SojuMove>
+  readonly sojuAttempts: ReadonlyMap<NetworkId, SojuAttempt>
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
@@ -185,6 +192,8 @@ export type SessionOptions = {
     | "deleteConversation"
     | "importSoju"
     | "bringOldMessages"
+    | "startMove"
+    | "moveFromSoju"
     | "moveSoju"
     | "confirmCleanup"
     | "saveLogging"
@@ -302,7 +311,9 @@ export type Session = {
   readonly deleteConversation: (buffer: BufferId) => Promise<void>
   readonly moveSoju: Api["moveSoju"]
   readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<number>
+  readonly moveFromSoju: (login: SojuLogin, networks: readonly SojuChoice[]) => Promise<void>
   readonly bringOldMessages: (network: NetworkId) => Promise<void>
+  readonly startMove: (move: MoveRequest) => Promise<void>
   readonly confirmCleanup: Api["confirmCleanup"]
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
@@ -313,6 +324,7 @@ export type Session = {
   readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
   readonly changePreferences: (change: PreferencesChange) => void
   readonly dismissNotice: () => void
+  readonly watchSoju: (watching: boolean) => void
 }
 
 const initial: SessionState = {
@@ -322,7 +334,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -336,6 +348,8 @@ const initial: SessionState = {
   synced: false,
   networks: [],
   sojuJobs: new Map(),
+  sojuMoves: new Map(),
+  sojuAttempts: new Map(),
   buffers: [],
   active: null,
   timelines: new Map(),
@@ -399,6 +413,8 @@ export function createSession(options: SessionOptions): Session {
   const resume = () => {
     for (const listener of [...resumes]) listener()
   }
+  let watchingSoju = false
+  let sojuNotice: string | null = null
   let justSignedIn = options.justSignedIn === true
   const looks = createAppearance({
     site: options.uploadDevice.site, store: options.appearance ?? documentStore({}), shown: options.shownAppearance ?? ((choices) => choices),
@@ -1324,10 +1340,35 @@ export function createSession(options: SessionOptions): Session {
     const was = state.sojuJobs.get(job.network)
     patch({ sojuJobs: new Map(state.sojuJobs).set(job.network, job) })
     const network = state.networks.find((entry) => entry.id === job.network)
-    if (network && was && sojuJobActive(was) && job.state === "failed") patch({ notice: `Could not get all old messages from ${network.name}. Open Import from soju to try again.` })
+    const move = state.sojuMoves.get(job.network)
+    if (move && sojuMoveActive(move)) return
+    if (network && was && sojuJobActive(was) && job.state === "failed") noticeSoju(`Could not get all old messages from ${network.name}. Open Import from soju to try again.`)
+  }
+
+  const noticeSoju = (notice: string) => {
+    if (watchingSoju) return
+    sojuNotice = notice
+    patch({ notice })
+  }
+
+  const applySojuMove = (move: SojuMove) => {
+    const was = state.sojuMoves.get(move.network)
+    patch({ sojuMoves: new Map(state.sojuMoves).set(move.network, move) })
+    const network = state.networks.find((entry) => entry.id === move.network)
+    const wentOn = was && sojuMoveActive(was) && was.state !== "returning"
+    if (network && wentOn && (move.state === "returning" || move.state === "failed")) {
+      noticeSoju(`Could not move ${network.name} to blabbrr. Open Import from soju to see why.`)
+    }
+  }
+
+  const rememberAttempt = (network: NetworkId, { address, tls, pins, nick, username, realname, account = "", channels, oldMessages }: MoveRequest) => {
+    const attempt = { address, tls, ...(pins ? { pins } : {}), nick, username, realname, account, channels: channels.map(({ name }) => name), oldMessages }
+    patch({ sojuAttempts: new Map(state.sojuAttempts).set(network, attempt) })
   }
 
   const forget = (network: NetworkId) => {
+    if (state.sojuMoves.has(network)) patch({ sojuMoves: new Map([...state.sojuMoves].filter(([id]) => id !== network)) })
+    if (state.sojuAttempts.has(network)) patch({ sojuAttempts: new Map([...state.sojuAttempts].filter(([id]) => id !== network)) })
     if (state.sojuJobs.has(network)) patch({ sojuJobs: new Map([...state.sojuJobs].filter(([id]) => id !== network)) })
     confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
@@ -1385,6 +1426,7 @@ export function createSession(options: SessionOptions): Session {
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
           sojuJobs: new Map(event.snapshot.sojuJobs?.map((job) => [job.network, job])),
+          sojuMoves: new Map(event.snapshot.sojuMoves?.map((move) => [move.network, move])),
           buffers: inOrder(event.snapshot.buffers.map(withPendingChoice)),
           preferences: shown(book),
           savedPreferences: book.saved,
@@ -1450,6 +1492,9 @@ export function createSession(options: SessionOptions): Session {
         return
       case "sojuJob":
         applySojuJob(event.job)
+        return
+      case "sojuMove":
+        applySojuMove(event.move)
         return
       case "networkRemoved":
         forget(event.network)
@@ -1738,18 +1783,20 @@ export function createSession(options: SessionOptions): Session {
           return
         }
         const retryable = error instanceof ApiError && error.retryable
+        const moving = error instanceof ApiError && error.failure === "moving"
         const reason = error instanceof Error ? error.message : "The message could not be sent."
-        if (!retryable || attempt >= sendAttempts) {
+        if (!retryable || attempt >= sendAttempts && !moving) {
           dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
-        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+        const next = moving ? attempt : attempt + 1
+        const delay = moving ? firstResendMs : Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
         const cancel = later(() => {
           resends.delete(tag)
-          transmit(buffer, tag, attempt + 1)
+          transmit(buffer, tag, next)
         }, delay)
-        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+        resends.set(tag, { buffer, attempt: next, cancel })
       },
     )
   }
@@ -2422,7 +2469,30 @@ export function createSession(options: SessionOptions): Session {
       const job = await api.bringOldMessages(network)
       if (connection === stream && state.sojuJobs.get(network) === was) applySojuJob(job)
     },
+    async startMove(request) {
+      const connection = stream
+      const was = state.sojuMoves.get(request.network)
+      const move = await api.startMove(request)
+      if (connection !== stream) return
+      rememberAttempt(request.network, request)
+      if (state.sojuMoves.get(request.network) === was) applySojuMove(move)
+    },
+    async moveFromSoju(login, networks) {
+      const connection = stream
+      const was = state.sojuMoves
+      const moves = await api.moveFromSoju(login, networks)
+      if (connection !== stream) return
+      moves.forEach((move, index) => {
+        const asked = networks[index]
+        if (asked) rememberAttempt(move.network, asked)
+        if (state.sojuMoves.get(move.network) === was.get(move.network)) applySojuMove(move)
+      })
+    },
     dismissNotice: () => patch({ notice: null }),
+    watchSoju(watching) {
+      watchingSoju = watching
+      if (watching && state.notice !== null && state.notice === sojuNotice) patch({ notice: null })
+    },
   }
 }
 

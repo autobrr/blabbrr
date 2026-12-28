@@ -7,7 +7,7 @@ export const messageKinds = ["message", "action", "notice", "join", "part", "qui
 export const networkPhases = ["connecting", "authenticating", "joining", "ready", "waiting", "stopped"] as const
 export const replyCertainties = ["explicit", "tagged", "quoted", "addressed"] as const
 export const roles = ["owner", "admin", "op", "halfop", "voice"] as const
-export const statusModes = ["grouped", "each", "hidden"] as const
+export const statusModes = ["grouped", "each", "hidden", "margin"] as const
 
 const id = z.number().int().nonnegative()
 
@@ -195,6 +195,21 @@ const sojuRoom = z.object({
   detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
 })
 
+export const sojuMove = z.object({
+  network: id, state: known(["waiting", "checking", "pausing", "fetching", "connecting", "returning", "moved", "failed"], "unknown"),
+  reason: z.string().optional(), untrusted: z.string().optional(), paused: z.boolean().optional(), refusedResume: z.boolean().optional(), fetched: z.number().optional(),
+  channels: z.array(z.object({ name: z.string(), reason: z.string().optional(), needs: known(["invite", "key"], undefined).optional() })),
+})
+
+export const movePlan = z.object({
+  network: id, name: z.string(), address: z.string(), tls: z.boolean(), nick: z.string(), username: z.string(), realname: z.string(),
+  login: known(["password", "certificate", "none"], undefined).optional(), account: z.string().optional(),
+  paused: z.boolean(), history: known(["available", "offline", "memory"], undefined).optional(), complete: z.boolean(), templates: z.array(z.string()).default([]),
+  channels: z.array(sojuRoom.extend({ inviteOnly: z.boolean(), key: known(["none", "known", "unknown"], "unknown"), checked: z.boolean() })),
+})
+
+export const sojuOffer = movePlan.extend({ soju: z.string(), state: z.string(), direct: z.boolean().optional(), through: z.string().optional() })
+
 export const sojuReview = z.object({
   token: z.string().min(1), name: z.string(), address: z.string(), tls: z.boolean(),
   nick: z.string(), username: z.string(), realname: z.string(),
@@ -203,6 +218,8 @@ export const sojuReview = z.object({
 })
 
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
+export const sojuPreview = z.object({ networks: z.array(sojuOffer) })
+export const sojuSetup = z.object({ moves: z.array(sojuMove) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
 export const readState = z.object({ buffer: id, readUpTo: id, mentionsUpTo: id.optional(), readMentions: z.array(id).optional(), readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
@@ -285,6 +302,7 @@ export const snapshot = z.object({
   uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
   sojuJobs: z.array(sojuJob).optional(),
+  sojuMoves: z.array(sojuMove).optional(),
   networks: z.array(networkStatus),
   buffers,
   head: id,
@@ -534,6 +552,9 @@ export type NetworkSettings = z.infer<typeof networkSettings>
 export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
 export type SojuJob = z.infer<typeof sojuJob>
+export type SojuMove = z.infer<typeof sojuMove>
+export type MovePlan = z.infer<typeof movePlan>
+export type SojuOffer = z.infer<typeof sojuOffer>
 export type ReadState = z.infer<typeof readState>
 export type Snapshot = z.infer<typeof snapshot>
 export type Preferences = z.infer<typeof preferences>
@@ -572,6 +593,10 @@ export type QuoteMode = (typeof quoteModes)[number]
 
 export function sojuJobActive({ state }: SojuJob): boolean {
   return state === "waiting" || state === "fetching" || state === "adding"
+}
+
+export function sojuMoveActive({ state }: SojuMove): boolean {
+  return state !== "moved" && state !== "failed" && state !== "unknown"
 }
 
 export function isConversational(kind: MessageKind): boolean {

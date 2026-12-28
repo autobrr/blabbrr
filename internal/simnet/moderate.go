@@ -85,6 +85,15 @@ func (s *Server) grantAccessLocked(ch *channel, nick string) {
 	}
 }
 
+// RequireInvites lets only people with an invite into a channel from now on.
+func (s *Server) RequireInvites(channelName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channelLocked(channelName)
+	ch.inviteOnly = true
+	s.broadcastLocked(ch, nil, "ChanServ", "MODE", ch.name, "+i")
+}
+
 func (s *Server) existingLocked(c *client, name string) (*channel, bool) {
 	ch, known := s.channels[domain.Fold(name)]
 	if !known {

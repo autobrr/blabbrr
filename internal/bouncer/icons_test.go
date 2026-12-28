@@ -220,31 +220,36 @@ func TestTurningIconsOffStopsEveryFetchUntilTheyAreOnAgain(t *testing.T) {
 }
 
 func TestASojuNetworkFromBeforeIconsLearnsItsServerFromSoju(t *testing.T) {
-	ctx := t.Context()
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
-		Accounts:  map[string]string{"silt": "hunter2"},
-		Upstreams: []simnet.Upstream{{Name: "BTN", Host: "irc.broadcasthe.net", Port: 6697, TLS: true, Nick: "pip7", State: "connected"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := openStore(t)
-	before := runWithIcons(t, store, nil)
-	old := domain.NetworkConfig{Name: "BTN", Address: server.Addr(), Nick: "pip7", Account: "silt/BTN@blabbrr", Disabled: true, Secrets: domain.NetworkSecrets{AccountPassword: "hunter2"}}
-	if _, err := before.bouncer.AddNetwork(ctx, old); err != nil {
-		t.Fatal(err)
-	}
+	for name, outdated := range map[string]bool{"supported": false, "older than imports need": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
+				Outdated:  outdated,
+				Accounts:  map[string]string{"silt": "hunter2"},
+				Upstreams: []simnet.Upstream{{Name: "BTN", Host: "irc.broadcasthe.net", Port: 6697, TLS: true, Nick: "pip7", State: "connected"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := openStore(t)
+			before := runWithIcons(t, store, nil)
+			old := domain.NetworkConfig{Name: "BTN", Address: server.Addr(), Nick: "pip7", Account: "silt/BTN@blabbrr", Disabled: true, Secrets: domain.NetworkSecrets{AccountPassword: "hunter2"}}
+			if _, err := before.bouncer.AddNetwork(ctx, old); err != nil {
+				t.Fatal(err)
+			}
 
-	fake := newFakeIcons(map[string]icons.Icon{"broadcasthe.net": {PNG: []byte("png"), Hash: "0123456789ab"}})
-	after := runWithIcons(t, store, fake)
-	fake.waitFor(t, "broadcasthe.net")
-	after.waitFor(t, "the network to wear the icon of the server behind soju", func(event domain.Event) bool {
-		changed, ok := event.(domain.NetworkChanged)
-		return ok && changed.Status.Name == "BTN" && changed.Status.Icon == "0123456789ab"
-	})
-	saved, err := store.Networks(ctx)
-	if err != nil || len(saved) != 1 || saved[0].Config.Upstream != "irc.broadcasthe.net" {
-		t.Fatalf("the stored network is %+v (%v), want the server behind soju kept", saved, err)
+			fake := newFakeIcons(map[string]icons.Icon{"broadcasthe.net": {PNG: []byte("png"), Hash: "0123456789ab"}})
+			after := runWithIcons(t, store, fake)
+			fake.waitFor(t, "broadcasthe.net")
+			after.waitFor(t, "the network to wear the icon of the server behind soju", func(event domain.Event) bool {
+				changed, ok := event.(domain.NetworkChanged)
+				return ok && changed.Status.Name == "BTN" && changed.Status.Icon == "0123456789ab"
+			})
+			saved, err := store.Networks(ctx)
+			if err != nil || len(saved) != 1 || saved[0].Config.Upstream != "irc.broadcasthe.net" {
+				t.Fatalf("the stored network is %+v (%v), want the server behind soju kept", saved, err)
+			}
+		})
 	}
 }
 

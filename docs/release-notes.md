@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Move from soju on one screen
+
+**Import from soju** now requires **soju 0.6.0 or newer** to add networks, bring in old messages or switch to direct IRC. Existing connections keep working on older versions.
+
+Choose your networks and decide whether to keep using soju or connect directly to IRC. You can bring old messages with you either way and keep chatting while they load.
+
+During a [move to blabbrr](irc.md#switch-from-soju-to-direct-irc), soju pauses one network at a time. Other devices using soju will see that network offline. Your soju account and messages stay there. If one network needs attention, you can retry it while the others continue.
+
+On older blabbrr servers, Rune still moves one network at a time.
+
+You can read channel messages from soju’s text logs. When the log leaves out who could read a message, blabbrr blocks **Reply** so you don’t accidentally quote it to the whole channel. You can still send a new message.
+
 ### Move from Quassel in one step
 
 `blabbrr import-quassel` now brings your networks, logins and channels along with the messages. It copies large histories in parallel. See [Move from Quassel](migration.md#move-from-quassel).

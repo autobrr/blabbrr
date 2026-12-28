@@ -235,6 +235,37 @@ export async function play({ root, irc, version }) {
     assert.equal(lantern.history, "available")
     await session.bringOldMessages(id)
     assert(await ended(id) > 400, "Asking again changed the count")
+    return id
+  }
+  const leaveSoju = async (network) => {
+    const plan = await api.planMove(network)
+    assert.deepEqual([plan.name, plan.nick, plan.channels.map((entry) => entry.name)], ["Lantern", "silt", ["#workshop"]])
+    await session.startMove({
+      network, address: irc.replace("127.0.0.1", "localhost"), tls: false, nick: "silted", username: "", realname: "",
+      channels: plan.channels.map(({ name }) => ({ name })), oldMessages: true,
+    })
+    const move = await until(() => [state().sojuMoves.get(network)].find((entry) => ["moved", "failed"].includes(entry?.state)), "the end of the move off soju")
+    assert.deepEqual(move, { network, state: "moved", paused: true, channels: [] })
+    await until(() => state().networks.find((entry) => entry.id === network)?.phase === "ready", "the network without soju")
+    const workshop = state().buffers.find((buffer) => buffer.network === network && buffer.name === "#workshop")
+    session.send(workshop.id, { text: "hello from the other side", quote: "never" })
+    await until(() => answers["POST /api/buffers/*/messages 200"] && !state().timelines.get(workshop.id)?.pending.length, "a message after the move")
+  }
+  const setUpFromSoju = async (before) => {
+    const login = { address: irc, tls: false, ...account }
+    const [here] = await api.previewSoju(login)
+    assert.deepEqual([here.name, here.network, here.direct], ["Lantern", before, true])
+    await session.removeNetwork(before)
+    const [offer] = await api.previewSoju(login)
+    assert.deepEqual([offer.name, offer.network, offer.direct, offer.paused, offer.history], ["Lantern", 0, undefined, true, "available"])
+    await session.moveFromSoju(login, [{
+      soju: offer.soju, network: 0, address: irc.replace("127.0.0.1", "localhost"), tls: false, nick: "silted", username: "", realname: "",
+      channels: offer.channels.map(({ name }) => ({ name })), oldMessages: true,
+    }])
+    const [network, move] = await until(() => [...state().sojuMoves].find(([, entry]) => ["moved", "failed"].includes(entry.state)), "the end of the move of a new network")
+    assert.deepEqual(move, { network, state: "moved", paused: true, channels: [] })
+    await until(() => ["done", "failed"].includes(state().sojuJobs.get(network)?.state), "the old messages of a new network")
+    assert(state().sojuJobs.get(network).added > 400, "The old messages did not arrive")
   }
   const members = () => until(() => state().roster.state === "ready", "the members of the channel")
   const delivered = (wanted, name) => until(() => {
@@ -503,6 +534,12 @@ export async function play({ root, irc, version }) {
     assert.equal(state().preferencesProblem, null)
     await api.changePreferences({ emoticons: !emoticons })
     await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
+    if (state().support.margin) {
+      session.changePreferences({ statusMessages: "margin" })
+      await until(() => state().savedPreferences.statusMessages === "margin", "the saved margin")
+      await api.changePreferences({ statusMessages: "grouped" })
+      await until(() => state().savedPreferences.statusMessages === "grouped", "the events back in the chat")
+    }
 
     if (state().support["shared-appearance"]) {
       const [userId] = ids
@@ -582,7 +619,11 @@ export async function play({ root, irc, version }) {
     assert.match(wire.streams.at(-1), /[?&]after=\d+/, "The reconnect started over instead of resuming")
     assert.equal(state().savedPreferences.emoticons, !emoticons, "The reconnect lost the saved preference")
 
-    if (state().support["soju-history"]) await oldMessages()
+    if (state().support["soju-history"]) {
+      const network = await oldMessages()
+      if (state().support["soju-move"]) await leaveSoju(network)
+      if (state().support["soju-setup"]) await setUpFromSoju(network)
+    }
 
     await chat("good night")
     assert.deepEqual(refused(), [], "The server turned a request down")

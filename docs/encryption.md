@@ -1,6 +1,6 @@
 # Protect saved credentials
 
-blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, On connect passwords, keys and hidden messages, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
+blabbrr has to sign in to IRC while your clients are offline, so it keeps credentials it can use again. It encrypts each one with AES-256-GCM before writing it to SQLite. This covers server, account and soju passwords, channel keys, invite commands and their values, On connect passwords, keys and hidden messages, the login for a network that is moving off soju until that ends, the private push signing key and the secret of each push subscription. The password you sign in to blabbrr with is stored as a one-way hash, as before.
 
 Since migration 034, blabbrr also encrypts upload credentials. Everyone signed in to the account shares those credentials. Destination names and addresses stay readable in the database and its backups. An operator with the database and key file can read those credentials, and a device that receives a reusable token can keep a copy even after sign-out.
 

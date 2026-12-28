@@ -358,8 +358,8 @@ async function measureSoju(panel) {
     box("drawer", read(".sheet-body"))
     box("soju-footer", read(".sheet-foot"))
     const title = box("panel-title", read(".sheet-title"))
-    const hint = box("soju-hint", read(".setup-hint"))
-    const fields = Array.from(node.querySelectorAll(".form-field"), (field, index) => {
+    const hint = login ? box("soju-hint", read(".setup-hint")) : null
+    const fields = Array.from(login ? node.querySelectorAll(".form-field") : [], (field, index) => {
       const key = ["address", "username", "password"][index]
       const input = field.querySelector("input")
       box(key, input)
@@ -372,16 +372,19 @@ async function measureSoju(panel) {
     } else {
       box("soju-list", read(".soju-list"))
       box("another-login", read(".soju-list ~ button"))
-      box("history", read(".soju-history .form-check"))
-      box("history-hint", read(".soju-history small"))
+      box("soju-history", read(".soju-check .form-check"))
+      box("hint-soju-history", read(".soju-check small"))
+      box("soju-way", read("[data-field=soju-way]"))
+      box("hint-soju-way", read("[data-field=soju-way] + .setup-hint"))
     }
     const rows = Array.from(node.querySelectorAll(".soju-network"), (row) => {
       const name = row.querySelector(".soju-name").textContent
-      box("soju-" + name, row)
-      box("check-" + name, row.querySelector("button"))
+      const key = row.querySelector("button").dataset.field
+      box(key, row)
+      box("check-" + key, row.querySelector("button"))
       return { name, checked: row.querySelector("button").getAttribute("aria-checked") === "true", detail: Array.from(row.querySelectorAll(".soju-detail"), (el) => el.textContent) }
     })
-    const history = Array.from(node.querySelectorAll(".soju-history span:not([class]), .soju-history small"), (el) => el.textContent)
+    const history = Array.from(node.querySelectorAll(".soju-check span:not([class]), .soju-check small"), (el) => el.textContent)
     return { boxes, title, hint, fields, rows, history, action, disabled: submit.disabled }
   })
   const server = panel.getByLabel("Server", { exact: true })
@@ -403,6 +406,12 @@ async function measureSoju(panel) {
     await error.waitFor({ timeout: 8000 })
     login.error = await error.textContent()
     assert.equal(login.error, "soju did not accept that username and password")
+    await panel.getByLabel("Username", { exact: true }).fill("sil")
+    await panel.getByLabel("Username", { exact: true }).fill("silt")
+    assert.equal(await password.inputValue(), "wrong horse")
+    await server.fill("localhost:" + port)
+    assert.equal(await password.inputValue(), "")
+    await server.fill("127.0.0.1:" + port)
   }
   await password.fill("correct horse")
   await panel.getByRole("button", { name: "Show", exact: true }).click()
@@ -413,6 +422,7 @@ async function measureSoju(panel) {
   assert(await panel.getByRole("checkbox", { name: "Bring old messages" }).isChecked())
   await panel.getByRole("button", { name: "Use another soju login" }).click()
   assert.equal(await server.inputValue(), "127.0.0.1:" + port)
+  assert.equal(await password.inputValue(), "")
   assert.equal(await password.getAttribute("data-masked"), "")
   assert.equal(await panel.getByRole("checkbox").isChecked(), false)
   return { login, picker }
@@ -1567,7 +1577,7 @@ try {
   const choices = setup.getByRole("list", { name: "Networks in soju" })
   await choices.waitFor()
   const soju = []
-  for (const [index, label] of [[null, "Import 2 networks"], [0, "Import 1 network"], [1, "Import 0 networks"]]) {
+  for (const [index, label] of [[null, "Import 2 networks"], [0, "Import 1 network"], [1, "Import networks"]]) {
     if (index !== null) await choices.getByRole("checkbox").nth(index).click()
     const button = setup.getByRole("button", { name: label, exact: true })
     await button.waitFor()
@@ -1610,6 +1620,7 @@ try {
             brand: lab(".sidebar .brand"), caption: lab(".stage-title p"),
             read: lab(".sidebar", "--room-read"), unread: lab(".sidebar", "--room-unread"),
             detail: lab(".sidebar", "--room-detail"),
+            danger: lab(".sidebar", "--danger-ink"),
             activeText: lab('.room[aria-current="page"] .room-name'),
             choiceRadius: radius("[cmdk-item][aria-selected=true]"),
             roomRadius: radius('.room[aria-current="page"]'), toolRadius: radius(".sidebar-foot .add-network"),

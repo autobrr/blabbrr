@@ -5,6 +5,7 @@ import type { Chunk } from "@/core/timeline"
 import type { Message, MessageId, StatusMode } from "@/protocol"
 
 import { clockTime, dayLabel, fullTime } from "../kit"
+import { MarginMarks } from "./MarginMarks"
 import { MessageRow } from "./MessageRow"
 import { buildRows, messageBody, type MessageLayout } from "@/core/presentation"
 
@@ -123,6 +124,13 @@ const ChunkRows = memo(function ChunkRows({ edge, flash, noHover, now, visible, 
         )
       case "activity": {
         const { activity, message } = row
+        if (activity.kind === "margin") {
+          return (
+            <div key={row.key} className="margin-row" data-row={row.key}>
+              <MarginMarks text={activity.text} lines={activity.lines} />
+            </div>
+          )
+        }
         if (activity.kind === "group") {
           return (
             <details key={row.key} className="row row-event status-fold" data-row={row.key}>

@@ -75,7 +75,14 @@ export const layout = {
   actionFadeMs: 120,
   actionPress: 0.92,
   targetOffsetRatio: 0.3,
+  marginSlideMs: 300,
+  marginSlideBounce: 0.22,
 } as const
+
+export const marginKeys = [
+  { keys: ["↑", "↓"], meaning: "move" },
+  { keys: ["Esc"], meaning: "close" },
+] as const
 
 type Placement = "Pane" | "Sheet" | "Dock" | "Hidden" | "Absent"
 

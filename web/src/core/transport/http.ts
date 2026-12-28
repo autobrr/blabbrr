@@ -44,10 +44,16 @@ import {
   serverVersion,
   setupState,
   sojuImport,
+  movePlan,
   sojuJob,
+  sojuMove,
+  type MovePlan,
   type SojuJob,
+  type SojuMove,
   sojuReview,
   sojuNetworks,
+  sojuPreview,
+  sojuSetup,
   uploaded,
   type Account,
   type Attachment,
@@ -82,6 +88,7 @@ import {
   type ServerVersion,
   type SetupState,
   type SojuNetwork,
+  type SojuOffer,
   type SojuReview,
   type Uploaded,
 } from "@/protocol"
@@ -94,7 +101,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "outdated" | "publicUrlMismatch"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "outdated" | "publicUrlMismatch" | "moving"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -108,7 +115,7 @@ export class ApiError extends Error {
   }
 
   get retryable(): boolean {
-    return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable"
+    return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable" || this.failure === "moving"
   }
 }
 
@@ -184,6 +191,27 @@ export type DirectRequest = {
   paused: boolean
 }
 
+export type MoveRequest = {
+  readonly network: NetworkId
+  readonly address: string
+  readonly tls: boolean
+  readonly pins?: readonly string[]
+  readonly nick: string
+  readonly username: string
+  readonly realname: string
+  readonly account?: string
+  readonly accountPassword?: string
+  readonly serverPassword?: string
+  readonly inviteCommands?: readonly string[]
+  readonly inviteSecrets?: Readonly<Record<string, string>>
+  readonly channels: readonly { readonly name: string; readonly key?: string; readonly without?: boolean }[]
+  readonly oldMessages: boolean
+}
+
+export type SojuAttempt = Required<Pick<MoveRequest, "account">> & Pick<MoveRequest, "address" | "tls" | "pins" | "nick" | "username" | "realname" | "oldMessages"> & { readonly channels: readonly string[] }
+
+export type SojuChoice = MoveRequest & { readonly soju: string }
+
 export type SojuLogin = {
   address: string
   tls: boolean
@@ -254,6 +282,10 @@ export type Api = {
   readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
   readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<NetworkStatus[]>
   readonly bringOldMessages: (network: NetworkId) => Promise<SojuJob>
+  readonly planMove: (network: NetworkId, signal?: AbortSignal) => Promise<MovePlan>
+  readonly startMove: (move: MoveRequest) => Promise<SojuMove>
+  readonly previewSoju: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuOffer[]>
+  readonly moveFromSoju: (login: SojuLogin, networks: readonly SojuChoice[]) => Promise<SojuMove[]>
   readonly pushKey: () => Promise<PushKey>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
@@ -280,7 +312,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "planMove" | "previewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown, options: { reportInput: true }): T }
 
@@ -388,6 +420,9 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
     }
     if (status === 409 && (path === "/api/upload-default" || path.startsWith("/api/upload-destinations/"))) {
       throw new ApiError("rejected", "The destination changed or is unavailable. Check it in Settings.", status)
+    }
+    if (status === 503 && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "moving") {
+      throw new ApiError("moving", errorText(payload) ?? "This network is moving off soju.", status)
     }
     const message = options.sensitive ? null : errorText(payload)
     throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
@@ -579,6 +614,10 @@ export function createApi(options: ApiOptions = {}): Api {
     moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),
     importSoju: async (login, names, history) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names, history }, timeoutMs: 60_000 })).networks,
     bringOldMessages: (network) => request("POST", "/api/soju/history", sojuJob, { body: { network } }),
+    planMove: (network, signal) => request("POST", "/api/soju/moves/plan", movePlan, { body: { network }, signal, timeoutMs: 45_000 }),
+    startMove: (move) => request("POST", "/api/soju/moves", sojuMove, { body: move }),
+    previewSoju: async (login, signal) => (await request("POST", "/api/soju/preview", sojuPreview, { body: sojuCredentials(login), signal, timeoutMs: 45_000 })).networks,
+    moveFromSoju: async (login, networks) => (await request("POST", "/api/soju/setup", sojuSetup, { body: { ...sojuCredentials(login), networks }, timeoutMs: 35_000 })).moves,
     pushKey: () => request("GET", "/api/push", pushKey),
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),

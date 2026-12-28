@@ -134,6 +134,16 @@ Bringing the messages that a bouncer saved before blabbrr was added into the sam
 
 _Avoid_ import (the offline import of a database copy), playback
 
+**Move off soju**
+
+Changing one network from soju to a direct connection as a saved job that pauses the network in soju. It ends as moved, or as failed with the network back on soju and a reason.
+
+_Avoid_ migration, switch (the released one-step request)
+
+**Offer**
+
+A network listed by soju before you choose what to import or move. An offer includes the details soju can provide and any matching connection in blabbrr. Viewing an offer saves nothing.
+
 **Link preview**
 
 A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.

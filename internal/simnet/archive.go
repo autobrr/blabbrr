@@ -14,19 +14,35 @@ import (
 
 const (
 	historyCap   = "draft/chathistory"
+	metadataCap  = "draft/metadata-2"
 	archiveStamp = "2006-01-02T15:04:05.000Z"
 	archivePage  = 1000
 	daysWithout  = 100
 )
 
+// extraClients name the short connections that blabbrr opens beside live chat.
+var extraClients = []string{"@blabbrr-history", "@blabbrr-move"}
+
 // Archive is what soju saved for one network. TextLogs answers the way its
-// text log store does.
+// text log store does. Live adds what is said from now on, and keeps the
+// extra connections of the same person out of the chats. Kept hears about each
+// message as it is stored.
 type Archive struct {
+	Live     bool
+	Kept     func(chat string, said Archived)
+	Blocked  []string
 	Chats    map[string][]Archived
 	Detached []string
 	TextLogs bool
-	Asked    func(request []string)
-	Refuses  func(request []string) string
+	// AddsYou puts your address on your own lines from text logs, as soju did
+	// before 0.6.0.
+	AddsYou bool
+	// Turned moves the messages of one moment by this many places when they are
+	// asked for backward, as PostgreSQL can.
+	Turned  int
+	Page    int
+	Asked   func(request []string)
+	Refuses func(request []string) string
 }
 
 type Archived struct {
@@ -39,14 +55,12 @@ type Archived struct {
 }
 
 func (s *Server) chatHistoryLocked(c *client, params []string) {
-	_, bound, _ := strings.Cut(c.account, "/")
-	bound, _, _ = strings.Cut(bound, "@")
-	at := slices.IndexFunc(s.options.Upstreams, func(u Upstream) bool { return strings.EqualFold(u.Name, bound) && u.Archive != nil })
-	if at < 0 || !c.registered || len(params) < 4 {
+	bound, _ := s.boundLocked(c)
+	archive := bound.Archive
+	if archive == nil || !c.registered || len(params) < 4 {
 		s.numericLocked(c, "421", "CHATHISTORY", "Unknown command")
 		return
 	}
-	archive := s.options.Upstreams[at].Archive
 	if archive.Asked != nil {
 		archive.Asked(params)
 	}
@@ -59,7 +73,7 @@ func (s *Server) chatHistoryLocked(c *client, params []string) {
 	bounds := params[len(params)-3:]
 	from, to := archiveBound(bounds[0]), archiveBound(bounds[1])
 	limit, err := strconv.Atoi(bounds[2])
-	if err != nil || limit < 1 || limit > archivePage {
+	if err != nil || limit < 1 || limit > cmp.Or(archive.Page, archivePage) {
 		s.sendLocked(c, "", "FAIL", "CHATHISTORY", "INVALID_PARAMS", params[0], "Invalid limit")
 		return
 	}
@@ -67,10 +81,155 @@ func (s *Server) chatHistoryLocked(c *client, params []string) {
 		s.held = append(s.held, func() { s.answerHistoryLocked(c, archive, params, from, to, limit) })
 		return
 	}
+	if s.holdingArchive {
+		s.heldArchive = append(s.heldArchive, func() { s.answerHistoryLocked(c, archive, params, from, to, limit) })
+		return
+	}
 	s.answerHistoryLocked(c, archive, params, from, to, limit)
 }
 
+// HoldArchive keeps back what soju answers about old messages until
+// ReleaseArchive.
+func (s *Server) HoldArchive() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingArchive = true
+}
+
+func (s *Server) ReleaseArchive() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdingArchive = false
+	for _, answer := range s.heldArchive {
+		answer()
+	}
+	s.heldArchive = nil
+}
+
+// Keep stores a message that live chat never gets.
+func (s *Server) Keep(chat string, said Archived) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if archive := s.liveArchiveLocked(); archive != nil {
+		archive.keep(domain.Fold(chat), said)
+	}
+}
+
+// Straggle stores what soju still reads from its old connection after it said
+// that the network is off, and sends it to nobody. It does nothing while the
+// network is on.
+func (s *Server) Straggle(nick, target, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nobodyHearsLocked() {
+		s.archiveLocked(s.stampLocked(nil), nick, "PRIVMSG", target, text)
+	}
+}
+
+func (a *Archive) stored(chat string) string {
+	if a.TextLogs {
+		return strings.NewReplacer("/", "-", `\`, "-").Replace(chat)
+	}
+	return chat
+}
+
+func (a *Archive) keep(chat string, said Archived) {
+	if a.Chats == nil {
+		a.Chats = make(map[string][]Archived)
+	}
+	chat = a.stored(chat)
+	a.Chats[chat] = append(a.Chats[chat], said)
+	if a.Kept != nil {
+		a.Kept(chat, said)
+	}
+}
+
+// Detach keeps what is said in a channel out of live chat from now on.
+func (s *Server) Detach(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if archive := s.liveArchiveLocked(); archive != nil {
+		archive.Detached = append(archive.Detached, domain.Fold(channel))
+	}
+}
+
+func (s *Server) SetOutdated(outdated bool) {
+	s.mu.Lock()
+	s.options.Outdated = outdated
+	s.mu.Unlock()
+	s.DropConnections()
+}
+
+func (s *Server) historySupportLocked() []string {
+	limit := func(page int) string { return "CHATHISTORY=" + strconv.Itoa(page) }
+	if s.options.Outdated {
+		return []string{limit(archivePage)}
+	}
+	if archive := s.liveArchiveLocked(); archive != nil {
+		return []string{limit(cmp.Or(archive.Page, archivePage)), "MSGREFTYPES=timestamp"}
+	}
+	return nil
+}
+
+// ShiftClock moves the clock that messages are stamped with.
+func (s *Server) ShiftClock(by time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shift += by
+}
+
+// livesLocked tells live chat from a connection that only asks something.
+func (s *Server) livesLocked(c *client) bool {
+	_, bound := s.boundLocked(c)
+	return bound && !slices.ContainsFunc(extraClients, func(name string) bool { return strings.HasSuffix(c.account, name) })
+}
+
+func (s *Server) liveArchiveLocked() *Archive {
+	for _, upstream := range s.options.Upstreams {
+		if upstream.Archive != nil && upstream.Archive.Live {
+			return upstream.Archive
+		}
+	}
+	return nil
+}
+
+// archiveLocked keeps a message that live chat also gets, and reports whether
+// it stops there because its author is blocked or its channel detached.
+func (s *Server) archiveLocked(said stamp, nick, command, target, text string) (stays bool) {
+	archive := s.liveArchiveLocked()
+	if archive == nil || strings.EqualFold(target, "NickServ") {
+		return false
+	}
+	at, err := time.Parse(archiveStamp, said.at)
+	if err != nil {
+		return false
+	}
+	chat := domain.Fold(target)
+	if name := channelOf(target); domain.IsChannelName(name) {
+		chat = domain.Fold(name)
+	}
+	own := slices.ContainsFunc(s.options.Upstreams, func(u Upstream) bool { return u.Archive == archive && domain.Fold(u.Nick) == chat })
+	if own {
+		chat = domain.Fold(nick)
+	}
+	archive.keep(chat, Archived{At: at, Nick: nick, Target: target, Command: command, Text: text, MsgID: said.msgid})
+	blocked := slices.ContainsFunc(archive.Blocked, func(blocked string) bool { return domain.Fold(blocked) == domain.Fold(nick) })
+	return blocked || slices.Contains(archive.Detached, chat)
+}
+
+func (s *Server) metadataLocked(c *client) {
+	if live := s.liveArchiveLocked(); live != nil {
+		for _, nick := range live.Blocked {
+			s.sendLocked(c, "", "METADATA", nick, "soju.im/blocked", "*", "1")
+		}
+	}
+	s.numericLocked(c, "770", "soju.im/blocked")
+}
+
 func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []string, from, to time.Time, limit int) {
+	if _, connected := s.clients[c]; !connected {
+		return
+	}
 	batch := "sim" + strconv.FormatUint(s.msgids.Add(1), 36)
 	if params[0] == "TARGETS" {
 		s.taggedLocked(c, nil, "BATCH", "+"+batch, "draft/chathistory-targets")
@@ -94,8 +253,8 @@ func (s *Server) answerHistoryLocked(c *client, archive *Archive, params []strin
 			to = c.nick
 		}
 		source := line.Nick
-		if !archive.TextLogs {
-			source += "!sim@sim"
+		if !archive.TextLogs || archive.AddsYou && domain.Fold(line.Nick) == domain.Fold(c.nick) {
+			source = sourceOf(line.Nick)
 		}
 		message := ircmsg.MakeMessage(tags, source, cmp.Or(line.Command, "PRIVMSG"), to, line.Text)
 		if raw, err := message.Line(); err == nil {
@@ -111,20 +270,47 @@ func archiveBound(bound string) time.Time {
 }
 
 func (a *Archive) targets(from, to time.Time, limit int) []Archived {
+	forward := from.Before(to)
+	if !forward {
+		from, to = to, from
+	}
 	var targets []Archived
 	for name, lines := range a.Chats {
+		if !a.TextLogs {
+			lines = slices.DeleteFunc(slices.Clone(lines), Archived.joins)
+		}
 		if len(lines) == 0 {
 			continue
 		}
-		latest := slices.MaxFunc(lines, func(x, y Archived) int { return x.At.Compare(y.At) }).At
+		latest := a.kept(slices.MaxFunc(lines, func(x, y Archived) int { return x.At.Compare(y.At) }).At)
 		if latest.After(from) && latest.Before(to) {
-			targets = append(targets, Archived{Nick: name, At: a.kept(latest)})
+			targets = append(targets, Archived{Nick: name, At: latest})
 		}
 	}
 	slices.SortFunc(targets, func(x, y Archived) int { return cmp.Or(x.At.Compare(y.At), cmp.Compare(x.Nick, y.Nick)) })
+	if !forward {
+		slices.Reverse(targets)
+	}
 	targets = targets[:min(limit, len(targets))]
 	return slices.DeleteFunc(targets, func(t Archived) bool { return slices.Contains(a.Detached, t.Nick) })
 }
+
+func (a *Archive) turn(lines []Archived) {
+	if a.Turned == 0 {
+		return
+	}
+	for len(lines) > 0 {
+		end := slices.IndexFunc(lines, func(l Archived) bool { return !l.At.Equal(lines[0].At) })
+		if end < 0 {
+			end = len(lines)
+		}
+		by := a.Turned % end
+		copy(lines, slices.Concat(lines[by:end], lines[:by]))
+		lines = lines[end:]
+	}
+}
+
+func (l Archived) joins() bool { return l.Command == "JOIN" }
 
 func (a *Archive) kept(at time.Time) time.Time {
 	if a.TextLogs {
@@ -138,7 +324,7 @@ func (a *Archive) between(chat string, from, to time.Time, limit int) []Archived
 	if !forward {
 		from, to = to, from
 	}
-	lines := slices.Clone(a.Chats[chat])
+	lines := slices.DeleteFunc(slices.Clone(a.Chats[a.stored(chat)]), Archived.joins)
 	for i := range lines {
 		lines[i].At = a.kept(lines[i].At)
 		if a.TextLogs {
@@ -156,6 +342,7 @@ func (a *Archive) between(chat string, from, to time.Time, limit int) []Archived
 		return midnight || !line.At.After(from) || !line.At.Before(to)
 	})
 	if !forward {
+		a.turn(lines)
 		slices.Reverse(lines)
 	}
 	if a.TextLogs {

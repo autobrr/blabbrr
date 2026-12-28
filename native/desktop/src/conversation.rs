@@ -26,7 +26,11 @@ impl Window {
             compact,
             style_key(self.rem()),
             self.copied.contains_key(&id),
-            self.expanded.contains(&id),
+            (
+                self.expanded.contains(&id),
+                self.margin.holds(id),
+                self.margin.reading(),
+            ),
             self.chat.jumps.unread.as_ref().map(|jump| jump.id),
             (!item.links.is_empty()).then(|| {
                 (
@@ -51,11 +55,17 @@ impl Window {
                     }
                     tx.live_only();
                 });
-            let r = self.dividers(r, item, m);
-            r.child(match &item.activity {
+            let content = match &item.activity {
                 Some(activity) => self.activity(m, activity, compact),
                 None => line(self, m, item, compact, device),
-            })
+            };
+            let dividers = self.dividers(col().w_full(), item, m);
+            r.child(self.margin.quiet(dividers))
+                .child(if self.margin.holds(id) {
+                    content.opacity_motion(rune::Anim::INSTANT)
+                } else {
+                    self.margin.quiet(content)
+                })
         })
     }
     pub fn message_text(
@@ -284,6 +294,7 @@ impl Window {
             Key::Escape if self.screen == Screen::Add && self.form.tracker.take().is_some() => {}
             Key::Escape if self.screen != Screen::None => self.show(Screen::None, tx),
             _ if self.screen != Screen::None => return false,
+            _ if self.margin_key(ev, tx) => {}
             Key::PageUp | Key::PageDown if ev.mods.cmd => {
                 self.step_conversation(ev.key == Key::PageUp, tx)
             }

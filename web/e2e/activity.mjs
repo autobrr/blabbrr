@@ -295,6 +295,15 @@ function failingHistory() {
   }
 }
 
+function listing(features, stream) {
+  const respond = (path, res) => {
+    if (path !== "/api/version") return stream(path, res)
+    res.end(JSON.stringify({ version: "dev", minimumClientVersion: "0.0.0", features }))
+    return true
+  }
+  return Object.assign(respond, { verify: stream.verify })
+}
+
 function lockedOut(mode) {
   return (path, res) => {
     if (path === "/api/auth/me") res.writeHead(401).end('{"error":"Sign in again."}')
@@ -4573,8 +4582,9 @@ function newerStream() {
     uploadBase: "https://put.example.invalid/", readBase: "https://read.example.invalid/", credential: "vaulted",
   }
   const uploads = destination => ({ services: ["chibisafe"], destinations: [destination], default: "" })
+  const features = ["soju-history", "soju-move", "soju-setup", "time-travel"]
   const stream = controlledStream([{
-    head, uploads: uploads(photos), preferences: { revision: 1, statusMessages: "digest", linkPreviews: true },
+    head, features, uploads: uploads(photos), preferences: { revision: 1, statusMessages: "digest", linkPreviews: true },
     networks: [...snapshot.networks, { id: 2, name: "South", nick: "fox", phase: "paused", detail: "Connection refused", revision: 1 }],
     buffers: [{ ...north.buffers[0], kind: "channel", name: "#test" }, thread, moved, north.buffers[1]],
   }, emit => {
@@ -4592,11 +4602,12 @@ function newerStream() {
       id: 1, name: "North", address: "irc.example.invalid:6697", tls: true, nick: "fox", account: "fox", connected: true,
       hasAccountPassword: true, hasServerPassword: false, accountPasswordState: "vaulted", serverPasswordState: "none",
     },
-    "/api/soju/networks": { networks: [{ id: "7", name: "Harbor", host: "irc.example.invalid", nick: "fox", state: "connected", added: false }] },
-    "/api/soju/review": {
-      token: "review", name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "", complete: true,
-      targets: [{ id: 0, name: "Harbor", channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true }] }],
-    },
+    "/api/version": { version: "dev", minimumClientVersion: "1.0.0", features },
+    "/api/soju/preview": { networks: [{
+      soju: "7", state: "resting", network: 0, name: "Harbor", address: "irc.example.invalid:6697", tls: true, nick: "fox", username: "fox", realname: "",
+      login: "token", paused: false, history: "archived", complete: true,
+      channels: [{ name: "#dock", state: "archived", detached: false, hidden: false, join: true, inviteOnly: false, key: "none", checked: true }],
+    }] },
     "/api/search": { query: { terms: ["line"] }, hits: [{ ...messages[78], buffer: thread.id, text: "Line in a thread" }, messages[79], { ...messages[77], buffer: moved.id, text: "Line in #zone" }], empty: false },
     "/api/storage": {
       revision: 0, default: { days: 0, count: 0, includeEarlier: false }, pressure: "tight",
@@ -4649,8 +4660,8 @@ async function newerServer(url) {
       await setup.getByLabel(name, { exact: true }).fill(value)
     }
     await setup.getByRole("button", { name: "Find networks" }).click()
-    await setup.getByRole("button", { name: /^Move to direct IRC/ }).click()
-    await setup.getByRole("button", { name: "Choose channels" }).click()
+    await setup.getByRole("radio", { name: "Move to blabbrr" }).click()
+    await setup.locator("summary", { hasText: "Channels and invites" }).click()
     const dock = await setup.locator("label", { hasText: "#dock" }).innerText()
     assert.equal(dock, "#dock · Unknown")
     await dismissPanel(page, "setup")
@@ -5765,7 +5776,7 @@ async function previewChoices(url) {
 }
 
 const preferences = { ...defaultPreferences, revision: 1 }
-const preferenceEdits = controlsFor(preferences).flatMap(control => {
+const preferenceEdits = controlsFor(preferences, { margin: true }).flatMap(control => {
   const ordered = control.choices.toSorted((a, b) => Number(a.id === control.selected) - Number(b.id === control.selected))
   assert(ordered.length > 1 && ordered.at(-1).id === control.selected)
   return ordered.map(choice => ({ section: control.section, key: control.key, ...choice }))
@@ -5773,7 +5784,7 @@ const preferenceEdits = controlsFor(preferences).flatMap(control => {
 let preferenceSession
 function preferenceStream() {
   preferenceSession = { saved: [], prefs: preferences }
-  return controlledStream([{ ...snapshot, preferences }])
+  return listing(["margin"], controlledStream([{ ...snapshot, features: ["margin"], preferences }]))
 }
 
 function checkPreferences() {
@@ -5792,6 +5803,175 @@ async function changePreferences(url) {
     }
     checkPreferences()
     return preferenceEdits
+  } finally {
+    await browser.close()
+  }
+}
+
+function marginHistory() {
+  const kinds = ["message", "join", "join", "join", "message", "topic", "part", "message"]
+  const lines = kinds.map((kind, i) => ({
+    ...messages[0], id: i + 1, ts: today + i, kind, nick: kind === "message" ? "maple" : "n" + (i + 1), text: kind === "message" ? "Line " + (i + 1) : "",
+  }))
+  let release
+  const ready = new Promise((resolve) => { release = resolve })
+  return async (req, res) => {
+    if (req.url === "/advance") {
+      release()
+      return res.writeHead(204).end()
+    }
+    const older = new URL(req.url, "http://127.0.0.1").searchParams.has("before")
+    if (older) await ready
+    res.end(JSON.stringify({ head: lines.length, messages: older ? lines.slice(0, 3) : lines.slice(3), hasOlder: !older, hasNewer: false }))
+  }
+}
+
+function marginStream() {
+  const stream = controlledStream([{
+    ...snapshot, head: 8, preferences: { revision: 1, statusMessages: "margin" },
+    buffers: [{ ...snapshot.buffers[0], kind: "channel", name: "#test", readUpTo: 8, newest: 8, unread: 0 }],
+  }])
+  return (path, res) => path === "/api/events" && stream(path, res)
+}
+
+async function marginBar(url) {
+  const { browser, page } = await openHistory(url, ".row .body")
+  try {
+    const bar = page.getByRole("group", { name: "Joins and leaves" })
+    const read = async (count) => {
+      const lines = bar.locator(".margin-lines > p")
+      await page.waitForFunction(count => document.querySelectorAll(".margin-lines > p").length === count, count)
+      return lines.allTextContents()
+    }
+    assert.equal(await page.locator(".row-event").count(), 1)
+    const ring = () => bar.evaluate((node) => getComputedStyle(node).outlineStyle)
+    await bar.focus()
+    const newest = await read(1)
+    await page.keyboard.press("ArrowUp")
+    const older = await read(1)
+    assert.equal(await ring(), "solid")
+    assert.notDeepEqual(older, newest)
+    await advance(url)
+    const extended = await read(3)
+    assert.equal(extended.at(-1), older[0])
+    await page.keyboard.press("Escape")
+    await read(0)
+    const mark = await page.locator(".margin-marks").last().boundingBox()
+    await page.mouse.move(mark.x + mark.width - 6, mark.y + mark.height / 2)
+    assert.deepEqual(await read(1), newest)
+    const looks = () => page.evaluate(() => {
+      const opacity = (selector) => Array.from(new Set(Array.from(document.querySelectorAll(selector), (node) => getComputedStyle(node).opacity))).map(Number)
+      return {
+        chat: opacity(".timeline .row"),
+        others: opacity(".margin-marks:not([data-held])"),
+        held: opacity(".margin-marks[data-held]"),
+        grown: Array.from(document.querySelectorAll(".margin-marks[data-held] > .margin-mark"), (node) => getComputedStyle(node).scale).filter((scale) => scale !== "none"),
+        keys: Array.from(document.querySelectorAll(".margin-keys kbd"), (node) => node.textContent),
+      }
+    })
+    await page.locator(".composer textarea").focus()
+    const hovered = await looks()
+    assert.deepEqual(hovered, { chat: [0.3], others: [0.3], held: [1], grown: [], keys: [] })
+    const popup = await page.locator(".margin-callout").boundingBox()
+    const inside = [popup.x + popup.width / 2, popup.y + popup.height / 2]
+    const gap = [popup.x + popup.width + 6, 200]
+    for (const point of [gap, inside, gap, inside]) {
+      await page.mouse.move(...point)
+      await page.waitForTimeout(100)
+      assert.deepEqual(await read(1), newest)
+      assert.deepEqual(await looks(), hovered)
+    }
+    await page.mouse.move(600, 200)
+    await read(0)
+    assert.deepEqual((await looks()).chat, [1])
+    await page.mouse.move(...gap)
+    await page.waitForTimeout(100)
+    await read(0)
+    await page.mouse.move(mark.x + mark.width - 6, mark.y + mark.height / 2)
+    await read(1)
+    await page.mouse.down()
+    await page.mouse.up()
+    assert(await bar.evaluate((node) => node === document.activeElement))
+    assert.equal(await ring(), "none")
+    const clicked = await looks()
+    assert.deepEqual(clicked, { ...hovered, keys: ["↑", "↓", "Esc"] })
+    assert(await page.evaluate(() =>
+      document.querySelector(".margin-callout").getBoundingClientRect().bottom <= document.querySelector(".scroller").getBoundingClientRect().bottom))
+    await page.mouse.click(...inside)
+    assert.deepEqual(await read(1), newest)
+    await page.mouse.move(600, 200)
+    assert.deepEqual(await read(1), newest)
+    const short = (await page.locator(".margin-callout").boundingBox()).height
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await page.keyboard.press("ArrowUp")
+    assert.deepEqual(await read(3), extended)
+    const growing = await page.evaluate(() => {
+      const motions = document.getAnimations()
+      for (const motion of motions) {
+        motion.pause()
+        motion.currentTime = 0
+      }
+      const box = document.querySelector(".margin-callout").getBoundingClientRect()
+      const keys = document.querySelector(".margin-keys").getBoundingClientRect()
+      for (const motion of motions) motion.finish()
+      return { height: box.height, below: box.bottom - keys.bottom }
+    })
+    assert(Math.abs(growing.height - short) < 1 && Math.abs(growing.below) < 3, JSON.stringify({ short, growing }))
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    assert.equal(await ring(), "none")
+    await page.mouse.move(mark.x + mark.width - 6, mark.y + mark.height / 2)
+    assert.deepEqual(await read(3), extended)
+    await page.mouse.down()
+    await page.mouse.up()
+    assert.deepEqual(await read(1), newest)
+    await page.mouse.down()
+    await page.mouse.up()
+    await read(0)
+    await page.mouse.down()
+    await page.mouse.up()
+    await read(1)
+    await page.mouse.click(600, 200)
+    await read(0)
+    await page.evaluate(() => { document.querySelector(".timeline").style.maxBlockSize = "100px" })
+    const track = page.locator(".scroll-track")
+    const thumb = page.locator(".scroll-thumb")
+    const scrollTop = () => page.locator(".scroller").evaluate((node) => node.scrollTop)
+    const shows = (value) => page.waitForFunction((value) => document.querySelector(".scroll-track").hasAttribute("data-shown") === value, value)
+    await shows(false)
+    const lane = await track.evaluate((node) => {
+      const { left, width } = node.getBoundingClientRect()
+      const { top, bottom } = document.querySelector(".scroller").getBoundingClientRect()
+      return { x: left + width / 2, top, bottom, rows: Math.max(...Array.from(document.querySelectorAll(".row"), (row) => row.getBoundingClientRect().right)) - left }
+    })
+    assert.equal(lane.rows, 0)
+    await page.mouse.move(lane.x, lane.bottom - 20)
+    await page.waitForTimeout(150)
+    await shows(false)
+    await page.mouse.wheel(0, -20)
+    await shows(true)
+    const rest = await thumb.boundingBox()
+    assert(rest.y >= lane.top && rest.y + rest.height <= lane.bottom, JSON.stringify({ rest, lane }))
+    const before = await scrollTop()
+    await page.mouse.move(lane.x, rest.y + rest.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(lane.x - 100, rest.y + rest.height / 2 - 10)
+    await page.waitForFunction((before) => document.querySelector(".scroller").scrollTop < before, before)
+    const moved = await thumb.boundingBox()
+    assert(Math.abs(rest.y - moved.y - 10) < 2, JSON.stringify({ rest, moved }))
+    await page.waitForTimeout(1000)
+    await shows(true)
+    await page.mouse.up()
+    await shows(false)
+    await page.evaluate(() => { document.querySelector(".timeline").style.maxBlockSize = "" })
+    await page.evaluate(() => { document.querySelector(".timeline").style.inlineSize = "360px" })
+    await page.mouse.move(0, 0)
+    await read(0)
+    const narrow = await page.locator(".margin-marks").last().boundingBox()
+    await page.mouse.move(narrow.x + narrow.width - 6, narrow.y + narrow.height / 2)
+    await read(1)
+    assert(await page.evaluate(() =>
+      document.querySelector(".margin-callout").getBoundingClientRect().left >= document.querySelector(".scroller").getBoundingClientRect().left))
+    return { newest, older, extended, hovered, clicked }
   } finally {
     await browser.close()
   }
@@ -6099,6 +6279,7 @@ try {
   checkResets()
   await run("change_preferences", changePreferences, preferenceStream)
   checkPreferences()
+  await run("margin_bar", marginBar, marginStream, messages, marginHistory)
   await run("failed_preference", failedPreference)
   await run("session_notice", sessionNotice)
   await run("activity_with_history", measure)

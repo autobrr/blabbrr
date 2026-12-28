@@ -13,7 +13,13 @@ import (
 	"github.com/s0up4200/blabbrr/internal/mentions"
 )
 
-const sojuTime = "2006-01-02T15:04:05.000Z"
+const (
+	sojuTime  = "2006-01-02T15:04:05.000Z"
+	sojuRooms = `,r.timestamp
+ FROM MessageTarget t JOIN Network n ON n.id=t.network
+ LEFT JOIN ReadReceipt r ON r.network=t.network AND r.target=t.target
+ WHERE n.id=? AND n.user=? ORDER BY t.id`
+)
 
 type soju struct {
 	tx            *sql.Tx
@@ -41,10 +47,13 @@ func OpenSoju(ctx context.Context, path string, selection Selection) (*Snapshot,
 			return nil, fmt.Errorf("read soju network: %w", err)
 		}
 		source := &soju{tx: tx, user: archive.Owner, network: archive.Network, nick: archive.Nick}
-		rows, err := tx.QueryContext(ctx, `SELECT t.id,t.target,t.muted,r.timestamp
- FROM MessageTarget t JOIN Network n ON n.id=t.network
- LEFT JOIN ReadReceipt r ON r.network=t.network AND r.target=t.target
- WHERE n.id=? AND n.user=? ORDER BY t.id`, network.ID, account.ID)
+		query := "SELECT t.id,t.target,0" + sojuRooms
+		if muted, err := sojuMutes(ctx, tx); err != nil {
+			return nil, err
+		} else if muted {
+			query = "SELECT t.id,t.target,t.muted" + sojuRooms
+		}
+		rows, err := tx.QueryContext(ctx, query, network.ID, account.ID)
 		if err != nil {
 			return nil, fmt.Errorf("read soju conversation list: %w", err)
 		}
@@ -71,6 +80,15 @@ func OpenSoju(ctx context.Context, path string, selection Selection) (*Snapshot,
 		}
 		return &Snapshot{Archive: archive, ArchiveSource: source}, nil
 	})
+}
+
+func sojuMutes(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var mutes bool
+	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('MessageTarget') WHERE name='muted'").Scan(&mutes)
+	if err != nil {
+		return false, fmt.Errorf("read soju conversation columns: %w", err)
+	}
+	return mutes, nil
 }
 
 func (s *soju) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield func(history.ArchiveLine) error) error {

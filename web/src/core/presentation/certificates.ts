@@ -13,7 +13,5 @@ export function fingerprints(text = "") {
 }
 
 export const trustLabel = "Trust this certificate"
-export const certificateWarning = (address: string, pin: string) =>
-  `The TLS certificate for ${address} is not trusted.\nSHA-256 fingerprint\n${pin}`
 export const verifyCertificate = (address: string, pin: string) =>
   `Verify this fingerprint with the server admin${address ? " for " + address : ""}.\nSHA-256 fingerprint\n${pin}`

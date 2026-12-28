@@ -741,6 +741,7 @@ fn compare_colors(rt: &mut Runtime<Window>, colors: &Value) {
             ("read", sidebar_colors().read),
             ("unread", sidebar_colors().unread),
             ("detail", sidebar_colors().detail),
+            ("danger", danger_ink()),
             ("active", get(&room).fill),
             (
                 "activeText",
@@ -1776,7 +1777,7 @@ fn clear_composer(rt: &mut Runtime<Window>) {
 }
 
 fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
-    use blabbrr_core::{SojuBody, SojuField};
+    use blabbrr_core::{SojuBody, SojuField, SojuPicker};
     rt.settle_all();
     rt.frame(0.016);
     let elements = rt.elements();
@@ -1790,7 +1791,13 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
         find("panel-title").text.as_deref(),
         expected["title"].as_str()
     );
-    assert_eq!(find("soju-hint").text.as_deref(), expected["hint"].as_str());
+    let hint = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("soju-hint"));
+    assert_eq!(
+        hint.and_then(|e| e.text.as_deref()),
+        expected["hint"].as_str()
+    );
     let action = match rt.state.soju_panel().unwrap().body {
         SojuBody::Login { fields, .. } => {
             let mut i = 0;
@@ -1812,35 +1819,40 @@ fn compare_soju(rt: &mut Runtime<Window>, expected: &Value, width: f32) {
             "discover"
         }
         SojuBody::Progress { .. } => panic!("the progress has its own comparison"),
-        SojuBody::Picker {
-            rows,
-            list,
-            history,
-            ..
-        } => {
+        SojuBody::Picker(picker) => {
+            let SojuPicker {
+                rows,
+                list,
+                history,
+                ..
+            } = *picker;
             let history = history.unwrap();
             assert_eq!(json!([history.label, history.hint]), expected["history"]);
-            let choice = find("history");
-            assert_eq!(choice.role, "checkbox");
-            assert!(rt.state.form.on("history"));
+            assert_eq!(find("soju-history").role, "checkbox");
+            assert!(history.checked && ticked(rt, "soju-history"));
             assert_eq!(find("soju-list").label.as_deref(), Some(list.as_str()));
             assert_eq!(rows.len(), items(&expected["rows"]).len());
             for (row, want) in rows.iter().zip(items(&expected["rows"])) {
-                let name = &row.name;
-                let option = find(&format!("soju-{name}"));
+                let key = &row.key;
+                let option = find(key);
                 assert_eq!(option.role, "checkbox");
                 assert_eq!(option.label.as_deref(), want["name"].as_str());
                 assert_eq!(row.checked, want["checked"]);
+                assert_eq!(ticked(rt, key), row.checked);
+                let shown = [&row.detail, &row.status, &row.note];
                 assert_eq!(
-                    find(&format!("host-{name}")).text.as_deref(),
+                    json!(
+                        shown
+                            .iter()
+                            .filter(|text| !text.is_empty())
+                            .collect::<Vec<_>>()
+                    ),
+                    want["detail"]
+                );
+                assert_eq!(
+                    find(&format!("detail-{key}")).text.as_deref(),
                     want["detail"][0].as_str()
                 );
-                if let Some(detail) = want["detail"][1].as_str() {
-                    assert_eq!(
-                        find(&format!("detail-{name}")).text.as_deref(),
-                        Some(detail)
-                    );
-                }
             }
             "import"
         }
@@ -1874,6 +1886,12 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
         wait_for(rt, |s| !s.form.error.is_empty());
         assert_eq!(rt.state.form.error, error);
         assert!(rt.find("soju-error").is_some());
+        replace_input(rt, "username", "sil");
+        replace_input(rt, "username", "silt");
+        assert_eq!(rt.state.form.get("password"), "wrong horse");
+        replace_input(rt, "address", &format!("localhost:{port}"));
+        assert_eq!(rt.state.form.get("password"), "");
+        replace_input(rt, "address", &address);
     }
     replace_input(rt, "password", "correct horse");
     assert!(!rt.state.form.fields["password"].is_revealed());
@@ -1882,14 +1900,13 @@ fn inspect_soju(rt: &mut Runtime<Window>, web: &Value, width: f32) {
     click(rt, "discover");
     settled(rt);
     compare_soju(rt, &web["picker"], width);
-    click(rt, "soju-Harbor");
+    click(rt, "soju-0-pick");
     click(rt, "another-login");
     assert_eq!(rt.state.form.get("address"), address);
     assert_eq!(rt.state.form.get("username"), "silt");
     assert!(!rt.state.form.on("tls"));
-    assert!(!rt.state.form.fields["password"].is_revealed());
-    assert!(!rt.state.form.get("password").is_empty());
-    assert!(rt.state.form.skipped.is_empty());
+    assert_eq!(rt.state.form.get("password"), "");
+    assert!(!rt.state.form.fields.contains_key("soju-0-pick"));
 }
 
 fn inspect_setup(rt: &mut Runtime<Window>, web: &Value, width: f32) {
@@ -2364,6 +2381,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                         "statusMessages-grouped",
                         "statusMessages-each",
                         "statusMessages-hidden",
+                        "statusMessages-margin",
                     ],
                     &view[name]["buttons"],
                 );
@@ -2407,7 +2425,7 @@ fn inspect_settings(rt: &mut Runtime<Window>, measured: &Value) {
                 );
             }
             if title == "Chat" && width == 1280. {
-                let modes = ["grouped", "each", "hidden"];
+                let modes = ["grouped", "each", "hidden", "margin"];
                 assert_eq!(
                     items(&view["examples"]).len(),
                     modes.len(),
@@ -4900,12 +4918,27 @@ fn edit_spare_network(rt: &mut Runtime<Window>, id: u64) {
     click(rt, "close");
 }
 
+fn ticked(rt: &Runtime<Window>, key: &str) -> bool {
+    let tree = rt.accessibility_tree();
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key))
+        .unwrap();
+    node.toggled() == Some(rune::accesskit::Toggled::True)
+}
+
 fn discover_soju(rt: &mut Runtime<Window>) {
     click(rt, "add-network");
     settled(rt);
     click(rt, "soju");
-    assert!(rt.state.form.on("tls"));
-    click(rt, "tls");
+    if rt.state.form.data["progress"].is_boolean() {
+        click(rt, "another-login");
+        assert_eq!(rt.state.form.get("password"), "");
+    }
+    if rt.state.form.on("tls") {
+        click(rt, "tls");
+    }
     let port = env::var("BLABBRR__SIM_PORT")
         .unwrap()
         .parse::<u16>()
@@ -4915,9 +4948,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
         ("username", "silt".into()),
         ("password", "correct horse".into()),
     ] {
-        click(rt, key);
-        rt.key(Key::Text(value).into());
-        rt.frame(0.016);
+        replace_input(rt, key, &value);
     }
     click(rt, "discover");
     settled(rt);
@@ -4927,7 +4958,7 @@ fn discover_soju(rt: &mut Runtime<Window>) {
 fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
     discover_soju(rt);
     assert_eq!(items(web).len(), 3);
-    for (step, key) in [None, Some("soju-Harbor"), Some("soju-Lantern")]
+    for (step, key) in [None, Some("soju-0-pick"), Some("soju-1-pick")]
         .into_iter()
         .enumerate()
     {
@@ -4942,9 +4973,9 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
         assert_eq!(button.label.as_deref(), web[step]["label"].as_str());
         assert_eq!(button.disabled, web[step]["disabled"]);
     }
-    click(rt, "soju-Lantern");
-    click(rt, "history");
-    assert!(!rt.state.form.on("history"));
+    click(rt, "soju-1-pick");
+    click(rt, "soju-history");
+    assert!(!rt.state.form.on("soju-history"));
     click(rt, "import");
     settled(rt);
     assert_eq!(rt.state.screen, Screen::None);
@@ -4960,8 +4991,9 @@ fn import_soju(rt: &mut Runtime<Window>, web: &Value) {
     assert!(
         elements
             .iter()
-            .any(|e| e.key.as_deref() == Some("soju-Lantern") && e.disabled)
+            .any(|e| e.key.as_deref() == Some("soju-1-pick") && e.disabled)
     );
+    assert!(!ticked(rt, "soju-1-pick"));
     assert!(
         elements
             .iter()
@@ -7301,6 +7333,202 @@ fn change_preferences() {
             "{button} selected"
         );
     }
+}
+
+#[test]
+#[ignore = "web/e2e/activity.mjs reads the margin and extends a group with earlier history"]
+fn margin_bar() {
+    let web: Value = serde_json::from_str(&env::var("BLABBRR__ACTIVITY").unwrap()).unwrap();
+    let mut rt = focused_window((1280., 800.));
+    let read = |rt: &mut Runtime<Window>, expected: &Value| {
+        wait_until(rt, |rt| {
+            let lines: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|key| key.starts_with("margin-text-"))
+                })
+                .map(|e| e.text)
+                .collect();
+            json!(lines) == *expected
+        });
+    };
+    wait_for(&mut rt, |s| s.chat.lines.len() == 5);
+    rt.update(|_, tx| tx.focus("margin-bar", true));
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Up.into());
+    read(&mut rt, &web["older"]);
+    advance_fixture();
+    wait_for(&mut rt, |s| s.chat.lines.len() == 8);
+    read(&mut rt, &web["extended"]);
+    rt.key(Key::Down.into());
+    rt.frame(0.016);
+    let words: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("margin-text-"))
+        })
+        .collect();
+    assert_eq!(words.len(), 1, "the old words leave at once");
+    assert_eq!(words[0].opacity, 1.);
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Escape.into());
+    read(&mut rt, &json!([]));
+    let marks = |rt: &Runtime<Window>| {
+        let mark = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key.as_deref().is_some_and(|key| {
+                    key.strip_prefix("margin-")
+                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                })
+            })
+            .max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
+            .unwrap();
+        let [x, y, w, h] = mark.rect;
+        (x + w - 6., y + h / 2.)
+    };
+    let looks = |rt: &Runtime<Window>| {
+        let held = rt.state.chat.rows.iter().find_map(|row| {
+            let id = rt.state.chat.lines[row.first].id;
+            rt.state.margin.holds(id).then(|| format!("margin-{id}"))
+        });
+        let elements = rt.elements();
+        let opacity = |wanted: &dyn Fn(&str) -> bool| {
+            let mut found: Vec<_> = elements
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref().is_some_and(wanted))
+                .map(|e| (e.opacity * 100.).round() / 100.)
+                .collect();
+            found.sort_by(f32::total_cmp);
+            found.dedup();
+            found
+        };
+        let marks = |key: &str| {
+            key.strip_prefix("margin-")
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        };
+        let footer = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("margin-keys"));
+        let keys: Vec<_> = elements
+            .iter()
+            .filter(|e| footer.is_some_and(|footer| e.path.starts_with(&footer.path)))
+            .filter_map(|e| e.text.as_deref())
+            .filter(|text| {
+                layout::MARGIN_KEYS
+                    .iter()
+                    .any(|(keys, _)| keys.contains(text))
+            })
+            .collect();
+        (
+            opacity(&|key| key.starts_with("line-")),
+            opacity(&|key| marks(key) && held.as_deref() != Some(key)),
+            opacity(&|key| held.as_deref() == Some(key)),
+            json!(keys),
+        )
+    };
+    let (x, y) = marks(&rt);
+    let press = |rt: &mut Runtime<Window>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+    };
+    rt.pointer_move(x, y);
+    read(&mut rt, &web["newest"]);
+    rt.frame(0.016);
+    let quiet = layout::MSGMARGINQUIET;
+    let expect = |keys: &Value| (vec![quiet], vec![quiet], vec![1.], keys.clone());
+    assert_eq!(looks(&rt), expect(&web["hovered"]["keys"]));
+    let popup = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("margin-callout"))
+        .unwrap()
+        .rect;
+    let inside = (popup[0] + popup[2] / 2., popup[1] + popup[3] / 2.);
+    let gap = (popup[0] + popup[2] + 6., 200.);
+    for (x, y) in [gap, inside, gap, inside] {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        read(&mut rt, &web["newest"]);
+        assert_eq!(looks(&rt), expect(&web["hovered"]["keys"]));
+    }
+    rt.pointer_move(600., 200.);
+    read(&mut rt, &json!([]));
+    rt.frame(0.016);
+    assert_eq!(looks(&rt).0, [1.]);
+    rt.pointer_move(gap.0, gap.1);
+    rt.frame(0.016);
+    read(&mut rt, &json!([]));
+    press(&mut rt, (x, y));
+    assert_eq!(looks(&rt), expect(&web["clicked"]["keys"]));
+    press(&mut rt, inside);
+    read(&mut rt, &web["newest"]);
+    rt.pointer_move(600., 200.);
+    read(&mut rt, &web["newest"]);
+    rt.key(Key::Up.into());
+    read(&mut rt, &web["extended"]);
+    rt.pointer_move(x, y);
+    read(&mut rt, &web["extended"]);
+    press(&mut rt, (x, y));
+    read(&mut rt, &web["newest"]);
+    press(&mut rt, (x, y));
+    read(&mut rt, &json!([]));
+    press(&mut rt, (x, y));
+    read(&mut rt, &web["newest"]);
+    press(&mut rt, (600., 200.));
+    read(&mut rt, &json!([]));
+    rt.pointer_down(600., 200.);
+    rt.pointer_move(x, y);
+    read(&mut rt, &json!([]));
+    rt.pointer_up(x, y);
+    rt.pointer_move(600., 200.);
+    rt.set_viewport((1280., 260.), 1.);
+    let wait = |rt: &mut Runtime<Window>| {
+        for _ in 0..30 {
+            rt.frame(0.05);
+        }
+    };
+    wait(&mut rt);
+    let part = |rt: &Runtime<Window>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let list = part(&rt, "timeline").rect;
+    let right = list[0] + list[2];
+    let lane = right - layout::MSGMARGINSLIM - layout::MSGSCROLLTHUMB / 2.;
+    rt.pointer_move(lane, list[1] + list[3] - 20.);
+    wait(&mut rt);
+    assert_eq!(part(&rt, "scroll-bar").opacity, 0.);
+    rt.pointer_move(600., list[1] + 40.);
+    rt.wheel_event(rune::WheelEvent::new(0., 20.).at(600., list[1] + 40.));
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert_eq!(part(&rt, "scroll-bar").opacity, 1.);
+    let thumb = part(&rt, "thumb").rect;
+    assert_eq!(thumb[2], layout::MSGSCROLLTHUMB);
+    assert_eq!(right - thumb[0] - thumb[2], layout::MSGMARGINSLIM);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref().is_some_and(|key| key.starts_with("line-")))
+        .unwrap()
+        .rect;
+    assert_eq!(right - row[0] - row[2], margin::ROOM);
+    wait(&mut rt);
+    assert_eq!(part(&rt, "scroll-bar").opacity, 0.);
 }
 
 #[test]

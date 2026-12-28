@@ -78,6 +78,9 @@ fn rooms() -> Value {
         "sojuJobs":[
             {"network":1,"state":"done","chats":2,"chatsFetched":2,"fetched":40,"added":38,"present":2,"partial":true},
             {"network":3,"state":"failed","reason":"The connection to soju was lost.","chats":4,"chatsFetched":1,"fetched":12,"added":0,"present":0}],
+        "sojuMoves":[
+            {"network":1,"state":"moved","paused":true,"channels":[{"name":"#help","reason":"You need an invite.","needs":"invite"}]},
+            {"network":3,"state":"failed","reason":"The nickname is in use.","fetched":12,"channels":[]}],
         "buffers":[
             {"id":1,"network":1,"kind":"server","name":"North","readUpTo":0,"newest":0,"unread":0,"mentions":0},
             {"id":2,"network":1,"kind":"channel","name":"#lounge","readUpTo":14,"newest":20,"unread":3,"mentions":1,"historyVersion":1,"readVersion":1,
@@ -92,6 +95,16 @@ fn rooms() -> Value {
             {"id":9,"network":3,"kind":"query","name":"lark","pinned":true,"readUpTo":0,"newest":0,"unread":0,"mentions":0}],
         "features":["search-zone","mention-controls","conversation-order","conversation-reset","conversation-pins","conversation-close"],
         "order":{"pinned":[9,3],"channels":[2,6,8],"direct":[4]}})
+}
+
+fn soju_draft(source: &str, fields: Value) -> Value {
+    let offer = json!({"soju":"7","state":"connected","network":0,"name":"North","address":"irc.example.org:6697","tls":true,"nick":"fox",
+        "username":"fox","realname":"Fox","login":"password","paused":false,"history":"available","complete":false,"templates":[],"channels":[
+            {"name":"#lounge","state":"joined","detached":false,"hidden":false,"join":true,"inviteOnly":true,"key":"unknown","checked":true},
+            {"name":"#old","state":"parted","detached":true,"hidden":false,"join":false,"inviteOnly":false,"key":"none","checked":false}]});
+    json!({"source":source,"fields":fields,"offers":[offer,
+        with(offer.clone(), json!({"soju":"8","network":3,"name":"East","history":"offline"})),
+        with(offer.clone(), json!({"soju":"9","name":"Direct","direct":true}))]})
 }
 
 fn history() -> Vec<Value> {
@@ -167,6 +180,18 @@ fn open() -> Session {
         json!({"head":30,"messages":history(),"hasOlder":true,"hasNewer":false}),
     );
     session.keep("history");
+    session.chat.frame(
+        "preferences",
+        json!({"revision":3,"unreadBadges":"all","statusMessages":"margin"}),
+    );
+    session.keep("margin");
+    session.ask(
+        json!({"kind":"settings","chosen":"chat","split":false,"size":1,"device":"off","now":DAY}),
+    );
+    session
+        .chat
+        .frame("preferences", json!({"revision":4,"unreadBadges":"all"}));
+    session.keep("grouped");
     let members = session.chat.http("/members");
     session.chat.response(
         members,
@@ -329,11 +354,11 @@ fn questions(session: &mut Session) {
         json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"ban","reason":"spam","reach":"host","kick":true}}),
         json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"kick","reason":""}}),
         json!({"kind":"moderation","room":2,"nick":"owl","draft":{"action":"quiet","reason":""}}),
-        json!({"kind":"soju","networks":null,"username":"","skipped":[],"working":false}),
-        json!({"kind":"soju","username":"fox","skipped":["b"],"working":false,"networks":[
-            {"id":"a","name":"North","host":"irc.example.org","nick":"fox","state":"connected","added":false},
-            {"id":"b","name":"South","host":"irc.south.example","nick":"fox","state":"connected","added":true},
-            {"direct":true,"name":"Direct","host":"irc.direct.example","nick":"fox","state":"connected","added":false}]}),
+        json!({"kind":"soju","draft":null,"working":false}),
+        json!({"kind":"soju","draft":soju_draft("setup", json!({"soju-way":"keep","soju-history":"yes"})),"working":false}),
+        json!({"kind":"soju","draft":soju_draft("setup", json!({"soju-way":"move","soju-0-channels":"yes","soju-0-address":"irc.example.org:6697",
+            "soju-0-nick":"fox","soju-0-tls":"yes","soju-0-untrusted":CERTIFICATE})),"working":false}),
+        json!({"kind":"soju","draft":soju_draft("older", json!({"soju-way":"keep"})),"working":true}),
         json!({"kind":"sojuProgress"}),
         json!({"kind":"wheel","origin":"chat","dx":12.0,"at":0.0}),
         json!({"kind":"wheel","origin":"chat","dx":600.0,"at":5000.0}),

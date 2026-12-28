@@ -195,7 +195,7 @@ func TestDeletedChatsLeaveTheirOldMessagesOut(t *testing.T) {
 	if _, err := b.store.CloseQuery(t.Context(), gone); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.store.BeginDeletion(t.Context(), gone); err != nil {
+	if _, err := b.store.BeginDeletion(t.Context(), gone, SojuMark{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if finished := b.place(t); len(finished) != 1 || finished[0].ID != kept {

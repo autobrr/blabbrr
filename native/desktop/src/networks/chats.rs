@@ -1,6 +1,6 @@
 use super::*;
 use blabbrr_core::{ChatNetworks, ChatView, DirectChat, DirectChats};
-use settings::{body_text, settings_button};
+use settings::{body_text, dimmed, settings_button};
 
 impl Window {
     fn drafted(&self) -> Vec<u64> {
@@ -174,9 +174,8 @@ impl Window {
             body = body.child(list);
         }
         let submit = settings_button("close-chats", &panel.action, true, rem)
-            .disabled(panel.disabled)
-            .opacity(if panel.disabled { 0.5 } else { 1. })
             .on_press(Self::ask_close_chats);
+        let submit = dimmed(submit, panel.disabled || self.form.busy.is_some());
         let mut footer = stack().gap(0.5 * rem);
         if !panel.result.is_empty() {
             footer = footer.child(
@@ -192,7 +191,7 @@ impl Window {
         } else {
             group().justify_end().child(submit)
         });
-        self.network_form(drawer, body, footer, "chats", small)
+        self.form_with_actions(drawer, body, footer, "chats", small)
     }
 
     fn chat_networks(&self, networks: ChatNetworks, rem: f32) -> El {

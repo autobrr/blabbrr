@@ -143,7 +143,6 @@ pub struct Form {
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub jump_choice: String,
-    pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub(super) search_load: search::Load,
     pub refresh_at: Option<f64>,
@@ -212,12 +211,16 @@ impl Form {
 
 impl Window {
     pub(crate) fn check_mark(&self, on: bool) -> El {
+        self.edged_check_mark(on, edge())
+    }
+
+    fn edged_check_mark(&self, on: bool, edge: Color) -> El {
         let rem = self.rem();
         let mut check = row()
             .size(rem, rem)
             .center()
             .radius(0.25 * rem)
-            .border(1., edge())
+            .border(1., edge)
             .fill(if on { blue() } else { bg() });
         if on {
             check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
@@ -226,7 +229,19 @@ impl Window {
     }
 
     pub(crate) fn form_check(&self, key: &str, label: &str, on: bool) -> El {
+        self.edged_form_check(key, label, on, edge(), false)
+    }
+
+    pub(crate) fn edged_form_check(
+        &self,
+        key: &str,
+        label: &str,
+        on: bool,
+        edge: Color,
+        disabled: bool,
+    ) -> El {
         let rem = self.rem();
+        let mark = self.edged_check_mark(on, edge).key(format!("mark-{key}"));
         group()
             .key(key.to_owned())
             .gap(0.6 * rem)
@@ -235,7 +250,8 @@ impl Window {
             .label(label)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .child(self.check_mark(on).key(format!("mark-{key}")))
+            .disabled(disabled)
+            .child(settings::dimmed(mark, disabled))
             .child(
                 settings::body_text(label, 0.875 * rem, 500., foreground())
                     .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
@@ -800,9 +816,15 @@ pub(super) fn key_hints(
         .border_sides(TOP_DIVIDER, edge());
     for &(keys, meaning) in hints {
         for key in keys {
-            footer = footer.child(keycap(font, key, rem));
+            footer = footer.child(
+                keycap(font, key, rem).transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
+            );
         }
-        footer = footer.child(font.label(meaning, 0.75 * rem, 400., dim()).pr(0.5 * rem));
+        footer = footer.child(
+            font.label(meaning, 0.75 * rem, 400., dim())
+                .pr(0.5 * rem)
+                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
+        );
     }
     footer
 }
@@ -823,6 +845,7 @@ pub(super) fn keycap(font: Typeface, name: &str, rem: f32) -> El {
                     font.style(layout::TEXTXS * rem, layout::MEDIUM)
                         .lh(4. * unit),
                 )
-                .color(dim()),
+                .color(dim())
+                .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
         )
 }

@@ -11,11 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/backlog"
 	"github.com/s0up4200/blabbrr/internal/backlog/backlogtest"
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
+	"github.com/s0up4200/blabbrr/internal/simnet"
 )
 
 const sojuSchema = `
@@ -305,5 +307,65 @@ func TestSojuPreviewAndRefill(t *testing.T) {
 	}
 	if again := preview(dest, id); again.Report.Total.Processed != 12 || again.Report.Total.Added != 0 {
 		t.Fatal(again.Report)
+	}
+}
+
+func TestSojuBeforeMutedConversations(t *testing.T) {
+	file := backlogtest.SQLite(t, sojuSchema+"ALTER TABLE MessageTarget DROP COLUMN muted;")
+	src, err := backlog.OpenSoju(t.Context(), file, backlog.Selection{User: 7, Network: 110})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	rooms := src.Archive.Rooms
+	if len(rooms) != 2 || rooms[0].Name != "#chat" || rooms[0].Muted || rooms[0].ReadBefore == nil || rooms[1].Muted {
+		t.Fatalf("expected both chats unmuted with the channel read marker intact, got %+v", rooms)
+	}
+}
+
+func TestReadsTheDatabaseOfEachSojuRelease(t *testing.T) {
+	for _, version := range []string{"v0.6.0", "v0.8.2", "v0.11.1"} {
+		t.Run(version, func(t *testing.T) {
+			server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(server.Close)
+			soju := backlogtest.StartSoju(t, version, "db", server.Addr(), backlogtest.SojuTalk{})
+			await := func(what string, done func() bool) {
+				t.Helper()
+				for expired, tick := time.After(10*time.Second), time.Tick(20*time.Millisecond); !done(); {
+					select {
+					case <-expired:
+						t.Fatalf("soju did not %s", what)
+					case <-tick:
+					}
+				}
+			}
+			await("join the channel", func() bool { return slices.Contains(server.Members("#lounge"), "silt") })
+			server.Say("zephyr", "silt", "morning")
+			await("save the message", func() bool { return len(soju.Said(t, "zephyr")) == 1 })
+
+			snapshot, err := backlog.OpenSoju(t.Context(), soju.Backup(t), backlog.Selection{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer snapshot.Close()
+			var said []string
+			for _, room := range snapshot.Archive.Rooms {
+				if room.Name != "zephyr" || room.Muted {
+					continue
+				}
+				if err := snapshot.ReadRoom(t.Context(), room, func(line history.ArchiveLine) error {
+					said = append(said, line.Nick+": "+line.Text)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(said, []string{"zephyr: morning"}) {
+				t.Errorf("read %q", said)
+			}
+		})
 	}
 }

@@ -22,9 +22,10 @@ pub use presentation::{
     PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
     PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
     SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuProgress, SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls,
-    Unavailable, ViewerCommand, ViewerNotices,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuCheck, SojuControl, SojuDraft,
+    SojuField, SojuItem, SojuLogin, SojuPanel, SojuPicker, SojuProgress, SojuRow, SojuSection,
+    SojuWays, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
+    ViewerCommand, ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -590,6 +591,26 @@ pub enum Activity {
         text: String,
         lines: Vec<ActivityLine>,
     },
+    Margin {
+        text: String,
+        lines: Vec<MarginLine>,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MarginMark {
+    Came,
+    Left,
+    Other,
+}
+
+#[derive(Deserialize)]
+pub struct MarginLine {
+    pub id: u64,
+    pub ts: i64,
+    pub mark: MarginMark,
+    pub text: String,
 }
 
 #[derive(Deserialize)]
@@ -1270,6 +1291,9 @@ impl Chat {
     }
     pub fn dismiss_notice(&mut self) {
         self.apply(json!({"op":"dismiss"}));
+    }
+    pub fn watch_soju(&mut self, watching: bool) {
+        self.apply(json!({"op":"watchSoju","watching":watching}));
     }
     pub fn apply(&mut self, event: impl Into<Input>) -> Option<Changes> {
         let raw = self.model.as_ref()?.dispatch(event.into());
