@@ -18,7 +18,6 @@ import (
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/simnet"
-	"github.com/s0up4200/blabbrr/internal/sojutest"
 )
 
 const sojuSchema = `
@@ -325,49 +324,48 @@ func TestSojuBeforeMutedConversations(t *testing.T) {
 }
 
 func TestReadsTheDatabaseOfEachSojuRelease(t *testing.T) {
-	for _, version := range []string{sojutest.Older, sojutest.Newest} {
+	for _, version := range []string{"v0.6.0", "v0.8.2", "v0.11.1"} {
 		t.Run(version, func(t *testing.T) {
-			network, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
+			server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(network.Close)
-			server := sojutest.Start(t, version, "db", network.Addr())
-			network.Say("zephyr", sojutest.Username, "morning")
-			said := savedBySoju(t, backlogtest.Backup(t, server.Database), "zephyr")
-			for timeout, tick := time.After(10*time.Second), time.Tick(20*time.Millisecond); len(said) == 0; {
-				select {
-				case <-timeout:
-					t.Fatal("soju did not save the message")
-				case <-tick:
-					said = savedBySoju(t, backlogtest.Backup(t, server.Database), "zephyr")
+			t.Cleanup(server.Close)
+			soju := backlogtest.StartSoju(t, version, "db", server.Addr(), backlogtest.SojuTalk{})
+			await := func(what string, done func() bool) {
+				t.Helper()
+				for expired, tick := time.After(10*time.Second), time.Tick(20*time.Millisecond); !done(); {
+					select {
+					case <-expired:
+						t.Fatalf("soju did not %s", what)
+					case <-tick:
+					}
+				}
+			}
+			await("join the channel", func() bool { return slices.Contains(server.Members("#lounge"), "silt") })
+			server.Say("zephyr", "silt", "morning")
+			await("save the message", func() bool { return len(soju.Said(t, "zephyr")) == 1 })
+
+			snapshot, err := backlog.OpenSoju(t.Context(), soju.Backup(t), backlog.Selection{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer snapshot.Close()
+			var said []string
+			for _, room := range snapshot.Archive.Rooms {
+				if room.Name != "zephyr" || room.Muted {
+					continue
+				}
+				if err := snapshot.ReadRoom(t.Context(), room, func(line history.ArchiveLine) error {
+					said = append(said, line.Nick+": "+line.Text)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if !slices.Equal(said, []string{"zephyr: morning"}) {
-				t.Fatalf("read %q", said)
+				t.Errorf("read %q", said)
 			}
 		})
 	}
-}
-
-func savedBySoju(t *testing.T, backup, name string) []string {
-	t.Helper()
-	snapshot, err := backlog.OpenSoju(t.Context(), backup, backlog.Selection{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer snapshot.Close()
-	var said []string
-	for _, room := range snapshot.Archive.Rooms {
-		if room.Name != name || room.Muted {
-			continue
-		}
-		if err := snapshot.ReadRoom(t.Context(), room, func(line history.ArchiveLine) error {
-			said = append(said, line.Nick+": "+line.Text)
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return said
 }

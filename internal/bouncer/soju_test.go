@@ -39,7 +39,7 @@ func TestImportingFromSojuAddsEachPickedNetworkSignedInThroughSoju(t *testing.T)
 		t.Fatal(err)
 	}
 	want := []SojuNetwork{
-		{ID: "1", Name: "BTN", Host: "irc.btn.test:6697", Nick: "pip7", State: "connected", Added: true},
+		{ID: "1", Name: "BTN", Host: "irc.btn.test:6697", Nick: "pip7", State: "connected", Added: true, Network: 2, History: SojuHistoryAvailable},
 		{ID: "2", Name: "Libera", Host: "irc.libera.test:6697", Nick: "lib", State: "connected"},
 		{ID: "3", Name: "simnet", Host: "irc.sim.test:6667", State: "disconnected"},
 	}
@@ -47,7 +47,7 @@ func TestImportingFromSojuAddsEachPickedNetworkSignedInThroughSoju(t *testing.T)
 		t.Fatalf("want %+v, got %+v", want, found)
 	}
 
-	imported, err := started.bouncer.ImportSoju(ctx, login, []string{"btn", "Libera", "simnet"})
+	imported, err := started.bouncer.ImportSoju(ctx, login, []string{"btn", "Libera", "simnet"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestImportingFromSojuAddsEachPickedNetworkSignedInThroughSoju(t *testing.T)
 		return ok && changed.Status.ID == imported[0].ID && changed.Status.Phase == domain.PhaseReady
 	})
 
-	again, err := started.bouncer.ImportSoju(ctx, login, []string{"Libera"})
+	again, err := started.bouncer.ImportSoju(ctx, login, []string{"Libera"}, false)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("importing a network blabbrr has should add nothing, got %v, %v", again, err)
 	}
@@ -99,8 +99,8 @@ func TestImportingFromSojuSaysPlainlyWhatWentWrong(t *testing.T) {
 		run   func() error
 		wants string
 	}{
-		{"an unknown network", func() error { _, err := started.bouncer.ImportSoju(ctx, login, []string{"Rizon"}); return err }, `soju has no network named "Rizon"`},
-		{"no network picked", func() error { _, err := started.bouncer.ImportSoju(ctx, login, nil); return err }, "pick at least one network"},
+		{"an unknown network", func() error { _, err := started.bouncer.ImportSoju(ctx, login, []string{"Rizon"}, false); return err }, `soju has no network named "Rizon"`},
+		{"no network picked", func() error { _, err := started.bouncer.ImportSoju(ctx, login, nil, false); return err }, "pick at least one network"},
 		{"a wrong password", func() error { _, err := started.bouncer.SojuNetworks(ctx, wrong); return err }, "did not accept that username and password"},
 		{"a username with a network", func() error { _, err := started.bouncer.SojuNetworks(ctx, bound); return err }, "username alone"},
 		{"an address without a port", func() error { _, err := started.bouncer.SojuNetworks(ctx, portless); return err }, "an address and a port"},

@@ -50,10 +50,11 @@ func (s *Store) prepareCompression(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if !state.incremental {
-		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM message_log").Scan(&state.target); err != nil {
+		var large bool
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(id),0),EXISTS(SELECT 1 FROM message_log LIMIT 1 OFFSET ?) FROM message_log", preparationBatch).Scan(&state.target, &large); err != nil {
 			return false, fmt.Errorf("read initial history size: %w", err)
 		}
-		if state.target <= preparationBatch {
+		if !large {
 			if err := createCompressionIndexes(ctx, tx); err != nil {
 				return false, err
 			}

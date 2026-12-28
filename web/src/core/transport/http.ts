@@ -1,6 +1,7 @@
 import {
   destination, uploadGrant, sameVersion, validAddress, type Destination, type DestinationChange, type UploadVersion,
   cleanupPreview,
+  closedChats,
   cleanupStatus,
   deletionSize,
   type CleanupRequest,
@@ -10,6 +11,8 @@ import {
   storageReport,
   retentionPreview,
   type StorageReport,
+  type ConversationMove,
+  type PinChange,
   type LoggingChange,
   type ChannelType,
   type RetentionChange,
@@ -41,13 +44,23 @@ import {
   serverVersion,
   setupState,
   sojuImport,
+  movePlan,
+  sojuJob,
+  sojuMove,
+  type MovePlan,
+  type SojuJob,
+  type SojuMove,
   sojuReview,
   sojuNetworks,
+  sojuPreview,
+  sojuSetup,
   uploaded,
   type Account,
   type Attachment,
   type Buffer,
   type BufferId,
+  type ChatState,
+  type ClosedChats,
   type MemberList,
   type ChannelSettings,
   type LinkPreview,
@@ -64,6 +77,7 @@ import {
   type PageCursor,
   type Preferences,
   type PreferencesChange,
+  type SharedAppearance,
   type PreviewChoice,
   type PresetCatalog,
   type QuoteMode,
@@ -74,6 +88,7 @@ import {
   type ServerVersion,
   type SetupState,
   type SojuNetwork,
+  type SojuOffer,
   type SojuReview,
   type Uploaded,
 } from "@/protocol"
@@ -86,7 +101,7 @@ const sendTimeoutMs = 25_000
 const uploadTimeoutMs = 600_000
 const slowestUploadBytesPerSecond = 32_000
 
-export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "outdated" | "publicUrlMismatch"
+export type ApiFailure = "destinationChanged" | "unauthorized" | "offline" | "timeout" | "rejected" | "unavailable" | "malformed" | "outdated" | "publicUrlMismatch" | "moving"
 
 export class ApiError extends Error {
   readonly failure: ApiFailure
@@ -100,7 +115,7 @@ export class ApiError extends Error {
   }
 
   get retryable(): boolean {
-    return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable"
+    return this.failure === "offline" || this.failure === "timeout" || this.failure === "unavailable" || this.failure === "moving"
   }
 }
 
@@ -176,6 +191,27 @@ export type DirectRequest = {
   paused: boolean
 }
 
+export type MoveRequest = {
+  readonly network: NetworkId
+  readonly address: string
+  readonly tls: boolean
+  readonly pins?: readonly string[]
+  readonly nick: string
+  readonly username: string
+  readonly realname: string
+  readonly account?: string
+  readonly accountPassword?: string
+  readonly serverPassword?: string
+  readonly inviteCommands?: readonly string[]
+  readonly inviteSecrets?: Readonly<Record<string, string>>
+  readonly channels: readonly { readonly name: string; readonly key?: string; readonly without?: boolean }[]
+  readonly oldMessages: boolean
+}
+
+export type SojuAttempt = Required<Pick<MoveRequest, "account">> & Pick<MoveRequest, "address" | "tls" | "pins" | "nick" | "username" | "realname" | "oldMessages"> & { readonly channels: readonly string[] }
+
+export type SojuChoice = MoveRequest & { readonly soju: string }
+
 export type SojuLogin = {
   address: string
   tls: boolean
@@ -215,11 +251,16 @@ export type Api = {
   readonly markUnread: (buffer: BufferId, from: MessageId) => Promise<ReadState>
   readonly muteFor: (buffer: BufferId, minutes: number) => Promise<Buffer | null>
   readonly muteBuffer: (buffer: BufferId, muted: boolean) => Promise<Buffer | null>
+  readonly excludeMentions: (buffer: BufferId, excluded: boolean) => Promise<Buffer | null>
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => Promise<Buffer | null>
   readonly linkPreview: (buffer: BufferId, link: string, signal?: AbortSignal) => Promise<LinkPreview | null>
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<undefined>
   readonly muteNetwork: (network: NetworkId, muted: boolean) => Promise<NetworkMute>
   readonly orderBuffers: (room: BufferId, buffers: readonly BufferId[], pinned: boolean) => Promise<void>
+  readonly moveConversation: (room: BufferId, move: ConversationMove) => Promise<void>
+  readonly pinConversation: (room: BufferId, change: PinChange) => Promise<void>
+  readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
+  readonly closeChats: (chats: readonly ChatState[]) => Promise<ClosedChats>
   readonly orderNetworks: (order: readonly NetworkId[]) => Promise<NetworkId[]>
   readonly members: (buffer: BufferId, signal?: AbortSignal) => Promise<MemberList>
   readonly channelSettings: (buffer: BufferId, signal?: AbortSignal) => Promise<ChannelSettings>
@@ -239,7 +280,12 @@ export type Api = {
   readonly sojuNetworks: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuNetwork[]>
   readonly reviewSoju: (login: SojuLogin, id: string, name: string) => Promise<SojuReview>
   readonly moveSoju: (move: DirectRequest) => Promise<NetworkStatus>
-  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<NetworkStatus[]>
+  readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<NetworkStatus[]>
+  readonly bringOldMessages: (network: NetworkId) => Promise<SojuJob>
+  readonly planMove: (network: NetworkId, signal?: AbortSignal) => Promise<MovePlan>
+  readonly startMove: (move: MoveRequest) => Promise<SojuMove>
+  readonly previewSoju: (login: SojuLogin, signal?: AbortSignal) => Promise<SojuOffer[]>
+  readonly moveFromSoju: (login: SojuLogin, networks: readonly SojuChoice[]) => Promise<SojuMove[]>
   readonly pushKey: () => Promise<PushKey>
   readonly savePushDevice: (device: PushDevice) => Promise<undefined>
   readonly dropPushDevice: (endpoint: string) => Promise<undefined>
@@ -254,6 +300,9 @@ export type Api = {
   readonly mentionWords: (signal?: AbortSignal) => Promise<string[]>
   readonly saveMentionWords: (words: readonly string[]) => Promise<string[]>
   readonly changePreferences: (change: PreferencesChange) => Promise<Preferences>
+  readonly preferences: () => Promise<Preferences>
+  readonly shareAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
+  readonly changeAppearance: (userId: string, choices: SharedAppearance) => Promise<Preferences>
   readonly previewMentions: (words: readonly string[], signal?: AbortSignal) => Promise<MentionPreview>
   readonly saveDestination: (change: DestinationChange) => Promise<Destination>
   readonly setUploadDefault: (version: UploadVersion) => Promise<undefined>
@@ -263,7 +312,7 @@ export type Api = {
 
 export type PushDevice = { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }
 
-export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "mentionWords" | "previewMentions">
+export type Lookups = Pick<Api, "secure" | "storage" | "deletionSize" | "previewCleanup" | "cleanupStatus" | "previewRetention" | "channelSettings" | "linkPreview" | "replyPlan" | "search" | "presets" | "networkSettings" | "sojuNetworks" | "reviewSoju" | "planMove" | "previewSoju" | "mentionWords" | "previewMentions">
 
 type Parser<T> = { parse(input: unknown, options: { reportInput: true }): T }
 
@@ -371,6 +420,9 @@ async function send<T>(exchange: Exchange, method: string, path: string, parser:
     }
     if (status === 409 && (path === "/api/upload-default" || path.startsWith("/api/upload-destinations/"))) {
       throw new ApiError("rejected", "The destination changed or is unavailable. Check it in Settings.", status)
+    }
+    if (status === 503 && typeof payload === "object" && payload !== null && "code" in payload && payload.code === "moving") {
+      throw new ApiError("moving", errorText(payload) ?? "This network is moving off soju.", status)
     }
     const message = options.sensitive ? null : errorText(payload)
     throw new ApiError(failureFor(status), message ?? `The server answered ${status}.`, status)
@@ -541,11 +593,18 @@ export function createApi(options: ApiOptions = {}): Api {
     setConnected: (network, connected) => request("PUT", `/api/networks/${network}/connected`, networkStatus, { body: { connected } }),
     muteFor: (buffer, minutes) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted: true, minutes } }),
     muteBuffer: (buffer, muted) => request("PUT", `/api/buffers/${buffer}/muted`, listedBuffer, { body: { muted } }),
+    excludeMentions: (buffer, excluded) => request("PUT", `/api/buffers/${buffer}/mentions`, listedBuffer, { body: { excluded } }),
     choosePreviews: (buffer, choice) => request("PUT", `/api/buffers/${buffer}/previews`, listedBuffer, { body: { previews: choice ?? "" } }),
     linkPreview: previewLookup(exchange),
     setRelay: (buffer, nick, relay) => request("PUT", `/api/buffers/${buffer}/relays`, nothing, { body: { nick, relay } }),
     muteNetwork: (network, muted) => request("PUT", `/api/networks/${network}/muted`, networkMute, { body: { muted } }),
     orderBuffers: (room, buffers, pinned) => request("PUT", `/api/buffers/${room}/order`, nothing, { body: { buffers, pinned } }),
+    moveConversation: (room, move) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: move }),
+    pinConversation: (room, change) => request("PUT", `/api/buffers/${room}/place`, nothing, { body: change }),
+    resetConversations: (channelsOf) => request("POST", "/api/conversations/reset", nothing, {
+      body: channelsOf === null ? { list: "direct" } : { list: "channels", network: channelsOf },
+    }),
+    closeChats: async (chats) => (await request("POST", "/api/conversations/close", closedChats, { body: { chats }, timeoutMs: 20_000 })).chats,
     orderNetworks: async (order) => (await request("PUT", "/api/networks/order", networkOrder, { body: { networks: order } })).networks,
     removeNetwork: (network) => request("DELETE", `/api/networks/${network}`, nothing, { timeoutMs: 60_000 }),
     deletionSize: (buffer, signal) => request("GET", `/api/buffers/${buffer}/deletion`, deletionSize, { signal }),
@@ -553,7 +612,12 @@ export function createApi(options: ApiOptions = {}): Api {
     sojuNetworks: async (login, signal) => (await request("POST", "/api/soju/networks", sojuNetworks, { body: sojuCredentials(login), signal, timeoutMs: 20_000 })).networks,
     reviewSoju: (login, id, name) => request("POST", "/api/soju/review", sojuReview, { body: { ...sojuCredentials(login), id, name }, timeoutMs: 25_000 }),
     moveSoju: (move) => request("POST", pinRoute("/api/soju/move", move), networkStatus, { body: move, timeoutMs: 75_000 }),
-    importSoju: async (login, names) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names }, timeoutMs: 60_000 })).networks,
+    importSoju: async (login, names, history) => (await request("POST", "/api/soju/imports", sojuImport, { body: { ...sojuCredentials(login), names, history }, timeoutMs: 60_000 })).networks,
+    bringOldMessages: (network) => request("POST", "/api/soju/history", sojuJob, { body: { network } }),
+    planMove: (network, signal) => request("POST", "/api/soju/moves/plan", movePlan, { body: { network }, signal, timeoutMs: 45_000 }),
+    startMove: (move) => request("POST", "/api/soju/moves", sojuMove, { body: move }),
+    previewSoju: async (login, signal) => (await request("POST", "/api/soju/preview", sojuPreview, { body: sojuCredentials(login), signal, timeoutMs: 45_000 })).networks,
+    moveFromSoju: async (login, networks) => (await request("POST", "/api/soju/setup", sojuSetup, { body: { ...sojuCredentials(login), networks }, timeoutMs: 35_000 })).moves,
     pushKey: () => request("GET", "/api/push", pushKey),
     savePushDevice: (device) => request("PUT", "/api/push/devices", nothing, { body: device }),
     dropPushDevice: (endpoint) => request("DELETE", `/api/push/devices?${new URLSearchParams({ endpoint }).toString()}`, nothing),
@@ -571,6 +635,9 @@ export function createApi(options: ApiOptions = {}): Api {
       emojiTone: change.emojiTone === undefined ? preferences.shape.emojiTone : preferences.shape.emojiTone.unwrap(),
       emoticons: change.emoticons === undefined ? preferences.shape.emoticons : preferences.shape.emoticons.unwrap(),
     }), { body: change }),
+    preferences: () => request("GET", "/api/preferences", preferences),
+    shareAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { shareAppearance: { userId, choices } } }),
+    changeAppearance: (userId, choices) => request("PATCH", "/api/preferences", preferences, { body: { changeAppearance: { userId, choices } } }),
     previewMentions: (words, signal) => request("GET", `/api/mention-words/preview?${new URLSearchParams(words.map((word) => ["word", word])).toString()}`, mentionPreview, { signal }),
     saveDestination: async change => {
       if (change.apiKey || change.accessKeyId || change.sessionToken) checkTransport("saving an upload key")

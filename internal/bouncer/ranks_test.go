@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/simnet"
@@ -185,5 +186,48 @@ func TestAQuoteOfAMessageToTheOpsHoldsOnlyWhatWasSaid(t *testing.T) {
 		if check.mode != QuoteNever && (answer.Reply == nil || answer.Reply.To != check.to.ID || answer.Reply.Certainty != domain.ReplyQuoted) {
 			t.Errorf("%q links to %+v, want the quoted message %d", answer.Text, answer.Reply, check.to.ID)
 		}
+	}
+}
+
+func TestAReplyToTheOpsThatWaitsForAMoveStillGoesOnlyToThem(t *testing.T) {
+	heard := make(chan simnet.Heard, 1)
+	started := startChat(t)
+	started.server.OnHeard(func(line simnet.Heard) {
+		select {
+		case heard <- line:
+		case <-t.Context().Done():
+		}
+	})
+	secret := started.toOps(t, "ivy", "shall we lock the topic?")
+	running, err := started.bouncer.running(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started.bouncer.holdSends(running)
+	plan, err := started.bouncer.PlanReply(t.Context(), secret.ID, QuoteAlways)
+	if err != nil || plan.Prefix != `ivy: re "shall we lock the topic?" - ` {
+		t.Errorf("the plan during a move is %+v: %v", plan, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := started.bouncer.Send(t.Context(), SendRequest{Buffer: started.lounge, Text: "yes", ClientTag: "held", ReplyTo: secret.ID, Quote: QuoteNever})
+		select {
+		case done <- err:
+		case <-t.Context().Done():
+		}
+	}()
+	select {
+	case line := <-heard:
+		t.Errorf("%q went out during the move", line.Text)
+	case err := <-done:
+		t.Fatalf("the reply did not wait for the move: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	started.bouncer.releaseSends(running)
+	if line := <-heard; line.Target != "@#lounge" {
+		t.Errorf("the reply went to %q", line.Target)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

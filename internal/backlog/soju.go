@@ -108,7 +108,7 @@ func (s *soju) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield fun
 		if when, err := time.Parse(sojuTime, stamp.String); err == nil {
 			line.Time = domain.UnixMilli(when.UnixMilli())
 			if raw.Valid && validText(raw.String) {
-				s.decode(&line, room.Kind, raw.String)
+				s.decode(&line, room, raw.String)
 			}
 		}
 		if err := yield(line); err != nil {
@@ -118,13 +118,14 @@ func (s *soju) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield fun
 	return rows.Err()
 }
 
-func (s *soju) decode(line *history.ArchiveLine, room domain.BufferKind, raw string) {
-	decoded, ok := ircconn.ArchiveLine(raw, s.nick)
+func (s *soju) decode(line *history.ArchiveLine, room history.ArchiveRoom, raw string) {
+	decoded, ok := ircconn.ArchiveLine(raw, room.Name, s.nick)
 	if !ok {
 		return
 	}
 	line.Kind, line.Nick, line.Self = decoded.Kind, decoded.Nick, decoded.Self
-	line.Style, line.Text = decoded.Style, decoded.Text
+	line.Style, line.Text, line.Origin.Aside = decoded.Style, decoded.Text, decoded.Aside
+	line.AudienceUnknown = room.Kind == domain.BufferChannel && decoded.WithoutTarget(room.Name, time.UnixMilli(int64(line.Time)))
 	if len(decoded.MsgID) <= 512 && validText(decoded.MsgID) {
 		line.MsgID = decoded.MsgID
 	}
@@ -135,10 +136,10 @@ func (s *soju) decode(line *history.ArchiveLine, room domain.BufferKind, raw str
 		line.Reply.MsgID = decoded.ReplyTo
 	}
 	if line.Kind.Conversational() && !line.Self {
-		if room == domain.BufferQuery {
+		if room.Kind == domain.BufferQuery {
 			line.Highlight = true
 		} else if s.nick != "" {
-			_, line.Highlight = mentions.Rule{}.Find(line.Text, s.nick)
+			_, line.Highlight = mentions.Rule{}.Find(decoded.Said(), s.nick)
 		}
 	}
 }

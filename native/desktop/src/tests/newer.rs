@@ -96,13 +96,12 @@ fn chat() {
     }
     click(&mut rt, "discover");
     settled(&mut rt);
-    edit_click(&mut rt, "move-soju-7");
-    settled(&mut rt);
-    click(&mut rt, "direct-next");
+    click(&mut rt, "soju-way-move");
+    edit_click(&mut rt, "soju-0-channels");
     let dock = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("direct-join-#dock"))
+        .find(|e| !e.exiting && e.key.as_deref() == Some("soju-0-join-#dock"))
         .unwrap();
     assert_eq!(dock.label.as_deref(), web["dock"].as_str());
     rt.key(Key::Escape.into());

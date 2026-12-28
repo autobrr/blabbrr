@@ -1,4 +1,5 @@
 import { Monitor, Moon, Sun } from "lucide-react"
+import type { ReactNode } from "react"
 
 import { cn, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { appearance, groupLabels, themeModes, type Scheme, type Theme } from "@/core/presentation"
@@ -38,13 +39,19 @@ export function SchemeChoice({ className }: { readonly className?: string }) {
   )
 }
 
-export function ThemeDetails({ className }: { readonly className?: string }) {
+export function SchemeRestriction({ className }: { readonly className?: string }) {
+  const state = useThemeState()
+  const { restriction } = themeModes(state.shown, state.choice.mode, state.system)
+  return restriction !== null && <p className={cn("text-xs text-muted-foreground", className)} data-scheme-restriction="">{restriction}</p>
+}
+
+export function ThemeDetails({ className, children = <SchemeRestriction className="ml-auto shrink-0" /> }: { readonly className?: string; readonly children?: ReactNode }) {
   const state = useThemeState()
   const modes = themeModes(state.shown, state.choice.mode, state.system)
   return (
     <div className={cn("flex h-9 items-center gap-3 overflow-x-auto overflow-y-hidden px-0.5", className)}>
       {state.shown.variations.length > 0 ? <AccentChoice label={modes.accents} /> : <p className="truncate text-xs text-muted-foreground">{appearance.singleAccent}</p>}
-      {modes.locked && <p className="ml-auto shrink-0 text-xs text-muted-foreground">{modes.restriction}</p>}
+      {children}
     </div>
   )
 }
@@ -58,6 +65,7 @@ function AccentChoice({ label }: { readonly label: string }) {
       className="shrink-0 gap-2"
       aria-label={label}
       value={state.variation ?? ""}
+      disabled={!state.canEditAccent}
       onValueChange={(variation) => {
         if (variation !== "") {
           controller.choose({ theme: state.shown.id, variation })

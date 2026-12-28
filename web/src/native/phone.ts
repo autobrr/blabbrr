@@ -26,8 +26,11 @@ const unnamed = (report: StorageReport): StorageReport => ({
 export function withoutCatalog(api: Api): Api {
   return {
     ...api,
+    support: (listed) => ({ ...api.support(listed), "mention-controls": false }),
     networkSettings: async (...args) => ({ ...await api.networkSettings(...args), guessedWebsite: "" }),
     reviewSoju: async (...args) => ({ ...await api.reviewSoju(...args), templates: [] }),
+    planMove: async (...args) => ({ ...await api.planMove(...args), templates: [] }),
+    previewSoju: async (...args) => (await api.previewSoju(...args)).map((offer) => ({ ...offer, templates: [] })),
     storage: async () => unnamed(await api.storage()),
     confirmRetention: async (...args) => unnamed(await api.confirmRetention(...args)),
     saveLogging: async (...args) => unnamed(await api.saveLogging(...args)),

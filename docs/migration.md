@@ -1,7 +1,7 @@
 # Import networks and history
 
 - [The Lounge](#move-from-the-lounge) can supply networks and history together or [just the history](#copy-just-the-history).
-- For soju, [connect your networks](irc.md) or [switch to direct IRC](irc.md#switch-from-soju-to-direct-irc). You can [copy saved history](#copy-saved-history-from-soju) separately.
+- For soju, [choose how to connect](irc.md#switch-from-soju-to-direct-irc) and [bring old messages](irc.md#bring-your-old-messages-from-soju). You can also [import a SQLite backup](#copy-saved-history-from-soju) offline.
 - For Quassel, [copy saved history](#copy-saved-history-from-quassel) from SQLite or PostgreSQL.
 
 If blabbrr has multiple users, pass `--into-user NAME` to choose the destination account. The `--user` option selects the user in the source.
@@ -50,7 +50,9 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 ## Copy saved history from soju
 
-The [direct IRC switch](irc.md#switch-from-soju-to-direct-irc) keeps history already in blabbrr. If older messages are still in soju’s SQLite message store, you can import them separately, one network at a time. The importer works offline. It reads a **standalone SQLite backup** and never sends messages to IRC or autobrr. The database must come from soju 0.6.0 or newer with `message-store db`. The importer cannot read soju text logs or PostgreSQL.
+If you still connect through soju, upgrade to **soju 0.6.0 or newer** before adding networks with [**Import from soju**](irc.md#bring-your-old-messages-from-soju). You can keep chatting while older messages arrive. [Moving to a direct connection](irc.md#switch-from-soju-to-direct-irc) keeps the history already in blabbrr.
+
+Use the offline command below for networks already on direct IRC, networks added before online history imports were available or networks imported offline. It reads one network at a time from a **standalone SQLite backup** and sends nothing to IRC or autobrr. Use a backup from soju 0.6.0 or newer with `message-store db`. The offline command cannot read soju text logs or PostgreSQL.
 
 1. Make a private SQLite backup. Keep the original with its journal and WAL files. A copy of the main file alone can be missing recent messages.
 2. Stop blabbrr and back up its data directory. Keep it stopped through the import. While it’s stopped, it can miss IRC messages and announcements.
@@ -67,6 +69,8 @@ To add messages to an existing network in the copy, use its exact name with `--i
 
 - `--overlap match` pairs lines one for one by millisecond, message type, nick, text and IRC message ID. Two identical source lines and one matching saved line leave two lines. Independent messages can look identical.
 - `--overlap keep` keeps both copies of every match. If in doubt, import into a separate network instead.
+
+Once an offline import adds messages to a network, use the offline command for any more history on that network. Live chat works as usual.
 
 Saved lines keep their order and original timestamps, even when a server timestamp goes backwards. The importer places each new line before the first saved line with a later timestamp. It also checks for matches farther down the conversation.
 

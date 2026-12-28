@@ -1,6 +1,8 @@
 import {
   defaultPreferences,
   isConversational,
+  sojuJobActive,
+  sojuMoveActive,
   operatorCommand,
   operatorHint,
   operatorName,
@@ -8,6 +10,8 @@ import {
   type AutobrrPrompt,
   type Buffer,
   type BufferId,
+  type ConversationMove,
+  type ConversationOrder,
   type Message,
   type MessageId,
   type Moderated,
@@ -19,6 +23,8 @@ import {
   type PreviewChoice,
   type ReadState,
   type MembersChanged,
+  type SojuJob,
+  type SojuMove,
   type Account,
   type SetupState,
   type Attachment,
@@ -26,6 +32,7 @@ import {
   type ImageMode, type DestinationList,
 } from "@/protocol"
 
+import { createAppearance, documentStore, type AppearanceAnswer, type AppearanceChoices, type AppearanceEdit, type AppearanceScope, type AppearanceSetting, type AppearanceState, type AppearanceStore } from "../appearance"
 import { outdated, outdatedClient, type Build, type Outdated } from "../compat"
 import { sameNick } from "../roster"
 import { answered, asked, emptyBook, heard, replaced, shown, type Book, type Step } from "../preferences"
@@ -33,10 +40,13 @@ import { createTimeline, due, limits, messagesOf, newestId, pageLimit, reduce, r
 import {
   ApiError,
   type Api,
+  type MoveRequest,
   type NetworkEdit,
   type NetworkSetup,
   type SetUp,
   type SignIn,
+  type SojuAttempt,
+  type SojuChoice,
   type SojuLogin,
   type Stream,
   type StreamEvent,
@@ -46,6 +56,8 @@ import {
 } from "../transport"
 import type { PrepareImage } from "../media"
 import { autobrrAccess } from "./autobrr"
+import { choosing, closingHint, createClosing, type ChatClosing } from "./closing"
+import { movedOrder } from "./order"
 import { createUploads } from "./uploads"
 import { createRoster, keptRooms, type Roster } from "./roster"
 
@@ -64,6 +76,7 @@ export type Auth = "checking" | "setup" | "locked" | "open" | "unreachable" | "o
 export type Link = "idle" | StreamStatus
 
 const versionRetryMs = 60_000
+const appearanceProblem = "Couldn’t update the appearance on your other devices. Check your connection and try again."
 const hostingRetryMs = 30_000
 const checkingHosting = { status: "checking", limit: 0 } as const
 const hostingFor = (account: Account) =>
@@ -90,6 +103,7 @@ function accessFor(reply: SetupState | Account) {
 }
 
 export type SessionState = {
+  readonly appearance: AppearanceState
   readonly autobrr: AutobrrPrompt | null
   readonly operatorPrompt: OperatorPrompt | null
   readonly auth: Auth
@@ -108,10 +122,14 @@ export type SessionState = {
   readonly imageMode: ImageMode | null
   readonly attachmentMenu: boolean
   readonly uploads: ReadonlyMap<BufferId, UploadProgress>
+  readonly closing: ChatClosing
   readonly link: Link
   readonly offline: boolean
   readonly synced: boolean
   readonly networks: readonly NetworkStatus[]
+  readonly sojuJobs: ReadonlyMap<NetworkId, SojuJob>
+  readonly sojuMoves: ReadonlyMap<NetworkId, SojuMove>
+  readonly sojuAttempts: ReadonlyMap<NetworkId, SojuAttempt>
   readonly buffers: readonly Buffer[]
   readonly active: BufferId | null
   readonly timelines: ReadonlyMap<BufferId, Timeline>
@@ -129,6 +147,8 @@ export type SessionState = {
 export type Cancel = () => void
 
 export type SessionOptions = {
+  readonly appearance?: AppearanceStore
+  readonly shownAppearance?: (choices: AppearanceChoices) => AppearanceChoices
   readonly autobrrDialogs?: boolean
   readonly build?: Build
   readonly api: Pick<
@@ -155,10 +175,15 @@ export type SessionOptions = {
     | "muteBuffer"
     | "muteFor"
     | "choosePreviews"
+    | "excludeMentions"
     | "setRelay"
     | "moderate"
     | "muteNetwork"
     | "orderBuffers"
+    | "moveConversation"
+    | "pinConversation"
+    | "resetConversations"
+    | "closeChats"
     | "orderNetworks"
     | "addNetwork"
     | "editNetwork"
@@ -166,6 +191,9 @@ export type SessionOptions = {
     | "removeNetwork"
     | "deleteConversation"
     | "importSoju"
+    | "bringOldMessages"
+    | "startMove"
+    | "moveFromSoju"
     | "moveSoju"
     | "confirmCleanup"
     | "saveLogging"
@@ -174,6 +202,9 @@ export type SessionOptions = {
     | "saveDestination" | "removeDestination" | "setUploadDefault"
     | "saveMentionWords"
     | "changePreferences"
+    | "preferences"
+    | "shareAppearance"
+    | "changeAppearance"
     | "upload"
   >
   readonly uploadDevice: {
@@ -186,6 +217,7 @@ export type SessionOptions = {
   readonly openStream: (handlers: StreamHandlers) => Stream
   readonly preferred?: BufferId | null
   readonly signedIn?: boolean
+  readonly justSignedIn?: boolean
   readonly newTag?: () => string
   readonly now?: () => number
   readonly later?: (run: () => void, delayMs: number) => Cancel
@@ -203,7 +235,13 @@ export type Session = {
   readonly subscribe: (listener: () => void) => Cancel
   readonly onResume: (listener: () => void) => Cancel
   readonly getState: () => SessionState
-  readonly start: () => void
+  readonly start: (justSignedIn?: boolean) => void
+  readonly chooseAppearance: (change: AppearanceChoices) => void
+  readonly answerAppearance: (answer: AppearanceAnswer) => Promise<void>
+  readonly shareAppearance: () => void
+  readonly scopeAppearance: (setting: AppearanceSetting, scope: AppearanceScope) => void
+  readonly paintedAppearance: (paint: unknown) => void
+  readonly forgetAppearance: () => void
   readonly recheck: () => void
   readonly compared: () => Promise<void>
   readonly stop: () => void
@@ -252,7 +290,16 @@ export type Session = {
   readonly pause: (buffer: BufferId | null, minutes: number) => void
   readonly mute: (target: MuteTarget, muted: boolean) => void
   readonly choosePreviews: (buffer: BufferId, choice: PreviewChoice) => void
+  readonly excludeMentions: (buffer: BufferId, excluded: boolean) => void
   readonly orderBuffer: (room: BufferId, pinned: boolean, over?: BufferId) => void
+  readonly moveConversation: (room: BufferId, move: ConversationMove) => void
+  readonly dropConversation: (room: BufferId, move: ConversationMove) => void
+  readonly resetConversations: (channelsOf: NetworkId | null) => Promise<void>
+  readonly unfinished: (buffer: BufferId) => "sending" | "failed" | "upload" | null
+  readonly manageChats: () => void
+  readonly chooseChats: (ids: readonly BufferId[], chosen: boolean) => void
+  readonly closeChats: (drafted: readonly BufferId[], accepted?: readonly BufferId[]) => Promise<void>
+  readonly drafting: (buffer: BufferId) => void
   readonly orderNetworks: (order: readonly NetworkId[]) => void
   readonly setRelay: (buffer: BufferId, nick: string, relay: boolean) => Promise<void>
   readonly moderate: (buffer: BufferId, action: Moderation) => Promise<Moderated>
@@ -263,7 +310,10 @@ export type Session = {
   readonly removeNetwork: (network: NetworkId) => Promise<void>
   readonly deleteConversation: (buffer: BufferId) => Promise<void>
   readonly moveSoju: Api["moveSoju"]
-  readonly importSoju: (login: SojuLogin, names: readonly string[]) => Promise<number>
+  readonly importSoju: (login: SojuLogin, names: readonly string[], history?: true) => Promise<number>
+  readonly moveFromSoju: (login: SojuLogin, networks: readonly SojuChoice[]) => Promise<void>
+  readonly bringOldMessages: (network: NetworkId) => Promise<void>
+  readonly startMove: (move: MoveRequest) => Promise<void>
   readonly confirmCleanup: Api["confirmCleanup"]
   readonly saveLogging: Api["saveLogging"]
   readonly setChannelType: Api["setChannelType"]
@@ -274,15 +324,17 @@ export type Session = {
   readonly saveMentionWords: (words: readonly string[]) => Promise<readonly string[]>
   readonly changePreferences: (change: PreferencesChange) => void
   readonly dismissNotice: () => void
+  readonly watchSoju: (watching: boolean) => void
 }
 
 const initial: SessionState = {
+  appearance: { owner: 0, choices: {}, own: {}, sharing: null, offer: null },
   autobrr: null,
   operatorPrompt: null,
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -290,10 +342,14 @@ const initial: SessionState = {
   imageMode: null,
   attachmentMenu: false,
   uploads: new Map(),
+  closing: choosing,
   link: "idle",
   offline: false,
   synced: false,
   networks: [],
+  sojuJobs: new Map(),
+  sojuMoves: new Map(),
+  sojuAttempts: new Map(),
   buffers: [],
   active: null,
   timelines: new Map(),
@@ -315,8 +371,16 @@ const kindOrder = { server: 0, channel: 1, query: 2 } as const
 function inSidebarOrder(left: Buffer, right: Buffer): number {
   return left.network - right.network || kindOrder[left.kind] - kindOrder[right.kind] ||
     Number(!!right.pinned) - Number(!!left.pinned) ||
+    (left.place ?? Number.MAX_SAFE_INTEGER) - (right.place ?? Number.MAX_SAFE_INTEGER) ||
     (left.position || Number.MAX_SAFE_INTEGER) - (right.position || Number.MAX_SAFE_INTEGER) ||
     left.name.toLowerCase().localeCompare(right.name.toLowerCase())
+}
+
+type Place = Pick<Buffer, "pinned" | "place">
+
+function placesOf({ pinned, channels, direct }: ConversationOrder): ReadonlyMap<BufferId, Place> {
+  const places = (rooms: readonly BufferId[], pinned: boolean) => rooms.map((id, place) => [id, { pinned, place }] as const)
+  return new Map([...places(pinned, true), ...places(channels, false), ...places(direct, false)])
 }
 
 function arranged<T extends { id: number }>(items: readonly T[], order: readonly number[]): T[] {
@@ -349,7 +413,26 @@ export function createSession(options: SessionOptions): Session {
   const resume = () => {
     for (const listener of [...resumes]) listener()
   }
-  let state: SessionState = { ...initial, support: api.support(options.build ? [] : null) }
+  let watchingSoju = false
+  let sojuNotice: string | null = null
+  let justSignedIn = options.justSignedIn === true
+  const looks = createAppearance({
+    site: options.uploadDevice.site, store: options.appearance ?? documentStore({}), shown: options.shownAppearance ?? ((choices) => choices),
+  }, (appearance) => {
+    const answered = state.appearance.offer?.gate && !appearance.offer?.gate
+    patch({ appearance })
+    if (!answered || state.active === null) return
+    considerRead(state.active)
+    watchMentions()
+  }, () => {
+    accountProbe = undefined
+    if (state.auth === "open") void checkSession()
+    else if (state.auth === "checking") arrive()
+  })
+  looks.resume(options.signedIn !== false && !justSignedIn)
+  let unfollowLooks: Cancel | undefined
+  let userId: string | null = null
+  let state: SessionState = { ...initial, appearance: looks.state(), support: api.support(options.build ? [] : null) }
   let stream: Stream | null = null
   let leaving: Promise<void> | undefined
   let credentialVersion = 0
@@ -372,6 +455,7 @@ export function createSession(options: SessionOptions): Session {
   let preferred = options.preferred
   let early: { readonly buffer: BufferId; readonly page: ReturnType<typeof api.page> } | undefined
   let parked = new Map<BufferId, readonly Pending[]>()
+  const commands = new Map<BufferId, number>()
   const resends = new Map<string, { buffer: BufferId; attempt: number; cancel: Cancel | null }>()
   let bookmarks: Set<MessageId> | undefined
   let heldUnread: BufferId | null = null
@@ -421,6 +505,7 @@ export function createSession(options: SessionOptions): Session {
       state = next
     }
     if (checkUploads) transfers.reconcile(routesChanged)
+    if (checkUploads) closing.reconcile()
     if (!streaming) {
       tell()
     } else if (owed === null) {
@@ -461,6 +546,18 @@ export function createSession(options: SessionOptions): Session {
   type OrderSave = { requested: readonly NetworkId[] }
   let orderSave: OrderSave | null = null
   let confirmedOrder: readonly NetworkId[] = []
+  let places: ReadonlyMap<BufferId, Place> | null = null
+  let order: ConversationOrder | null = null
+  let drops: readonly { readonly room: BufferId; readonly move: ConversationMove }[] = []
+  const inOrder = (buffers: readonly Buffer[]): Buffer[] => buffers.map((entry) => {
+    const place = places?.get(entry.id)
+    return !place || (entry.place === place.place && !!entry.pinned === place.pinned) ? entry : { ...entry, ...place }
+  }).sort(inSidebarOrder)
+
+  const arrange = (confirmed: ConversationOrder | null, buffers = state.buffers) => {
+    order = confirmed
+    places = order && placesOf(drops.reduce((shown, { room, move }) => movedOrder(shown, buffers, room, move), order))
+  }
 
   const requestFailure = () => {
     const version = credentialVersion
@@ -508,6 +605,64 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const moveRefused = (error: unknown) => {
+    const stale = error instanceof ApiError && error.failure === "rejected"
+    patch({ notice: stale ? "The list changed. Try moving the conversation again." : "Could not move that conversation. Check your connection and try again." })
+  }
+
+  const saveDrops = async () => {
+    const connection = stream
+    for (let drop = drops[0]; drop; drop = drops[0]) {
+      const { room, move } = drop
+      const refused = requestFailure()
+      const sent = order
+      let failure: unknown = null
+      try {
+        await (move.from === move.to ? api.moveConversation(room, move) : api.pinConversation(room, move))
+      } catch (error) {
+        failure = error
+      }
+      if (connection !== stream || drops[0] !== drop) return
+      drops = drops.slice(1)
+      arrange(failure === null && order === sent && order ? movedOrder(order, state.buffers, room, move) : order)
+      patch({ buffers: inOrder(state.buffers) })
+      if (failure !== null && !refused(failure)) moveRefused(failure)
+    }
+  }
+
+  const restorePlace = (room: BufferId, pinned: boolean, ordinary: "channels" | "direct") => {
+    const connection = stream
+    const refused = requestFailure()
+    const change = pinned ? { from: ordinary, to: "pinned" } as const : { from: "pinned", to: ordinary } as const
+    api.pinConversation(room, { ...change, restore: true }).catch((error: unknown) => {
+      if (connection !== stream || refused(error)) return
+      const stale = error instanceof ApiError && error.failure === "rejected"
+      patch({ notice: stale ? `The list changed. Try ${pinned ? "pinning" : "unpinning"} the conversation again.` : `Could not ${pinned ? "pin" : "unpin"} that conversation. Check your connection and try again.` })
+    })
+  }
+
+  const orderBuffer: Session["orderBuffer"] = (room, pinned, over) => {
+    const current = bufferOf(room)
+    if (!current || current.closed || current.kind === "server" || over === room) return
+    if (over === undefined && state.support["conversation-pins"]) {
+      if (!!current.pinned !== pinned) restorePlace(room, pinned, current.kind === "query" ? "direct" : "channels")
+      return
+    }
+    const group = state.buffers.filter((entry) =>
+      !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
+    ).map((entry) => entry.id)
+    const to = over === undefined ? 0 : group.indexOf(over)
+    if (to < 0) return
+    const order = group.filter((id) => id !== room)
+    order.splice(to, 0, room)
+    if (sameOrder(order, group)) return
+    const connection = stream
+    const refused = requestFailure()
+    api.orderBuffers(room, order, pinned).catch((error: unknown) => {
+      if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+    })
+  }
+
   let quietTimer: Cancel | null = null
   const refreshQuiet = () => {
     quietTimer?.()
@@ -532,8 +687,73 @@ export function createSession(options: SessionOptions): Session {
     if (next !== Infinity) quietTimer = later(refreshQuiet, Math.min(next - instant, 86_400_000))
   }
 
+  const followDefaults = () => {
+    if (state.auth === "open") looks.heard(state.synced && state.support["shared-appearance"] ? book.saved.appearance ?? null : undefined, state.support["shared-appearance-edits"])
+  }
+
+  const shareAppearance = () => {
+    const share = looks.share()
+    if (!share) return
+    const connection = stream
+    const refused = requestFailure()
+    api.shareAppearance(share.userId, share.choices).then((saved) => {
+      if (!saved.appearance) {
+        looks.notShared(share, false)
+        return
+      }
+      looks.shared(share)
+      if (connection === stream) settle({ book: heard(book, saved), send: null })
+    }, async (error: unknown) => {
+      if (error instanceof ApiError && (error.failure === "rejected" || error.failure === "unauthorized")) looks.refused(share)
+      if (connection === stream) {
+        if (refused(error)) return
+        await catchUpAppearance(error)
+      }
+      looks.notShared(share, error instanceof ApiError && error.status === 409)
+    })
+  }
+
+  const catchUpAppearance = async (error: unknown) => {
+    const connection = stream
+    const status = error instanceof ApiError ? error.status : 0
+    if (status === 409) {
+      const latest = await api.preferences().catch(() => null)
+      if (latest && connection === stream) settle({ book: heard(book, latest), send: null })
+    } else if (status === 403) {
+      accountProbe = undefined
+      await checkSession()
+    }
+  }
+
+  const editAppearance = (edit: AppearanceEdit | null) => {
+    if (!edit) return
+    const finish = (saved: Preferences | null) => {
+      const result = looks.edited(edit, saved?.appearance ?? null)
+      if (!result) return
+      if (!result.kept) patch({ notice: appearanceProblem })
+      editAppearance(result.next)
+    }
+    if (state.auth !== "open") {
+      finish(null)
+      return
+    }
+    const connection = stream
+    const refused = requestFailure()
+    api.changeAppearance(edit.userId, edit.choices).then((saved) => {
+      if (connection === stream) settle({ book: heard(book, saved), send: null })
+      finish(saved)
+    }, async (error: unknown) => {
+      if (connection === stream) {
+        if (refused(error)) return
+        await catchUpAppearance(error)
+      }
+      finish(null)
+    })
+  }
+
   const settle = (step: Step) => {
     book = step.book
+    followDefaults()
     patch({ preferences: shown(book), savedPreferences: book.saved, preferencesProblem: book.problem })
     refreshQuiet()
     const change = step.send
@@ -620,9 +840,11 @@ export function createSession(options: SessionOptions): Session {
     accountProbe = undefined
     hostingRetry?.()
     transfers.clear()
+    closing.reset()
     quietTimer?.()
     quietTimer = null
     orderSave = null
+    drops = []
     muteTurns.clear()
     stream?.close()
     stream = null
@@ -639,6 +861,7 @@ export function createSession(options: SessionOptions): Session {
   const clearAccount = () => {
     access.reset()
     accountRevision++
+    userId = null
     bookmarks = undefined
     heldUnread = null
     preferred = null
@@ -652,7 +875,8 @@ export function createSession(options: SessionOptions): Session {
     book = emptyBook
     preloads.clear()
     confirmedOrder = []
-    patch({ ...initial, auth: "locked", access: state.access, support: state.support })
+    arrange(null)
+    patch({ ...initial, appearance: looks.state(), auth: "locked", access: state.access, support: state.support })
   }
 
   const unanswered = () =>
@@ -684,7 +908,8 @@ export function createSession(options: SessionOptions): Session {
     const interrupted = state.uploads.size > 0
     const exposed = transfers.mayBePublic()
     disconnect()
-    updateLink("idle", { auth: "locked", username: reason === "expired" ? state.username : null })
+    const support = options.build ? state.support : api.support(null)
+    updateLink("idle", { appearance: looks.leave(), auth: "locked", username: reason === "expired" ? state.username : null, support })
     if (reason === "signOut") {
       clearAccount()
     } else {
@@ -761,6 +986,7 @@ export function createSession(options: SessionOptions): Session {
   const load = (buffer: BufferId, fetch: Fetch) => {
     const refused = requestFailure()
     if (openChannel(buffer)) roster.requestPage(buffer, fetch)
+    const choices = bufferOf(buffer)?.mentionsVersion
     const read = () => api.page(buffer, fetch.cursor, pageLimit(state.timelines.get(buffer), fetch))
     const asked = early?.buffer === buffer && "latest" in fetch.cursor ? early.page.catch(read) : read()
     early = undefined
@@ -768,6 +994,7 @@ export function createSession(options: SessionOptions): Session {
       (page) => {
         const current = bookmarks ? { ...page, messages: page.messages.map(withBookmark) } : page
         dispatch(buffer, { type: "page", fetch, page: current })
+        if (bufferOf(buffer)?.mentionsVersion !== choices) void refreshMentions(buffer)
       },
       (error: unknown) => {
         if (state.timelines.get(buffer)?.load !== fetch.load) return
@@ -831,7 +1058,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const readingTimeline = (buffer: BufferId) => {
-    if (state.auth !== "open" || !attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
+    if (state.auth !== "open" || state.appearance.offer?.gate || !attending || heldUnread === buffer || state.active !== buffer || state.notification?.buffer === buffer) return
     const timeline = state.timelines.get(buffer)
     return timeline?.following && timeline.edge.kind === "attached" ? timeline : undefined
   }
@@ -884,7 +1111,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const mentionsInView = () => {
-    if (!onScreen || !attending || heldUnread === onScreen.buffer || state.active !== onScreen.buffer) return null
+    if (!onScreen || state.appearance.offer?.gate || !attending || heldUnread === onScreen.buffer || state.active !== onScreen.buffer) return null
     const room = bufferOf(onScreen.buffer)
     if (!room || room.mentions === 0) return null
     const ids = onScreen.ids.filter(unreadMentions(room))
@@ -984,7 +1211,7 @@ export function createSession(options: SessionOptions): Session {
           entry.id === message.buffer
             ? {
                 ...entry,
-                newest: Math.max(entry.newest, message.id),
+                ...(message.id > entry.newest && { newest: message.id, newestAt: message.ts }),
                 unread: counts ? Math.min(entry.unread + 1, unreadCap) : entry.unread,
                 mentions: counts && message.highlight ? Math.min(entry.mentions + 1, unreadCap) : entry.mentions,
               }
@@ -1020,11 +1247,49 @@ export function createSession(options: SessionOptions): Session {
     return { ...buffer, previews: state.pendingPreviews.get(buffer.id) }
   }
 
+  const refreshMentions = async (id: BufferId) => {
+    const timeline = state.timelines.get(id)
+    if (timeline?.status !== "ready") return
+    const connection = stream
+    const choices = bufferOf(id)?.mentionsVersion
+    const refused = requestFailure()
+    try {
+      for (const lines of [messagesOf(timeline), timeline.edge.kind === "detached" ? timeline.edge.tail : []]) {
+        const first = lines[0]?.id
+        const last = lines.at(-1)?.id
+        if (first === undefined || last === undefined) continue
+        let after = first - 1
+        while (after < last) {
+          const { messages, hasNewer } = await api.page(id, { after }, limits.longPage)
+          if (stream !== connection || bufferOf(id)?.mentionsVersion !== choices) return
+          dispatch(id, { type: "revised", messages: messages.map(withBookmark) })
+          after = hasNewer ? messages.at(-1)?.id ?? last : last
+        }
+      }
+    } catch (error) {
+      if (stream !== connection || bufferOf(id)?.mentionsVersion !== choices || refused(error)) return
+      dispatch(id, { type: "expired", head: countedUpTo, through: countedUpTo })
+    }
+  }
+
   const refreshHistory = (was: Buffer | undefined, next: Buffer, head: MessageId) => {
-    if (!was || (next.historyVersion ?? 0) <= (was.historyVersion ?? 0)) return
+    const version = was?.historyVersion ?? 0
+    const changes = (next.historyVersion ?? 0) - version
+    if (!was || changes < 0) return
+    const choices = (next.mentionsVersion ?? 0) - (was.mentionsVersion ?? 0)
+    if (changes === 0) {
+      if (!was.mentionsExcluded !== !next.mentionsExcluded) void refreshMentions(next.id)
+      return
+    }
+    const added = (next.historyAdded ?? 0) > version
+    if (changes === choices + (added ? 1 : 0)) {
+      if (added) dispatch(next.id, { type: "olderAdded" })
+      if (choices > 0) void refreshMentions(next.id)
+      return
+    }
     const { notification } = state
     const mention = notification?.opening && notification.buffer === next.id ? notification.message : undefined
-    dispatch(next.id, { type: "expired", head, through: next.expiredThrough ?? head, mention })
+    dispatch(next.id, { type: "expired", head, through: (choices ? undefined : next.removedThrough) ?? next.expiredThrough ?? head, mention })
   }
 
   const applyBuffer = (buffer: Buffer) => {
@@ -1035,7 +1300,7 @@ export function createSession(options: SessionOptions): Session {
     if (was && (was.readVersion ?? 0) > (buffer.readVersion ?? 0)) {
       buffer = { ...buffer, readVersion: was.readVersion, readUpTo: was.readUpTo, mentionsUpTo: was.mentionsUpTo, readMentions: was.readMentions, unread: was.unread, mentions: was.mentions }
     }
-    patch({ buffers: upserted(state.buffers, withPendingChoice(buffer)).sort(inSidebarOrder) })
+    patch({ buffers: inOrder(upserted(state.buffers, withPendingChoice(buffer))) })
     refreshHistory(was, buffer, countedUpTo)
     if (was?.mutedUntil || buffer.mutedUntil) refreshQuiet()
     if (opening === buffer.id && !buffer.closed) {
@@ -1071,7 +1336,40 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
+  const applySojuJob = (job: SojuJob) => {
+    const was = state.sojuJobs.get(job.network)
+    patch({ sojuJobs: new Map(state.sojuJobs).set(job.network, job) })
+    const network = state.networks.find((entry) => entry.id === job.network)
+    const move = state.sojuMoves.get(job.network)
+    if (move && sojuMoveActive(move)) return
+    if (network && was && sojuJobActive(was) && job.state === "failed") noticeSoju(`Could not get all old messages from ${network.name}. Open Import from soju to try again.`)
+  }
+
+  const noticeSoju = (notice: string) => {
+    if (watchingSoju) return
+    sojuNotice = notice
+    patch({ notice })
+  }
+
+  const applySojuMove = (move: SojuMove) => {
+    const was = state.sojuMoves.get(move.network)
+    patch({ sojuMoves: new Map(state.sojuMoves).set(move.network, move) })
+    const network = state.networks.find((entry) => entry.id === move.network)
+    const wentOn = was && sojuMoveActive(was) && was.state !== "returning"
+    if (network && wentOn && (move.state === "returning" || move.state === "failed")) {
+      noticeSoju(`Could not move ${network.name} to blabbrr. Open Import from soju to see why.`)
+    }
+  }
+
+  const rememberAttempt = (network: NetworkId, { address, tls, pins, nick, username, realname, account = "", channels, oldMessages }: MoveRequest) => {
+    const attempt = { address, tls, ...(pins ? { pins } : {}), nick, username, realname, account, channels: channels.map(({ name }) => name), oldMessages }
+    patch({ sojuAttempts: new Map(state.sojuAttempts).set(network, attempt) })
+  }
+
   const forget = (network: NetworkId) => {
+    if (state.sojuMoves.has(network)) patch({ sojuMoves: new Map([...state.sojuMoves].filter(([id]) => id !== network)) })
+    if (state.sojuAttempts.has(network)) patch({ sojuAttempts: new Map([...state.sojuAttempts].filter(([id]) => id !== network)) })
+    if (state.sojuJobs.has(network)) patch({ sojuJobs: new Map([...state.sojuJobs].filter(([id]) => id !== network)) })
     confirmedOrder = confirmedOrder.filter((id) => id !== network)
     const gone = new Set(state.buffers.filter((buffer) => buffer.network === network).map((buffer) => buffer.id))
     drop(gone, network, state.networks.filter((entry) => entry.id !== network))
@@ -1118,15 +1416,23 @@ export function createSession(options: SessionOptions): Session {
         countedUpTo = event.snapshot.head
         book = replaced(book, event.snapshot.preferences)
         confirmedOrder = event.snapshot.networks.map((entry) => entry.id)
+        arrange(event.snapshot.order ?? null, event.snapshot.buffers)
         patch({
           synced: true,
+          support: options.build ? state.support : api.support(event.snapshot.features ?? [
+            "search-zone", "mention-controls", ...(places ? ["conversation-order"] : []),
+          ]),
           roster: roster.clear(),
           destinations: event.snapshot.uploads === undefined ? state.destinations && initial.destinations : event.snapshot.uploads,
           networks: orderSave ? arranged(event.snapshot.networks, orderSave.requested) : event.snapshot.networks,
-          buffers: event.snapshot.buffers.map(withPendingChoice).sort(inSidebarOrder),
+          sojuJobs: new Map(event.snapshot.sojuJobs?.map((job) => [job.network, job])),
+          sojuMoves: new Map(event.snapshot.sojuMoves?.map((move) => [move.network, move])),
+          buffers: inOrder(event.snapshot.buffers.map(withPendingChoice)),
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        if (!options.build) confirmUser()
+        followDefaults()
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
         if (gone.size > 0) drop(gone, current?.network ?? 0)
         catchUp()
@@ -1149,6 +1455,7 @@ export function createSession(options: SessionOptions): Session {
           }
         }
         watchMentions()
+        closing.snapshot()
         return
       }
       case "message":
@@ -1183,19 +1490,35 @@ export function createSession(options: SessionOptions): Session {
       case "preferences":
         settle({ book: heard(book, event.preferences), send: null })
         return
+      case "sojuJob":
+        applySojuJob(event.job)
+        return
+      case "sojuMove":
+        applySojuMove(event.move)
+        return
       case "networkRemoved":
         forget(event.network)
         return
       case "bufferRemoved":
         if (bufferOf(event.buffer)) drop(new Set([event.buffer]), event.network)
         return
+      case "conversationsOrdered": {
+        arrange(event.order)
+        const versions = new Map(event.order.states?.map(({ id, stateVersion }) => [id, stateVersion]))
+        patch({ buffers: inOrder(state.buffers.map((entry) => {
+          const stateVersion = versions.get(entry.id)
+          return stateVersion === undefined ? entry : { ...entry, stateVersion }
+        })) })
+        return
+      }
       case "buffersOrdered": {
+        if (places) return
         const positions = new Map(event.buffers.map((id, index) => [id, index + 1]))
         const buffers = state.buffers.map((entry) => {
           const position = positions.get(entry.id)
           return position === undefined ? entry : { ...entry, pinned: event.pinned, position }
         })
-        patch({ buffers: buffers.sort(inSidebarOrder) })
+        patch({ buffers: inOrder(buffers) })
         return
       }
       case "networksOrdered":
@@ -1229,10 +1552,14 @@ export function createSession(options: SessionOptions): Session {
     try {
       const account = await probe
       if (accountProbe === probe && state.auth === "open") {
-        if (account.username !== state.username) {
+        if (account.username !== state.username || (userId !== null && account.userId !== undefined && account.userId !== userId)) {
           lock("expired")
           return
         }
+        if (account.userId) userId = account.userId
+        if (looks.held()) confirmUser()
+        else patch({ appearance: enterAppearance(account, state.appearance.offer?.gate ?? false) })
+        if (state.link === "live") followDefaults()
         patch({
           access: accessFor(account), method: account.method ?? "password",
           localHosting: state.link === "live" ? hostingFor(account) : checkingHosting,
@@ -1274,7 +1601,7 @@ export function createSession(options: SessionOptions): Session {
   }
 
   const block = (found: Outdated, account?: Account) => {
-    const identity = account && identify(account)
+    const identity = account && { ...identify(account), appearance: enterAppearance(account, false) }
     const unconfirmed = [...state.timelines].flatMap(([buffer, timeline]) =>
       timeline.pending.filter(line => line.status === "sending" || line.status === "waiting").map(line => ({ buffer, tag: line.tag })))
     const notice = transfers.mayBePublic() ? "Your upload stopped. A file may already be public."
@@ -1310,6 +1637,8 @@ export function createSession(options: SessionOptions): Session {
     }
     comparisonDue = false
     patch({ support: api.support(listed) })
+    confirmUser()
+    if (state.link === "live" || !state.support["shared-appearance"]) followDefaults()
     passed()
   }
 
@@ -1358,13 +1687,24 @@ export function createSession(options: SessionOptions): Session {
 
   const identify = (account: Account) => {
     const { username } = account
-    if (state.username !== null && state.username !== username) clearAccount()
+    if (state.username !== null && (state.username !== username || (userId !== null && account.userId !== undefined && account.userId !== userId))) clearAccount()
+    userId = account.userId ?? null
     return { username, access: accessFor(account), method: account.method ?? "password" }
+  }
+
+  const enterAppearance = (account: Account, gating: boolean) => {
+    const fresh = justSignedIn
+    justSignedIn = false
+    return looks.enter({ username: account.username, userId: account.userId ?? null, confirmed: state.support["user-identity"] }, fresh, gating)
+  }
+
+  const confirmUser = () => {
+    if (state.auth === "open" && userId !== null && state.support["user-identity"]) looks.confirm(userId)
   }
 
   const connect = (account: Account) => {
     transfers.clear()
-    patch({ auth: "open", ...identify(account), localHosting: hostingFor(account), active: state.synced ? state.active : null })
+    patch({ auth: "open", ...identify(account), appearance: enterAppearance(account, true), localHosting: hostingFor(account), active: state.synced ? state.active : null })
     if (stream) return
     stream = options.openStream({ onEvent, onStatus, hold })
     if (state.active === null && preferred) {
@@ -1375,6 +1715,7 @@ export function createSession(options: SessionOptions): Session {
 
   const admit = async (request: Promise<Account>) => {
     const account = await request
+    justSignedIn = true
     await compare(() => connect(account), account)
     if (state.auth === "locked" || state.auth === "setup") {
       throw new ApiError("unauthorized", "The server ended this sign-in. Try again.", 401)
@@ -1398,7 +1739,10 @@ export function createSession(options: SessionOptions): Session {
         if (turn !== comparisonTurn) return
         if (!(error instanceof ApiError && error.failure === "unauthorized")) unanswered()
         else if (state.outdated?.signedIn) lock("expired")
-        else return refreshAccess()
+        else {
+          patch({ appearance: looks.leave() })
+          return refreshAccess()
+        }
       },
     ))
   }
@@ -1439,18 +1783,20 @@ export function createSession(options: SessionOptions): Session {
           return
         }
         const retryable = error instanceof ApiError && error.retryable
+        const moving = error instanceof ApiError && error.failure === "moving"
         const reason = error instanceof Error ? error.message : "The message could not be sent."
-        if (!retryable || attempt >= sendAttempts) {
+        if (!retryable || attempt >= sendAttempts && !moving) {
           dispatch(buffer, { type: "sendSettled", tag, status: "failed", error: reason })
           return
         }
         dispatch(buffer, { type: "sendSettled", tag, status: "waiting", error: reason })
-        const delay = Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
+        const next = moving ? attempt : attempt + 1
+        const delay = moving ? firstResendMs : Math.min(firstResendMs * 2 ** (attempt - 1), maxResendMs)
         const cancel = later(() => {
           resends.delete(tag)
-          transmit(buffer, tag, attempt + 1)
+          transmit(buffer, tag, next)
         }, delay)
-        resends.set(tag, { buffer, attempt: attempt + 1, cancel })
+        resends.set(tag, { buffer, attempt: next, cancel })
       },
     )
   }
@@ -1462,6 +1808,7 @@ export function createSession(options: SessionOptions): Session {
     const entering = state.active !== buffer
     if (entering) {
       heldUnread = null
+      closing.opened(buffer)
       patch({ active: buffer })
       watchMentions()
     }
@@ -1510,7 +1857,7 @@ export function createSession(options: SessionOptions): Session {
     }
   }
 
-  const command = async (buffer: BufferId, text: string, follow?: true) => {
+  const runCommand = async (buffer: BufferId, text: string, follow?: true) => {
     const line = text.trimStart()
     if (line === "" || !bufferOf(buffer)) return false
     const operator = operatorCommand(text)
@@ -1559,6 +1906,29 @@ export function createSession(options: SessionOptions): Session {
       else opening = result.opened
     }
     return true
+  }
+
+  const command = async (buffer: BufferId, text: string, follow?: true) => {
+    if (closing.holds(buffer)) throw new Error(closingHint)
+    commands.set(buffer, (commands.get(buffer) ?? 0) + 1)
+    try {
+      return await runCommand(buffer, text, follow)
+    } finally {
+      const left = (commands.get(buffer) ?? 1) - 1
+      if (left > 0) {
+        commands.set(buffer, left)
+      } else {
+        commands.delete(buffer)
+        patch({})
+      }
+    }
+  }
+
+  const unfinished: Session["unfinished"] = (buffer) => {
+    const lines = [...(state.timelines.get(buffer)?.pending ?? []), ...(parked.get(buffer) ?? [])].filter(line => line.status !== "sent")
+    if (lines.some(line => line.status === "failed")) return "failed"
+    if (lines.length || commands.has(buffer)) return "sending"
+    return state.uploads.has(buffer) ? "upload" : null
   }
 
   const open = (buffer: BufferId) => {
@@ -1614,6 +1984,8 @@ export function createSession(options: SessionOptions): Session {
 
   const transfers = createUploads(api, () => state, patch, requestFailure, refreshHosting, options, newTag)
 
+  const closing = createClosing(api, () => state, patch, requestFailure, () => stream?.probe(), (buffer) => unfinished(buffer) !== null)
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -1624,7 +1996,9 @@ export function createSession(options: SessionOptions): Session {
       return () => resumes.delete(listener)
     },
     getState: () => state,
-    start() {
+    start(returned = false) {
+      if (returned) justSignedIn = true
+      unfollowLooks ??= looks.follow()
       transfers.clear()
       patch({ auth: "checking" })
       arrive()
@@ -1636,7 +2010,15 @@ export function createSession(options: SessionOptions): Session {
       arrive()
     },
     compared,
+    chooseAppearance: (change) => editAppearance(looks.choose(change)),
+    scopeAppearance: (setting, scope) => looks.scope(setting, scope),
+    answerAppearance: (answer) => looks.answer(answer),
+    shareAppearance,
+    paintedAppearance: (paint) => looks.painted(paint),
+    forgetAppearance: () => patch({ appearance: looks.leave() }),
     stop() {
+      unfollowLooks?.()
+      unfollowLooks = undefined
       disconnect()
       patch({ roster: roster.clear() })
       updateLink("idle")
@@ -1735,7 +2117,7 @@ export function createSession(options: SessionOptions): Session {
     },
     followNotification() {
       const { notification } = state
-      if (!notification || state.auth !== "open" || !state.synced) return false
+      if (!notification || state.auth !== "open" || state.appearance.offer?.gate || !state.synced) return false
       const { buffer, message } = notification
       if (!bufferOf(buffer)) {
         if (countedUpTo >= message) patch({ notification: null })
@@ -1773,6 +2155,10 @@ export function createSession(options: SessionOptions): Session {
       const lines = draft.text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()
       const text = lines.includes("\n") ? lines : lines.trimStart()
       if (text === "" || !bufferOf(buffer)) return false
+      if (closing.holds(buffer)) {
+        patch({ notice: closingHint })
+        return false
+      }
       ensure(buffer)
       latest(buffer)
       const pending: Pending = {
@@ -1793,7 +2179,9 @@ export function createSession(options: SessionOptions): Session {
     attachmentMenu: open => patch({ attachmentMenu: open }),
     imageMode: mode => patch({ imageMode: mode, attachmentMenu: false }),
     attach(room, files, attached, retry, picked) {
-      if (!leaving && stream && (!state.synced || bufferOf(room))) return transfers.attach(room, files, attached, retry, picked)
+      const held = closing.holds(room)
+      if (!held && !leaving && stream && (!state.synced || bufferOf(room))) return transfers.attach(room, files, attached, retry, picked)
+      if (held) patch({ notice: closingHint })
       for (const file of files) file.release?.()
       return Promise.resolve()
     },
@@ -1820,23 +2208,31 @@ export function createSession(options: SessionOptions): Session {
         considerRead(state.active)
       }
     },
-    orderBuffer(room, pinned, over) {
-      const current = bufferOf(room)
-      if (!current || current.closed || current.kind === "server" || over === room) return
-      const group = state.buffers.filter((entry) =>
-        !entry.closed && entry.network === current.network && entry.kind === current.kind && !!entry.pinned === pinned,
-      ).map((entry) => entry.id)
-      const to = over === undefined ? 0 : group.indexOf(over)
-      if (to < 0) return
-      const order = group.filter((id) => id !== room)
-      order.splice(to, 0, room)
-      if (sameOrder(order, group)) return
+    orderBuffer,
+    moveConversation(room, move) {
+      if (!state.support["conversation-order"]) {
+        orderBuffer(room, move.to === "pinned", move.before ?? move.after)
+        return
+      }
       const connection = stream
       const refused = requestFailure()
-      api.orderBuffers(room, order, pinned).catch((error: unknown) => {
-        if (connection === stream && !refused(error)) patch({ notice: "Could not move that conversation." })
+      api.moveConversation(room, move).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) moveRefused(error)
       })
     },
+    dropConversation(room, move) {
+      if (!order || !state.support["conversation-order"] || !state.support["conversation-pins"]) return
+      drops = [...drops, { room, move }]
+      arrange(order)
+      patch({ buffers: inOrder(state.buffers) })
+      if (drops.length === 1) void saveDrops()
+    },
+    resetConversations: (channelsOf) => api.resetConversations(channelsOf),
+    unfinished,
+    manageChats: closing.begin,
+    chooseChats: closing.choose,
+    closeChats: closing.close,
+    drafting: closing.drafting,
     bookmark(message, saved) {
       const connection = stream
       const refused = requestFailure()
@@ -1926,6 +2322,14 @@ export function createSession(options: SessionOptions): Session {
           })
         },
       )
+    },
+    excludeMentions(buffer, excluded) {
+      if (!bufferOf(buffer)) return
+      const connection = stream
+      const refused = requestFailure()
+      api.excludeMentions(buffer, excluded).then(checkRoom(buffer)).catch((error: unknown) => {
+        if (connection === stream && !refused(error)) patch({ notice: "Mentions did not change. Check the connection and try again." })
+      })
     },
     choosePreviews(buffer, choice) {
       const known = bufferOf(buffer)
@@ -2048,13 +2452,47 @@ export function createSession(options: SessionOptions): Session {
       if (connection === stream) applyNetwork(direct)
       return direct
     },
-    async importSoju(login, names) {
+    async importSoju(login, names, history) {
       const connection = stream
-      const imported = await api.importSoju(login, names)
-      if (connection === stream) imported.forEach(applyNetwork)
+      const imported = await api.importSoju(login, names, history)
+      if (connection === stream) {
+        for (const network of imported) {
+          applyNetwork(network)
+          if (history && !state.sojuJobs.has(network.id)) applySojuJob({ network: network.id, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 })
+        }
+      }
       return imported.length
     },
+    async bringOldMessages(network) {
+      const connection = stream
+      const was = state.sojuJobs.get(network)
+      const job = await api.bringOldMessages(network)
+      if (connection === stream && state.sojuJobs.get(network) === was) applySojuJob(job)
+    },
+    async startMove(request) {
+      const connection = stream
+      const was = state.sojuMoves.get(request.network)
+      const move = await api.startMove(request)
+      if (connection !== stream) return
+      rememberAttempt(request.network, request)
+      if (state.sojuMoves.get(request.network) === was) applySojuMove(move)
+    },
+    async moveFromSoju(login, networks) {
+      const connection = stream
+      const was = state.sojuMoves
+      const moves = await api.moveFromSoju(login, networks)
+      if (connection !== stream) return
+      moves.forEach((move, index) => {
+        const asked = networks[index]
+        if (asked) rememberAttempt(move.network, asked)
+        if (state.sojuMoves.get(move.network) === was.get(move.network)) applySojuMove(move)
+      })
+    },
     dismissNotice: () => patch({ notice: null }),
+    watchSoju(watching) {
+      watchingSoju = watching
+      if (watching && state.notice !== null && state.notice === sojuNotice) patch({ notice: null })
+    },
   }
 }
 

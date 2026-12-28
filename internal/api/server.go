@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,6 +159,9 @@ func New(parts Parts, config Config) http.Handler {
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/preview", server.scoped((*Server).previewRetention))
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.scoped((*Server).previewCleanup))
 			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.scoped((*Server).reviewSoju))
+			private.With(middleware.Timeout(40*time.Second)).Post("/soju/moves/plan", server.scoped((*Server).planMove))
+			private.With(middleware.Timeout(40*time.Second)).Post("/soju/preview", server.scoped((*Server).previewSoju))
+			private.With(middleware.Timeout(30*time.Second)).Post("/soju/setup", server.scoped((*Server).setUpSoju))
 			move := private.With(middleware.Timeout(70 * time.Second))
 			move.Post("/soju/move", server.scoped((*Server).moveSoju))
 			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
@@ -182,7 +186,11 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/buffers/{buffer}/messages", server.scoped((*Server).send))
 				bounded.Put("/buffers/{buffer}/read", server.scoped((*Server).markRead))
 				bounded.Put("/buffers/{buffer}/muted", server.scoped((*Server).muteBuffer))
+				bounded.Put("/buffers/{buffer}/mentions", server.scoped((*Server).excludeMentions))
 				bounded.Put("/buffers/{buffer}/order", server.scoped((*Server).orderBuffers))
+				bounded.Put("/buffers/{buffer}/place", server.scoped((*Server).moveConversation))
+				bounded.Post("/conversations/reset", server.scoped((*Server).resetConversations))
+				bounded.Post("/conversations/close", server.scoped((*Server).closeChats))
 				bounded.Put("/buffers/{buffer}/relays", server.scoped((*Server).setRelay))
 				bounded.Put("/buffers/{buffer}/previews", server.scoped((*Server).choosePreviews))
 				bounded.Get("/buffers/{buffer}/preview", server.scoped((*Server).linkPreview))
@@ -221,6 +229,8 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Delete("/networks/{network}", server.scoped((*Server).removeNetwork))
 				bounded.Post("/soju/networks", server.scoped((*Server).sojuNetworks))
 				bounded.Post("/soju/imports", server.scoped((*Server).importSoju))
+				bounded.Post("/soju/history", server.scoped((*Server).bringOldMessages))
+				bounded.Post("/soju/moves", server.scoped((*Server).startMove))
 				bounded.Get("/push", server.scoped((*Server).pushKey))
 				bounded.Put("/push/devices", server.scoped((*Server).pushRegister))
 				bounded.Delete("/push/devices", server.scoped((*Server).pushForget))
@@ -398,6 +408,25 @@ func (s *Server) muteBuffer(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, changed)
 }
 
+func (s *Server) excludeMentions(w http.ResponseWriter, r *http.Request) {
+	buffer, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var body struct {
+		Excluded bool `json:"excluded"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	changed, err := s.chat.ExcludeMentions(r.Context(), buffer, body.Excluded)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, changed)
+}
+
 func (s *Server) bookmark(w http.ResponseWriter, r *http.Request) {
 	message, ok := pathID[domain.MessageID](w, r, "message")
 	if !ok {
@@ -449,6 +478,49 @@ func (s *Server) orderBuffers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) moveConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID[domain.BufferID](w, r, "buffer")
+	if !ok {
+		return
+	}
+	var move domain.ConversationMove
+	if !decode(w, r, &move) {
+		return
+	}
+	if err := s.chat.MoveConversation(r.Context(), id, move); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) resetConversations(w http.ResponseWriter, r *http.Request) {
+	var reset domain.ConversationReset
+	if !decode(w, r, &reset) {
+		return
+	}
+	if err := s.chat.ResetConversations(r.Context(), reset); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) closeChats(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Chats []domain.ChatState `json:"chats"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	outcomes, err := s.chat.CloseChats(r.Context(), body.Chats)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string][]domain.ChatClosed{"chats": outcomes})
 }
 
 func (s *Server) orderNetworks(w http.ResponseWriter, r *http.Request) {
@@ -828,6 +900,21 @@ func (l sojuLogin) login() bouncer.SojuLogin {
 	return bouncer.SojuLogin{Address: l.Address, TLS: l.TLS, Username: l.Username, Password: l.Password}
 }
 
+func (s *Server) bringOldMessages(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Network domain.NetworkID `json:"network"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	job, err := s.chat.BringOldMessages(r.Context(), body.Network)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, job)
+}
+
 func (s *Server) sojuNetworks(w http.ResponseWriter, r *http.Request) {
 	var body sojuLogin
 	if !decode(w, r, &body) {
@@ -844,12 +931,13 @@ func (s *Server) sojuNetworks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) importSoju(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		sojuLogin
-		Names []string `json:"names"`
+		Names   []string `json:"names"`
+		History bool     `json:"history"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	imported, err := s.chat.ImportSoju(r.Context(), body.login(), body.Names)
+	imported, err := s.chat.ImportSoju(r.Context(), body.login(), body.Names, body.History)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -882,11 +970,8 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	for _, command := range body.InviteCommands {
-		if len(presets.Placeholders(command)) != 0 {
-			respondError(w, http.StatusBadRequest, "replace the placeholders in the invite command")
-			return
-		}
+	if unfilled(w, body.InviteCommands) {
+		return
 	}
 	status, err := s.chat.MoveSoju(r.Context(), body)
 	if pin, ok := errors.AsType[domain.UntrustedCertificateError](err); ok {
@@ -898,6 +983,87 @@ func (s *Server) moveSoju(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func unfilled(w http.ResponseWriter, inviteCommands []string) bool {
+	if !slices.ContainsFunc(inviteCommands, func(command string) bool { return len(presets.Placeholders(command)) != 0 }) {
+		return false
+	}
+	respondError(w, http.StatusBadRequest, "replace the placeholders in the invite command")
+	return true
+}
+
+func (s *Server) planMove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Network domain.NetworkID `json:"network"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	plan, err := s.chat.PlanMove(r.Context(), body.Network)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		bouncer.MovePlan
+		Templates []string `json:"templates,omitzero"`
+	}{plan, presets.InviteTemplates(plan.Name, plan.Address)})
+}
+
+func (s *Server) previewSoju(w http.ResponseWriter, r *http.Request) {
+	var body sojuLogin
+	if !decode(w, r, &body) {
+		return
+	}
+	offers, err := s.chat.PreviewSoju(r.Context(), body.login())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	type offer struct {
+		bouncer.SojuOffer
+		Templates []string `json:"templates,omitzero"`
+	}
+	networks := make([]offer, 0, len(offers))
+	for _, found := range offers {
+		networks = append(networks, offer{found, presets.InviteTemplates(found.Name, found.Address)})
+	}
+	respond(w, http.StatusOK, map[string]any{"networks": networks})
+}
+
+func (s *Server) setUpSoju(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		sojuLogin
+		Networks []bouncer.SojuChoice `json:"networks"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	for _, choice := range body.Networks {
+		if unfilled(w, choice.InviteCommands) {
+			return
+		}
+	}
+	moves, err := s.chat.MoveFromSoju(r.Context(), body.login(), body.Networks)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, map[string]any{"moves": moves})
+}
+
+func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {
+	var body bouncer.MoveRequest
+	if !decode(w, r, &body) || unfilled(w, body.InviteCommands) {
+		return
+	}
+	move, err := s.chat.StartMove(r.Context(), body)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, move)
 }
 
 func compress(level int, types ...string) func(http.Handler) http.Handler {
@@ -953,6 +1119,10 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		})
 		return
 	}
+	if errors.Is(err, bouncer.ErrMoving) {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"code": "moving", "error": publicMessage(err)})
+		return
+	}
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, history.ErrCleanup), errors.Is(err, history.ErrLogging), errors.Is(err, history.ErrRetention), errors.Is(err, bouncer.ErrInvalid),
@@ -963,7 +1133,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, auth.ErrWrongPassword):
 		status = http.StatusForbidden
-	case errors.Is(err, history.ErrStaleAutobrr), errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused):
+	case errors.Is(err, history.ErrStaleAutobrr), errors.Is(err, history.ErrStaleCleanup), errors.Is(err, history.ErrStaleLogging), errors.Is(err, history.ErrStaleRetention), errors.Is(err, auth.ErrSetUp), errors.Is(err, moderation.ErrRefused), errors.Is(err, bouncer.ErrRefused), errors.Is(err, bouncer.ErrConflict):
 		status = http.StatusConflict
 	case errors.Is(err, auth.ErrNoAccount):
 		status = http.StatusPreconditionRequired
@@ -986,7 +1156,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	respondError(w, status, publicMessage(err))
 }
 
-var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
+var explained = []error{history.ErrCleanup, history.ErrStaleCleanup, history.ErrLogging, history.ErrStaleLogging, history.ErrRetention, history.ErrStaleRetention, previews.ErrRefused, previews.ErrNothing, bouncer.ErrConflict, bouncer.ErrInvalid, bouncer.ErrNotSendable, bouncer.ErrRefused, presets.ErrInvalid, push.ErrInvalid, auth.ErrInvalid, moderation.ErrRefused}
 
 func publicMessage(err error) string {
 	message := err.Error()

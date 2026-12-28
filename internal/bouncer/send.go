@@ -45,6 +45,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if already, err := b.reader.ByClientTag(ctx, request.ClientTag); err != nil || len(already) > 0 {
 		return Sent{Messages: already}, err
 	}
+	if deleted, err := b.reader.DeletedClientTag(ctx, request.ClientTag); err != nil {
+		return Sent{}, err
+	} else if deleted {
+		return Sent{}, fmt.Errorf("%w: this message was already sent in a conversation you deleted", ErrInvalid)
+	}
 	buffer, err := b.reader.BufferMeta(ctx, request.Buffer)
 	if err != nil {
 		return Sent{}, err
@@ -57,6 +62,18 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 	if err != nil {
 		return Sent{}, err
 	}
+	if request.ReplyTo != 0 && (parsed.kind == commandSay || parsed.kind == commandAction) {
+		if target, err := b.reader.Message(ctx, request.ReplyTo); err == nil && target.AudienceUnknown {
+			return Sent{}, ErrAudienceUnknown
+		}
+	}
+	if parsed.kind.speaks() {
+		return afterMove(ctx, b, buffer.Network, b.options.Move.withDefaults().Hold, func() (Sent, error) { return b.run(ctx, request, buffer, parsed) })
+	}
+	return b.run(ctx, request, buffer, parsed)
+}
+
+func (b *Bouncer) run(ctx context.Context, request SendRequest, buffer domain.Buffer, parsed command) (Sent, error) {
 	switch parsed.kind {
 	case commandOpenQuery:
 		opened, err := b.openQuery(ctx, buffer.Network, parsed.target)
@@ -76,10 +93,11 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 		moderated, err := b.moderateEach(ctx, buffer.Network, parsed.target, parsed.action)
 		return Sent{Note: moderated.Note}, err
 	case commandQuote:
-		session, err := b.sessionOf(buffer.Network)
+		session, done, err := b.speaker(buffer.Network)
 		if err != nil {
 			return Sent{}, err
 		}
+		defer done()
 		if err := session.Quote(ctx, parsed.text); err != nil {
 			if errors.Is(err, ircconn.ErrOperatorPrompt) {
 				return Sent{}, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -156,11 +174,7 @@ func (b *Bouncer) send(ctx context.Context, request SendRequest) (Sent, error) {
 func (b *Bouncer) sessionOf(id domain.NetworkID) (*ircconn.Session, error) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	running, known := b.networks[id]
-	if !known || running.session == nil {
-		return nil, ErrOffline
-	}
-	return running.session, nil
+	return sessionOn(b.networks[id])
 }
 
 func (b *Bouncer) offline(err error) error {
@@ -182,15 +196,16 @@ func (b *Bouncer) offline(err error) error {
 }
 
 func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text string, options ircconn.SayOptions, clientTag string, replyTo domain.MessageID, kept func(string) string) ([]domain.Message, error) {
-	session, err := b.sessionOf(id)
+	session, done, err := b.speaker(id)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	var (
 		stored   []domain.Message
 		storeErr error
 	)
-	options.Sent = func(line ircconn.Line) error {
+	options.Sent = func(line ircconn.Line) func() (func(ircconn.Line), error) {
 		if text := kept(line.Text); text != line.Text {
 			line.Text, line.Style = text, nil
 		}
@@ -202,15 +217,20 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 			line.ReplyTo = options.ReplyMsgID
 		}
 		tag := lineTag(clientTag, len(stored))
-		var message domain.Message
-		message, storeErr = perform(ctx, b, func(ctx context.Context) (domain.Message, error) {
-			return b.ingest(ctx, id, line, tag, replyTo)
+		saved := enlist(context.WithoutCancel(ctx), b, operation{finish: true, network: id, line: &line}, func(ctx context.Context) (domain.Message, error) {
+			message, err := b.ingest(ctx, id, line, tag, replyTo)
+			b.sent(id, &line, err == nil)
+			line.Settle(err == nil)
+			return message, err
 		})
-		if storeErr != nil {
-			return storeErr
+		return func() (func(ircconn.Line), error) {
+			var message domain.Message
+			if message, storeErr = saved(); storeErr != nil {
+				return nil, storeErr
+			}
+			stored = append(stored, message)
+			return func(answer ircconn.Line) { b.answeredLate(context.WithoutCancel(ctx), message.ID, answer) }, nil
 		}
-		stored = append(stored, message)
-		return nil
 	}
 	_, sayErr := session.Say(ctx, target, text, options)
 	switch {
@@ -230,6 +250,35 @@ func (b *Bouncer) say(ctx context.Context, id domain.NetworkID, target, text str
 		}
 	}
 	return stored, fmt.Errorf("%w: %w", ErrPartialSend, b.offline(sayErr))
+}
+
+func (b *Bouncer) answeredLate(ctx context.Context, id domain.MessageID, answer ircconn.Line) {
+	err := b.enqueue(ctx, func(ctx context.Context) {
+		var err error
+		if answer.Refused {
+			err = b.store.Refuse(ctx, id)
+		} else {
+			err = b.confirm(ctx, id, domain.UnixMilli(answer.Time.UnixMilli()), answer.MsgID)
+		}
+		if err != nil {
+			b.log.Error().Err(err).Msg("could not save the late answer to a message")
+		}
+	})
+	if err != nil {
+		b.log.Debug().Err(err).Msg("dropped a late answer after shutdown")
+	}
+}
+
+func (b *Bouncer) confirm(ctx context.Context, id domain.MessageID, at domain.UnixMilli, msgid string) error {
+	message, err := b.store.Confirm(ctx, id, at, msgid)
+	if errors.Is(err, history.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b.hub.Publish(domain.MessagesRevised{Buffer: message.Buffer, Messages: []domain.Message{message}})
+	return nil
 }
 
 var channelVerbs = []string{"topic", "t", "kick", "k", "kickban", "kb", "ban", "unban", "quiet", "unquiet", "op", "deop", "voice", "devoice"}

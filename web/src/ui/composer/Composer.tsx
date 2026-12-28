@@ -6,7 +6,7 @@ import { closedEmojiAt, emojiAt, type EmojiAction, completeNick, completionNames
 import type { Timeline } from "@/core/timeline"
 import { type Buffer, type NetworkStatus } from "@/protocol"
 
-import { stored, useLookups, useSession, useSessionState } from "../kit"
+import { applePlatform, stored, useLookups, useSession, useSessionState } from "../kit"
 import type { Members } from "../members"
 import { Button, ToggleGroup, ToggleGroupItem } from "../primitives"
 import { type createDrafts, type DraftState, useDraft } from "./drafts"
@@ -49,11 +49,12 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
   const [dismissed, setDismissed] = useState<string | null>(null)
   const mentionListId = useId()
   const replyTo = draft.replyTo
+  const bar = replyBar(replyTo)
 
   const plan = useQuery({
     queryKey: ["reply-plan", replyTo?.to, draft.quote],
     queryFn: ({ signal }) => lookups.replyPlan(replyTo?.to ?? 0, draft.quote, signal),
-    enabled: replyTo !== null,
+    enabled: replyTo !== null && !replyTo.audienceUnknown,
     staleTime: 15_000,
     retry: false,
   })
@@ -94,9 +95,12 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     }
   }, [input])
 
-  useEffect(resumeTyping, [buffer.id, resumeTyping])
+  useEffect(() => {
+    if (drafts.takeTyping()) input.current?.focus({ preventScroll: true })
+    else resumeTyping()
+  }, [buffer.id, drafts, input, resumeTyping])
 
-  const panel = composerPanel(buffer, network, draft.text, running, uploads)
+  const panel = composerPanel(buffer, network, draft.text, running, uploads, replyTo)
   useLayoutEffect(() => drafts.restoreSelection(buffer.id), [drafts, buffer.id, panel.kind])
 
   const emoji = (action: EmojiAction, text = draft.text, at = caret) => {
@@ -266,7 +270,7 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing || event.nativeEvent.isComposing) {
+    if (composing || event.nativeEvent.isComposing || (event.key === "Escape" && event.shiftKey)) {
       return
     }
     if (event.key === "Backspace" && !event.altKey && !event.metaKey && !event.ctrlKey &&
@@ -315,12 +319,10 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
     } else if (event.key === "Escape" && replyTo !== null) {
       event.preventDefault()
       change({ replyTo: null })
-    } else if (event.altKey && !event.shiftKey && event.key === "ArrowUp") {
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.shiftKey &&
+        (applePlatform ? event.metaKey && !event.ctrlKey && field.value === "" : event.ctrlKey && !event.metaKey)) {
       event.preventDefault()
-      stepReply(-1)
-    } else if (event.altKey && !event.shiftKey && event.key === "ArrowDown") {
-      event.preventDefault()
-      stepReply(1)
+      stepReply(event.key === "ArrowUp" ? -1 : 1)
     }
   }
 
@@ -337,40 +339,46 @@ export function Composer({ drafts, buffer, members, network, timeline, uploads, 
           <CornerDownRight size={15} aria-hidden />
           <div className="reply-bar-main">
             <p className="reply-bar-target">
-              {replyBar.target} <strong>{replyTo.nick}</strong>
+              {bar.target} <strong>{replyTo.nick}</strong>
               <span>{replyTo.snippet}</span>
             </p>
-            <p className="reply-bar-plan" aria-live="polite">
-              {explanation === null ? (
-                " "
-              ) : (
-                <>
-                  {explanation.before}<code>{explanation.prefix}</code>{explanation.after}
-                </>
-              )}
-            </p>
+            {panel.blocked === null ? (
+              <p className="reply-bar-plan" aria-live="polite">
+                {explanation === null ? (
+                  " "
+                ) : (
+                  <>
+                    {explanation.before}<code>{explanation.prefix}</code>{explanation.after}
+                  </>
+                )}
+              </p>
+            ) : (
+              <p className="reply-bar-blocked" role="alert">{panel.blocked}</p>
+            )}
           </div>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            className="reply-bar-quote"
-            aria-label={replyBar.label}
-            value={draft.quote}
-            onValueChange={(mode) => {
-              const choice = replyBar.choices.find((option) => option.mode === mode)
-              if (choice !== undefined) {
-                change({ quote: choice.mode })
-              }
-            }}
-          >
-            {replyBar.choices.map((choice) => (
-              <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint} onClick={resumeTyping}>
-                {choice.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <button type="button" className="icon-button" aria-label={replyBar.cancel} title={replyBar.cancelHint} onClick={() => {
+          {panel.blocked === null && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              className="reply-bar-quote"
+              aria-label={bar.label}
+              value={draft.quote}
+              onValueChange={(mode) => {
+                const choice = bar.choices.find((option) => option.mode === mode)
+                if (choice !== undefined) {
+                  change({ quote: choice.mode })
+                }
+              }}
+            >
+              {bar.choices.map((choice) => (
+                <ToggleGroupItem key={choice.mode} value={choice.mode} title={choice.hint} onClick={resumeTyping}>
+                  {choice.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
+          <button type="button" className="icon-button" aria-label={bar.cancel} title={bar.cancelHint} onClick={() => {
             change({ replyTo: null })
             resumeTyping()
           }}>

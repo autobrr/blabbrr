@@ -10,6 +10,7 @@ type Props = {
   readonly open: boolean
   readonly side: "right" | "bottom"
   readonly touch: boolean
+  readonly scopeOf: (theme: string) => string | null
   readonly onClose: () => void
 }
 
@@ -27,7 +28,7 @@ function layoutInUse(): CSSProperties {
   return held
 }
 
-export function ThemePicker({ open, side, touch, onClose }: Props) {
+export function ThemePicker({ open, side, touch, scopeOf, onClose }: Props) {
   const focus = dialogFocus()
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
@@ -40,13 +41,13 @@ export function ThemePicker({ open, side, touch, onClose }: Props) {
         style={side === "right" ? { width: `min(${String(layout.themeWidth)}rem, 100vw)` } : { height: `${String(layout.themeHeight)}dvh` }}
         className={cn("gap-0 p-0 shadow-xl", side === "right" ? "sm:max-w-none" : "rounded-t-xl")}
       >
-        {open && <PickerBody touch={touch} onClose={onClose} />}
+        {open && <PickerBody touch={touch} scopeOf={scopeOf} onClose={onClose} />}
       </SheetContent>
     </Sheet>
   )
 }
 
-function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void }) {
+function PickerBody({ touch, scopeOf, onClose }: Omit<Props, "open" | "side">) {
   const controller = useThemeController()
   const state = useThemeState()
   const [highlighted, setHighlighted] = useState<string | null>(null)
@@ -61,6 +62,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
 
   useEffect(() => () => controller.preview(null), [controller])
 
+  const scope = scopeOf(state.shown.id)
   const pinned = state.choice.mode === "system" ? null : state.choice.mode
 
   return (
@@ -70,6 +72,7 @@ function PickerBody({ touch, onClose }: { touch: boolean; onClose: () => void })
         <SheetDescription>{touch ? "Tap a theme to use it." : appearance.hint}</SheetDescription>
         <SchemeChoice className="mt-3" />
         <ThemeDetails className="mt-2" />
+        {scope !== null && <p className="mt-1 text-xs text-muted-foreground" data-quick-scope="">{scope}</p>}
       </SheetHeader>
       <Command shouldFilter={false} value={highlighted ?? state.chosen.id} onValueChange={setHighlighted} loop disablePointerSelection={touch} className="min-h-0 flex-1 rounded-none bg-transparent">
         <CommandInput data-first-field={touch ? undefined : ""} value={query} onValueChange={setQuery} placeholder={appearance.search} aria-label={appearance.search} />

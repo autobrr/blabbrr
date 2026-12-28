@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { connect } from "node:net"
 
-import { baseUrl, openPage } from "./browser.mjs"
+import { baseUrl, openPage, plainLook } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.equal(origin, "http://127.0.0.1:" + process.env.BLABBRR__DEMO_PORT)
@@ -8,9 +9,9 @@ assert(process.env.BLABBRR__DEMO_DIR)
 assert.match(process.env.BLABBRR__SIM_PORT, /^\d+$/)
 const address = "127.0.0.1:" + process.env.BLABBRR__SIM_PORT
 const { browser, page, problems } = await openPage({ width: 1280, height: 900 }, { reducedMotion: "reduce" }, {
+  look: plainLook,
   async prepare(context) {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await context.addInitScript(() => localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} })))
   },
 })
 page.setDefaultTimeout(7500)
@@ -18,7 +19,6 @@ const dialog = page.locator('[data-panel="setup"]')
 const field = name => dialog.getByLabel(name, { exact: true })
 const button = name => dialog.getByRole("button", { name, exact: true })
 const check = name => dialog.getByRole("checkbox", { name, exact: true })
-const move = name => button("Move to direct IRC · " + name)
 const result = {}
 const trust = "Trust this certificate"
 const fingerprints = "SHA-256 certificate fingerprints"
@@ -122,11 +122,16 @@ async function certificates(server, pin) {
   result.certificate = { server, pin, wrong, trust, fingerprints, remove: "Remove fingerprint 2", action: "Trust and reconnect" }
   return id
 }
-async function discover() {
+async function login() {
   await page.click(".add-network")
   await dialog.getByRole("button", { name: /^Import from soju/ }).click()
+  await field("Server").waitFor()
+}
+
+async function discover() {
   await field("Server").fill(address)
-  await check("Use an encrypted connection (TLS)").click()
+  const tls = check("Use an encrypted connection (TLS)")
+  if (await tls.isChecked()) await tls.click()
   await field("Username").fill("silt")
   await field("Password").fill("correct horse")
   await button("Find networks").click()
@@ -139,35 +144,44 @@ async function view(step) {
     await page.setViewportSize({ width, height: 900 })
     await page.waitForFunction(() => {
       const dialog = document.querySelector('[data-panel="setup"]')
-      return dialog?.querySelector(".direct-hint, .soju-list") && (innerWidth < 640) === (dialog.clientWidth === innerWidth)
+      return dialog?.querySelector(".soju-list") && (innerWidth < 640) === (dialog.clientWidth === innerWidth)
     })
     const layout = await dialog.evaluate(async node => {
       await document.fonts.ready
-      await Promise.all(node.getAnimations().map(anim => anim.finished))
+      await Promise.all(node.getAnimations({ subtree: true }).map(anim => anim.finished))
+      node.querySelector(".sheet-body").scrollTop = 0
       const read = selector => node.querySelector(selector)
+      const texts = selector => Array.from(node.querySelectorAll(selector), el => el.innerText)
       const action = read("button[type=submit]")
+      const progress = read(".soju-progress") !== null
       const boxes = {}
-      const picker = read(".soju-list")
-      const controls = picker
-        ? [
-            ["soju-list", picker], ["another-login", read(".soju-list + button")],
-            ["move-soju-1", read('.soju-move[aria-label$="· Lantern"]')],
-            ["move-soju-2", read('.soju-move[aria-label$="· Harbor"]')],
-            ["soju-footer", read(".sheet-foot")], ["import", action],
-          ]
-        : [["direct-footer", read(".sheet-foot")], ["direct-next", action]]
-      for (const [key, el] of [["panel-frame", node], ["drawer", read(".sheet-body")], ...controls]) {
+      const box = (key, el) => {
         const { x, y, width, height } = el.getBoundingClientRect()
         boxes[key] = [x, y, width, height]
       }
-      const overflow = [node, read(".sheet-fields"), ...node.querySelectorAll(".form-check, .direct-hint, button")].some(el => el.scrollWidth > el.clientWidth + 1)
+      for (const [key, el] of [["panel-frame", node], ["drawer", read(".sheet-body")], ["soju-list", read(".soju-list")], ["soju-footer", read(".sheet-foot")], [progress ? "close-progress" : "import", action]]) box(key, el)
+      const another = read(".soju-list ~ button, .sheet-foot button[type=button]")
+      if (another) box("another-login", another)
+      const rows = new Set(node.querySelectorAll(".soju-network [data-field]"))
+      const marks = Array.from(node.querySelectorAll("[role=checkbox][data-field]"), el => {
+        const key = el.dataset.field
+        box((rows.has(el) ? "check-" : "mark-") + key, el)
+        return [key, el.getAttribute("aria-checked") === "true", el.disabled]
+      })
+      const described = node.querySelectorAll("[role=checkbox][data-field][aria-describedby], [role=radiogroup][data-field], [role=group][data-field][aria-describedby]")
+      for (const el of described) box("hint-" + el.dataset.field, document.getElementById(el.getAttribute("aria-describedby")))
+      for (const el of node.querySelectorAll("input[data-field], [role=group][data-field]")) box(el.dataset.field, el)
+      const overflow = [node, ...node.querySelectorAll(".sheet-fields, .form-check, .setup-hint, button, summary, small, .soju-choice")].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent)
       return {
-        certificate: read(".direct-hint:has(code)")?.innerText,
-        title: read(".sheet-title").textContent, action: action.textContent, disabled: action.disabled, boxes, overflow,
-        labels: Array.from(node.querySelectorAll(".form-field label, .form-check > span:last-child"), el => el.textContent)
+        title: read(".sheet-title").textContent, action: action.textContent, disabled: action.disabled, boxes, overflow, marks,
+        ways: Array.from(node.querySelectorAll("[role=radio]"), el => [el.innerText, el.getAttribute("aria-checked") === "true"]),
+        texts: texts(".sheet-fields :is(small, summary, .form-field > label, .form-check > span, .soju-name, .soju-detail, .soju-summary, .setup-hint:not(:has(.certificate-notice)), button[data-variant=link])"),
+        certificate: read(".certificate-notice")?.innerText,
+        error: read(".form-error[data-shown]")?.innerText,
+        invalid: Array.from(node.querySelectorAll("[aria-invalid=true]"), el => el.dataset.field),
       }
     })
-    assert(!layout.overflow, "overflow on " + step + " at " + width)
+    assert.deepEqual(layout.overflow, [], "overflow on " + step + " at " + width)
     layouts.push({ width, ...layout })
     if (process.env.BLABBRR__DIRECT_SHOTS && (width === 390 || (width === 1280 && layouts.length === 1))) {
       await dialog.screenshot({ path: [process.env.BLABBRR__DIRECT_SHOTS, step + "-" + width + ".png"].join("/"), animations: "disabled" })
@@ -176,134 +190,133 @@ async function view(step) {
   result[step] = layouts.slice(0, -1)
 }
 
-async function open(name) {
-  await move(name).click()
-  const server = field("IRC server")
-  await server.waitFor()
-  assert.match(await server.inputValue(), /^127\.0\.0\.1:\d+$/)
-  assert.notEqual(await server.inputValue(), address)
-  for (const label of ["SASL password", "Server password"]) {
-    assert.equal(await field(label).inputValue(), "")
-    assert(await field(label).evaluate(node => node.hasAttribute("data-masked")))
-  }
+const row = name => dialog.locator(".soju-choice", { has: page.locator(".soju-name", { hasText: new RegExp("^" + name + "$") }) })
+const pick = name => row(name).locator(".soju-network").getByRole("checkbox")
+const inRow = (name, label) => row(name).getByLabel(label, { exact: true })
+const section = (name, label) => row(name).locator("summary", { hasText: label })
+const focused = locator => locator.evaluate(node => node === document.activeElement)
+const requests = []
+page.on("request", request => {
+  const { pathname } = new URL(request.url())
+  if (request.method() !== "GET" && pathname.startsWith("/api/")) requests.push(pathname)
+})
+
+async function choose() {
+  await view("picker")
+  await dialog.getByRole("radio", { name: "Move to blabbrr" }).click()
+  await button("Move 2 networks").waitFor()
+  await view("move")
+  await pick("Harbor").click()
+  await button("Move 1 network").waitFor()
+  await pick("Lantern").click()
+  assert(await button("Move networks").isDisabled())
+  await pick("Lantern").click()
+  await pick("Harbor").click()
+  await section("Harbor", "Connection details").click()
+  assert.match(await inRow("Harbor", "IRC server").inputValue(), /^127\.0\.0\.1:\d+$/)
+  await inRow("Harbor", "IRC account").fill("silt")
+  await section("Harbor", "Connection details").click()
+  await section("Lantern", "Connection details").click()
+  const nick = inRow("Lantern", "Nick")
+  const lantern = await nick.inputValue()
+  await nick.fill("")
+  requests.length = 0
+  await button("Move 2 networks").click()
+  const password = inRow("Harbor", "IRC password")
+  await password.waitFor()
+  assert(await focused(password), "The refused field must take the focus")
+  assert(await password.evaluate(node => node.hasAttribute("data-masked")))
+  await view("refusal")
+  assert.deepEqual(result.refusal[0].invalid, ["soju-0-password"])
+  await inRow("Harbor", "IRC account").fill("")
+  await dialog.locator(".form-error[data-shown]").waitFor({ state: "detached" })
+  await button("Move 2 networks").click()
+  await dialog.getByText("Lantern: Enter your nick.", { exact: true }).waitFor()
+  assert(await focused(nick), "The next problem must take the focus")
+  await nick.fill(lantern)
+  await section("Lantern", "Connection details").click()
+  assert.deepEqual(requests, [], "A refused form must not reach the server")
+  await section("Harbor", "Connection details").click()
+  await section("Lantern", "Channels and invites").click()
+  assert(await inRow("Lantern", "#beacon").isChecked())
+  await inRow("Lantern", "#berth · Parted · Detached").click()
+  await view("channels")
 }
-async function chooseConnection() {
-  const targets = [{ id: 21, name: "West", channels: [] }, { id: 22, name: "East", channels: [] }]
-  await page.route(origin + "/api/soju/review", async route => {
-    const response = await route.fetch()
-    await route.fulfill({ response, json: { ...await response.json(), targets } })
-  }, { times: 1 })
-  await move("Harbor").click()
-  const choices = dialog.getByRole("radio")
-  await choices.first().waitFor()
-  assert(await button("Review connection").isDisabled())
-  await choices.first().click()
-  await page.keyboard.press("ArrowDown")
-  assert(await choices.last().isChecked())
-  assert(await choices.last().evaluate(node => node === document.activeElement))
-  result.choice = { targets, label: await dialog.locator(".sheet-title").textContent(), selected: targets[1].name }
-  await button("Review connection").click()
-  await dialog.getByText(/Keep the conversations and read positions in East/).waitFor()
-  await button("Back").click()
-  await button("Back to networks").click()
-}
-async function confirm() {
-  await button("Review switch").click()
-  const switchNow = button("Connect and switch")
-  assert(await switchNow.isDisabled())
-  await check("I backed up blabbrr").click()
-  assert(await switchNow.isDisabled())
-  await check("I paused this network in soju").click()
-  assert(await switchNow.isEnabled())
-}
-async function switchToDirect(name, failed = false) {
-  if (failed) {
-    await page.route(origin + "/api/soju/move", async route => {
-      await page.keyboard.press("Control+k")
-      await route.continue()
-    }, { times: 1 })
-  }
-  const reply = page.waitForResponse(response => response.url() === origin + (name === "Harbor" ? "/api/soju/move/pinned" : "/api/soju/move"))
-  await button(name === "Harbor" ? "Trust and retry" : "Connect and switch").click()
+
+async function start(label) {
+  const reply = page.waitForResponse(response => response.request().method() === "POST" && response.url().startsWith(origin + "/api/soju/"))
+  await button(label).click()
   const response = await reply
-  const body = response.request().postDataJSON()
-  assert(!JSON.stringify(body).includes("correct horse"))
-  const value = await response.json()
-  assert.equal(response.status(), failed ? 400 : 200)
-  if (failed) {
-    assert(await dialog.isVisible(), "Jump to must leave a pending switch open")
-    const error = dialog.locator(".form-error[data-shown]")
-    await error.waitFor()
-    result.error = await error.textContent()
-    return
-  }
-  assert.equal(value.name, name)
-  assert(value.id > 1)
-  await dialog.waitFor({ state: "detached" })
-  await page.locator(".network-name", { hasText: new RegExp("^" + name + "$") }).waitFor()
-  return value.id
+  assert.equal(response.status(), 202)
+  await button("Close").last().waitFor()
+  return { sent: response.request().postDataJSON(), answer: await response.json() }
+}
+
+async function resume(name) {
+  const socket = connect(Number(process.env.BLABBRR__SIM_PORT), "127.0.0.1")
+  socket.setTimeout(5000, () => socket.destroy(Error("soju did not answer")))
+  const login = Buffer.from(["", "silt/" + name, "correct horse"].join("\0")).toString("base64")
+  socket.write(["CAP REQ :sasl", "NICK resume", "USER resume 0 * :resume", "AUTHENTICATE PLAIN", "AUTHENTICATE " + login, "CAP END", "PRIVMSG BouncerServ :network update -enabled true", ""].join("\r\n"))
+  for await (const chunk of socket) if (String(chunk).includes("updated network")) return
 }
 
 try {
+  await login()
   await discover()
-  await view("picker")
-  await chooseConnection()
-  await open("Harbor")
-  await field("SASL password").fill("temporary")
-  assert(await button("Choose channels").isDisabled())
-  await button("Back to networks").click()
-  await open("Harbor")
-  await button("Choose channels").click()
-  assert(!await check("#dock · Disconnected").isChecked())
-  await check("#dock · Disconnected").click()
-  await confirm()
-  const refusal = page.waitForResponse(r => r.url() === origin + "/api/soju/move")
-  await button("Connect and switch").click()
-  const failedTrial = await refusal
-  assert.equal(failedTrial.status(), 400)
-  const { untrusted } = await failedTrial.json()
-  assert.match(untrusted, /^[a-f0-9]{64}$/)
-  const server = failedTrial.request().postDataJSON().address
-  await dialog.getByText(untrusted, { exact: false }).waitFor()
-  await view("refusal")
-  await button(trust).click()
-  assert((await dialog.innerText()).includes(untrusted))
-  await view("trust")
-  const harbor = await switchToDirect("Harbor")
-  assert.deepEqual((await settings(harbor)).pins, [untrusted])
-  const willow = await certificates(server, untrusted)
-  await discover()
-  assert.equal(await move("Harbor").count(), 0)
-  const response = page.waitForResponse(response => response.url() === origin + "/api/soju/imports")
-  await button("Import 1 network").click()
-  const imported = (await (await response).json()).networks[0]
-  assert.equal(imported.name, "Lantern")
+  await choose()
+  const { sent, answer } = await start("Move 2 networks")
+  assert.deepEqual(sent.networks.map(network => [network.network, network.channels.map(channel => channel.name)]), [[0, ["#dock"]], [0, ["#beacon", "#berth"]]])
+  assert(!JSON.stringify(answer).includes("correct horse"))
+  const [harbor, lantern] = answer.moves.map(move => move.network)
+  await dialog.getByText("1 network moved. 1 network didn’t move.").waitFor({ timeout: 30_000 })
+  await dialog.getByText("Added 472 old messages").waitFor({ timeout: 30_000 })
+  await view("progress")
+  await page.keyboard.press("Escape")
   await dialog.waitFor({ state: "detached" })
-  await discover()
-  await open("Lantern")
-  await view("login")
-  await field("IRC username").fill("silt-user")
-  await button("Choose channels").click()
-  assert(await check("#beacon").isChecked())
-  const detached = check("#berth · Parted · Detached")
-  assert(!await detached.isChecked())
-  await detached.click()
-  await view("channels")
-  await confirm()
-  await view("review")
-  await switchToDirect("Lantern", true)
+  await page.click(".add-network")
+  await dialog.getByRole("button", { name: /^Import from soju/ }).click()
+  await button("Try again · Harbor").click()
+  const trustIt = check(trust)
+  await trustIt.waitFor()
+  assert(!await trustIt.isChecked())
+  await view("retry")
+  const pin = result.retry[0].certificate.match(/[a-f0-9]{64}/)[0]
+  const server = await (async () => {
+    await section("Harbor", "Connection details").click()
+    return inRow("Harbor", "IRC server").inputValue()
+  })()
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await page.route("**/api/soju/moves", async route => {
+    await held
+    await route.fulfill({ status: 400, json: { error: "Late" } })
+  }, { times: 1 })
+  const slow = page.waitForRequest("**/api/soju/moves")
+  await button("Move 1 network").click()
+  await slow
   await button("Back").click()
-  await check("Enter channel keys").click()
-  const key = field("Key for #berth")
-  assert(await key.evaluate(node => node.hasAttribute("data-masked")))
-  await key.fill("ticket")
-  await field("Other channels").fill("#extra")
-  await confirm()
-  const lantern = await switchToDirect("Lantern")
-  assert.equal(imported.id, lantern)
+  const late = page.waitForResponse("**/api/soju/moves")
+  release()
+  await late
+  await button("Try again · Harbor").click()
+  await trustIt.waitFor()
+  assert.equal(await dialog.locator(".form-error[data-shown]").count(), 0)
+  await trustIt.click()
+  const again = await start("Move 1 network")
+  assert.deepEqual([again.sent.network, again.sent.pins], [harbor, [pin]])
+  await dialog.getByText("2 networks moved.", { exact: true }).waitFor({ timeout: 30_000 })
+  await view("moved")
+  assert.deepEqual((await settings(harbor)).pins, [pin])
+  await button("Import more networks").click()
+  await field("Server").waitFor()
+  assert.equal(await field("Password").inputValue(), "")
   await discover()
-  assert.equal(await move("Lantern").count(), 0)
-  assert(await button("Import 0 networks").isDisabled())
+  await view("done")
+  assert(await button("Import networks").isDisabled())
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({ state: "detached" })
+  const willow = await certificates(server, pin)
+  for (const name of ["Lantern", "Harbor"]) await resume(name)
   const remaining = problems.filter(problem => !problem.includes("status of 400") && !problem.includes("Service Worker registration blocked"))
   assert.deepEqual(remaining, [])
   for (const id of [harbor, lantern, willow]) {

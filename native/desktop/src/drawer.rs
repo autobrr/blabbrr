@@ -12,6 +12,7 @@ pub enum Screen {
     Emoji,
     Shortcuts,
     Quiet(Option<u64>),
+    Chats,
     Search,
     Settings,
     Themes,
@@ -45,6 +46,7 @@ impl Screen {
             Self::Shortcuts => layout::SHORTCUTS_TITLE,
             Self::Quiet(None) => layout::QUIET_TITLE,
             Self::Quiet(Some(_)) => layout::TEMPORARY_MUTE,
+            Self::Chats => layout::TOOL_MANAGEDIRECT,
             Self::Search => layout::TOOL_SEARCH,
             Self::Settings => layout::TOOL_SETTINGS,
             Self::Themes => layout::THEME_TITLE,
@@ -135,12 +137,12 @@ pub struct Form {
     pub invite_revision: String,
     pub picker: appearance::Picker,
     section: Option<layout::Section>,
+    pub font_trial: Option<String>,
     pub account: settings::AccountForm,
     pub destination: settings::DestinationEditor,
     pub switching: HashMap<u64, u64>,
     pub example_time: i64,
     pub jump_choice: String,
-    pub skipped: std::collections::HashSet<String>,
     pub deferred: Option<u64>,
     pub(super) search_load: search::Load,
     pub refresh_at: Option<f64>,
@@ -209,12 +211,16 @@ impl Form {
 
 impl Window {
     pub(crate) fn check_mark(&self, on: bool) -> El {
+        self.edged_check_mark(on, edge())
+    }
+
+    fn edged_check_mark(&self, on: bool, edge: Color) -> El {
         let rem = self.rem();
         let mut check = row()
             .size(rem, rem)
             .center()
             .radius(0.25 * rem)
-            .border(1., edge())
+            .border(1., edge)
             .fill(if on { blue() } else { bg() });
         if on {
             check = check.child(rune::icon(&chrome::CHECK, rem).color(bg()))
@@ -223,7 +229,19 @@ impl Window {
     }
 
     pub(crate) fn form_check(&self, key: &str, label: &str, on: bool) -> El {
+        self.edged_form_check(key, label, on, edge(), false)
+    }
+
+    pub(crate) fn edged_form_check(
+        &self,
+        key: &str,
+        label: &str,
+        on: bool,
+        edge: Color,
+        disabled: bool,
+    ) -> El {
         let rem = self.rem();
+        let mark = self.edged_check_mark(on, edge).key(format!("mark-{key}"));
         group()
             .key(key.to_owned())
             .gap(0.6 * rem)
@@ -232,7 +250,8 @@ impl Window {
             .label(label)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .child(self.check_mark(on).key(format!("mark-{key}")))
+            .disabled(disabled)
+            .child(settings::dimmed(mark, disabled))
             .child(
                 settings::body_text(label, 0.875 * rem, 500., foreground())
                     .font(TextStyle::new(0.875 * rem, 500.).lh(0.875 * rem))
@@ -339,6 +358,7 @@ impl Window {
             self.close_destination();
         }
         self.form.account = settings::AccountForm::default();
+        self.form.font_trial = None;
         self.form.section = section;
         if section == Some(layout::Section::Storage) {
             self.chat
@@ -373,7 +393,10 @@ impl Window {
         let previous = self.screen;
         let networks = self.form.section == Some(layout::Section::Networks);
         let alerts = self.form.section == Some(layout::Section::Notifications);
-        let returning = (networks || alerts && self.screen == Screen::Quiet(None))
+        let looks = self.form.section == Some(layout::Section::Appearance);
+        let returning = (networks
+            || alerts && self.screen == Screen::Quiet(None)
+            || looks && self.screen == Screen::Themes)
             && self.screen != Screen::Settings
             && screen == Screen::None;
         let nested = matches!(
@@ -386,6 +409,8 @@ impl Window {
         self.form = Form::default();
         if alerts && (returning || screen == Screen::Quiet(None)) {
             self.choose_section(Some(layout::Section::Notifications));
+        } else if looks && (returning || screen == Screen::Themes) {
+            self.choose_section(Some(layout::Section::Appearance));
         } else if returning || (networks && nested) {
             self.choose_section(Some(layout::Section::Networks));
         }
@@ -440,6 +465,10 @@ impl Window {
                     self.form.set("operator-name", &prompt.name);
                     self.focus_operator(tx);
                 }
+            }
+            Screen::Chats => {
+                self.chat.manage_chats();
+                tx.focus("close", false);
             }
             Screen::Conversation { .. } => tx.focus("conversation-name", false),
             Screen::Topic(_) => tx.focus("close", false),
@@ -517,7 +546,10 @@ impl Window {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
-        } else if matches!(self.overlay, Some(menus::Overlay::Delete { .. })) {
+        } else if matches!(
+            self.overlay,
+            Some(menus::Overlay::Delete { .. } | menus::Overlay::Reset { .. })
+        ) {
             self.people_filter.clear();
             self.screen = Screen::None;
             tx.instant();
@@ -610,6 +642,7 @@ impl Window {
             Screen::Shortcuts => Some(layout::SHORTCUTS),
             Screen::Quiet(_) => Some(layout::QUIET),
             Screen::Setup | Screen::Soju | Screen::Add => Some(layout::SETUP),
+            Screen::Chats => Some(layout::CHATS),
             Screen::Operator => Some(layout::OPERATOR),
             Screen::Conversation { .. } => Some(layout::CONVERSATION),
             Screen::Network(_) => Some(layout::EDIT_NETWORK),
@@ -707,6 +740,10 @@ impl Window {
             return backdrop
                 .justify_end()
                 .child(self.soju_drawer(drawer.max_h(h), small));
+        }
+        if self.screen == Screen::Chats {
+            let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };
+            return backdrop.child(self.chats_drawer(drawer, small));
         }
         if matches!(self.screen, Screen::Setup | Screen::Soju) {
             let drawer = if small { drawer.h(h) } else { drawer.max_h(h) };

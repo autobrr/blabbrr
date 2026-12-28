@@ -14,6 +14,7 @@ export function paletteGroups(
   docking: Docking | null,
   wording: Wording,
   mode: Preferences["unreadBadges"] = "all",
+  canManage = false,
 ) {
   const byId = new Map(networks.map(network => [network.id, network]))
   const rooms = placesFor(score, buffers, networks, active, text).map(({ buffer, network, title, value }) => ({
@@ -27,7 +28,7 @@ export function paletteGroups(
     ...roomActivity(buffer, byId.get(buffer.network), mode),
   }))
   const unread = buffers.some(room => unreadConversation(room, byId.get(room.network)))
-  const commands = actions(score, text, channel, docking, unread, wording).map(item => ({ ...item, glyph: item.key }))
+  const commands = actions(score, text, channel, docking, unread, wording, canManage).map(item => ({ ...item, glyph: item.key }))
   return [
     { heading: "Go to", items: rooms },
     { heading: "Do", items: commands },

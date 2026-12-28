@@ -11,17 +11,19 @@ import (
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/history"
 	"github.com/s0up4200/blabbrr/internal/ircconn"
 )
 
 const sojuClient = "blabbrr"
 
 type SojuLogin struct {
-	pins     string
-	Address  string
-	TLS      bool
-	Username string
-	Password string
+	pins          string
+	allowOutdated bool
+	Address       string
+	TLS           bool
+	Username      string
+	Password      string
 }
 
 type SojuNetwork struct {
@@ -32,6 +34,31 @@ type SojuNetwork struct {
 	Nick   string `json:"nick"`
 	State  string `json:"state"`
 	Added  bool   `json:"added"`
+
+	Network domain.NetworkID `json:"network,omitzero"`
+	History SojuHistory      `json:"history,omitzero"`
+}
+
+type SojuHistory string
+
+const (
+	SojuHistoryAvailable SojuHistory = "available"
+	SojuHistoryOffline   SojuHistory = "offline"
+	SojuHistoryMemory    SojuHistory = "memory"
+)
+
+const upgradeSoju = "Upgrade soju to 0.6.0 or newer before importing or moving networks. Existing connections will keep working."
+
+var errSojuOutdated = fmt.Errorf("%w: %s", ErrInvalid, upgradeSoju)
+
+func (b *Bouncer) requireLiveSoju(running *network) error {
+	b.mu.RLock()
+	session := running.session
+	b.mu.RUnlock()
+	if session != nil && session.OutdatedSoju() {
+		return errSojuOutdated
+	}
+	return nil
 }
 
 func (b *Bouncer) SojuNetworks(ctx context.Context, login SojuLogin) ([]SojuNetwork, error) {
@@ -43,19 +70,39 @@ func (b *Bouncer) SojuNetworks(ctx context.Context, login SojuLogin) ([]SojuNetw
 	networks := make([]SojuNetwork, 0, len(found))
 	for _, upstream := range found {
 		moved := taken.moved[sojuOrigin(login, upstream.ID)]
+		added := taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))]
+		var old SojuHistory
+		if added != 0 && !moved {
+			if old, err = b.sojuHistory(ctx, added); err != nil {
+				return nil, err
+			}
+		}
 		networks = append(networks, SojuNetwork{
 			ID: upstream.ID, Direct: moved,
 			Name:  upstream.Name,
 			Host:  hostOf(upstream),
 			Nick:  upstream.Nick,
 			State: upstream.State,
-			Added: moved || taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))],
+			Added: moved || added != 0,
+
+			Network: added,
+			History: old,
 		})
 	}
 	return networks, nil
 }
 
-func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []string) ([]domain.NetworkStatus, error) {
+func (b *Bouncer) sojuHistory(ctx context.Context, network domain.NetworkID) (SojuHistory, error) {
+	switch _, err := b.reader.Backfill(ctx, network); {
+	case errors.Is(err, history.ErrNothingReserved):
+		return SojuHistoryOffline, nil
+	case err != nil:
+		return "", err
+	}
+	return SojuHistoryAvailable, nil
+}
+
+func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []string, old bool) ([]domain.NetworkStatus, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("%w: pick at least one network to import", ErrInvalid)
 	}
@@ -74,7 +121,7 @@ func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []strin
 		if !known {
 			return nil, fmt.Errorf("%w: soju has no network named %q", ErrInvalid, name)
 		}
-		if taken.moved[sojuOrigin(login, upstream.ID)] || taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))] {
+		if taken.moved[sojuOrigin(login, upstream.ID)] || taken.accounts[strings.ToLower(sojuAccount(login.Username, upstream.Name))] != 0 {
 			continue
 		}
 		configs = append(configs, sojuConfig(login, upstream, taken.names))
@@ -86,6 +133,11 @@ func (b *Bouncer) ImportSoju(ctx context.Context, login SojuLogin, names []strin
 			return statuses, err
 		}
 		statuses = append(statuses, status)
+		if old {
+			if _, err := b.BringOldMessages(ctx, status.ID); err != nil {
+				return statuses, err
+			}
+		}
 	}
 	return statuses, nil
 }
@@ -96,21 +148,21 @@ func sojuOrigin(login SojuLogin, network string) string {
 
 type sojuTaken struct {
 	moved    map[string]bool
-	accounts map[string]bool
+	accounts map[string]domain.NetworkID
 	names    map[string]bool
 }
 
 func (b *Bouncer) sojuTaken() sojuTaken {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	taken := sojuTaken{moved: make(map[string]bool), accounts: make(map[string]bool, len(b.networks)), names: make(map[string]bool, len(b.networks))}
+	taken := sojuTaken{moved: make(map[string]bool), accounts: make(map[string]domain.NetworkID, len(b.networks)), names: make(map[string]bool, len(b.networks))}
 	for _, running := range b.networks {
 		if running.config.FromSoju != "" {
 			taken.moved[running.config.FromSoju] = true
 		}
 		bound, _, _ := strings.Cut(running.config.Account, "@")
 		if strings.Contains(bound, "/") {
-			taken.accounts[strings.ToLower(bound)] = true
+			taken.accounts[strings.ToLower(bound)] = running.id
 		}
 		taken.names[strings.ToLower(running.config.Name)] = true
 	}
@@ -119,8 +171,11 @@ func (b *Bouncer) sojuTaken() sojuTaken {
 
 func sojuConfig(login SojuLogin, upstream ircconn.BouncerNetwork, names map[string]bool) domain.NetworkConfig {
 	name := upstream.Name
-	if names[strings.ToLower(name)] {
-		name += " (soju)"
+	for i := 1; names[strings.ToLower(name)]; i++ {
+		name = upstream.Name + " (soju)"
+		if i > 1 {
+			name = fmt.Sprintf("%s (soju %d)", upstream.Name, i)
+		}
 	}
 	names[strings.ToLower(name)] = true
 	return domain.NetworkConfig{
@@ -156,7 +211,7 @@ func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ir
 	if login.Password == "" {
 		return nil, fmt.Errorf("%w: soju needs the password of that user", ErrInvalid)
 	}
-	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Pins: strings.Fields(login.pins), ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
+	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Pins: strings.Fields(login.pins), ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password, AllowOutdated: login.allowOutdated})
 	if err == nil {
 		return found, nil
 	}
@@ -164,6 +219,8 @@ func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ir
 		return nil, fmt.Errorf("%w: blabbrr could not reach %s: %w", ErrInvalid, login.Address, dial.Err)
 	}
 	switch {
+	case errors.Is(err, ircconn.ErrSojuOutdated):
+		return nil, errSojuOutdated
 	case errors.Is(err, ircconn.ErrLoginRefused):
 		return nil, fmt.Errorf("%w: soju did not accept that username and password", ErrInvalid)
 	case errors.Is(err, ircconn.ErrNotABouncer):

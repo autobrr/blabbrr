@@ -10,6 +10,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func openSQLite(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+}
+
 func SQLite(t *testing.T, sqlText string) string {
 	t.Helper()
 	name := "history #1?.sqlite"
@@ -17,7 +21,7 @@ func SQLite(t *testing.T, sqlText string) string {
 		name = "history #1.sqlite"
 	}
 	path := filepath.Join(t.TempDir(), name)
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(path), "temp.sqlite"))
+	db, err := openSQLite(filepath.Join(filepath.Dir(path), "temp.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,16 +38,15 @@ func SQLite(t *testing.T, sqlText string) string {
 	return path
 }
 
-func Backup(t *testing.T, path string) string {
+// Alter runs SQL on a database that something else has open.
+func Alter(t *testing.T, path, sqlText string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	db, err := openSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	backup := filepath.Join(t.TempDir(), "backup.db")
-	if _, err := db.ExecContext(t.Context(), "VACUUM INTO ?", backup); err != nil {
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), sqlText); err != nil {
 		t.Fatal(err)
 	}
-	return backup
 }

@@ -29,6 +29,7 @@ struct Palette {
     shadow_md: &'static [Layer],
     shadow_lg: &'static [Layer],
     brand: &'static str,
+    chat: Typeface,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SidebarColors {
@@ -176,6 +177,7 @@ pub(super) fn style_key(rem: f32) -> impl std::hash::Hash + Copy {
         theme.id,
         theme.accent_id,
         theme.light,
+        theme.chat.0,
         rem.to_bits(),
         rune::text::font_epoch(),
     )
@@ -280,7 +282,16 @@ pub fn catalog() -> &'static [Value] {
         THEMES.get_or_init(|| serde_json::from_str(layout::THEMES).expect("web theme catalog"));
     items(data)
 }
-thread_local! {static LIGHT:Cell<bool>=const { Cell::new(false) };}
+thread_local! {
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
+    static SYSTEM_DARK: Cell<bool> = const { Cell::new(false) };
+}
+pub fn system_dark() -> bool {
+    SYSTEM_DARK.get()
+}
+pub(super) fn chat_font() -> Typeface {
+    THEME.get().chat
+}
 pub fn selected(settings: &Value) -> &'static Value {
     catalog()
         .iter()
@@ -326,6 +337,14 @@ impl Typeface {
         Self(rune::Family::Named(sans(&theme["colors"][scheme(theme)])))
     }
 
+    pub(super) fn chat(id: &str) -> Self {
+        layout::CHAT_FONTS
+            .iter()
+            .find(|(known, _)| *known == id)
+            .and_then(|(_, family)| *family)
+            .map_or_else(Self::default, |family| Self(rune::Family::Named(family)))
+    }
+
     pub(super) fn style(self, size: f32, weight: f32) -> TextStyle {
         TextStyle::new(size, weight).family(self.0)
     }
@@ -344,6 +363,10 @@ impl Typeface {
 }
 
 pub fn parse(value: &str) -> Option<Color> {
+    parse_as(value, rune::oklch)
+}
+
+fn parse_as(value: &str, oklch: fn(f32, f32, f32) -> Color) -> Option<Color> {
     if let Some(hex) = value.strip_prefix('#') {
         return u32::from_str_radix(hex, 16).ok().map(Color::srgb);
     }
@@ -352,7 +375,7 @@ pub fn parse(value: &str) -> Option<Color> {
         .strip_suffix(')')?
         .split_whitespace()
         .map(str::parse::<f32>);
-    Some(rune::oklch(
+    Some(oklch(
         parts.next()?.ok()?,
         parts.next()?.ok()?,
         parts.next()?.ok()?,
@@ -363,6 +386,7 @@ pub fn use_theme(
     dark: bool,
     appearance: Option<&blabbrr_core::Appearance>,
 ) -> El {
+    SYSTEM_DARK.set(dark);
     LIGHT.set(settings["light"].as_bool().unwrap_or(!dark));
     let theme = appearance
         .and_then(|panel| catalog().iter().find(|t| t["id"] == panel.shown))
@@ -375,17 +399,19 @@ pub fn use_theme(
         .iter()
         .find(|v| v["id"] == settings["variations"][id])
         .or_else(|| variations.first());
-    let color = |key: &str| {
+    let read = |key: &str, oklch: fn(f32, f32, f32) -> Color| {
         let value = string(&colors[key]);
         let raw = if value == "variation" {
             string(&choice.expect("theme variation")[mode])
         } else {
             value
         };
-        parse(raw).unwrap_or_else(|| panic!("invalid {mode} theme color {id} {key}: {raw}"))
+        parse_as(raw, oklch)
+            .unwrap_or_else(|| panic!("invalid {mode} theme color {id} {key}: {raw}"))
     };
+    let color = |key: &str| read(key, rune::oklch);
     let readable = |key: &str, light: f32, dark: f32| {
-        let mut lab = color(key).to_oklab();
+        let mut lab = read(key, rune::oklch_wide).to_oklab();
         lab[0] = if mode == "light" {
             lab[0].min(light)
         } else {
@@ -404,11 +430,12 @@ pub fn use_theme(
         shadow_md,
         shadow_lg,
         brand: string(&colors["brand"]),
+        chat: Typeface::chat(string(&settings["chatFont"])),
         light: mode == "light",
         bg: color("background"),
         fg: color("foreground"),
         danger: color("destructive"),
-        danger_ink: color("destructive-foreground"),
+        danger_ink: readable("destructive", 0.52, 0.72),
         primary: color("primary"),
         primary_ink: color("primary-foreground"),
         accent: readable("primary", 0.52, 0.72),

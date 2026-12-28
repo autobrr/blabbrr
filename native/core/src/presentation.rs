@@ -266,6 +266,7 @@ pub enum ComposerBody {
         placeholder: String,
         hint: String,
         reply: Option<Box<ReplyBar>>,
+        blocked: Option<String>,
         attach: Option<AttachControl>,
     },
 }
@@ -313,24 +314,32 @@ pub struct QuoteChoice {
 pub(super) struct CachedComposer {
     text: String,
     prefix: Option<String>,
+    reply: Option<PendingReply>,
     panel: ComposerPanel,
 }
 
 impl Chat {
-    pub fn composer(&self, text: &str, prefix: Option<&str>) -> Option<ComposerPanel> {
+    pub fn composer(
+        &self,
+        text: &str,
+        reply: Option<(&PendingReply, &str)>,
+    ) -> Option<ComposerPanel> {
+        let (reply, prefix) = reply.unzip();
         let mut cache = self.composer_cache.borrow_mut();
         if let Some(prior) = cache.as_ref()
             && prior.text == text
             && prior.prefix.as_deref() == prefix
+            && prior.reply.as_ref() == reply
         {
             return Some(prior.panel.clone());
         }
         let panel = self.query::<Option<ComposerPanel>>(
-            json!({"kind":"composer","text":text,"prefix":prefix}),
+            json!({"kind":"composer","text":text,"prefix":prefix,"reply":reply}),
         )?;
         *cache = Some(CachedComposer {
             text: text.into(),
             prefix: prefix.map(String::from),
+            reply: reply.cloned(),
             panel: panel.clone(),
         });
         Some(panel)
@@ -374,6 +383,7 @@ pub struct Appearance {
     pub swatch: String,
     pub variation: Option<String>,
     pub modes: ThemeModes,
+    pub scope: Option<String>,
 }
 
 impl Chat {
@@ -443,12 +453,24 @@ impl Palette {
     }
 }
 
+#[derive(Default, serde::Serialize)]
+pub struct Collapsed {
+    pub pinned: bool,
+    pub direct: bool,
+    pub following: bool,
+    pub muted: bool,
+    pub networks: Vec<u64>,
+}
+
 impl Chat {
     pub fn quiet_panel(&self, room: Option<u64>) -> QuietPanel {
         self.query(json!({"kind":"quiet","room":room}))
     }
     pub fn unread_target(&self, backwards: bool) -> Option<(u64, u64)> {
         self.query(json!({"kind":"unreadTarget","backwards":backwards}))
+    }
+    pub fn conversation_target(&self, collapsed: &Collapsed, backwards: bool) -> Option<u64> {
+        self.query(json!({"kind":"conversationTarget","collapsed":collapsed,"backwards":backwards}))
     }
     pub fn palette(&self, query: &str, docking: Option<(bool, Option<bool>)>) -> Palette {
         let docking =
@@ -470,6 +492,8 @@ pub struct SojuPanel {
     pub title: String,
     pub back: String,
     pub hint: String,
+    #[serde(default)]
+    pub failed: bool,
     pub action: String,
     pub disabled: bool,
     #[serde(flatten)]
@@ -483,12 +507,102 @@ pub enum SojuBody {
         fields: Vec<SojuField>,
         tls: bool,
     },
-    Picker {
+    Picker(Box<SojuPicker>),
+    Progress {
         list: String,
-        rows: Vec<SojuRow>,
-        names: Vec<String>,
+        rows: Vec<SojuProgress>,
         another: String,
+        summary: String,
+        starts: bool,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SojuPicker {
+    pub list: String,
+    pub rows: Vec<SojuRow>,
+    pub another: String,
+    pub close: String,
+    pub ways: Option<SojuWays>,
+    pub history: Option<SojuCheck>,
+    pub history_note: String,
+    pub password_hint: String,
+    pub issue: Option<SojuIssue>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuCheck {
+    pub key: String,
+    pub label: String,
+    pub hint: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuWays {
+    pub key: String,
+    pub label: String,
+    pub hint: String,
+    pub choices: Vec<SojuWay>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuWay {
+    pub value: String,
+    pub label: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SojuIssue {
+    pub field: String,
+    pub section: String,
+    pub reason: String,
+    pub note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SojuControl {
+    Input(SetupInput),
+    Check(SojuCheck),
+    Hint { key: String, text: String },
+    Certificate { key: String, text: String },
+}
+
+#[derive(Deserialize)]
+pub struct SojuItem {
+    #[serde(default)]
+    pub nested: bool,
+    #[serde(flatten)]
+    pub control: SojuControl,
+}
+
+#[derive(Deserialize)]
+pub struct SojuSection {
+    pub key: String,
+    pub label: String,
+    pub open: bool,
+    pub controls: Vec<SojuItem>,
+}
+
+#[derive(Deserialize)]
+pub struct SojuReview {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+pub struct SojuProgress {
+    pub network: u64,
+    pub name: String,
+    pub detail: String,
+    pub notes: Vec<String>,
+    pub mark: String,
+    pub retry: String,
+    pub moves: bool,
+    pub get: String,
 }
 
 #[derive(Deserialize)]
@@ -500,14 +614,26 @@ pub enum SojuField {
 
 #[derive(Deserialize)]
 pub struct SojuRow {
-    pub id: Option<String>,
-    #[serde(rename = "move")]
-    pub move_label: String,
+    pub key: String,
     pub name: String,
-    pub host: String,
+    pub network: u64,
     pub checked: bool,
-    pub added: bool,
+    pub selectable: bool,
+    pub choice: bool,
     pub detail: String,
+    pub status: String,
+    pub note: String,
+    pub get: String,
+    pub review: Option<SojuReview>,
+    pub controls: Vec<SojuItem>,
+    pub sections: Vec<SojuSection>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct SojuDraft {
+    pub source: String,
+    pub offers: Value,
+    pub fields: std::collections::HashMap<String, String>,
 }
 
 #[derive(Default, Deserialize, Clone)]
@@ -574,14 +700,12 @@ impl Chat {
         self.query(json!({"kind":"directMove","draft":draft,"working":working}))
     }
 
-    pub fn soju_panel(
-        &self,
-        networks: &Value,
-        username: &str,
-        skipped: &std::collections::HashSet<String>,
-        working: bool,
-    ) -> Option<SojuPanel> {
-        self.query(json!({"kind":"soju","networks":networks,"username":username,"skipped":skipped,"working":working}))
+    pub fn soju_progress(&self) -> Option<SojuPanel> {
+        self.query(json!({"kind":"sojuProgress"}))
+    }
+
+    pub fn soju_panel(&self, draft: Option<&SojuDraft>, working: bool) -> Option<SojuPanel> {
+        self.query(json!({"kind":"soju","draft":draft,"working":working}))
     }
 }
 
@@ -755,6 +879,25 @@ pub struct SettingsItem {
     pub id: layout::Section,
     pub title: String,
     pub summary: String,
+}
+
+#[derive(Deserialize)]
+pub struct ChatFontPanel {
+    pub choices: Vec<FontChoice>,
+    pub saved: String,
+    pub selected: String,
+    pub shown: String,
+    pub trying: bool,
+    pub ready: bool,
+    pub keep: String,
+    pub lines: Vec<Message>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+pub struct FontChoice {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Deserialize)]
@@ -965,11 +1108,18 @@ impl Chat {
         size: usize,
         device: DeviceState,
         now: i64,
+        look: &Value,
     ) -> Option<SettingsPanel> {
         self.query(
             json!({"kind":"settings", "chosen":chosen, "split":split, "size":size,
-            "device":device, "now":now}),
+            "device":device, "now":now, "look":look}),
         )
+    }
+
+    /// Fonts come with the app, so a font on trial is ready at once.
+    pub fn chat_font(&self, saved: &str, trial: Option<&str>, now: i64) -> Option<ChatFontPanel> {
+        let trial = trial.map(|id| json!({"id":id, "status":"ready"}));
+        self.query(json!({"kind":"chatFont", "saved":saved, "trial":trial, "now":now}))
     }
 }
 
@@ -1119,8 +1269,8 @@ pub struct QuietChoice {
 
 #[derive(Deserialize)]
 pub struct RoomMenu {
-    pub up: Option<u64>,
-    pub down: Option<u64>,
+    pub up: Option<Value>,
+    pub down: Option<Value>,
     pub pinned: bool,
     pub groups: Vec<Vec<CommandItem<RoomCommand>>>,
     pub mute: RoomMute,
@@ -1134,6 +1284,89 @@ pub struct DeletionPrompt {
     pub cancel: String,
     pub confirm: DeletionConfirm,
     pub ready: bool,
+}
+
+#[derive(Deserialize)]
+pub struct OrderReset {
+    pub title: String,
+    pub warning: String,
+    pub cancel: String,
+    pub confirm: DeletionConfirm,
+}
+
+#[derive(Deserialize)]
+pub struct DirectChats {
+    pub title: String,
+    pub hint: String,
+    pub list: String,
+    pub empty: String,
+    pub find: String,
+    pub networks: Option<ChatNetworks>,
+    pub none: String,
+    pub hidden: String,
+    pub rows: Vec<DirectChat>,
+    pub all: ChatSelection,
+    pub clear: ChatSelection,
+    pub action: String,
+    pub disabled: bool,
+    pub result: String,
+    pub prompt: Option<ClosePrompt>,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct ChatView {
+    pub network: Option<u64>,
+    pub text: String,
+    pub accepted: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetworks {
+    pub label: String,
+    pub choices: Vec<ChatNetwork>,
+}
+
+#[derive(Deserialize)]
+pub struct ChatNetwork {
+    pub id: Option<u64>,
+    pub label: String,
+    pub checked: bool,
+}
+
+#[derive(Deserialize)]
+pub struct DirectChat {
+    pub id: u64,
+    pub name: String,
+    pub network: String,
+    pub activity: String,
+    pub detail: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ChatSelection {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ClosePrompt {
+    pub title: String,
+    pub counts: String,
+    pub warning: String,
+    pub drafts: Option<DraftConsent>,
+    pub disabled: bool,
+    pub cancel: String,
+    pub confirm: String,
+}
+
+#[derive(Deserialize)]
+pub struct DraftConsent {
+    pub label: String,
+    pub rooms: Vec<u64>,
+    pub checked: bool,
 }
 
 #[derive(Deserialize)]
@@ -1239,8 +1472,20 @@ impl Chat {
     pub fn nick_actions(&self, nick: &str) -> Vec<NickAction> {
         self.query(json!({"kind":"nickActions","nick":nick}))
     }
-    pub fn room_menu(&self, room: u64) -> Option<RoomMenu> {
-        self.query(json!({"kind":"roomMenu","id":room}))
+    pub fn conversation_drag(&self, id: u64, collapsed: &Collapsed) -> Option<ConversationDrag> {
+        self.query(json!({"kind":"conversationDrag","id":id,"collapsed":collapsed}))
+    }
+    pub fn conversation_drop(
+        &self,
+        id: u64,
+        collapsed: &Collapsed,
+        list: &str,
+        index: usize,
+    ) -> Option<ConversationDrop> {
+        self.query(json!({"kind":"conversationDrop","id":id,"collapsed":collapsed,"list":list,"index":index}))
+    }
+    pub fn room_menu(&self, room: u64, collapsed: &Collapsed) -> Option<RoomMenu> {
+        self.query(json!({"kind":"roomMenu","id":room,"collapsed":collapsed}))
     }
     pub fn deletion(&self, room: u64, messages: Option<u64>) -> Option<DeletionPrompt> {
         self.query(json!({"kind":"deletion","id":room,"messages":messages}))
@@ -1380,6 +1625,39 @@ pub(super) struct SidebarBadges {
 }
 
 #[derive(Deserialize)]
+pub struct ArrangeLabels {
+    pub empty: String,
+}
+
+#[derive(Deserialize)]
+pub struct DropTarget {
+    pub list: String,
+    pub rooms: Vec<u64>,
+    pub next: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct ConversationDrag {
+    pub targets: Vec<DropTarget>,
+    pub lifted: String,
+    pub back: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum ConversationDrop {
+    Refused {
+        refusal: String,
+    },
+    Move {
+        #[serde(rename = "move")]
+        change: Value,
+        over: String,
+        dropped: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NetworkBadges {
     server_badge: Option<Badge>,
@@ -1400,6 +1678,8 @@ pub struct Sidebar {
     pub unread: Vec<u64>,
     pub pinned: Vec<usize>,
     pub direct: Vec<usize>,
+    pub direct_menu: Vec<Vec<CommandItem<NetworkCommand>>>,
+    pub arrange: Option<ArrangeLabels>,
     pub pinned_badge: Option<Badge>,
     pub direct_badge: Option<Badge>,
     pub networks_badge: Option<Badge>,
@@ -1459,6 +1739,7 @@ pub struct CommandItem<C> {
     pub command: C,
     pub label: String,
     pub destructive: bool,
+    pub checked: Option<bool>,
 }
 
 impl Chat {
@@ -1467,6 +1748,12 @@ impl Chat {
     }
     pub fn network_menu(&self, id: u64, folded: bool) -> Vec<Vec<CommandItem<NetworkCommand>>> {
         self.query(json!({"kind":"networkMenu", "id":id, "folded":folded}))
+    }
+    pub fn order_reset(&self, channels_of: Option<u64>) -> Option<OrderReset> {
+        self.query(json!({"kind":"orderReset","channelsOf":channels_of}))
+    }
+    pub fn direct_chats(&self, drafts: &[u64], view: &ChatView) -> Option<DirectChats> {
+        self.query(json!({"kind":"directChats","drafts":drafts,"view":view}))
     }
     pub fn network_order(&self, id: u64, over: u64) -> Option<Vec<u64>> {
         self.query(json!({"kind":"order", "id":id, "over":over}))

@@ -20,7 +20,12 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{})
+	archive := simnet.OldChats("silt")
+	archive.TextLogs = true
+	server, err := simnet.Listen(ctx, "127.0.0.1:0", simnet.Options{
+		Accounts:  map[string]string{"silt": "correct horse battery"},
+		Upstreams: []simnet.Upstream{{Name: "Lantern", Host: "irc.lantern.test", Port: 6697, Nick: "silt", State: "connected", Channels: []string{"#workshop [joined]"}, Archive: archive}},
+	})
 	if err != nil {
 		return err
 	}

@@ -2,7 +2,7 @@
 
 blabbrr can share its direct IRC connection with one autobrr client per network. The listener is off by default. autobrr can read new channel messages but cannot send commands upstream or fetch history. A full queue, a failed history write or a delay of more than two seconds closes the feed. A reconnect starts with live announcements. Anything missed stays out of autobrr.
 
-If the network uses soju, [switch it to direct IRC](irc.md#switch-from-soju-to-direct-irc) first. On a server with several users, pass `--user NAME` to the grant and revoke commands.
+If the network uses soju, [move it to blabbrr](irc.md#switch-from-soju-to-direct-irc) first. On a server with several users, pass `--user NAME` to the grant and revoke commands.
 
 ## Share a network
 

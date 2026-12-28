@@ -98,6 +98,7 @@ func TestFeedDropsOnStorageFailureOrOverloadWithoutLosingChat(t *testing.T) {
 		t.Run(which, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b, sink, password := feedFixture(t)
+				before := savedHead(t, b)
 				feed := openFeedFixture(t, b, sink, password)
 				ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 				defer cancel()
@@ -137,8 +138,8 @@ func TestFeedDropsOnStorageFailureOrOverloadWithoutLosingChat(t *testing.T) {
 				if err := feed.RecordInterruption(); err != "autobrr: "+reason {
 					t.Fatalf("interruption reason %v, want %q", err, reason)
 				}
-				if head != domain.MessageID(total+1) || feed.Err() == nil {
-					t.Fatalf("head=%d, wanted %d and a terminal error, got %v", head, total+1, feed.Err())
+				if head != before+domain.MessageID(total+1) || feed.Err() == nil {
+					t.Fatalf("head=%d, wanted %d and a terminal error, got %v", head-before, total+1, feed.Err())
 				}
 			})
 		})
@@ -357,6 +358,7 @@ func TestFeedCatchesUpOnAFreshBurstAfterTheWriterStalls(t *testing.T) {
 func TestFeedDropsOldMessagesAndResumesWithoutReplayingTheGap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, sink, password := feedFixture(t)
+		before := savedHead(t, b)
 		old := openFeedFixture(t, b, sink, password)
 		ctx := t.Context()
 		if err := old.Join(ctx, "#lounge"); err != nil {
@@ -375,7 +377,7 @@ func TestFeedDropsOldMessagesAndResumesWithoutReplayingTheGap(t *testing.T) {
 		}
 		send("first")
 		send("second")
-		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != 3 {
+		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != before+3 {
 			t.Fatal(head, err)
 		}
 		if old.RecordInterruption() != "autobrr: announcement too old" || len(old.Messages()) != 0 {
@@ -392,7 +394,7 @@ func TestFeedDropsOldMessagesAndResumesWithoutReplayingTheGap(t *testing.T) {
 		}
 		old.Close()
 		send("fresh")
-		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != 5 {
+		if head, err := perform(ctx, b, b.reader.Head); err != nil || head != before+5 {
 			t.Fatal(head, err)
 		}
 		if err := next.Check(ctx); err != nil {
@@ -409,12 +411,12 @@ func TestFeedDropsOldMessagesAndResumesWithoutReplayingTheGap(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
-		lines, done, err := b.reader.Since(ctx, 1, 6)
+		lines, done, err := b.reader.Since(ctx, before+1, 6)
 		if err != nil || !done || len(lines) != 4 {
 			t.Fatalf("history count=%d, complete=%t: %v", len(lines), done, err)
 		}
 		for i, text := range []string{"first", "second", "detached", "fresh"} {
-			if lines[i].Text != text || lines[i].ID != domain.MessageID(i+2) {
+			if lines[i].Text != text || lines[i].ID != before+domain.MessageID(i+2) {
 				t.Fatalf("lost or reordered line %d", i)
 			}
 		}

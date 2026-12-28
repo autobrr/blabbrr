@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, X } from "lucide-react"
-import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react"
+import { Fragment, useLayoutEffect, useState, type Dispatch, type SetStateAction } from "react"
 
 import type { Preset } from "@/protocol"
 
 import { checkedDay, Panel, SheetForm, useLookups, useSession } from "../kit"
 import { Button, Checkbox, Label } from "../primitives"
-import { directMove, networkSetup, trackerPanel, trackerWording, networkLabels } from "@/core/presentation"
+import { networkSetup, trackerPanel, trackerWording, networkLabels } from "@/core/presentation"
 import { SetupField } from "./SetupField"
-import { SojuImport, startSoju, type SojuState } from "./SojuImport"
+import { sojuBack, SojuImport, startSoju, type SojuState } from "./SojuImport"
 import { TrackerPicker } from "./TrackerPicker"
 
 type View = { readonly kind: "catalog" } | { readonly kind: "preset"; readonly preset: Preset } | { readonly kind: "soju"; state: SojuState; attempt: symbol }
@@ -24,57 +24,41 @@ function viewTitle(view: View): string {
   }
 }
 
-type Props = { readonly open: boolean; readonly onClose: () => void; readonly switching: Ref<boolean> }
+type Props = { readonly open: boolean; readonly onClose: () => void }
 
-export function SetupDialog({ open, onClose, switching }: Props) {
+export function SetupDialog({ open, onClose }: Props) {
   const [view, setView] = useState<View>({ kind: "catalog" })
   if (!open && view.kind !== "catalog") setView({ kind: "catalog" })
-  const saving = view.kind === "soju" && view.state.work.kind === "switching"
-  useImperativeHandle(switching, () => saving, [saving])
   return (
-    <Panel open={open} onClose={() => { if (!saving) onClose() }} name="setup" title={trackerPanel.title}>
-      <SetupBody onDone={onClose} view={view} setView={setView} saving={saving} />
+    <Panel open={open} onClose={onClose} name="setup" title={trackerPanel.title}>
+      <SetupBody onDone={onClose} view={view} setView={setView} />
     </Panel>
   )
 }
 
-type BodyProps = { onDone: () => void; view: View; setView: Dispatch<SetStateAction<View>>; saving: boolean }
+type BodyProps = { onDone: () => void; view: View; setView: Dispatch<SetStateAction<View>> }
 
-function SetupBody({ onDone, view, setView, saving }: BodyProps) {
+function SetupBody({ onDone, view, setView }: BodyProps) {
+  const session = useSession()
   const lookups = useLookups()
   const catalog = useQuery({ queryKey: ["presets"], queryFn: ({ signal }) => lookups.presets(signal), staleTime: Infinity, retry: false })
 
-  const move = view.kind === "soju" ? view.state.picker?.draft : undefined
-  const heading = move ? directMove.header(move) : null
-  const back = useRef<HTMLButtonElement>(null)
-  const stage = move?.fields["direct-stage"]
-  useLayoutEffect(() => {
-    if (stage) back.current?.focus({ preventScroll: true })
-  }, [stage])
-
-  const previous = () => {
-    if (view.kind !== "soju" || !view.state.picker || !move || !heading) {
-      setView({ kind: "catalog" })
-      return
-    }
-    const { login, picker: { networks, skipped } } = view.state
-    const picker = heading.previous ? { networks, skipped, draft: directMove.step(move, heading.previous) } : { networks, skipped }
-    setView({ ...view, state: { login, picker, work: { kind: "idle" } } })
-  }
+  const earlier = view.kind === "soju" ? sojuBack(view.state) : null
+  const previous = () => setView(view.kind === "soju" && earlier ? { ...view, state: earlier, attempt: Symbol() } : { kind: "catalog" })
 
   return (
     <>
       <header className="sheet-head">
         {view.kind !== "catalog" && (
-          <Button type="button" variant="ghost" size="icon" ref={back}
-            aria-label={heading ? directMove.backLabel(heading.previous) : trackerWording.back} disabled={saving} onClick={previous}>
+          <Button type="button" variant="ghost" size="icon"
+            aria-label={earlier ? "Back" : trackerWording.back} onClick={previous}>
             <ArrowLeft aria-hidden />
           </Button>
         )}
-        <p className={heading ? "sheet-title min-w-0 truncate" : "sheet-title"} aria-hidden={!heading} aria-live={heading ? "polite" : undefined}>
-          {heading?.title ?? viewTitle(view)}
+        <p className="sheet-title" aria-hidden>
+          {viewTitle(view)}
         </p>
-        <Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={saving} onClick={onDone}>
+        <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={onDone}>
           <X aria-hidden />
         </Button>
       </header>
@@ -101,7 +85,7 @@ function SetupBody({ onDone, view, setView, saving }: BodyProps) {
               {catalog.data.custom.name}
               <span className="text-xs font-normal text-muted-foreground">{catalog.data.custom.network}</span>
             </Button>
-            <Button type="button" variant="ghost" className="w-full justify-between" onClick={() => setView({ kind: "soju", state: startSoju(), attempt: Symbol() })}>
+            <Button type="button" variant="ghost" className="w-full justify-between" onClick={() => setView({ kind: "soju", state: startSoju(session.getState().sojuJobs, session.getState().sojuMoves), attempt: Symbol() })}>
               {trackerPanel.soju}
               <span className="text-xs font-normal text-muted-foreground">{trackerPanel.detail}</span>
             </Button>

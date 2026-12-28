@@ -1,7 +1,8 @@
-import { UntrustedCertificate, type SojuReview } from "@/protocol"
+import { UntrustedCertificate, type SojuNetwork, type SojuReview } from "@/protocol"
 
-import { certificateWarning, trustLabel, verifyCertificate } from "./certificates"
+import { trustLabel, verifyCertificate } from "./certificates"
 import { input, type Input } from "./networkSetup"
+import { start, type Draft as SetupDraft } from "./sojuSetup"
 import type { Wording } from "./wording"
 
 type Room = SojuReview["targets"][number]["channels"][number]
@@ -14,11 +15,21 @@ type Control = Input
   | { kind: "choice"; key: string; label: string; value: string; checked: boolean }
   | { kind: "hint"; key: string; text: string }
 
+const certificateWarning = (address: string, pin: string) =>
+  `The TLS certificate for ${address} is not trusted.\nSHA-256 fingerprint\n${pin}`
 const hint = (key: string, text: string): Control => ({ kind: "hint", key, text })
 const login = "login"
 const channels = "channels"
 const confirm = "confirm"
 const match = "match"
+
+export function networksOf(networks: readonly SojuNetwork[]): SetupDraft {
+  return start("older", networks.map((network) => ({
+    soju: network.id ?? "", network: network.network ?? 0, name: network.name, state: network.state, address: network.host, nick: network.nick,
+    direct: network.direct, added: network.added, history: network.history, tls: false, username: "", realname: "",
+    paused: false, complete: false, channels: [], templates: [],
+  })))
+}
 
 export function initial(review: SojuReview): Draft {
   const only = review.targets.length === 1 ? review.targets[0] : undefined

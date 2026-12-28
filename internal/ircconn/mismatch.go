@@ -23,11 +23,11 @@ func (s *Session) noteAnswer(_ string, _ ircmsg.Message, err error) {
 // explainMismatch names a wrong TLS setting when that is the likely reason a
 // first connection failed. A server that expects TLS closes a connection that
 // starts with IRC, and says nothing.
-func (s *Session) explainMismatch(err error) error {
-	if _, plain := errors.AsType[tls.RecordHeaderError](err); plain && s.config.TLS {
+func explainMismatch(err error, secure, answered bool) error {
+	if _, plain := errors.AsType[tls.RecordHeaderError](err); plain && secure {
 		return errPlainPort
 	}
-	if !s.config.TLS && !s.answered.Load() && errors.Is(err, ircevent.ServerDisconnected) {
+	if !secure && !answered && errors.Is(err, ircevent.ServerDisconnected) {
 		return errSilent
 	}
 	return err

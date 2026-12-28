@@ -94,13 +94,25 @@ type Notifier struct {
 	log           zerolog.Logger
 	keys          domain.PushKeys
 	options       Options
-	queue         chan domain.Message
-	alerts        chan domain.Message
+	queue         chan lines
+	alerts        chan lines
 	confirmations confirmations
 }
 
+type lines struct {
+	newest     domain.Message
+	invitation domain.Message
+}
+
+func (l lines) choose(buffer domain.Buffer) (domain.Message, bool) {
+	if buffer.MayAlert(l.newest) {
+		return l.newest, true
+	}
+	return l.invitation, l.invitation.ID != 0
+}
+
 type held struct {
-	message domain.Message
+	lines
 	due     time.Time
 	alerted bool
 }
@@ -146,8 +158,8 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		log:     log,
 		keys:    keys,
 		options: options,
-		queue:   make(chan domain.Message, queueSize),
-		alerts:  make(chan domain.Message, queueSize),
+		queue:   make(chan lines, queueSize),
+		alerts:  make(chan lines, queueSize),
 		confirmations: confirmations{
 			pending: make(map[string]*confirmation),
 			added:   make(chan struct{}, 1),
@@ -349,13 +361,17 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 				}
 				alerted := n.listening()
 				if alerted {
-					send(n.alerts, event.Message, n.log)
+					send(n.alerts, lines{newest: event.Message}, n.log)
 				}
-				due := time.Now().Add(n.options.Hold)
-				if earlier, known := waiting[event.Message.Buffer]; known {
-					due = earlier.due
+				entry, known := waiting[event.Message.Buffer]
+				if !known {
+					entry.due = time.Now().Add(n.options.Hold)
 				}
-				waiting[event.Message.Buffer] = held{message: event.Message, due: due, alerted: alerted}
+				if event.Message.Origin.Command == "INVITE" {
+					entry.invitation = event.Message
+				}
+				entry.newest, entry.alerted = event.Message, alerted
+				waiting[event.Message.Buffer] = entry
 			case domain.PreferencesChanged:
 				if event.Preferences.Quiet(domain.UnixMilli(time.Now().UnixMilli())) {
 					clear(waiting)
@@ -363,12 +379,18 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 			case domain.BufferChanged:
 				if event.Buffer.Muted || event.Buffer.Closed {
 					delete(waiting, event.Buffer.ID)
+				} else if entry, known := waiting[event.Buffer.ID]; known {
+					if entry.newest, known = entry.choose(event.Buffer); known {
+						waiting[event.Buffer.ID] = entry
+					} else {
+						delete(waiting, event.Buffer.ID)
+					}
 				}
 			case domain.BufferRemoved:
 				delete(waiting, event.ID)
 			case domain.ReadChanged:
 				if entry, known := waiting[event.State.Buffer]; known &&
-					(max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.message.ID || slices.Contains(event.State.ReadMentions, entry.message.ID)) {
+					(max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.newest.ID || slices.Contains(event.State.ReadMentions, entry.newest.ID)) {
 					delete(waiting, event.State.Buffer)
 				}
 			}
@@ -380,13 +402,13 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 					delete(waiting, buffer)
 				}
 			}
-			slices.SortFunc(ready, func(a, b held) int { return cmp.Compare(a.message.ID, b.message.ID) })
+			slices.SortFunc(ready, func(a, b held) int { return cmp.Compare(a.newest.ID, b.newest.ID) })
 			listening := n.listening()
 			for _, entry := range ready {
 				if !entry.alerted && listening {
-					send(n.alerts, entry.message, n.log)
+					send(n.alerts, entry.lines, n.log)
 				}
-				send(n.queue, entry.message, n.log)
+				send(n.queue, entry.lines, n.log)
 			}
 		}
 		rearm(timer, waiting)
@@ -406,11 +428,11 @@ func rearm(timer *time.Timer, waiting map[domain.BufferID]held) {
 	}
 }
 
-func send(queue chan<- domain.Message, message domain.Message, log zerolog.Logger) {
+func send(queue chan<- lines, waiting lines, log zerolog.Logger) {
 	select {
-	case queue <- message:
+	case queue <- waiting:
 	default:
-		log.Warn().Int64("message", int64(message.ID)).Msg("too many notifications are waiting, so this one is dropped")
+		log.Warn().Int64("message", int64(waiting.newest.ID)).Msg("too many notifications are waiting, so this one is dropped")
 	}
 }
 
@@ -421,8 +443,8 @@ func (n *Notifier) deliverQueued(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case message := <-n.queue:
-			n.deliver(ctx, jobs, message)
+		case waiting := <-n.queue:
+			n.deliver(ctx, jobs, waiting)
 		}
 	}
 }
@@ -432,23 +454,24 @@ func (n *Notifier) alertQueued(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case message := <-n.alerts:
-			if note, ok := n.prepare(ctx, message); ok {
+		case waiting := <-n.alerts:
+			if note, ok := n.prepare(ctx, waiting); ok {
 				n.announce(note)
 			}
 		}
 	}
 }
 
-func (n *Notifier) prepare(parent context.Context, message domain.Message) (Note, bool) {
+func (n *Notifier) prepare(parent context.Context, waiting lines) (Note, bool) {
 	ctx, cancel := context.WithTimeout(parent, n.options.Timeout)
 	defer cancel()
-	buffer, err := n.buffers.BufferMeta(ctx, message.Buffer)
+	buffer, err := n.buffers.BufferMeta(ctx, waiting.newest.Buffer)
 	if err != nil {
 		n.log.Error().Err(err).Msg("could not load the buffer of a notification")
 		return Note{}, false
 	}
-	if n.quiet() || buffer.Muted || buffer.Closed || n.read(ctx, buffer, message.ID) {
+	message, eligible := waiting.choose(buffer)
+	if !eligible || n.quiet() || buffer.Muted || buffer.Closed || n.read(ctx, buffer, message.ID) {
 		return Note{}, false
 	}
 	return describe(message, buffer), true
@@ -465,11 +488,11 @@ func (n *Notifier) read(ctx context.Context, buffer domain.Buffer, message domai
 	return read
 }
 
-func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message domain.Message) {
+func (n *Notifier) deliver(parent context.Context, jobs *deliveries, waiting lines) {
 	if n.keys.Private == "" {
 		return
 	}
-	note, ok := n.prepare(parent, message)
+	note, ok := n.prepare(parent, waiting)
 	if !ok {
 		return
 	}
@@ -485,7 +508,7 @@ func (n *Notifier) deliver(parent context.Context, jobs *deliveries, message dom
 		if device.SessionID == "" {
 			continue
 		}
-		n.dispatch(parent, jobs, &sending, &delivery{device, note})
+		n.dispatch(parent, jobs, &sending, &delivery{device, note, waiting})
 	}
 	sending.Wait()
 }

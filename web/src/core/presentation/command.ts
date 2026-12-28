@@ -1,4 +1,5 @@
 export const closePrivateChat = "Close private chat"
+export const closeSwipe = "Close"
 
 export type NickCommand = "mention" | "message" | "search" | "whois" | "ignore"
 

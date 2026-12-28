@@ -82,15 +82,15 @@ func TestDeletingAConversationRemovesEverythingTiedToIt(t *testing.T) {
 	if n, err := r.reader.DeletionSize(ctx, r.lounge); err != nil || n != 700 {
 		t.Fatal(n, err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); !errors.Is(err, ErrDeleteOpen) {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); !errors.Is(err, ErrDeleteOpen) {
 		t.Fatal("deleted an open conversation:", err)
 	}
 	r.closeChannel(t, r.lounge)
-	gone, err := r.store.BeginDeletion(ctx, r.lounge)
+	gone, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0)
 	if err != nil || gone.ID != r.lounge || gone.Name != "#lounge" {
 		t.Fatal(gone, err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); !errors.Is(err, ErrNotFound) {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatal("deleted the same conversation twice:", err)
 	}
 	if err := r.store.SetChannelType(ctx, r.lounge, "chat"); !errors.Is(err, ErrNotFound) {
@@ -208,7 +208,7 @@ func TestJoiningADeletedChannelStartsANewConversation(t *testing.T) {
 	}
 	r.say(t, line(r.lounge, 0, "ivy", "old line"))
 	r.closeChannel(t, r.lounge)
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); err != nil {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	// The name is free before the old history is gone.
@@ -241,7 +241,7 @@ func TestDeletionRefusesSavedAndGrantedChannelsAndServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.closeChannel(t, r.lounge)
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); !errors.Is(err, ErrDeleteOpen) {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); !errors.Is(err, ErrDeleteOpen) {
 		t.Fatal("deleted a saved channel:", err)
 	}
 	saved.Config.Channels = nil
@@ -251,7 +251,7 @@ func TestDeletionRefusesSavedAndGrantedChannelsAndServers(t *testing.T) {
 	if _, err := r.store.writer.ExecContext(ctx, `INSERT INTO autobrr_grants (network_id,verifier,channels) VALUES (?,zeroblob(32),'["#Lounge"]')`, room.Network); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); !errors.Is(err, ErrDeleteOpen) {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); !errors.Is(err, ErrDeleteOpen) {
 		t.Fatal("deleted a channel that autobrr reads:", err)
 	}
 	server, _, err := r.store.EnsureBuffer(ctx, room.Network, domain.ServerBufferName, domain.BufferServer, false)
@@ -259,7 +259,7 @@ func TestDeletionRefusesSavedAndGrantedChannelsAndServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.closeChannel(t, server.ID)
-	if _, err := r.store.BeginDeletion(ctx, server.ID); !errors.Is(err, ErrDeleteKind) {
+	if _, err := r.store.BeginDeletion(ctx, server.ID, SojuMark{}, 0); !errors.Is(err, ErrDeleteKind) {
 		t.Fatal("deleted the server conversation:", err)
 	}
 	if n, err := r.reader.DeletionSize(ctx, r.help); err != nil || n != 0 {
@@ -282,7 +282,7 @@ func TestEventCleanupSkipsADeletedConversation(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	r.closeChannel(t, r.lounge)
-	if _, err := r.store.BeginDeletion(ctx, r.lounge); err != nil {
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, removed, err := r.store.CleanEvents(ctx, batch); err != nil || removed != 0 {
@@ -338,5 +338,55 @@ func TestDroppingAChannelForDeletionKeepsAGrantIssuedMeanwhile(t *testing.T) {
 	}
 	if granted, err := r.reader.AutobrrChannels(ctx, network.ID); err != nil || len(granted) != 0 {
 		t.Fatal("a confirmed save did not revoke the grant of a dropped channel:", granted, err)
+	}
+}
+
+func TestADeletedConversationIsHiddenFromReadsThatAlreadyKnowIt(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	secret := line(r.lounge, 0, "ivy", "lounge secret")
+	secret.MsgID = "lounge-1"
+	kept := line(r.help, 1, "ivy", "help kept")
+	kept.MsgID = "help-1"
+	r.say(t, secret, kept)
+	lines := func(room domain.BufferID) int {
+		t.Helper()
+		messages, err := r.reader.Range(ctx, room, Span{}, 10, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(messages)
+	}
+	if before := lines(r.lounge); before != 1 {
+		t.Fatal(before)
+	}
+	r.closeChannel(t, r.lounge)
+	if _, err := r.store.BeginDeletion(ctx, r.lounge, SojuMark{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, visible := lines(r.lounge), lines(r.help); hidden != 0 || visible != 1 {
+		t.Error("lines of the deleted and the kept conversation", hidden, visible)
+	}
+	if id, err := r.reader.ByMsgID(ctx, r.lounge, "lounge-1"); !errors.Is(err, ErrNotFound) {
+		t.Error("found a deleted message", id, err)
+	}
+	if _, err := r.reader.ByMsgID(ctx, r.help, "help-1"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAReplyNeverShowsAMessageOfAnotherConversation(t *testing.T) {
+	r := openRooms(t)
+	ctx := t.Context()
+	stored := r.say(t, line(r.lounge, 0, "ivy", "lounge secret"), line(r.help, 1, "sky", "help kept"))
+	if _, err := r.store.writer.ExecContext(ctx, `UPDATE message_log SET reply_to=?,reply_kind='explicit' WHERE id=?`, stored[0].ID, stored[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	message, err := r.reader.Message(ctx, stored[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := message.Reply; reply != nil && (!reply.Unavailable || reply.Nick != "" || reply.Snippet != "" || reply.Body != "") {
+		t.Fatalf("%+v", *reply)
 	}
 }

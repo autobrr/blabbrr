@@ -124,6 +124,26 @@ Authorization for one prepared transfer to a specific destination version. An up
 
 ### Chat
 
+**Reserved message IDs**
+
+The message IDs that blabbrr sets aside below the first live message of a network when the network is added, so that older messages can go in later without changing the ID of a saved one.
+
+**Backfill**
+
+Bringing the messages that a bouncer saved before blabbrr was added into the same conversations, below the live ones. The messages are fetched first, compared with the saved ones and then placed on the network's reserved message IDs.
+
+_Avoid_ import (the offline import of a database copy), playback
+
+**Move off soju**
+
+Changing one network from soju to a direct connection as a saved job that pauses the network in soju. It ends as moved, or as failed with the network back on soju and a reason.
+
+_Avoid_ migration, switch (the released one-step request)
+
+**Offer**
+
+A network listed by soju before you choose what to import or move. An offer includes the details soju can provide and any matching connection in blabbrr. Viewing an offer saves nothing.
+
 **Link preview**
 
 A card under a message that shows a linked page's title, description or picture. The blabbrr server fetches it when Link previews is on.
@@ -150,6 +170,18 @@ An ordered list of commands that blabbrr runs on each new IRC connection for one
 
 A private message to a bot, written as the bot’s nick followed by the message.
 
+**Network notice**
+
+A notice shown in the network window, whether a person, a service or the server sent it. Personal invitations are a separate kind of message in that window.
+
+**Personal invitation**
+
+An invitation addressed to you that blabbrr did not request automatically.
+
+**Excluded private chat**
+
+A private conversation you have left out of Mentions. Its messages remain searchable and count as ordinary unread activity.
+
 **Push relay**
 
 The service the project runs to forward encrypted alerts from a self-hosted blabbrr server to Apple's and Google's push services. It cannot read an alert.
@@ -165,3 +197,7 @@ _Avoid_ endpoint, subscription
 **Relay limit**
 
 The number of alerts the push relay accepts for one blabbrr account across all its phones per UTC day and per minute. The relay tracks this by VAPID public key.
+
+**Pinned**
+
+A single ordered list of the channels and private chats you pin across your networks. Each conversation keeps its own network. Its place in Pinned is separate from its place among unpinned conversations.

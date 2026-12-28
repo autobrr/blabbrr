@@ -51,6 +51,7 @@ export const message = z.object({
   bookmarked: z.boolean().optional(),
   clientTag: z.string().optional(),
   reply: reply.optional(),
+  audienceUnknown: z.boolean().optional(),
   style: z.array(span).optional().catch(undefined),
   role: role.optional(),
   via: z.string().optional(),
@@ -74,12 +75,18 @@ export const buffer = z.object({
   mentionsUpTo: id.optional(),
   readMentions: z.array(id).optional(),
   readVersion: id.optional(),
+  stateVersion: id.optional(),
   historyVersion: id.optional(),
+  historyAdded: id.optional(),
   expiredThrough: id.optional(),
+  removedThrough: id.optional(),
+  mentionsExcluded: z.boolean().optional(),
+  mentionsVersion: id.optional(),
   pinned: z.boolean().optional(),
   mutedUntil: id.optional(),
   position: id.optional(),
   newest: id,
+  newestAt: z.number().optional().catch(undefined),
   unread: z.number().int(),
   mentions: z.number().int(),
   topic: topic.optional().catch(undefined),
@@ -168,12 +175,40 @@ export const deletionSize = z.object({ messages: id })
 
 export const bufferOrder = z.object({ buffers: z.array(id), pinned: z.boolean() })
 export const networkOrder = z.object({ networks: z.array(id) })
+export const conversationOrder = z.object({
+  pinned: z.array(id), channels: z.array(id), direct: z.array(id),
+  states: z.array(z.object({ id, stateVersion: id })).optional(),
+})
+export const closedChats = z.object({ chats: z.array(z.object({ id, outcome: known(["closed", "changed", "invalid", "failed"], "failed") })) })
 
-export const sojuNetwork = z.object({ id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean() })
+export const sojuNetwork = z.object({
+  id: z.string().optional(), direct: z.boolean().optional(), name: z.string().min(1), host: z.string(), nick: z.string(), state: z.string(), added: z.boolean(),
+  network: id.optional(), history: known(["available", "offline"], undefined).optional(),
+})
+export const sojuJob = z.object({
+  network: id, state: known(["waiting", "fetching", "adding", "done", "failed", "unavailable"], "unknown"),
+  reason: z.string().optional(), chats: z.number(), chatsFetched: z.number(),
+  fetched: z.number(), added: z.number(), present: z.number(), partial: z.boolean().optional(),
+})
 const sojuRoom = z.object({
   name: z.string(), state: known(["joined", "parted", "disconnected", "history", "unknown"], "unknown"),
   detached: z.boolean(), hidden: z.boolean(), join: z.boolean(),
 })
+
+export const sojuMove = z.object({
+  network: id, state: known(["waiting", "checking", "pausing", "fetching", "connecting", "returning", "moved", "failed"], "unknown"),
+  reason: z.string().optional(), untrusted: z.string().optional(), paused: z.boolean().optional(), refusedResume: z.boolean().optional(), fetched: z.number().optional(),
+  channels: z.array(z.object({ name: z.string(), reason: z.string().optional(), needs: known(["invite", "key"], undefined).optional() })),
+})
+
+export const movePlan = z.object({
+  network: id, name: z.string(), address: z.string(), tls: z.boolean(), nick: z.string(), username: z.string(), realname: z.string(),
+  login: known(["password", "certificate", "none"], undefined).optional(), account: z.string().optional(),
+  paused: z.boolean(), history: known(["available", "offline", "memory"], undefined).optional(), complete: z.boolean(), templates: z.array(z.string()).default([]),
+  channels: z.array(sojuRoom.extend({ inviteOnly: z.boolean(), key: known(["none", "known", "unknown"], "unknown"), checked: z.boolean() })),
+})
+
+export const sojuOffer = movePlan.extend({ soju: z.string(), state: z.string(), direct: z.boolean().optional(), through: z.string().optional() })
 
 export const sojuReview = z.object({
   token: z.string().min(1), name: z.string(), address: z.string(), tls: z.boolean(),
@@ -183,6 +218,8 @@ export const sojuReview = z.object({
 })
 
 export const sojuNetworks = z.object({ networks: z.array(sojuNetwork) })
+export const sojuPreview = z.object({ networks: z.array(sojuOffer) })
+export const sojuSetup = z.object({ moves: z.array(sojuMove) })
 export const sojuImport = z.object({ networks: z.array(networkStatus) })
 
 export const readState = z.object({ buffer: id, readUpTo: id, mentionsUpTo: id.optional(), readMentions: z.array(id).optional(), readVersion: id.optional(), unread: z.number().int(), mentions: z.number().int() })
@@ -207,6 +244,14 @@ export const defaultPreferences = {
   neverPreview: [],
 } as const
 
+const sharedAppearance = z.object({
+  theme: z.string().optional().catch(undefined),
+  mode: z.string().optional().catch(undefined),
+  font: z.string().optional().catch(undefined),
+  size: z.string().optional().catch(undefined),
+  variations: z.record(z.string(), z.string()).optional().catch(undefined),
+})
+
 export const preferences = z.object({
   doNotDisturbUntil: z.number().int().min(-1).optional().catch(undefined),
   revision: z.number().int().nonnegative().catch(0),
@@ -224,6 +269,7 @@ export const preferences = z.object({
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
   gifPlayback: known(["automatic", "hover-or-tap"], defaultPreferences.gifPlayback),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
+  appearance: sharedAppearance.optional().catch(undefined),
 })
 
 export const linkPreview = z.object({
@@ -252,12 +298,16 @@ export const linkCard = recognized(linkPreview)
 export const uploadDestinations = destinationList.nullable().catch(null)
 
 export const snapshot = z.object({
+  features: z.array(z.string()).optional(),
   uploads: uploadDestinations.optional(),
   bookmarks: z.array(id).optional(),
+  sojuJobs: z.array(sojuJob).optional(),
+  sojuMoves: z.array(sojuMove).optional(),
   networks: z.array(networkStatus),
   buffers,
   head: id,
   preferences: preferences.catch(defaultPreferences),
+  order: conversationOrder.optional(),
 })
 
 export const page = z.object({
@@ -373,6 +423,7 @@ const localHosting = strict(z.discriminatedUnion("status", [
 export const account = z.object({
   ...signInPolicy,
   method: known(["password", "oidc"], "unknown").optional(),
+  userId: z.string().min(1).optional().catch(undefined),
   username: z.string().min(1),
   uploadLimit: z.number().int().nonnegative().catch(0),
   localHosting: localHosting.optional().catch({ status: "unknown", limit: 0 }),
@@ -453,7 +504,35 @@ export type Moderation = {
 }
 export type MentionPreview = z.infer<typeof mentionPreview>
 export type MentionHit = MentionPreview["hits"][number]
-export type Buffer = z.infer<typeof buffer>
+export type Buffer = z.infer<typeof buffer> & { readonly place?: number }
+export type ConversationOrder = z.infer<typeof conversationOrder>
+export type ClosedChats = z.infer<typeof closedChats>["chats"]
+export type ChatState = {
+  readonly id: BufferId
+  readonly newest: MessageId
+  readonly historyVersion: number
+  readonly readUpTo: MessageId
+  readonly readVersion: number
+  readonly unread: number
+  readonly mentions: number
+  readonly pinned: boolean
+  readonly stateVersion: number
+}
+
+export type ConversationList = "pinned" | "channels" | "direct"
+
+export type ConversationMove = {
+  readonly from: ConversationList
+  readonly to: ConversationList
+  readonly view: "mixed" | "channels" | "direct" | "network"
+  readonly network?: NetworkId
+  readonly visible?: readonly BufferId[]
+  readonly before?: BufferId
+  readonly after?: BufferId
+  readonly edge?: "start" | "end"
+}
+
+export type PinChange = ConversationMove | (Pick<ConversationMove, "from" | "to"> & { readonly restore: true })
 export type Topic = z.infer<typeof topic>
 export type NetworkStatus = z.infer<typeof networkStatus>
 export type NetworkMute = z.infer<typeof networkMute>
@@ -472,6 +551,10 @@ export type ConnectChange = {
 export type NetworkSettings = z.infer<typeof networkSettings>
 export type SojuReview = z.infer<typeof sojuReview>
 export type SojuNetwork = z.infer<typeof sojuNetwork>
+export type SojuJob = z.infer<typeof sojuJob>
+export type SojuMove = z.infer<typeof sojuMove>
+export type MovePlan = z.infer<typeof movePlan>
+export type SojuOffer = z.infer<typeof sojuOffer>
 export type ReadState = z.infer<typeof readState>
 export type Snapshot = z.infer<typeof snapshot>
 export type Preferences = z.infer<typeof preferences>
@@ -479,7 +562,8 @@ export type StatusMode = Preferences["statusMessages"]
 export type NetworkClick = Preferences["networkClick"]
 export type LinkPreview = z.infer<typeof linkPreview>
 export type PreviewChoice = Exclude<Buffer["previews"], "unknown">
-export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision">]?: Preferences[Key] }
+export type SharedAppearance = z.infer<typeof sharedAppearance>
+export type PreferencesChange = { readonly [Key in Exclude<keyof Preferences, "revision" | "appearance">]?: Preferences[Key] }
 export type Page = z.infer<typeof page>
 export type PageCursor = { latest: true } | { around: MessageId; unread?: boolean } | { before: MessageId } | { after: MessageId }
 export type SearchQuery = z.infer<typeof searchQuery>
@@ -506,6 +590,14 @@ export type SetupState = z.infer<typeof setupState>
 export type ServerVersion = z.infer<typeof serverVersion>
 export const quoteModes = ["auto", "always", "never"] as const
 export type QuoteMode = (typeof quoteModes)[number]
+
+export function sojuJobActive({ state }: SojuJob): boolean {
+  return state === "waiting" || state === "fetching" || state === "adding"
+}
+
+export function sojuMoveActive({ state }: SojuMove): boolean {
+  return state !== "moved" && state !== "failed" && state !== "unknown"
+}
 
 export function isConversational(kind: MessageKind): boolean {
   return kind === "message" || kind === "action" || kind === "notice"

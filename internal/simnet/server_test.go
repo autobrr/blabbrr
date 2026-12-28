@@ -172,3 +172,36 @@ func TestAccountAwayAndHostNoticesReachClientsThatShareAChannelAndAskedForThem(t
 		t.Fatalf("before the next connection's JOIN came %q", got)
 	}
 }
+
+func TestChattersTalkOverAnEmptyChannelList(t *testing.T) {
+	for _, channels := range [][]string{nil, {"#lounge [joined]"}, {"#lounge [joined]", "#quiet [joined]"}} {
+		upstream := Upstream{Name: "sim", Channels: channels, ChattersOverChannels: func() bool { return true }}
+		server, err := Listen(t.Context(), "127.0.0.1:0", Options{Upstreams: []Upstream{upstream}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(server.Close)
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte("NICK silt\r\nUSER silt 0 * :silt\r\nPRIVMSG BouncerServ :channel status -network \"sim\"\r\nPING :done\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		lines := bufio.NewScanner(conn)
+		for lines.Scan() && !strings.Contains(lines.Text(), " PONG ") {
+			if _, said, ok := strings.Cut(lines.Text(), " PRIVMSG silt :"); ok {
+				got = append(got, said)
+			}
+		}
+		want := append(slices.Clone(channels[:max(0, len(channels)-1)]), "message in #away: <fern> over here")
+		if !slices.Equal(got, want) {
+			t.Errorf("of %q it lists %q, want %q", channels, got, want)
+		}
+	}
+}

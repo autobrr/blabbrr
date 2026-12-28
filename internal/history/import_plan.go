@@ -147,6 +147,9 @@ func PreviewImport(ctx context.Context, path string, archive Archive, src Archiv
 				return nil, err
 			}
 		}
+		if err := checkBackfillFinished(ctx, db, p.Network); err != nil {
+			return nil, err
+		}
 	} else if options.Into != 0 || options.IntoName != "" {
 		return nil, errors.New("the data directory has no networks to import into")
 	}
@@ -298,20 +301,28 @@ func (p *ImportPlan) fingerprint(room ArchiveRoom) (*importDigest, error) {
 }
 
 func (d *importDigest) add(row ArchiveLine) error {
+	text, style := row.Text, row.Style
+	if row.Origin.Aside != "" {
+		label := row.Origin.Aside + ": "
+		text = strings.TrimPrefix(text, label)
+		if len(style) > 0 && style[0].Text == label {
+			style = style[1:]
+		}
+	}
 	b := binary.AppendVarint(d.buf[:0], row.ID)
 	b = binary.AppendVarint(b, int64(row.Time))
-	b = binary.AppendVarint(b, int64(draftFlags(row.Draft)))
-	for _, s := range [...]string{string(row.Kind), row.Nick, row.Text, row.MsgID, string(row.Role), row.Reply.MsgID} {
+	b = binary.AppendVarint(b, int64(draftFlags(row.Draft)&^flagAudienceUnknown))
+	for _, s := range [...]string{string(row.Kind), row.Nick, text, row.MsgID, string(row.Role), row.Reply.MsgID} {
 		b = binary.AppendUvarint(b, uint64(len(s)))
 		b = append(b, s...)
 	}
-	if len(row.Style) != 0 {
-		style, err := json.Marshal(row.Style)
+	if len(style) != 0 {
+		encoded, err := json.Marshal(style)
 		if err != nil {
 			return err
 		}
-		b = binary.AppendUvarint(b, uint64(len(style)))
-		b = append(b, style...)
+		b = binary.AppendUvarint(b, uint64(len(encoded)))
+		b = append(b, encoded...)
 	} else {
 		b = append(b, 0)
 	}

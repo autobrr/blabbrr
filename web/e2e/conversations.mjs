@@ -1,17 +1,14 @@
 import assert from "node:assert/strict"
 
-import { baseUrl, openPage, openSettings, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
+import { baseUrl, demoNick, measureControls, openPage, openSettings, plainLook, replyKey, savePreference, withMessageActions, writeHeaders } from "./browser.mjs"
 
 const origin = new URL(baseUrl).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Use make rune-check with the local simulator")
 async function prepare(context) {
   await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-  await context.addInitScript(() => {
-    localStorage.setItem("snug.theme", JSON.stringify({ theme: "meridian", mode: "dark", variations: {} }))
-  })
 }
 
-const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, { prepare })
+const { browser, page, problems } = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, { prepare, look: plainLook })
 
 const dialogs = {}
 const conversations = {}
@@ -27,7 +24,7 @@ async function menuFor(name) {
 
 async function touchMenus(url) {
   const phone = await openPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, reducedMotion: "reduce" }, {
-    prepare, url, ready: ".row[data-flash]",
+    prepare, url, look: plainLook, ready: ".row[data-flash]",
   })
   try {
     const { page, context } = phone
@@ -63,6 +60,13 @@ async function touchMenus(url) {
     await row.getByRole("button", { name: "More message actions" }).press("ArrowDown")
     await page.getByRole("menuitem", { name: "Bookmark message" }).waitFor({ timeout: 3000 })
     await page.keyboard.press("Escape")
+    await page.getByRole("button", { name: "Show networks and channels" }).tap()
+    await page.locator('.panes[data-shown="start"]').waitFor()
+    const active = await page.locator(".stage-title h1").textContent()
+    await page.keyboard.press("Alt+ArrowDown")
+    await page.keyboard.press("Shift+Escape")
+    await page.locator('.panes[data-shown="chat"]').waitFor()
+    assert.equal(await page.locator(".stage-title h1").textContent(), active)
     assert.deepEqual(phone.problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   } finally {
     await phone.browser.close()
@@ -81,6 +85,74 @@ async function measure(name, panel) {
     dialogs[name + width] = await frame.boundingBox()
     assert.equal(await frame.evaluate((node) => node.scrollWidth <= node.clientWidth), true, name + width)
   }
+}
+
+async function closeFromRows() {
+  const composer = page.locator(".composer textarea")
+  const line = (name) => page.locator(".sidebar .room-row", { has: page.locator(".room-name", { hasText: name }) })
+  const parts = (row) => row.evaluate((node) => {
+    const outer = node.getBoundingClientRect()
+    return Object.fromEntries([".room", ".room-name", ".room-network", ".room-close"].map((selector) => {
+      const box = node.querySelector(selector)?.getBoundingClientRect()
+      return [selector.slice(1), box ? [box.x - outer.x, box.y - outer.y, box.width, box.height] : null]
+    }))
+  })
+  const shown = (button) => button.evaluate((node) => getComputedStyle(node).opacity === "1")
+  const title = () => page.locator(".stage-title h1").textContent()
+  const samples = {}
+  for (const [name, label] of [["CopperComet", "ordinary"], ["BlueMoon", "selected"]]) {
+    const row = line(name)
+    const button = row.locator(".room-close")
+    await page.mouse.move(700, 500)
+    assert.equal(await shown(button), false)
+    const idle = await parts(row)
+    await row.hover()
+    assert.equal(await shown(button), true)
+    assert.deepEqual(await parts(row), idle, "Showing Close must not move the row")
+    const [left, , width] = idle["room-network"]
+    assert(left + width <= idle["room-close"][0], "Close leaves the network name visible")
+    await button.hover()
+    assert.equal(await shown(button), true)
+    const [style] = await measureControls(button)
+    samples[label] = { bounds: idle["room-close"], row: idle.room[3], name: await button.getAttribute("aria-label"), ink: style.ink }
+  }
+  assert.equal(await line("#help").locator(".room-close").count(), 0)
+  const kept = "still writing"
+  for (const [state, enter, leave] of [["ordinary"], ["pinned", "Pin conversation", "Unpin conversation"], ["muted", "Mute CopperComet", "Unmute CopperComet"]]) {
+    const row = line("CopperComet")
+    const choose = async (label) => {
+      await menuFor("CopperComet")
+      const saved = page.waitForResponse(response => response.request().method() === "PUT")
+      await page.getByRole("menuitem", { name: label, exact: true }).click()
+      assert.ok((await saved).ok())
+    }
+    if (enter) await choose(enter)
+    await composer.fill(kept)
+    await page.mouse.move(700, 500)
+    await row.locator(".room").focus()
+    await page.keyboard.press("Shift+Tab")
+    await row.locator(".room").focus()
+    assert.equal(await shown(row.locator(".room-close")), true, "Keyboard focus shows Close")
+    await page.keyboard.press("Tab")
+    await row.locator(".room-close").and(page.locator(":focus")).waitFor()
+    await page.keyboard.press(state === "pinned" ? "Space" : "Enter")
+    await row.waitFor({ state: "detached" })
+    assert.equal(await title(), "BlueMoon")
+    assert.equal(await composer.inputValue(), kept)
+    await page.keyboard.press("Tab")
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".sidebar-scroll")), true, "Tab stays in the chat list after closing a chat")
+    await composer.fill("/query CopperComet")
+    await composer.press("Enter")
+    await page.locator(".stage-title h1", { hasText: "CopperComet" }).waitFor()
+    await page.getByText("Hello from Chromium", { exact: true }).first().waitFor()
+    assert.equal(await page.locator('[data-group="pinned"] .room', { hasText: "CopperComet" }).count(), Number(state === "pinned"))
+    assert.equal(await row.locator(".room[data-muted]").count(), Number(state === "muted"))
+    if (leave) await choose(leave)
+    await line("BlueMoon").locator(".room").click()
+    await page.locator(".stage-title h1", { hasText: "BlueMoon" }).waitFor()
+    await composer.fill("")
+  }
+  return samples
 }
 
 async function deleteRoom(name) {
@@ -287,6 +359,177 @@ async function operatorSignIn() {
   return { commands, who, kline, rejection, status }
 }
 
+async function navigationKeys() {
+  const composer = page.locator(".composer textarea")
+  const reply = page.locator(".reply-bar")
+  const title = () => page.locator(".stage-title h1").textContent()
+  const typingIn = name => page.waitForFunction(name => document.querySelector(".stage-title h1")?.textContent === name &&
+    document.activeElement?.matches(".composer textarea"), name)
+  const visit = async name => {
+    await page.locator(".sidebar .room", { hasText: name }).first().click()
+    await typingIn(name)
+  }
+  const step = async (key, name) => {
+    await page.keyboard.press(key)
+    await typingIn(name)
+  }
+  const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+
+  await visit("#lounge")
+  const folded = page.locator(".sidebar .network", { hasText: "#op-proof" })
+  await folded.locator(".network-fold").click()
+  await folded.locator('.tuck-row[data-tucked]', { hasText: "#op-proof" }).waitFor({ state: "attached" })
+  const names = await page.locator(".sidebar .tuck-row:not([data-tucked]) .room-name").allTextContents()
+  const start = names.indexOf("#lounge")
+  const order = [...names.slice(start), ...names.slice(0, start)]
+  assert.ok(order.length > 3 && !order.includes("#op-proof"), order.join(", "))
+  await composer.click()
+  await composer.fill("kept while stepping")
+  for (const name of [...order.slice(1), order[0]]) {
+    await step("Alt+ArrowDown", name)
+    assert.equal(await composer.inputValue(), name === order[0] ? "kept while stepping" : "")
+  }
+  await step("Alt+ArrowUp", order.at(-1))
+  await page.keyboard.type("typed after the key")
+  assert.equal(await composer.inputValue(), "typed after the key")
+  await composer.fill("")
+  await step("Alt+ArrowDown", order[0])
+
+  await page.keyboard.down("Alt")
+  for (let press = 0; press < 4; press++) await page.keyboard.down("ArrowDown")
+  await page.keyboard.up("ArrowDown")
+  await page.keyboard.up("Alt")
+  await typingIn(order[1])
+  await painted()
+  assert.equal(await title(), order[1], "Open one conversation for a held key")
+  await step("Alt+ArrowUp", order[0])
+
+  await options.click()
+  await entries.first().waitFor()
+  await page.keyboard.press("Alt+ArrowDown")
+  await painted()
+  assert.equal(await title(), order[0], "Stay in the room while a menu is open")
+  await page.keyboard.press("Escape")
+  await entries.first().waitFor({ state: "hidden" })
+  await options.focus()
+  await page.keyboard.press("Alt+ArrowUp")
+  await painted()
+  assert.equal(await title(), order[0], "Leave the key to the options button")
+  await page.keyboard.press("Control+k")
+  await palette.waitFor()
+  await page.keyboard.press("Alt+ArrowDown")
+  await painted()
+  assert.equal(await title(), order[0], "Stay in the room while a dialog is open")
+  await page.keyboard.press("Escape")
+  await palette.waitFor({ state: "hidden" })
+
+  await composer.fill("")
+  await composer.press(replyKey("Up"))
+  await reply.waitFor()
+  await composer.press(replyKey("Down"))
+  await reply.waitFor({ state: "hidden" })
+  await composer.fill("a filled box")
+  await composer.press(replyKey("Up"))
+  await painted()
+  assert.equal(await reply.isVisible(), process.platform !== "darwin")
+  await composer.press("Escape")
+  await reply.waitFor({ state: "hidden" })
+
+  const [unread, muted] = ["#help", "#announce"]
+  await page.locator(".sidebar .room[data-muted]", { hasText: muted }).waitFor()
+  const reads = []
+  const record = request => {
+    const [, id] = new URL(request.url()).pathname.match(/^\/api\/buffers\/(\d+)\/read$/) ?? []
+    if (id && request.postDataJSON().upTo) reads.push(Number(id))
+  }
+  const ids = {}
+  const marks = {}
+  for (const name of [unread, muted]) {
+    await visit(name)
+    ids[name] = await page.evaluate(() => Number(localStorage.getItem("snug.lastRoom")))
+    const last = page.locator('article.row[data-kind="message"][data-row^="m"]:not([data-self])').last()
+    await last.waitFor()
+    await painted()
+    const key = await last.getAttribute("data-row")
+    marks[name] = Number(key.slice(1))
+    const line = page.locator(`article.row[data-row="${key}"]`)
+    await withMessageActions(line, row => row.getByRole("button", { name: "More message actions" }).click())
+    const mark = page.getByRole("menuitem", { name: "Mark as unread", exact: true })
+    await mark.waitFor()
+    const marked = page.waitForResponse(response => response.url().endsWith("/read") && response.request().postDataJSON().from)
+    await mark.click()
+    assert.ok((await (await marked).json()).unread > 0)
+    await visit("#lounge")
+  }
+  const waiting = page.locator(".sidebar .room[data-unread]", { hasText: unread })
+  await waiting.waitFor()
+  await composer.fill("")
+  await composer.press(replyKey("Up"))
+  await reply.waitFor()
+  await composer.fill("kept reply")
+  page.on("request", record)
+  await page.keyboard.press("Control+k")
+  await palette.waitFor()
+  await page.keyboard.down("Shift")
+  await page.keyboard.down("Escape")
+  await palette.waitFor({ state: "hidden" })
+  await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await page.keyboard.up("Shift")
+  await painted()
+  assert.ok(await waiting.isVisible(), "Close only the dialog")
+  assert.ok(!reads.includes(ids[unread]))
+  await composer.focus()
+  await page.getByRole("button", { name: "Change the theme", exact: true }).hover()
+  await page.getByRole("tooltip", { name: "Change the theme" }).waitFor()
+  const cleared = page.waitForResponse(response => response.url().endsWith(`/api/buffers/${ids[unread]}/read`) && response.request().postDataJSON().upTo)
+  await page.keyboard.press("Shift+Escape")
+  assert.ok((await (await cleared).json()).readUpTo >= marks[unread])
+  await painted()
+  page.off("request", record)
+  assert.ok(reads.includes(ids[unread]) && !reads.includes(ids[muted]), "Leave the muted conversation unread")
+  assert.ok(await reply.isVisible())
+  assert.equal(await composer.inputValue(), "kept reply")
+  await composer.press("Escape")
+  await composer.fill("")
+  await folded.locator(".network-fold").click()
+  return { order, unread, muted }
+}
+
+async function macKeys() {
+  const mac = await openPage({ width: 1280, height: 800 }, { reducedMotion: "reduce" }, {
+    prepare: async context => {
+      await prepare(context)
+      await context.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }))
+    },
+  })
+  try {
+    const { page } = mac
+    await page.locator(".sidebar .room", { hasText: "#lounge" }).first().click()
+    const composer = page.locator('textarea[aria-label="Message #lounge"]')
+    await composer.fill("first\nsecond")
+    await composer.press("Meta+ArrowUp")
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.equal(await page.locator(".reply-bar").count(), 0, "Leave the key to a filled message box")
+    await composer.fill("")
+    await composer.press("Meta+ArrowUp")
+    await page.locator(".reply-bar").waitFor()
+    await composer.press("Meta+ArrowDown")
+    await page.locator(".reply-bar").waitFor({ state: "hidden" })
+    await page.keyboard.press("Meta+/")
+    const rows = page.locator('[data-panel="shortcuts"] dl > div')
+    await rows.first().waitFor()
+    const listed = Object.fromEntries(await rows.evaluateAll(nodes => nodes.map(node => [node.querySelector("dt").textContent, node.querySelector("dd").textContent])))
+    assert.equal(listed["Previous or next conversation"], "Option ↑ or ↓")
+    assert.equal(listed["Previous or next unread"], "Option Shift ↑ or ↓")
+    assert.equal(listed["Go back or forward"], "⌘[ or ]")
+    assert.equal(listed["Choose a message to reply to"], "⌘↑ or ↓")
+    assert.equal(listed["Mark all as read"], "Shift Esc")
+  } finally {
+    await mac.browser.close()
+  }
+}
+
 try {
   await page.click(".room:has-text('#lounge')")
   const member = page.locator('.people-dock button[title="Mention CopperComet"]')
@@ -296,7 +539,8 @@ try {
   await measure("shortcuts", shortcuts)
   assert.ok(await shortcuts.locator("dl").evaluate(node => node.scrollHeight <= node.clientHeight), "Show the last shortcut at desktop size")
   conversations.shortcuts = await shortcuts.locator("dt").allTextContents()
-  assert.ok(conversations.shortcuts.includes("Next unread conversation") && conversations.shortcuts.includes("Recall sent text"))
+  assert.equal(conversations.shortcuts.length, 17)
+  assert.ok(conversations.shortcuts.includes("Previous or next unread") && conversations.shortcuts.includes("Recall sent text"))
   await page.keyboard.press("Escape")
   await shortcuts.waitFor({ state: "hidden" })
   const shiftedSlash = await page.evaluate(() => !window.dispatchEvent(new KeyboardEvent("keydown", {
@@ -408,7 +652,7 @@ try {
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
   const moveRoom = async (label) => {
     await menuFor("BlueMoon")
-    const result = page.waitForResponse(response => response.url().endsWith("/order") && response.request().method() === "PUT")
+    const result = page.waitForResponse(response => response.url().endsWith("/place") && response.request().method() === "PUT")
     await page.getByRole("menuitem", { name: label, exact: true }).click()
     assert.ok((await result).ok())
   }
@@ -419,6 +663,21 @@ try {
   await pin.waitFor()
   assert.equal(await pin.locator(".room-network").textContent(), "Simnet")
   assert.equal(await direct.count(), 0)
+  const groups = page.locator(':is([data-group="pinned"], [data-group="direct"]) button.list-label')
+  assert.equal(await groups.count(), 2)
+  for (const group of await groups.all()) await group.click()
+  await page.setViewportSize({ width: 831, height: 800 })
+  await page.locator(".app:not([data-wide])").waitFor()
+  await composer.press("Alt+ArrowDown")
+  await page.locator(".stage-title h1", { hasText: "CopperComet" }).waitFor()
+  await composer.press("Alt+ArrowUp")
+  await page.locator(".stage-title h1", { hasText: "BlueMoon" }).waitFor()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator(".app[data-wide]").waitFor()
+  for (const group of await groups.all()) {
+    assert.equal(await group.getAttribute("aria-expanded"), "false")
+    await group.click()
+  }
   await moveRoom("Unpin conversation")
   await pin.waitFor({ state: "detached" })
   await direct.waitFor()
@@ -427,6 +686,7 @@ try {
     await page.waitForFunction(name => Array.from(document.querySelectorAll(".sidebar .room-name"))
       .find(node => ["CopperComet", "BlueMoon"].includes(node.textContent))?.textContent === name, first)
   }
+  conversations.close = await closeFromRows()
   await page.setViewportSize({ width: 390, height: 844 })
   const closeChat = page.locator(".stage-head").getByRole("button", { name: "Close private chat" })
   await closeChat.click()
@@ -439,6 +699,7 @@ try {
   await page.locator('.sidebar .room[aria-current="page"]', { hasText: "BlueMoon" }).waitFor()
   await closeChat.click()
   await page.locator(".room", { hasText: "BlueMoon" }).waitFor({ state: "detached" })
+  assert.equal(await demoNick(page, "silt"), "silt", "Simnet should restore the nick before joining #garden")
   await options.click()
   await join.click()
   await form.getByLabel("Channel name").fill("garden")
@@ -544,6 +805,8 @@ try {
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   await touchMenus(link.href)
   conversations.operator = await operatorSignIn()
+  conversations.keys = await navigationKeys()
+  await macKeys()
   assert.deepEqual(problems.filter(problem => problem !== "warning: Service Worker registration blocked by Playwright"), [])
   console.log(JSON.stringify({ conversations, dialogs }))
 } finally {
