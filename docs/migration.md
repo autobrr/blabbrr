@@ -70,7 +70,7 @@ To add messages to an existing network in the copy, use its exact name with `--i
 - `--overlap match` pairs lines one for one by millisecond, message type, nick, text and IRC message ID. Two identical source lines and one matching saved line leave two lines. Independent messages can look identical.
 - `--overlap keep` keeps both copies of every match. If in doubt, import into a separate network instead.
 
-Once an offline import adds messages to a network, use the offline command for any more history on that network. Live chat works as usual.
+Once an offline import adds messages to a network, use the offline command for any more history on that network. Live chat works as usual. Messages that arrive after the backup and before you first connect through soju stay in soju. To get them, stop blabbrr, make a newer backup and import it into the same network with `--overlap match`.
 
 Saved lines keep their order and original timestamps, even when a server timestamp goes backwards. The importer places each new line before the first saved line with a later timestamp. It also checks for matches farther down the conversation.
 
