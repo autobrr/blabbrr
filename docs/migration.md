@@ -52,7 +52,7 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 If you still connect through soju, upgrade to **soju 0.6.0 or newer** before adding networks with [**Import from soju**](irc.md#bring-your-old-messages-from-soju). You can keep chatting while older messages arrive. [Moving to a direct connection](irc.md#switch-from-soju-to-direct-irc) keeps the history already in blabbrr.
 
-Use the offline command below for networks already on direct IRC, networks added before online history imports were available or networks imported offline. It reads one network at a time from a **standalone SQLite backup** and sends nothing to IRC or autobrr. The offline command cannot read soju text logs or PostgreSQL.
+Use the offline command below for networks already on direct IRC, networks added before online history imports were available or networks imported offline. It reads one network at a time from a **standalone SQLite backup** and sends nothing to IRC or autobrr. Use a backup from soju 0.6.0 or newer with `message-store db`. The offline command cannot read soju text logs or PostgreSQL.
 
 1. Make a private SQLite backup. Keep the original with its journal and WAL files. A copy of the main file alone can be missing recent messages.
 2. Stop blabbrr and back up its data directory. Keep it stopped through the import. While it’s stopped, it can miss IRC messages and announcements.
@@ -70,7 +70,7 @@ To add messages to an existing network in the copy, use its exact name with `--i
 - `--overlap match` pairs lines one for one by millisecond, message type, nick, text and IRC message ID. Two identical source lines and one matching saved line leave two lines. Independent messages can look identical.
 - `--overlap keep` keeps both copies of every match. If in doubt, import into a separate network instead.
 
-Once an offline import adds messages to a network, use the offline command for any more history on that network. Live chat works as usual.
+Once an offline import adds messages to a network, use the offline command for any more history on that network. Live chat works as usual. Messages that arrive after the backup and before you first connect through soju stay in soju. To get them, stop blabbrr, make a newer backup and import it into the same network with `--overlap match`.
 
 Saved lines keep their order and original timestamps, even when a server timestamp goes backwards. The importer places each new line before the first saved line with a later timestamp. It also checks for matches farther down the conversation.
 

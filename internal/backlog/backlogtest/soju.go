@@ -144,6 +144,21 @@ func (l *sojuLog) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Backup copies the database while soju has it open.
+func (s *Soju) Backup(t *testing.T) string {
+	t.Helper()
+	db, err := openSQLite(s.database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	if _, err := db.ExecContext(t.Context(), "VACUUM INTO ?", backup); err != nil {
+		t.Fatal(err)
+	}
+	return backup
+}
+
 // Said reads what soju saved in a chat, in the order it saved it.
 func (s *Soju) Said(t *testing.T, chat string) []SojuLine {
 	t.Helper()
