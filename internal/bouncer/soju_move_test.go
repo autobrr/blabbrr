@@ -283,7 +283,7 @@ func TestAMoveThatSojuRefusesLeavesTheNetworkThere(t *testing.T) {
 					t.Errorf("the reason %q lacks %q", move.Reason, part)
 				}
 			}
-			if move.Paused != check.paused || l.soju.Paused("sim") != check.paused {
+			if move.RefusedResume != check.paused || move.Paused != check.paused || l.soju.Paused("sim") != check.paused {
 				t.Errorf("paused is %v, and soju has it %v", move.Paused, l.soju.Paused("sim"))
 			}
 			if err := saySame(t.Context(), l.bouncer, l.network, personalMessage{room: "#lounge", text: "still here", tag: "one"}); err != nil {
@@ -458,8 +458,74 @@ func TestASecondAttemptKnowsThatSojuHasTheNetworkOnAgain(t *testing.T) {
 	l.soju.Resume("sim")
 	l.request.Account, l.request.AccountPassword = "silt", "wrong"
 	l.start(t)
-	if move := l.reaches(t, domain.MoveFailed); move.Paused {
+	if move := l.reaches(t, domain.MoveFailed); move.Paused || move.RefusedResume {
 		t.Errorf("the move ended as %+v, but soju has the network on", move)
+	}
+}
+
+func TestAFailedMoveNoticesThatSojuHasTheNetworkOnAgain(t *testing.T) {
+	l := startLeaving(t, simnet.Upstream{RefusesResume: "maximum number of networks reached"}, simnet.Options{}, quickMoves(200*time.Millisecond))
+	l.irc.Hold("silt")
+	l.start(t)
+	failed := l.reaches(t, domain.MoveFailed)
+	if !failed.RefusedResume {
+		t.Fatalf("the move ended as %+v", failed)
+	}
+	l.soju.Resume("sim")
+	l.soju.DropConnections()
+	back := l.reaches(t, domain.MoveFailed)
+	cause, _, _ := strings.Cut(failed.Reason, " soju did not turn the network on again")
+	if back.Paused || back.RefusedResume || cause == "" || back.Reason != cause {
+		t.Errorf("the move still says %+v, want only %q", back, cause)
+	}
+	if move, err := l.bouncer.reader.SojuMove(t.Context(), l.network); err != nil || move.Paused || move.Owed || move.Reason != cause {
+		t.Errorf("saved %+v: %v", move, err)
+	}
+	missed := "Messages from the last few minutes may be missing here."
+	if left := withoutRefusedResume(failed.Reason + " " + missed); left != cause+" "+missed {
+		t.Errorf("the reason became %q", left)
+	}
+}
+
+func TestAFailedMoveSaysPausedUntilSojuHasThatNetworkOnAgain(t *testing.T) {
+	for name, check := range map[string]struct {
+		joins  func(*testing.T, leaving)
+		listed bool
+	}{
+		"another soju network": {func(t *testing.T, l leaving) {
+			if _, err := l.bouncer.EditNetwork(t.Context(), l.network, NetworkEdit{Address: l.soju.Addr(), Nick: "silt", Account: "silt/second"}); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		// When somebody attaches a channel, soju sends our join without the members.
+		"a channel attached meanwhile": {func(_ *testing.T, l leaving) {
+			l.soju.HoldNames()
+			l.soju.DropConnections()
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := startLeaving(t, simnet.Upstream{RefusesResume: "maximum number of networks reached"}, simnet.Options{}, quickMoves(200*time.Millisecond), "second")
+			l.irc.Hold("silt")
+			l.start(t)
+			failed := l.reaches(t, domain.MoveFailed)
+			before, err := l.bouncer.sessionOf(l.network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			generation := before.Generation()
+			check.joins(t, l)
+			holds(t, "blabbrr to be back in #lounge", func() bool {
+				session, err := l.bouncer.sessionOf(l.network)
+				return err == nil && (session != before || session.Generation() != generation) && len(session.Members("#lounge")) > 0 &&
+					session.MembersListed("#lounge") == check.listed && session.CaughtUp(t.Context(), session.Generation()) == nil
+			})
+			move, err := perform(t.Context(), l.bouncer, func(ctx context.Context) (history.MoveRecord, error) {
+				return l.bouncer.reader.SojuMove(ctx, l.network)
+			})
+			if err != nil || !failed.Paused || !move.Paused || move.Reason != failed.Reason {
+				t.Errorf("soju still has the network paused, but the move changed from %+v to %+v: %v", failed, move.SojuMove, err)
+			}
+		})
 	}
 }
 

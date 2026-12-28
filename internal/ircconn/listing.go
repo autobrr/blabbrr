@@ -31,6 +31,7 @@ var (
 	ErrNotABouncer  = errors.New("ircconn: the server does not share a list of networks")
 	ErrNoAnswer     = errors.New("ircconn: the server did not answer")
 	ErrNotTLS       = errors.New("ircconn: the port does not speak TLS")
+	ErrSojuOutdated = errors.New("ircconn: soju is older than 0.6.0")
 )
 
 type BouncerLogin struct {
@@ -40,6 +41,7 @@ type BouncerLogin struct {
 	TLS            bool
 	Username       string
 	Password       string
+	AllowOutdated  bool
 }
 
 type BouncerNetwork struct {
@@ -118,6 +120,9 @@ func ListBouncerNetworks(parent context.Context, login BouncerLogin) ([]BouncerN
 	}
 	if _, acked := conn.AcknowledgedCaps()[networksCap]; !acked {
 		return nil, ErrNotABouncer
+	}
+	if !login.AllowOutdated && outdatedSoju(conn.ISupport()) {
+		return nil, ErrSojuOutdated
 	}
 	if err := conn.Send("BOUNCER", "LISTNETWORKS"); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoAnswer, err)

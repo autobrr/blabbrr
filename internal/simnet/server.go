@@ -71,6 +71,8 @@ type Options struct {
 	// MessageReplies replaces normal delivery when it returns a non-nil script.
 	MessageReplies func(target, label string) []string
 
+	Outdated bool
+
 	// Receipts asks for a confirmation after each message, as soju does.
 	Receipts bool
 	// ReceiptsOf asks only the clients with this username. soju answers too
@@ -1044,8 +1046,8 @@ func (s *Server) registerLocked(c *client) {
 		s.sendLocked(c, "", "CAP", c.nick, "DEL", strings.Join(s.options.Withdraws, " "))
 	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "STATUSMSG="+roleSymbols, "WHOX", "are supported by this server")
-	if archive := s.liveArchiveLocked(); archive != nil {
-		s.sendLocked(c, "", "005", c.nick, "CHATHISTORY="+strconv.Itoa(cmp.Or(archive.Page, archivePage)), "are supported by this server")
+	if tokens := s.historySupportLocked(); len(tokens) > 0 {
+		s.sendLocked(c, "", "005", append(append([]string{c.nick}, tokens...), "are supported by this server")...)
 	}
 	if s.options.MotdOnAsk {
 		s.numericLocked(c, "422", "Use /motd to read the message of the day")

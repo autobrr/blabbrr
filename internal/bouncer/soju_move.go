@@ -100,40 +100,64 @@ func (b *Bouncer) StartMove(ctx context.Context, request MoveRequest) (domain.So
 		if err != nil {
 			return domain.SojuMove{}, err
 		}
-		config := b.configOf(running)
-		if _, _, soju := sojuBinding(config); !soju {
-			return domain.SojuMove{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
-		}
-		if strings.EqualFold(config.Address, plan.Config.Address) {
-			return domain.SojuMove{}, fmt.Errorf("%w: enter the address of the IRC server instead of the soju address", ErrInvalid)
-		}
-		if b.moving.Load() {
-			return domain.SojuMove{}, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
-		}
-		move, err := b.store.QueueSojuMove(ctx, request.Network, sourceOf(config), plan)
+		move, err := moveOf(b.configOf(running), plan)
 		if err != nil {
 			return domain.SojuMove{}, err
 		}
-		b.hub.Publish(domain.SojuMoveChanged{Move: move})
-		if plan.OldMessages {
-			job, err := b.reader.SojuJob(ctx, request.Network)
-			if err != nil {
-				return domain.SojuMove{}, err
-			}
-			b.hub.Publish(domain.SojuJobChanged{Job: job})
+		if err := b.requireLiveSoju(running); err != nil {
+			return domain.SojuMove{}, err
 		}
-		return move, nil
+		move.Network = request.Network
+		moves, err := b.queueMoves(ctx, move)
+		if err != nil {
+			return domain.SojuMove{}, err
+		}
+		return moves[0], nil
 	})
-	switch {
-	case errors.Is(err, history.ErrMoveRunning):
-		return domain.SojuMove{}, fmt.Errorf("%w: this network is already moving off soju", ErrInvalid)
-	case errors.Is(err, history.ErrNothingReserved):
-		return domain.SojuMove{}, errImportOffline
-	case err != nil:
+	if err != nil {
 		return domain.SojuMove{}, err
 	}
 	b.wakeSoju()
 	return move, nil
+}
+
+func moveOf(config domain.NetworkConfig, plan history.MovePlan) (history.SojuMoveRequest, error) {
+	if _, _, soju := sojuBinding(config); !soju {
+		return history.SojuMoveRequest{}, fmt.Errorf("%w: this network does not connect through soju", ErrInvalid)
+	}
+	if strings.EqualFold(config.Address, plan.Config.Address) {
+		return history.SojuMoveRequest{}, fmt.Errorf("%w: enter the address of the IRC server instead of the soju address", ErrInvalid)
+	}
+	return history.SojuMoveRequest{Source: sourceOf(config), Plan: plan}, nil
+}
+
+func (b *Bouncer) queueMoves(ctx context.Context, requests ...history.SojuMoveRequest) ([]domain.SojuMove, error) {
+	if b.moving.Load() {
+		return nil, fmt.Errorf("%w: wait for the other network to finish switching", ErrInvalid)
+	}
+	queued, err := b.store.QueueSojuMoves(ctx, requests...)
+	switch {
+	case errors.Is(err, history.ErrMoveRunning):
+		return nil, fmt.Errorf("%w: this network is already moving off soju", ErrInvalid)
+	case errors.Is(err, history.ErrNothingReserved):
+		return nil, errImportOffline
+	case err != nil:
+		return nil, err
+	}
+	moves := make([]domain.SojuMove, 0, len(queued))
+	for _, entry := range queued {
+		if entry.Added != nil {
+			if err := b.startNetwork(ctx, *entry.Added, entry.Move.State); err != nil {
+				return nil, err
+			}
+		}
+		b.hub.Publish(domain.SojuMoveChanged{Move: entry.Move})
+		if entry.History != nil {
+			b.hub.Publish(domain.SojuJobChanged{Job: *entry.History})
+		}
+		moves = append(moves, entry.Move)
+	}
+	return moves, nil
 }
 
 func (b *Bouncer) sojuWorkEnded(ctx context.Context, network domain.NetworkID) error {
@@ -351,6 +375,8 @@ func (w *sojuMove) explain(err error) string {
 	switch {
 	case ok:
 		return known.reason
+	case errors.Is(err, errSojuOutdated):
+		return upgradeSoju
 	case errors.Is(err, errSojuLeft):
 		return "This network no longer connects through soju."
 	case errors.Is(err, errSojuChanged):
@@ -362,9 +388,9 @@ func (w *sojuMove) explain(err error) string {
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return "This network is not connected to soju right now. Try again once it connects."
 	case errors.Is(err, ircconn.ErrHistoryFailed) && isChat:
-		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check that soju can read them and try again.", unread.Chat)
+		return fmt.Sprintf("soju could not read the newest messages from %s, so blabbrr could not check that all of them are here. Check soju’s server logs and try again.", unread.Chat)
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."
+		return "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."
 	case errors.Is(err, errDetachedUnknown):
 		return "soju did not say which channels are detached, so blabbrr could not check that their messages are here. Check the channel list in soju and try again."
 	}
@@ -374,7 +400,7 @@ func (w *sojuMove) explain(err error) string {
 // cannotGoOn tells whether a new attempt would only fail in the same way.
 func cannotGoOn(err error) bool {
 	_, final := errors.AsType[*moveError](err)
-	return final || errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused)
+	return final || errors.Is(err, errSojuOutdated) || errors.Is(err, errSojuLeft) || errors.Is(err, errSojuDisabled) || errors.Is(err, errSojuChanged) || errors.Is(err, ircconn.ErrLoginRefused)
 }
 
 // insist tries again until it works, a new attempt cannot help or the patience is over.
@@ -398,6 +424,9 @@ func (w *sojuMove) insist(ctx context.Context, patience, wait, longest time.Dura
 	}
 }
 
+// Clients recognize this sentence to tell whether the old messages arrived since.
+const lackedHistory = "The network did not move because its old messages did not all arrive. "
+
 func (w *sojuMove) begin(ctx context.Context) error {
 	job, err := w.bouncer.reader.SojuJob(ctx, w.network)
 	if err != nil && !errors.Is(err, history.ErrNotFound) {
@@ -407,7 +436,7 @@ func (w *sojuMove) begin(ctx context.Context) error {
 		return &moveError{reason: "The network did not move because blabbrr cannot add its old messages while it runs. You can still move it without them."}
 	}
 	if w.plan.OldMessages && job.State == domain.SojuFailed {
-		return &moveError{reason: "The network did not move because its old messages did not all arrive. " + job.Reason}
+		return &moveError{reason: lackedHistory + job.Reason}
 	}
 	return w.advance(ctx, domain.MoveChecking)
 }
@@ -573,6 +602,9 @@ func (w *sojuMove) inspect(ctx context.Context) (ircconn.SojuLink, error) {
 			return ircconn.SojuLink{}, err
 		}
 	}
+	if control.Outdated() {
+		return ircconn.SojuLink{}, errSojuOutdated
+	}
 	if _, err := perform(ctx, w.bouncer, func(ctx context.Context) (bool, error) { return w.followChannels(ctx, w.bouncer.configOf(running)) }); err != nil {
 		return ircconn.SojuLink{}, err
 	}
@@ -691,6 +723,9 @@ func (w *sojuMove) tryPause(ctx context.Context) error {
 	link, err := control.Link(ctx)
 	if err != nil || link.Paused {
 		return err
+	}
+	if control.Outdated() {
+		return errSojuOutdated
 	}
 	if !w.move.Owed {
 		if err := w.save(ctx, nil, func(move *history.MoveRecord) { move.Owed = true }); err != nil {
@@ -944,7 +979,7 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 		err := control.Resume(ctx)
 		if refused, ok := errors.AsType[ircconn.ServiceRefusedError](err); ok {
 			missed, err := w.fetchMissed(ctx)
-			return true, strings.TrimSpace(fmt.Sprintf("soju did not turn the network on again: %s. Send network update %s -enabled true to BouncerServ. %s", trimStop(string(refused)), w.sojuName(), missed)), err
+			return true, strings.TrimSpace(fmt.Sprintf(resumeRefused+"%s. Send network update %s"+resumeAdvice+" %s", trimStop(string(refused)), w.sojuName(), missed)), err
 		}
 		if err != nil {
 			return false, "", err
@@ -968,6 +1003,42 @@ func (w *sojuMove) revive(ctx context.Context) (paused bool, note string, err er
 	}
 	missed, err := w.fetchMissed(ctx)
 	return false, strings.TrimSpace(note + " " + missed), err
+}
+
+const (
+	resumeRefused = "soju did not turn the network on again: "
+	resumeAdvice  = " -enabled true to BouncerServ."
+)
+
+// backInSoju notes that soju has the network on again after a move that left it
+// paused. A complete member list shows that, because soju sends none before it
+// is connected to the network. Our own join can also come from a paused one,
+// when somebody attaches a channel.
+func (b *Bouncer) backInSoju(ctx context.Context, running *network) {
+	config := b.configOf(running)
+	if _, _, soju := sojuBinding(config); !soju {
+		return
+	}
+	move, err := b.reader.SojuMove(ctx, running.id)
+	stale := func(move *history.MoveRecord) bool {
+		return move.State == domain.MoveFailed && move.Paused && move.Source == sourceOf(config)
+	}
+	if err == nil && stale(&move) {
+		err = b.newSojuMove(move).save(ctx, nil, func(move *history.MoveRecord) {
+			if stale(move) {
+				move.Reason, move.Paused, move.Owed = withoutRefusedResume(move.Reason), false, false
+			}
+		})
+	}
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		b.log.Error().Err(err).Int64("network", int64(running.id)).Msg("could not note that soju has the network on again")
+	}
+}
+
+func withoutRefusedResume(reason string) string {
+	cause, refusal, _ := strings.Cut(reason, resumeRefused)
+	_, missed, _ := strings.Cut(refusal, resumeAdvice)
+	return strings.TrimSpace(strings.TrimSpace(cause) + missed)
 }
 
 // fetchMissed brings what soju stored and did not send live since the pause.

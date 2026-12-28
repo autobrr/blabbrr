@@ -130,10 +130,9 @@ import {
   scheduleFlashEnd,
   targetMemory,
   type Wording,
-  importedNetworks,
   directMove,
   sojuLogin,
-  sojuPicker,
+  sojuSetup,
   sojuProgress,
   startsWithProgress,
   startOfDay,
@@ -145,7 +144,7 @@ import { uploadAccess, createSession, type Session, type SessionState } from "@/
 import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
-import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode, type SojuNetwork } from "@/protocol"
+import { guardDraft, type ConversationMove, type ImageMode, type Buffer, type ChatNotification, type Moderation, type NetworkSettings, type Preset, type PresetCatalog, type QuoteMode } from "@/protocol"
 
 import type { DialogApi, DialogMethod } from "./calls"
 import { checkedDay, clockTime, dayLabel, filterDate } from "./calendar"
@@ -346,6 +345,7 @@ type Input =
   | { op: "cancelJump"; room: number; id: number }
   | { op: "notification"; room: number; id: number }
   | { op: "latest" | "retry" | "dismiss" }
+  | { op: "watchSoju"; watching: boolean }
   | { op: "near"; older: boolean; newer: boolean }
   | { op: "step"; older: boolean }
   | { op: "showMentions"; room: number; ids: number[] }
@@ -436,9 +436,18 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       },
       reviewSoju: async (login, id, name) => directMove.initial(await api.reviewSoju(login, id, name)),
       moveSoju: (draft) => directMove.submit(draft, body => session.submitForm(session.moveSoju(body))),
-      importSoju: async (login, names, history) => {
-        const count = await session.submitForm(session.importSoju(login, names, history || undefined))
-        return history ? { progress: true } : { note: importedNetworks(count) }
+      findSoju: async (login) => {
+        const draft = session.getState().support["soju-setup"] ? sojuSetup.initial(await api.previewSoju(login)) : directMove.networksOf(await api.sojuNetworks(login))
+        return { draft }
+      },
+      submitSoju: async (login, draft) => {
+        const { note } = await session.submitForm(sojuSetup.submit(sojuSetup.request(draft, sojuStatus()), login, session))
+        return note ? { note } : { progress: true }
+      },
+      retrySoju: async (network) => {
+        const plan = await api.planMove(network)
+        const { sojuMoves, sojuAttempts } = session.getState()
+        return { draft: sojuSetup.tryAgain(plan, sojuMoves.get(network), sojuAttempts.get(network)) }
       },
       bringOldMessages: async (network) => {
         await session.submitForm(session.bringOldMessages(network))
@@ -460,8 +469,7 @@ async function call({ method, args, id }: Extract<Input, { op: "call" }>) {
       choosePreviews: (buffer, choice) => session.choosePreviews(buffer, choice || undefined),
     } satisfies { [K in DialogMethod]: (...params: Parameters<DialogApi[K]>) => unknown }
     const data: unknown = await Reflect.apply(handlers[method], undefined, args)
-    const value = method === "sojuNetworks" ? { networks: data } : data
-    effects.push({ kind: "result", id, value })
+    effects.push({ kind: "result", id, value: data })
   } catch (error) {
     effects.push({ kind: "result", id, error: failed(error) })
   }
@@ -682,6 +690,7 @@ export function input(raw: string) {
     case "cancelJump": { session.cancelJump(event.room, event.id); return; }
     case "notification": { session.queueNotification(event.room, event.id); return; }
     case "dismiss": { session.dismissNotice(); return; }
+    case "watchSoju": { session.watchSoju(event.watching); return; }
     case "discard": case "latest": case "near": case "step": case "read": case "resend": case "retry": case "send": case "resume": case "edited": break
   }
   const state = session.getState()
@@ -862,7 +871,7 @@ export type QueryInput =
   | { kind: "moderation"; room: number; nick: string; draft?: ModerationDraft & { action: string } }
   | { kind: "directMove"; draft: directMove.Draft; working: boolean }
   | { kind: "directStep"; draft: directMove.Draft; stage: string }
-  | { kind: "soju"; networks: SojuNetwork[] | null; username: string; skipped: string[]; working: boolean }
+  | { kind: "soju"; draft: sojuSetup.Draft | null; working: boolean }
   | { kind: "sojuProgress" }
   | { kind: "initialSetup"; preset: Preset }
   | { kind: "setup"; draft: networkSetup.Draft; saving: boolean }
@@ -882,6 +891,11 @@ export type QueryInput =
   | { kind: "mentions"; recent: string[]; text: string; caret: number; point: MentionPoint | null; dismissed: string | null; key: string | null; plain: boolean }
   | { kind: "complete"; text: string; caret: number; nick: string | null; previous: Completion | null }
   | { kind: "reply"; direction: -1 | 1; current: number | null }
+
+function sojuStatus(): sojuSetup.Status {
+  const { sojuJobs, sojuMoves, support } = session.getState()
+  return { jobs: sojuJobs, moves: sojuMoves, bringsHistory: support["soju-history"] }
+}
 
 export function answer(request: QueryInput) {
   if (request.kind === "interruptedSends") return session.interruptedSends()
@@ -990,13 +1004,12 @@ export function answer(request: QueryInput) {
   if (request.kind === "directStep") return directMove.step(request.draft, request.stage)
   if (request.kind === "directMove") return directMove.panel(request.draft, request.working, edition.wording)
   if (request.kind === "soju") {
-    if (request.networks === null) return sojuLogin(request.working, edition.wording)
-    const { support, sojuJobs } = session.getState()
-    return sojuPicker(request.networks, request.username, new Set(request.skipped), request.working, edition.wording, support["soju-history"] ? sojuJobs : null)
+    if (request.draft === null) return sojuLogin(request.working, edition.wording)
+    return sojuSetup.panel(request.draft, sojuStatus(), request.working, edition.wording)
   }
   if (request.kind === "sojuProgress") {
-    const { networks, sojuJobs } = session.getState()
-    return { ...sojuProgress(sojuJobs, networks, edition.wording), starts: startsWithProgress(sojuJobs) }
+    const { networks, sojuJobs, sojuMoves } = session.getState()
+    return { ...sojuProgress(sojuJobs, sojuMoves, networks, edition.wording), starts: startsWithProgress(sojuJobs, sojuMoves) }
   }
   if (request.kind === "initialSetup") return networkSetup.initial(request.preset)
   if (request.kind === "setup") return networkSetup.panel(request.draft, request.saving, checkedDay, edition.wording)

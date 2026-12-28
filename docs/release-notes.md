@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Move from soju on one screen
+
+**Import from soju** now requires **soju 0.6.0 or newer** to add networks, bring in old messages or switch to direct IRC. Existing connections keep working on older versions.
+
+Choose your networks and decide whether to keep using soju or connect directly to IRC. You can bring old messages with you either way and keep chatting while they load.
+
+During a [move to blabbrr](irc.md#switch-from-soju-to-direct-irc), soju pauses one network at a time. Other devices using soju will see that network offline. Your soju account and messages stay there. If one network needs attention, you can retry it while the others continue.
+
+On older blabbrr servers, Rune still moves one network at a time.
+
+You can read channel messages from soju’s text logs. When the log leaves out who could read a message, blabbrr blocks **Reply** so you don’t accidentally quote it to the whole channel. You can still send a new message.
+
 ### Stay signed in on Rune and the phone clients
 
 Signing in to Rune or a phone client with **Stay signed in on this device** on (the default) now lasts until that device signs out or your password changes. Before, every sign-in ended 30 days after it started, even while in use, and on a phone that also stopped alerts without warning. Alerts now keep coming for as long as the device stays signed in. Creating the first account in Rune also gives a sign-in that lasts.

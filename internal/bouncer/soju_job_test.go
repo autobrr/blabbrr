@@ -623,8 +623,8 @@ func TestAFetchThatStoppedSaysWhatToDo(t *testing.T) {
 		chat, reason string
 		err          error
 	}{
-		{"#lounge", "soju could not read old messages from #lounge. Progress is saved. Check that soju can read them and try again.", ircconn.ErrHistoryFailed},
-		{"", "soju could not list chats with old messages. Check that soju can read them and try again.", ircconn.ErrHistoryFailed},
+		{"#lounge", "soju could not read old messages from #lounge. Progress is saved. Check soju’s server logs and try again.", ircconn.ErrHistoryFailed},
+		{"", "soju could not list chats with old messages. Check soju’s server logs and try again.", ircconn.ErrHistoryFailed},
 		{"#lounge", "The connection to soju dropped. Progress is saved. Check that soju is running and try again.", ircconn.ErrHistoryLost},
 	} {
 		if reason := (&sojuImport{chat: check.chat}).because(fmt.Errorf("fetch: %w", check.err)); reason != check.reason {

@@ -591,11 +591,12 @@ type MoveRoom struct {
 }
 
 type SojuMove struct {
-	Network   NetworkID     `json:"network"`
-	State     SojuMoveState `json:"state"`
-	Reason    string        `json:"reason,omitzero"`
-	Untrusted string        `json:"untrusted,omitzero"`
-	Paused    bool          `json:"paused,omitzero"`
+	Network       NetworkID     `json:"network"`
+	State         SojuMoveState `json:"state"`
+	Reason        string        `json:"reason,omitzero"`
+	Untrusted     string        `json:"untrusted,omitzero"`
+	Paused        bool          `json:"paused,omitzero"`
+	RefusedResume bool          `json:"refusedResume,omitzero"`
 	// Fetched counts the messages that the present step has read from soju.
 	Fetched  int        `json:"fetched,omitzero"`
 	Channels []MoveRoom `json:"channels"`

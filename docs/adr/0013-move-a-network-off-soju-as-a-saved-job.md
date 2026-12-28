@@ -72,3 +72,19 @@ soju before 0.10.0 forgets what it still owes each client when a network is upda
 A network on soju never has an autobrr grant, so a move takes none away. The person can grant access afterwards.
 
 The released request `/api/soju/move` still works for installed clients and refuses while a job runs for the network.
+
+### Preview networks before queuing a move
+
+Adding or moving a network requires soju 0.6.0 or newer. Even when the user leaves old messages behind, a move can read recent history to cover the switch. The [same timestamp rule](0012-reserve-message-ids-for-older-history.md) applies to those messages.
+
+soju does not send its version at sign-in. In releases before 0.6.0 it sends `CHATHISTORY` without `MSGREFTYPES` in the server settings. From 0.6.0 it advertises both on a network with saved history, including `timestamp` in `MSGREFTYPES`. It sends neither when listing networks or keeping messages only in memory. blabbrr checks this combination on soju connections so that a server without saved history can still move networks. Existing connections and ordinary reconnects keep working.
+
+Listing networks must not connect blabbrr to their IRC servers or join their channels. `/api/soju/preview` reads the list from soju without adding networks. It looks up details for up to four networks at once. The lookups share a 20-second deadline. If a lookup fails or runs out of time, the network stays on the list with the available details and an incomplete channel list.
+
+For a move, `/api/soju/setup` checks the selection against a fresh list from soju. It saves the new networks and queues the moves in one transaction. If any choice is invalid, it saves none of them. Once queued, each move can finish or fail independently.
+
+On older versions, the preview asks the user to upgrade before it looks up individual networks. For each lookup it sends `AWAY :*` before registration to preserve the user’s away status. soju 0.6.x ignores this command until registration, so the user can briefly appear online during the lookup.
+
+**Try again** uses the last attempt’s nonsecret settings until the client restarts. The user enters passwords, keys and invite commands again.
+
+If soju refuses to turn the network back on, the server sets `refusedResume`. Clients can distinguish that failure from a network the user had already paused.

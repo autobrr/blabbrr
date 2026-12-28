@@ -105,6 +105,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     importSoju: (_login, names) => Promise.resolve(names.map((name, index) => ({ ...network, id: 100 + index, name, phase: "connecting" as const }))),
     bringOldMessages: (network) => Promise.resolve({ network, state: "waiting", chats: 0, chatsFetched: 0, fetched: 0, added: 0, present: 0 }),
     startMove: ({ network }) => Promise.resolve({ network, state: "waiting", channels: [] }),
+    moveFromSoju: (_login, networks) => Promise.resolve(networks.map(({ network }, index) => ({ network: network || 100 + index, state: "waiting" as const, channels: [] }))),
     confirmRetention: () => Promise.reject(new Error("No retention preview")),
     confirmCleanup: () => Promise.reject(new Error("No cleanup preview")),
     saveLogging: () => Promise.reject(new Error("No logging choices")),
@@ -3264,7 +3265,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})
@@ -4989,6 +4990,64 @@ describe("old messages from soju", () => {
     expect(session.getState().sojuMoves.get(1)).toMatchObject({ state: "moved", channels: [{ name: "#secret", needs: "invite" }] })
     emit({ type: "networkRemoved", network: 1 })
     expect(session.getState().sojuMoves.size).toBe(0)
+  })
+
+  const attempt = (change: object = {}) => ({ network: 1, address: "irc.example.invalid:6697", tls: true, nick: "silt", username: "", realname: "", account: "silt", accountPassword: "horse", serverPassword: "stable",
+    inviteCommands: ["Bot enter sesame"], channels: [{ name: "#dock", key: "anchor" }, { name: "#pier" }], oldMessages: true, ...change })
+
+  it("follows every move that one request starts and remembers what was typed, without a secret", async () => {
+    const { session, emit } = await started([], {}, {
+      moveFromSoju: (_login, networks) => {
+        emit({ type: "sojuMove", move: { network: 100, state: "checking", channels: [] } })
+        return Promise.resolve(networks.map(({ network }) => ({ network: network || 100, state: "waiting" as const, channels: [] })))
+      },
+    })
+    await session.moveFromSoju(login, [{ soju: "7", ...attempt({ network: 0 }) }, { soju: "8", ...attempt() }])
+    const { sojuMoves, sojuAttempts } = session.getState()
+    expect([sojuMoves.get(100)?.state, sojuMoves.get(1)?.state]).toEqual(["checking", "waiting"])
+    expect([...sojuAttempts.keys()]).toEqual([100, 1])
+    expect(sojuAttempts.get(100)).toEqual({ address: "irc.example.invalid:6697", tls: true, nick: "silt", username: "", realname: "", account: "silt", channels: ["#dock", "#pier"], oldMessages: true })
+    for (const secret of ["horse", "stable", "sesame", "anchor"]) expect(JSON.stringify([...sojuAttempts])).not.toContain(secret)
+    emit({ type: "networkRemoved", network: 1 })
+    expect([...session.getState().sojuAttempts.keys()]).toEqual([100])
+    await session.signOut()
+    expect(session.getState().sojuAttempts.size).toBe(0)
+  })
+
+  it("remembers nothing from a request that the server refused", async () => {
+    const { session } = await started([], {}, { startMove: () => Promise.reject(new ApiError("rejected", "No.", 400)), moveFromSoju: () => Promise.reject(new ApiError("rejected", "No.", 400)) })
+    await expect(session.startMove(attempt())).rejects.toThrow("No.")
+    await expect(session.moveFromSoju(login, [{ soju: "7", ...attempt() }])).rejects.toThrow("No.")
+    expect(session.getState()).toMatchObject({ sojuAttempts: new Map(), sojuMoves: new Map() })
+  })
+
+  it("tells once that a network could not move, however its history job ends", async () => {
+    const { session, emit } = await started([])
+    const step = (state: "checking" | "returning" | "failed" | "moved") => {
+      session.dismissNotice()
+      emit({ type: "sojuMove", move: { network: 1, state, channels: [] } })
+      return session.getState().notice
+    }
+    expect(step("failed")).toBeNull()
+    expect(step("checking")).toBeNull()
+    emit({ type: "sojuJob", job: { ...job, state: "fetching" } })
+    emit({ type: "sojuJob", job: { ...job, state: "failed", reason: "Stopped." } })
+    expect(session.getState().notice).toBeNull()
+    expect(step("returning")).toBe("Could not move Simnet to blabbrr. Open Import from soju to see why.")
+    expect(step("failed")).toBeNull()
+    step("checking")
+    expect(step("failed")).toContain("Simnet")
+    step("checking")
+    expect(step("moved")).toBeNull()
+    step("checking")
+    step("failed")
+    session.watchSoju(true)
+    expect(session.getState().notice).toBeNull()
+    step("checking")
+    expect(step("failed")).toBeNull()
+    session.watchSoju(false)
+    step("checking")
+    expect(step("failed")).toContain("Simnet")
   })
 
   it("keeps the news that arrived before the answer to a request", async () => {

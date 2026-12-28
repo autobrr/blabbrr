@@ -18,11 +18,12 @@ import (
 const sojuClient = "blabbrr"
 
 type SojuLogin struct {
-	pins     string
-	Address  string
-	TLS      bool
-	Username string
-	Password string
+	pins          string
+	allowOutdated bool
+	Address       string
+	TLS           bool
+	Username      string
+	Password      string
 }
 
 type SojuNetwork struct {
@@ -43,7 +44,22 @@ type SojuHistory string
 const (
 	SojuHistoryAvailable SojuHistory = "available"
 	SojuHistoryOffline   SojuHistory = "offline"
+	SojuHistoryMemory    SojuHistory = "memory"
 )
+
+const upgradeSoju = "Upgrade soju to 0.6.0 or newer before importing or moving networks. Existing connections will keep working."
+
+var errSojuOutdated = fmt.Errorf("%w: %s", ErrInvalid, upgradeSoju)
+
+func (b *Bouncer) requireLiveSoju(running *network) error {
+	b.mu.RLock()
+	session := running.session
+	b.mu.RUnlock()
+	if session != nil && session.OutdatedSoju() {
+		return errSojuOutdated
+	}
+	return nil
+}
 
 func (b *Bouncer) SojuNetworks(ctx context.Context, login SojuLogin) ([]SojuNetwork, error) {
 	found, err := listSoju(ctx, login, "")
@@ -155,8 +171,11 @@ func (b *Bouncer) sojuTaken() sojuTaken {
 
 func sojuConfig(login SojuLogin, upstream ircconn.BouncerNetwork, names map[string]bool) domain.NetworkConfig {
 	name := upstream.Name
-	if names[strings.ToLower(name)] {
-		name += " (soju)"
+	for i := 1; names[strings.ToLower(name)]; i++ {
+		name = upstream.Name + " (soju)"
+		if i > 1 {
+			name = fmt.Sprintf("%s (soju %d)", upstream.Name, i)
+		}
 	}
 	names[strings.ToLower(name)] = true
 	return domain.NetworkConfig{
@@ -192,7 +211,7 @@ func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ir
 	if login.Password == "" {
 		return nil, fmt.Errorf("%w: soju needs the password of that user", ErrInvalid)
 	}
-	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Pins: strings.Fields(login.pins), ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password})
+	found, err := ircconn.ListBouncerNetworks(ctx, ircconn.BouncerLogin{Pins: strings.Fields(login.pins), ChannelNetwork: channelNetwork, Address: login.Address, TLS: login.TLS, Username: login.Username, Password: login.Password, AllowOutdated: login.allowOutdated})
 	if err == nil {
 		return found, nil
 	}
@@ -200,6 +219,8 @@ func listSoju(ctx context.Context, login SojuLogin, channelNetwork string) ([]ir
 		return nil, fmt.Errorf("%w: blabbrr could not reach %s: %w", ErrInvalid, login.Address, dial.Err)
 	}
 	switch {
+	case errors.Is(err, ircconn.ErrSojuOutdated):
+		return nil, errSojuOutdated
 	case errors.Is(err, ircconn.ErrLoginRefused):
 		return nil, fmt.Errorf("%w: soju did not accept that username and password", ErrInvalid)
 	case errors.Is(err, ircconn.ErrNotABouncer):

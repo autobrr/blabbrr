@@ -176,10 +176,7 @@ fn main() {
         "conversation",
         json!({"kind":"conversation","id":room["network"],"privateChat":false,"name":"","key":"","saving":false}),
     );
-    ask(
-        "soju",
-        json!({"kind":"soju","networks":null,"username":"","skipped":[],"working":false}),
-    );
+    ask("soju", json!({"kind":"soju","draft":null,"working":false}));
     for section in [
         "chat",
         "appearance",

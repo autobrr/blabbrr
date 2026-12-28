@@ -90,6 +90,21 @@ func (m *awayMove) moves(t *testing.T) {
 	}
 }
 
+func (m *awayMove) staysClosedAndRead(t *testing.T, name string) {
+	t.Helper()
+	room, err := m.b.reader.BufferNamed(t.Context(), m.id, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the whole room has its counts.
+	if room, err = m.b.reader.Buffer(t.Context(), room.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !room.Closed || room.Unread != 0 || room.Mentions != 0 {
+		t.Errorf("%s has %d unread messages and %d mentions, and closed is %v", name, room.Unread, room.Mentions, room.Closed)
+	}
+}
+
 func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 	for name, textLogs := range map[string]bool{"database": false, "text logs": true} {
 		t.Run(name, func(t *testing.T) {
@@ -113,13 +128,10 @@ func TestAMoveBringsWhatDetachedChannelsGotWithoutShowingThem(t *testing.T) {
 					t.Fatalf("message %d is %+v", i, message)
 				}
 			}
-			room, err := m.b.reader.BufferNamed(t.Context(), m.id, "#quiet")
-			if err != nil {
-				t.Fatal(err)
+			if len(said) != 1500 {
+				t.Errorf("the channel has %d messages", len(said))
 			}
-			if len(said) != 1500 || !room.Closed || room.Unread != 0 || room.Mentions != 0 {
-				t.Errorf("the channel has %d messages and is %+v", len(said), room)
-			}
+			m.staysClosedAndRead(t, "#quiet")
 			read := 0
 			for done := false; !done; {
 				select {
@@ -197,12 +209,29 @@ func TestADeletedDetachedChannelStaysGoneUntilSomethingArrivesThere(t *testing.T
 					return
 				}
 				m.reads(t, check.detached, "later")
-				if !room.Closed || room.Unread != 0 {
-					t.Errorf("the channel is %+v", room)
-				}
+				m.staysClosedAndRead(t, check.detached)
 			})
 		})
 	}
+}
+
+func TestADetachedChannelIsReadAfterASecondAttempt(t *testing.T) {
+	inBothStores(t, func(t *testing.T, archive *simnet.Archive) {
+		m := startAway(t, archive, waitLimit)
+		m.server.Detach("#quiet")
+		m.server.Say("fern", "#quiet", "silt: hello")
+		backlogtest.Alter(t, m.path, `CREATE TRIGGER refuse BEFORE UPDATE OF read_upto ON buffers BEGIN SELECT RAISE(ABORT,'refused'); END`)
+		m.move(t)
+		m.reads(t, "#quiet", "silt: hello")
+		// The channel is marked read right after its messages are saved.
+		rest(t.Context(), 100*time.Millisecond)
+		backlogtest.Alter(t, m.path, `DROP TRIGGER refuse`)
+		if ended := m.ends(t); ended.State != domain.MoveMoved {
+			t.Fatalf("the move ended as %+v", ended)
+		}
+		m.reads(t, "#quiet", "silt: hello")
+		m.staysClosedAndRead(t, "#quiet")
+	})
 }
 
 func TestAMoveStopsWhenSojuDoesNotNameItsDetachedChannels(t *testing.T) {
@@ -508,12 +537,12 @@ func TestAMoveThatCannotGetAllMessagesLeavesTheNetworkInSoju(t *testing.T) {
 		trouble func(*awayMove)
 		reason  string
 	}{
-		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check that soju can read them and try again."},
+		"soju cannot read them": {func(*awayMove) { broken.Store(true) }, "soju could not read its newest messages, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."},
 		"soju cannot read one chat": {func(m *awayMove) {
 			m.server.Say("zeph", "#lounge", "before")
 			m.reads(t, "#lounge", "before")
 			unreadable.Store(true)
-		}, "could not read the newest messages from #lounge"},
+		}, "soju could not read the newest messages from #lounge, so blabbrr could not check that all of them are here. Check soju’s server logs and try again."},
 		"the connection breaks": {func(*awayMove) { breaks.Store(true) }, "keeps breaking"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -765,4 +794,34 @@ func TestAMoveWithOldMessagesEndsAtOnceAfterAnOfflineImport(t *testing.T) {
 	m.catchesUp(t)
 	m.moves(t)
 	m.reads(t, "#busy", "added offline")
+}
+
+func TestOldMessagesThatArriveAfterAFailedMoveLeaveItFailed(t *testing.T) {
+	var refuses atomic.Bool
+	m := startAway(t, &simnet.Archive{Chats: map[string][]simnet.Archived{"#busy": oldLines(3, "zeph", time.Now().Add(-90*24*time.Hour), "old %d")}, Refuses: func([]string) string {
+		if refuses.Load() {
+			return "Failed to load messages"
+		}
+		return ""
+	}}, 5*time.Minute)
+	refuses.Store(true)
+	m.old = true
+	m.move(t)
+	failed := m.ends(t)
+	if failed.State != domain.MoveFailed || !strings.HasPrefix(failed.Reason, "The network did not move because its old messages did not all arrive. ") {
+		t.Fatalf("the move ended as %+v", failed)
+	}
+	refuses.Store(false)
+	if _, err := m.b.BringOldMessages(t.Context(), m.id); err != nil {
+		t.Fatal(err)
+	}
+	m.reads(t, "#busy", "old 0", "old 1", "old 2")
+	holds(t, "the job to end", func() bool {
+		job, err := m.b.reader.SojuJob(t.Context(), m.id)
+		return err == nil && job.State == domain.SojuDone && job.Added == 3
+	})
+	if now := m.ends(t); now.State != domain.MoveFailed || now.Reason != failed.Reason {
+		t.Errorf("the move became %+v", now)
+	}
+	m.moves(t)
 }

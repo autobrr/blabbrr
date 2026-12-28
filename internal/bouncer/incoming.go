@@ -114,6 +114,9 @@ func (b *Bouncer) process(ctx context.Context) error {
 				return
 			}
 			if op.members != nil {
+				if op.members.change == (domain.NickChange{}) && running.session != nil && running.session.MembersListed(op.members.channel) {
+					b.backInSoju(incoming, running)
+				}
 				buffer, cached := running.buffers[domain.Fold(op.members.channel)]
 				if !cached {
 					return

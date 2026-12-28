@@ -25,10 +25,10 @@ func TestAMoveOffSojuKeepsItsLoginEncryptedAndOnlyWhileItNeedsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.QueueSojuMove(ctx, saved.ID, "source", movePlan()); err != nil {
+	if _, err := store.QueueSojuMoves(ctx, SojuMoveRequest{Network: saved.ID, Source: "source", Plan: movePlan()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.QueueSojuMove(ctx, saved.ID, "source", movePlan()); !errors.Is(err, ErrMoveRunning) {
+	if _, err := store.QueueSojuMoves(ctx, SojuMoveRequest{Network: saved.ID, Source: "source", Plan: movePlan()}); !errors.Is(err, ErrMoveRunning) {
 		t.Errorf("a second move was queued: %v", err)
 	}
 	closeStore(t, store)
@@ -74,7 +74,7 @@ func TestAMoveOffSojuKeepsItsLoginEncryptedAndOnlyWhileItNeedsIt(t *testing.T) {
 	if err := to(domain.MoveFailed); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := store.QueueSojuMove(ctx, saved.ID, "source", movePlan()); err != nil || again.State != domain.MoveWaiting || again.Reason != "" {
+	if again, err := store.QueueSojuMoves(ctx, SojuMoveRequest{Network: saved.ID, Source: "source", Plan: movePlan()}); err != nil || len(again) != 1 || again[0].Move.State != domain.MoveWaiting || again[0].Move.Reason != "" {
 		t.Errorf("trying again answered %+v: %v", again, err)
 	}
 	if err := store.DeleteNetwork(ctx, saved.ID); err != nil {
@@ -131,7 +131,7 @@ func TestAMoveFollowsEveryChannelThatYouLeaveTogetherOrNone(t *testing.T) {
 	r := openRooms(t)
 	ctx := t.Context()
 	saved := network(t, r.store, "testnet")
-	if _, err := r.store.QueueSojuMove(ctx, saved.ID, "source", movePlan()); err != nil {
+	if _, err := r.store.QueueSojuMoves(ctx, SojuMoveRequest{Network: saved.ID, Source: "source", Plan: movePlan()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.store.JoinedBeforeMove(ctx, saved.ID, "#new"); err != nil {
@@ -172,6 +172,44 @@ func TestAMoveFollowsEveryChannelThatYouLeaveTogetherOrNone(t *testing.T) {
 	}
 	if got := followed(); !slices.Equal(got, []ChannelChange{{Name: "#new"}, {Name: "#lounge", Left: true}, {Name: "#deleted", Left: true}, {Name: "#last", Left: true}}) {
 		t.Fatalf("the move follows %+v", got)
+	}
+}
+
+func TestNewNetworksTheirOldMessagesAndMovesAreSavedTogetherOrNotAtAll(t *testing.T) {
+	ctx, store := t.Context(), openStore(t, filepath.Join(t.TempDir(), "snug.db"), Options{})
+	t.Cleanup(func() { closeStore(t, store) })
+	busy, err := store.SaveNetwork(ctx, domain.NetworkConfig{Name: "busy", Address: "soju.test:6697", Nick: "silt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := SojuMoveRequest{Add: domain.NetworkConfig{Name: "fresh", Address: "soju.test:6697", Nick: "silt"}, Source: "source", Plan: movePlan()}
+	fresh.Plan.OldMessages = true
+	taken := SojuMoveRequest{Network: busy.ID, Source: "source", Plan: movePlan()}
+	if _, err := store.QueueSojuMoves(ctx, taken); err != nil {
+		t.Fatal(err)
+	}
+	counts := func() [3]int {
+		t.Helper()
+		networks, first := store.Networks(ctx)
+		moves, second := store.Reader().SojuMoves(ctx)
+		jobs, third := store.Reader().SojuJobs(ctx)
+		if err := errors.Join(first, second, third); err != nil {
+			t.Fatal(err)
+		}
+		return [3]int{len(networks), len(moves), len(jobs)}
+	}
+	if _, err := store.QueueSojuMoves(ctx, fresh, taken); !errors.Is(err, ErrMoveRunning) {
+		t.Errorf("a running move was queued again: %v", err)
+	}
+	if got := counts(); got != [3]int{1, 1, 0} {
+		t.Errorf("a refused request left %v networks, moves and jobs", got)
+	}
+	queued, err := store.QueueSojuMoves(ctx, fresh)
+	if err != nil || queued[0].Added == nil || queued[0].Move.Network != queued[0].Added.ID || queued[0].History == nil || queued[0].History.State != domain.SojuWaiting {
+		t.Fatalf("the request answered %+v: %v", queued, err)
+	}
+	if got := counts(); got != [3]int{2, 2, 1} {
+		t.Errorf("the request saved %v networks, moves and jobs", got)
 	}
 }
 

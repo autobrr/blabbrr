@@ -153,6 +153,24 @@ func (s *Server) Detach(channel string) {
 	}
 }
 
+func (s *Server) SetOutdated(outdated bool) {
+	s.mu.Lock()
+	s.options.Outdated = outdated
+	s.mu.Unlock()
+	s.DropConnections()
+}
+
+func (s *Server) historySupportLocked() []string {
+	limit := func(page int) string { return "CHATHISTORY=" + strconv.Itoa(page) }
+	if s.options.Outdated {
+		return []string{limit(archivePage)}
+	}
+	if archive := s.liveArchiveLocked(); archive != nil {
+		return []string{limit(cmp.Or(archive.Page, archivePage)), "MSGREFTYPES=timestamp"}
+	}
+	return nil
+}
+
 // ShiftClock moves the clock that messages are stamped with.
 func (s *Server) ShiftClock(by time.Duration) {
 	s.mu.Lock()

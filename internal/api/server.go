@@ -160,6 +160,8 @@ func New(parts Parts, config Config) http.Handler {
 			private.With(middleware.Timeout(10*time.Minute)).Post("/storage/cleanup/preview", server.scoped((*Server).previewCleanup))
 			private.With(middleware.Timeout(20*time.Second)).Post("/soju/review", server.scoped((*Server).reviewSoju))
 			private.With(middleware.Timeout(40*time.Second)).Post("/soju/moves/plan", server.scoped((*Server).planMove))
+			private.With(middleware.Timeout(40*time.Second)).Post("/soju/preview", server.scoped((*Server).previewSoju))
+			private.With(middleware.Timeout(30*time.Second)).Post("/soju/setup", server.scoped((*Server).setUpSoju))
 			move := private.With(middleware.Timeout(70 * time.Second))
 			move.Post("/soju/move", server.scoped((*Server).moveSoju))
 			move.Post("/soju/move/pinned", server.scoped((*Server).moveSoju))
@@ -1007,6 +1009,48 @@ func (s *Server) planMove(w http.ResponseWriter, r *http.Request) {
 		bouncer.MovePlan
 		Templates []string `json:"templates,omitzero"`
 	}{plan, presets.InviteTemplates(plan.Name, plan.Address)})
+}
+
+func (s *Server) previewSoju(w http.ResponseWriter, r *http.Request) {
+	var body sojuLogin
+	if !decode(w, r, &body) {
+		return
+	}
+	offers, err := s.chat.PreviewSoju(r.Context(), body.login())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	type offer struct {
+		bouncer.SojuOffer
+		Templates []string `json:"templates,omitzero"`
+	}
+	networks := make([]offer, 0, len(offers))
+	for _, found := range offers {
+		networks = append(networks, offer{found, presets.InviteTemplates(found.Name, found.Address)})
+	}
+	respond(w, http.StatusOK, map[string]any{"networks": networks})
+}
+
+func (s *Server) setUpSoju(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		sojuLogin
+		Networks []bouncer.SojuChoice `json:"networks"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	for _, choice := range body.Networks {
+		if unfilled(w, choice.InviteCommands) {
+			return
+		}
+	}
+	moves, err := s.chat.MoveFromSoju(r.Context(), body.login(), body.Networks)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	respond(w, http.StatusAccepted, map[string]any{"moves": moves})
 }
 
 func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {

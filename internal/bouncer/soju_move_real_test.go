@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -320,11 +319,7 @@ func (r *sojuRig) checkOrder(t *testing.T, chat *Bouncer, network domain.Network
 
 func TestANetworkMovesOffSojuWithoutLosingAMessage(t *testing.T) {
 	t.Parallel()
-	for _, soju := range []struct{ version, store string }{{"v0.8.2", "db"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.5.2", "fs"}} {
-		// CI installs only the versions that native/with-soju.sh names.
-		if _, err := os.Stat(filepath.Join(os.Getenv("BLABBRR__SOJU"), soju.version)); soju.version == "v0.5.2" && err != nil { //nolint:gosec // G703: the folder that native/with-soju.sh makes
-			continue
-		}
+	for _, soju := range []struct{ version, store string }{{"v0.8.2", "db"}, {"v0.8.2", "fs"}, {"v0.11.1", "db"}, {"v0.11.1", "fs"}, {"v0.6.0", "db"}, {"v0.6.0", "fs"}} {
 		for _, ids := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s %s message IDs %v", soju.version, soju.store, ids), func(t *testing.T) {
 				t.Parallel()
@@ -393,17 +388,17 @@ func moveWhileEveryoneTalks(t *testing.T, version, store string, options simnet.
 	rig.rooms = append(rig.rooms, "elm")
 	// ADR 0012 says when messages can show twice.
 	mostTwice := 0
-	switch {
-	case version == "v0.5.2":
-		// Its text logs have whole seconds and its live messages have milliseconds.
-		mostTwice = 300
-	case slices.Contains(options.Lacks, "echo-message"):
+	if slices.Contains(options.Lacks, "echo-message") {
 		// soju stamps your own messages and the server stamps the others, so soju can keep them in another order.
 		mostTwice = 100
 	}
 	rig.checkMoved(t, reader.chat, network, own, mostTwice)
 	rig.checkOrder(t, reader.chat, network)
 	quiet, err := reader.chat.reader.BufferNamed(t.Context(), network, "#quiet")
+	if err == nil {
+		// Only the whole room has its counts.
+		quiet, err = reader.chat.reader.Buffer(t.Context(), quiet.ID)
+	}
 	if err != nil || !quiet.Closed || quiet.Unread != 0 {
 		t.Errorf("the detached channel is %+v: %v", quiet, err)
 	} else if said := textsOf(wholeRoom(t, reader.chat, quiet.ID)); !slices.Contains(said, "nobody here sees this live") {

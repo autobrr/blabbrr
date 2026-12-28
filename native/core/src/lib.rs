@@ -22,9 +22,10 @@ pub use presentation::{
     PasswordCheck, PasswordField, People, PingAction, PingHit, Placed, PreviewCommand,
     PreviewExceptions, PreviewTarget, ReplyBar, RoomCommand, RoomMute, SearchAction, SearchBody,
     SearchIcon, SearchPanel, SettingsPanel, SettingsView, SetupCommand, SetupControl, SetupDraft,
-    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuField, SojuLogin, SojuPanel,
-    SojuProgress, SojuRow, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls,
-    Unavailable, ViewerCommand, ViewerNotices,
+    SetupInput, SetupPanel, SetupSegment, Sidebar, SojuBody, SojuCheck, SojuControl, SojuDraft,
+    SojuField, SojuItem, SojuLogin, SojuPanel, SojuPicker, SojuProgress, SojuRow, SojuSection,
+    SojuWays, TextSetting, ThemeMode, TrackerPicker, Trackers, TransferControls, Unavailable,
+    ViewerCommand, ViewerNotices,
 };
 pub mod storage;
 mod transport;
@@ -1270,6 +1271,9 @@ impl Chat {
     }
     pub fn dismiss_notice(&mut self) {
         self.apply(json!({"op":"dismiss"}));
+    }
+    pub fn watch_soju(&mut self, watching: bool) {
+        self.apply(json!({"op":"watchSoju","watching":watching}));
     }
     pub fn apply(&mut self, event: impl Into<Input>) -> Option<Changes> {
         let raw = self.model.as_ref()?.dispatch(event.into());

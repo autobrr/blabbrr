@@ -12,6 +12,7 @@ export const featureNeeds = {
   "shared-appearance-edits": ["changeAppearance"],
   "soju-history": ["importSoju.2", "bringOldMessages"],
   "soju-move": ["planMove", "startMove"],
+  "soju-setup": ["previewSoju", "moveFromSoju"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

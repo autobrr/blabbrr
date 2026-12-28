@@ -2,7 +2,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use blabbrr_core::{
-    Auth, Chat, DirectDraft, Event, Message, NetworkDraft, RosterState, SetupDraft, SojuLogin,
+    Auth, Chat, DirectDraft, Event, Message, NetworkDraft, RosterState, SetupDraft, SojuDraft,
+    SojuLogin,
 };
 use chrono::Local;
 use rune::{

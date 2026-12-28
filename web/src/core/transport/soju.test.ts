@@ -76,6 +76,31 @@ it("plans and starts a move only on a server that lists it, and tells when a mes
   await expect(api.send(1, { text: "hi", clientTag: "one" })).rejects.toMatchObject({ failure: "moving", retryable: true })
 })
 
+it("previews and moves every network only on a server that lists it, and keeps an answer it cannot read safe", async () => {
+  const requests: unknown[] = []
+  const api = createApi({
+    exchange: (_method, path, { body }) => {
+      requests.push({ path, body })
+      return Promise.resolve(path.endsWith("preview") ? { status: 200, payload: { networks: [{
+        soju: "7", state: "resting", network: 0, name: "Harbor", address: "irc.test:6697", tls: true, nick: "silt", username: "", realname: "", login: "token", paused: false,
+        history: "archived", complete: true, channels: [{ name: "#dock", state: "sunk", detached: false, hidden: false, join: true, inviteOnly: false, key: "sealed", checked: true }],
+      }] } } : { status: 202, payload: { moves: [{ network: 9, state: "resting", channels: [] }] } })
+    },
+  })
+  const login = { address: " soju.test:6697 ", username: " silt ", password: " spaced ", tls: true }
+  const sent = { address: "soju.test:6697", username: "silt", password: " spaced ", tls: true }
+  const choice = { soju: "7", network: 0, address: "irc.test:6697", tls: true, nick: "silt", username: "", realname: "", channels: [{ name: "#dock", key: "anchor" }], oldMessages: true }
+  api.support(["soju-history", "soju-move"])
+  await expect(api.previewSoju(login)).rejects.toThrow()
+  await expect(api.moveFromSoju(login, [choice])).rejects.toThrow()
+  expect(requests).toEqual([])
+  api.support(["soju-history", "soju-move", "soju-setup"])
+  const [offer] = await api.previewSoju(login)
+  expect(offer).toMatchObject({ soju: "7", login: undefined, history: undefined, channels: [{ state: "unknown", key: "unknown" }] })
+  expect(await api.moveFromSoju(login, [choice])).toEqual([{ network: 9, state: "unknown", channels: [] }])
+  expect(requests).toEqual([{ path: "/api/soju/preview", body: sent }, { path: "/api/soju/setup", body: { ...sent, networks: [choice] } }])
+})
+
 it("uses the soju login only to discover settings and submits a separate direct connection", async () => {
   const calls: unknown[]=[]
   const api=createApi({

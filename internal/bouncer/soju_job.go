@@ -53,6 +53,9 @@ func (b *Bouncer) BringOldMessages(ctx context.Context, id domain.NetworkID) (do
 		if err == nil && move.State.Active() || b.holds(running) {
 			return domain.SojuJob{}, errMovingChange
 		}
+		if err := b.requireLiveSoju(running); err != nil {
+			return domain.SojuJob{}, err
+		}
 		return b.store.QueueSojuJob(ctx, id)
 	})
 	if errors.Is(err, history.ErrNothingReserved) {
@@ -154,13 +157,15 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 	unread, isChat := errors.AsType[*ircconn.UnreadError](err)
 	switch {
 	case errors.Is(err, errCatchingUp) && isChat && errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check that soju can read them and try again.", unread.Chat), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read the missed messages from %s, so blabbrr is still catching up. Check soju’s server logs and try again.", unread.Chat), false
 	case errors.Is(err, errCatchingUp):
 		return domain.SojuFailed, "blabbrr is still catching up with soju. Try again after the missing messages arrive.", false
 	case errors.Is(err, ircconn.ErrNoHistory):
 		return domain.SojuUnavailable, "No old messages were added because soju has none saved.", true
 	case errors.Is(err, ircconn.ErrLoginRefused):
 		return domain.SojuFailed, "soju rejected the username or password for this network. Update them in the network settings and try again.", true
+	case errors.Is(err, errSojuOutdated):
+		return domain.SojuFailed, upgradeSoju, true
 	case errors.Is(err, errSojuLeft):
 		return domain.SojuFailed, "This network no longer connects through soju.", true
 	case errors.Is(err, errSojuDisabled):
@@ -168,9 +173,9 @@ func (w *sojuImport) ending(err error) (state domain.SojuState, reason string, f
 	case errors.Is(err, history.ErrTooManyMessages):
 		return domain.SojuFailed, "soju has more old messages than blabbrr can add to one network.", true
 	case errors.Is(err, ircconn.ErrHistoryFailed) && w.chat != "":
-		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved. Check that soju can read them and try again.", w.chat), false
+		return domain.SojuFailed, fmt.Sprintf("soju could not read old messages from %s. Progress is saved. Check soju’s server logs and try again.", w.chat), false
 	case errors.Is(err, ircconn.ErrHistoryFailed):
-		return domain.SojuFailed, "soju could not list chats with old messages. Check that soju can read them and try again.", false
+		return domain.SojuFailed, "soju could not list chats with old messages. Check soju’s server logs and try again.", false
 	case errors.Is(err, ErrOffline), errors.Is(err, ircconn.ErrOffline):
 		return domain.SojuFailed, "This network is not connected right now. Try again once it connects.", false
 	case errors.Is(err, ircconn.ErrHistoryLost):
@@ -324,6 +329,9 @@ func (w *sojuImport) fetch(ctx context.Context) error {
 	}
 	if err := w.open(ctx); err != nil {
 		return err
+	}
+	if w.old.Outdated() {
+		return errSojuOutdated
 	}
 	if _, err := perform(ctx, w.bouncer, func(ctx context.Context) (struct{}, error) {
 		if err := w.unchanged(); err != nil {

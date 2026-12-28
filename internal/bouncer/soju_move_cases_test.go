@@ -49,6 +49,11 @@ func (m *movingRig) move(t *testing.T, acts ...during) domain.SojuMove {
 	if _, err := m.reader.chat.StartMove(t.Context(), m.request); err != nil {
 		t.Fatal(err)
 	}
+	return m.ends(t, acts...)
+}
+
+func (m *movingRig) ends(t *testing.T, acts ...during) domain.SojuMove {
+	t.Helper()
 	m.states = nil
 	for expired := time.After(6 * sojuWaits); ; {
 		select {
@@ -245,6 +250,9 @@ func moveCases() []moveCase {
 			m.reason(t, move, "soju did not turn the network on again")
 			m.reason(t, move, "network update sim -enabled true")
 			m.checkSide(t, move, false, true)
+			m.follower.send("PRIVMSG BouncerServ :network delete net2")
+			m.follower.send("PRIVMSG BouncerServ :network update sim -enabled true")
+			m.checkSide(t, m.ends(t), false, false)
 		}},
 		{name: "a network that was paused already", run: func(t *testing.T, m *movingRig, stopTalking func()) {
 			m.follower.send("PRIVMSG BouncerServ :network update -enabled false")
@@ -304,7 +312,7 @@ func moveCases() []moveCase {
 		{name: "old messages that never arrive", run: func(t *testing.T, m *movingRig, stopTalking func()) {
 			m.wire.watch(func(out bool, text string) bool { return !out || !strings.Contains(text, "CHATHISTORY ") })
 			move := m.move(t)
-			m.reason(t, move, "its old messages did not all arrive")
+			m.reason(t, move, "The network did not move because its old messages did not all arrive. ")
 			m.neverPaused(t)
 			m.checkSide(t, move, false, false)
 			m.wire.watch(nil)
@@ -414,21 +422,37 @@ func TestFiveNetworksMoveOneAtATimeAndAFailureHoldsUpNobody(t *testing.T) {
 	}
 }
 
-func moveFive(t *testing.T, version, store string) {
+type fiveNetworks struct {
+	*sojuRig
+	names   []string
+	servers []*simnet.Server
+	wires   []*sojuWire
+	login   SojuLogin
+}
+
+func startFive(t *testing.T, version, store string) fiveNetworks {
+	t.Helper()
 	rig := startRig(t, version, store, simnet.Options{}, backlogtest.SojuTalk{})
-	names := []string{"sim", "net2", "net3", "net4", "net5"}
-	servers, wires := []*simnet.Server{rig.server}, []*sojuWire{listenBetween(t, rig.server.Addr())}
-	for _, name := range names[1:] {
+	five := fiveNetworks{
+		sojuRig: rig, names: []string{"sim", "net2", "net3", "net4", "net5"}, servers: []*simnet.Server{rig.server}, wires: []*sojuWire{listenBetween(t, rig.server.Addr())},
+		login: SojuLogin{Address: rig.wire.address, Username: "silt", Password: "disposable"},
+	}
+	for _, name := range five.names[1:] {
 		server, err := simnet.Listen(t.Context(), "127.0.0.1:0", simnet.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		server.Join("zeph", "#"+name)
-		servers, wires = append(servers, server), append(wires, listenBetween(t, server.Addr()))
+		five.servers, five.wires = append(five.servers, server), append(five.wires, listenBetween(t, server.Addr()))
 		rig.follower.send("PRIVMSG BouncerServ :network create -addr irc+insecure://" + server.Addr() + " -name " + name + " -nick silt")
 	}
+	return five
+}
+
+func moveFive(t *testing.T, version, store string) {
+	five := startFive(t, version, store)
+	rig, names, servers, wires, login := five.sojuRig, five.names, five.servers, five.wires, five.login
 	reader := startReader(t, filepath.Join(t.TempDir(), "chat.db"))
-	login := SojuLogin{Address: rig.wire.address, Username: "silt", Password: "disposable"}
 	for expired := time.After(sojuWaits); ; {
 		if offered, err := reader.chat.SojuNetworks(t.Context(), login); err == nil && len(offered) == len(names) {
 			break
@@ -578,7 +602,7 @@ func moveManyChats(t *testing.T, test manyChats) {
 
 func TestASojuThatKeepsNothingCanBeLeft(t *testing.T) {
 	t.Parallel()
-	for _, version := range []string{"v0.8.2", "v0.11.1"} {
+	for _, version := range []string{"v0.6.0", "v0.8.2", "v0.11.1"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			rig := startRig(t, version, "memory", simnet.Options{}, backlogtest.SojuTalk{})
