@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -339,5 +340,49 @@ func TestBulkImportKeepsFilePermissionsAndTheLock(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != mode {
 		t.Fatalf("mode %v: %v", info.Mode(), err)
+	}
+}
+
+func TestBulkImportRefusesADatabaseThatWasJustReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not replace a database that another process has open")
+	}
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "history.db")
+	if err := bulkImport(ctx, path, "original", 10, 10, BulkOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	started := false
+	if err := bulkImport(ctx, path, "first", 10, 10, BulkOptions{Indexing: func(done, total int) {
+		if started || done != total-1 {
+			return
+		}
+		started = true
+		go func() {
+			err := bulkImport(ctx, path, "second", 10, 10, BulkOptions{})
+			select {
+			case second <- err:
+			case <-ctx.Done():
+			}
+		}()
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+		}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !started {
+		t.Fatal("the second import never started")
+	}
+	if err := <-second; !errors.Is(err, ErrReplaced) {
+		t.Fatalf("the second import gave %v", err)
+	}
+	if len(savedConversations(t, path, "first")) == 0 {
+		t.Fatal("the second import removed the first")
+	}
+	if err := bulkImport(ctx, path, "second", 10, 10, BulkOptions{}); err != nil {
+		t.Fatal(err)
 	}
 }

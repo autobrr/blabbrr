@@ -12,7 +12,13 @@ func keepOwner(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if owner, ok := info.Sys().(*syscall.Stat_t); ok && int(owner.Uid) != os.Geteuid() {
+	copied, err := os.Stat(to)
+	if err != nil {
+		return err
+	}
+	owner, known := info.Sys().(*syscall.Stat_t)
+	current, alsoKnown := copied.Sys().(*syscall.Stat_t)
+	if known && alsoKnown && (owner.Uid != current.Uid || owner.Gid != current.Gid) {
 		if err := os.Chown(to, int(owner.Uid), int(owner.Gid)); err != nil {
 			return err
 		}

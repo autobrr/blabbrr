@@ -267,3 +267,29 @@ func TestConvertPicksOneSignIn(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertKeepsProxiedNetworksDisconnected(t *testing.T) {
+	proxied := convert(saved(func(n *backlog.QuasselNetwork) { n.Servers[0].Proxy = true }))
+	if !proxied.config.Disabled {
+		t.Error("a network that used a proxy would connect directly")
+	}
+	if convert(saved(func(*backlog.QuasselNetwork) {})).config.Disabled {
+		t.Error("a connected network without a proxy stays disconnected")
+	}
+}
+
+func TestConvertTakesMissingChannelKeysFromThePerformList(t *testing.T) {
+	converted := convert(saved(func(n *backlog.QuasselNetwork) {
+		n.Rooms = []backlog.QuasselRoom{
+			{ID: 1, Name: "#Locked", Kind: domain.BufferChannel, Joined: true},
+			{ID: 2, Name: "#kept", Kind: domain.BufferChannel, Joined: true, Key: "saved"},
+		}
+		n.Perform = []string{"/join #locked,#kept fresh,stale", "/join #locked"}
+	}))
+	if len(converted.config.Channels) != 2 {
+		t.Fatalf("channels %v", converted.config.Channels)
+	}
+	if keys := converted.config.Secrets.ChannelKeys; len(keys) != 2 || keys["#Locked"] != "fresh" || keys["#kept"] != "saved" {
+		t.Fatalf("channel keys %v", keys)
+	}
+}

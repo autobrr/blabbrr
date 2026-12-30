@@ -38,3 +38,10 @@ func TestOnConnectCommandsBecomeSignInAndInvites(t *testing.T) {
 		})
 	}
 }
+
+func TestOnConnectReportsOnlyTheCommand(t *testing.T) {
+	left := OnConnect([]string{"/oper\tsoup\toper-secret", "/oper soup oper-secret"}).Left
+	if len(left) != 1 || left[0] != "/oper" {
+		t.Fatalf("reported %q", left)
+	}
+}

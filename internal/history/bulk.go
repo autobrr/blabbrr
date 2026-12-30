@@ -19,6 +19,8 @@ const (
 	bulkShardBytes = 128 << 20
 )
 
+var ErrReplaced = errors.New("another import just replaced the database, and this one changed nothing. Run it again")
+
 type BulkOptions struct {
 	Path        string
 	KeyFile     string
@@ -54,6 +56,10 @@ func BulkImport(ctx context.Context, options BulkOptions, fill func(context.Cont
 	if err := registerFunctions(); err != nil {
 		return fmt.Errorf("register the search functions: %w", err)
 	}
+	before, err := os.Stat(options.Path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	original, err := openLocked(options.Path, false)
 	if err != nil {
 		return err
@@ -69,6 +75,15 @@ func BulkImport(ctx context.Context, options BulkOptions, fill func(context.Cont
 	defer func() { err = errors.Join(err, closeOriginal()) }()
 	if _, err := original.ExecContext(ctx, "BEGIN EXCLUSIVE; COMMIT"); err != nil {
 		return inUse(fmt.Errorf("lock the database: %w", err))
+	}
+	if before != nil {
+		after, err := os.Stat(options.Path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(before, after) {
+			return ErrReplaced
+		}
 	}
 	setup, err := prepareDatabase(ctx, original, options.Path, options.KeyFile)
 	if err != nil {
@@ -135,6 +150,11 @@ func (b *Bulk) Begin(ctx context.Context, rows, text int64) error {
 	b.file = filepath.Join(b.folder, "history.db")
 	err = copyDatabase(ctx, b.original, b.file)
 	if err == nil {
+		if err = keepOwner(b.options.Path, b.file); err != nil {
+			err = fmt.Errorf("keep the owner and permissions of the database: %w", err)
+		}
+	}
+	if err == nil {
 		b.db, err = openLocked(b.file, false)
 	}
 	if err != nil {
@@ -167,9 +187,6 @@ func (b *Bulk) publish(ctx context.Context, closeOriginal func() error) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if err := keepOwner(b.options.Path, b.file); err != nil {
-		return fmt.Errorf("keep the database permissions: %w", err)
 	}
 	if err := syncFile(b.file); err != nil {
 		return fmt.Errorf("save the import database: %w", err)

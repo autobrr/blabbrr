@@ -50,7 +50,7 @@ Check the counts, then add `--output ../with-lounge` to write and verify a new d
 
 ## Move from Quassel
 
-Stop Quassel Core and blabbrr, then run the importer. Point `--from` at `quassel-storage.sqlite` or the folder that holds it. Pass `--user NAME` if Quassel has more than one user, and `--data-dir` if blabbrr does not use the default `data` folder.
+Stop Quassel Core and blabbrr, and back up blabbrr's data directory. If you keep the encryption key somewhere else, back it up too. Then run the importer. Point `--from` at `quassel-storage.sqlite` or the folder that holds it. Pass `--user NAME` if Quassel has more than one user, and `--data-dir` if blabbrr does not use the default `data` folder.
 
 ```sh
 ./blabbrr import-quassel --from /var/lib/quassel --user alex
@@ -58,14 +58,14 @@ Stop Quassel Core and blabbrr, then run the importer. Point `--from` at `quassel
 
 If Quassel uses PostgreSQL, restore a private local copy and pass [its socket and database](#copy-saved-history-from-quassel) instead of `--from`. The importer needs schema 32 for SQLite or schema 31 for PostgreSQL. It does not need your Quassel password.
 
-- Copies each network with its server address, TLS, nick, username, real name, server password and SASL or NickServ login. Networks that were connected in Quassel connect when blabbrr starts. Networks that were disconnected stay disconnected until you connect them.
+- Copies each network with its server address, TLS, nick, username, real name, server password and SASL or NickServ login. Networks that were connected in Quassel connect when blabbrr starts. Networks that were disconnected, or that used a proxy, stay disconnected until you connect them. blabbrr does not support proxies, so connecting shows the server your own IP address.
 - Joins the channels you were in, with their keys, and the channels that `/join` lines in the perform list name. Channels you left keep their history and stay closed.
 - Turns `/msg` lines in the perform list into invite commands.
 - Copies the messages and keeps your read positions.
 - Uses the first server of a network with several, and lists the others when it finishes.
 - Does not copy other perform commands, client certificates, proxy settings or Blowfish keys, and reports them when it finishes. Ignore lists, aliases, highlight rules and chat list layouts also stay behind.
 
-The importer only reads the Quassel database. It skips networks blabbrr already has under the same name, so you can run it again without duplicates. It builds a new database in a folder beside blabbrr's and swaps it in at the end. If the import stops early, blabbrr's data stays as it was and you start again. Keep Quassel Core stopped when you start blabbrr, so the two do not sign in with the same nick.
+The importer only reads the Quassel database. It skips networks blabbrr already has under the same name, so you can run it again without duplicates. It builds a new database in a folder beside blabbrr's and swaps it in at the end. If the import stops early, nothing is imported and you start again. By then it may already have upgraded blabbrr's database for this version, so restore the backup if you want to go back to an older one. Keep Quassel Core stopped when you start blabbrr, so the two do not sign in with the same nick.
 
 Large histories are read and compressed in parallel. In a test on a desktop with 16 cores and an SSD, 126 million messages took 18 minutes, used 2 GB of memory and made a 28 GB database. Plan for about 300 bytes of free disk space per message, plus room for a copy of the database blabbrr already has. The importer checks the space before it starts copying. Pass `--workers 1` on a machine with little memory. Each worker needs about 300 MB, and at least 600 MB is used in total. `--compress=false` takes longer and makes a larger database.
 

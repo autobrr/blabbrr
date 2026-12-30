@@ -42,6 +42,7 @@ func convert(saved backlog.QuasselNetwork) network {
 		return converted
 	}
 	server := saved.Servers[0]
+	c.Disabled = c.Disabled || server.Proxy
 	c.Address, c.TLS, c.Secrets.ServerPassword = address(server), server.TLS, server.Password
 	if c.Name == "" {
 		c.Name = strings.TrimSpace(server.Host)
@@ -107,7 +108,10 @@ func (n *network) join(name, key string) {
 		return
 	}
 	folded := domain.Fold(name)
-	if slices.ContainsFunc(n.config.Channels, func(channel domain.ChannelConfig) bool { return domain.Fold(channel.Name) == folded }) {
+	if i := slices.IndexFunc(n.config.Channels, func(channel domain.ChannelConfig) bool { return domain.Fold(channel.Name) == folded }); i >= 0 {
+		if known := n.config.Channels[i].Name; n.config.Secrets.ChannelKeys[known] == "" {
+			n.config.Secrets.Put(domain.ChannelKeyField(known), key)
+		}
 		return
 	}
 	n.config.Channels = append(n.config.Channels, domain.ChannelConfig{Name: name})
@@ -128,7 +132,7 @@ func (n *network) explain(saved backlog.QuasselNetwork, left []string) {
 		note("Quassel accepted any TLS certificate here. blabbrr checks the certificate, so the connection fails if it is self-signed or expired.")
 	}
 	if server.Proxy {
-		note("Quassel connected through a proxy. blabbrr connects directly.")
+		note("Quassel connected through a proxy, which blabbrr does not support. This network stays disconnected, because blabbrr would connect directly and show your IP address.")
 	}
 	if len(saved.Servers) > 1 {
 		others := make([]string, 0, len(saved.Servers)-1)

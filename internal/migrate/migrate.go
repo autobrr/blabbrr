@@ -36,7 +36,7 @@ func OnConnect(commands []string) Commands {
 		case !sends:
 			verb := "a line without a command"
 			if strings.HasPrefix(command, "/") {
-				verb, _, _ = strings.Cut(command, " ")
+				verb = strings.Fields(command)[0]
 			}
 			if !slices.Contains(ran.Left, verb) {
 				ran.Left = append(ran.Left, verb)
