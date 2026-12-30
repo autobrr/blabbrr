@@ -41,6 +41,10 @@ type deliveries struct {
 	running sync.WaitGroup
 }
 
+func newDeliveries() *deliveries {
+	return &deliveries{slots: make(chan struct{}, queueSize*deviceLimit)}
+}
+
 func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.WaitGroup, job *delivery) {
 	key := deliveryKey{job.device.Endpoint, job.note.Buffer}
 	jobs.latest.Store(key, job)

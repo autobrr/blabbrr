@@ -231,6 +231,7 @@ func New(parts Parts, config Config) http.Handler {
 				bounded.Post("/soju/imports", server.scoped((*Server).importSoju))
 				bounded.Post("/soju/history", server.scoped((*Server).bringOldMessages))
 				bounded.Post("/soju/moves", server.scoped((*Server).startMove))
+				bounded.Put("/activity", server.scoped((*Server).reportActivity))
 				bounded.Get("/push", server.scoped((*Server).pushKey))
 				bounded.Put("/push/devices", server.scoped((*Server).pushRegister))
 				bounded.Delete("/push/devices", server.scoped((*Server).pushForget))
@@ -1204,6 +1205,21 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 			err = auth.ErrRefused
 		}
 		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) reportActivity(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Connection string `json:"connection"`
+		Active     bool   `json:"active"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.notifier.ReportActivity(body.Connection, sessionOf(r.Context()).SessionID, body.Active); err != nil {
+		respondError(w, http.StatusNotFound, "this connection has closed")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

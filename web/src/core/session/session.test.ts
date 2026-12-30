@@ -72,6 +72,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
+    reportActivity: () => Promise.resolve(),
     checkOperatorTransport: () => undefined,
     signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
@@ -3265,7 +3266,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false, activity: false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})

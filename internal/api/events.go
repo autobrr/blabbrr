@@ -88,12 +88,15 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	defer subscription.Close()
 	defer s.chat.Attach()()
+	connection, disconnect := s.notifier.Connect(sessionOf(r.Context()).SessionID)
+	defer disconnect()
 
 	initial := struct {
 		bouncer.Snapshot
-		Features []string         `json:"features"`
-		Uploads  *destinationList `json:"uploads,omitzero"`
-	}{Snapshot: snapshot, Features: s.compat.Features}
+		Features   []string         `json:"features"`
+		Uploads    *destinationList `json:"uploads,omitzero"`
+		Connection string           `json:"connection"`
+	}{Snapshot: snapshot, Features: s.compat.Features, Connection: connection}
 	var changes <-chan domain.Event
 	var lagged <-chan struct{}
 	if s.destinations != nil {

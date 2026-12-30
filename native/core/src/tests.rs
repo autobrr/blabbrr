@@ -2904,3 +2904,32 @@ fn live_chat_only_appends_keys_until_history_or_pending_rows_move() {
     assert_eq!(chat.ids(), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert!(chat.row_version() > version);
 }
+
+#[test]
+fn activity_noted_before_sign_in_is_reported_once_the_server_supports_it() {
+    for (features, reported) in [(json!([]), false), (json!(["activity"]), true)] {
+        let mut chat = Chat {
+            model: Some(Model::new(Script::DESKTOP).unwrap()),
+            ..Default::default()
+        };
+        chat.note_activity("active");
+        chat.input(json!({
+            "op":"start","preferred":3,"site":"http://127.0.0.1/","build":Build::stamped("1.5.0", "1.2.0"),
+        }));
+        let me = chat.http("/auth/me");
+        chat.response(me, json!({"username":"fox"}));
+        let version = chat.http("/version");
+        chat.response(
+            version,
+            json!({"version":"1.4.0","minimumClientVersion":"1.0.0","features":features}),
+        );
+        let mut first = snapshot(8);
+        first["connection"] = json!("link");
+        chat.frame("snapshot", first);
+        let sent = chat
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Http { path, .. } if path.contains("/activity")));
+        assert_eq!(sent, reported, "{:?}", chat.effects);
+    }
+}

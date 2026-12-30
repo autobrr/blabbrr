@@ -140,7 +140,7 @@ import {
   withSite,
 } from "@/core/presentation"
 import { documentFor, documentStore, holding, type AppearanceAnswer, type AppearanceChoices, type AppearanceScope, type AppearanceSetting } from "@/core/appearance"
-import { uploadAccess, createSession, type Session, type SessionState } from "@/core/session"
+import { uploadAccess, createSession, type DeviceActivity, type Session, type SessionState } from "@/core/session"
 import { roleMark, trackNicks, transcriptNames } from "@/core/roster"
 import { messagesOf, wouldTrim, type PendingReply } from "@/core/timeline"
 import { ApiError, type Api, createApi, openStream, type SignIn, type StreamFrame, type StreamPlatform } from "@/core/transport"
@@ -306,7 +306,7 @@ type Input =
   | { op: "answerAppearance"; answer: AppearanceAnswer }
   | { op: "shareAppearance" }
   | { op: "scopeAppearance"; setting: AppearanceSetting; scope: AppearanceScope }
-  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; appearance?: SavedAppearance; build?: Parameters<typeof createSession>[0]["build"] }
+  | { op: "start"; preferred: number | null; signedIn?: boolean; site: string; autobrrDialogs?: boolean; appearance?: SavedAppearance; activity?: DeviceActivity | null; build?: Parameters<typeof createSession>[0]["build"] }
   | { op: "recheck" }
   | { op: "answerAutobrr"; accept: boolean }
   | { op: "retryProvider" }
@@ -322,6 +322,7 @@ type Input =
   | { op: "storage"; action: StorageAction }
   | { op: "tick" | "network" | "stopSearch" }
   | { op: "visibility"; visible: boolean }
+  | { op: "activity"; activity: DeviceActivity }
   | { op: "call"; id: number; method: DialogMethod; args: unknown[] }
   | { op: "command"; room: number; text: string }
   | { op: "answerUpload"; room: number; id: number; accept: boolean | number | ImageMode }
@@ -580,6 +581,7 @@ export function input(raw: string) {
         preview: (words) => api.previewMentions(words),
       })
       session.attend(false)
+      session.noteActivity(event.activity ?? "idle")
       session.start()
       return
     }
@@ -632,6 +634,9 @@ export function input(raw: string) {
       visible = event.visible
       onShow?.()
       if (visible) session.recheck()
+      return
+    case "activity":
+      session.noteActivity(event.activity)
       return
     case "network":
       onNetworkChange?.()

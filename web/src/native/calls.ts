@@ -29,7 +29,7 @@ type Rust<T> = [T] extends [number] ? "u64"
   : "Value"
 
 type Args<T> = T extends [infer Head, ...infer Rest] ? [Rust<Head>, ...Args<Rest>] : []
-type Internal = "secure" | "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "support" | "awaitSupport" | "serverVersion" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "orderBuffers" | "moveConversation" | "pinConversation" | "muteFor" | "members" | "channelSettings" | "sojuNetworks" | "previewSoju" | "moveFromSoju" | "planMove" | "startMove" | "preferences" | "shareAppearance" | "changeAppearance" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
+type Internal = "secure" | "storage" | "previewCleanup" | "confirmCleanup" | "cleanupStatus" | "previewRetention" | "setChannelType" | "saveLogging" | "confirmRetention" | "setupState" | "support" | "awaitSupport" | "serverVersion" | "setUp" | "signIn" | "checkOperatorTransport" | "signInOperator" | "page" | "send" | "markMentionsRead" | "readMentions" | "markRead" | "reportActivity" | "orderBuffers" | "moveConversation" | "pinConversation" | "muteFor" | "members" | "channelSettings" | "sojuNetworks" | "previewSoju" | "moveFromSoju" | "planMove" | "startMove" | "preferences" | "shareAppearance" | "changeAppearance" | "mentionWords" | "saveMentionWords" | "previewMentions" | "upload"
 type PhoneMethod = "pushKey" | "savePushDevice" | "dropPushDevice"
 export type DialogMethod = Exclude<keyof DialogApi, Internal>
 

@@ -6,6 +6,16 @@ Turn on **Settings → Notifications** on your phone and allow notifications whe
 
 Your server waits three seconds before sending an alert. Reading the message during that time cancels the alert. So does [excluding the private chat or turning off network notices in Mentions](chat.md#choose-what-appears-in-mentions). Personal invitations still count. Muted conversations and Do Not Disturb work the same way as in the browser.
 
+## While you use another device
+
+While you’re active on one device, alerts to your other devices wait until you’re away, for up to five minutes. Reading the message cancels them. The device you’re using still gets its alert after three seconds.
+
+You count as active for two minutes after you last used the keyboard, mouse or touchscreen. Locking the screen counts as away at once. The desktop app notices when you work in other windows. A browser tab only notices input in blabbrr itself.
+
+To alert every device after three seconds, choose **Settings → Notifications → Send alerts to other devices → Right away**. The server and the app you’re using both need a release with this setting.
+
+## How alerts travel
+
 Your server encrypts the alert for your phone and sends it to `push.blabbrr.app`. The relay checks the server’s signature and passes the encrypted alert to Apple or Google. Your phone decrypts it.
 
 A later mention in the same conversation can replace a waiting alert. Tap the alert on iPhone to jump to the message. If the phone can’t decrypt it, you’ll see “Someone mentioned you.” Reading elsewhere won’t immediately clear an alert already on your lock screen. When you return to the iPhone app it clears alerts for messages you’ve read.

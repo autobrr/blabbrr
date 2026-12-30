@@ -194,6 +194,12 @@ The address a device gives its blabbrr server to receive alerts. A browser's pus
 
 _Avoid_ endpoint, subscription
 
+**Active client**
+
+A client whose device had input in the last two minutes and is not locked. While a sign-in session has one, alerts to the user's other devices wait. An **External IRC client** never counts, and auto away follows attached clients instead.
+
+_Avoid_ online, present, focused
+
 **Relay limit**
 
 The number of alerts the push relay accepts for one blabbrr account across all its phones per UTC day and per minute. The relay tracks this by VAPID public key.

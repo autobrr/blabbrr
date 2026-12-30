@@ -97,6 +97,9 @@ func (c Config) Open(ctx context.Context, user, dir string) (_ *Runtime, err err
 	if pushOptions.DoNotDisturb == nil {
 		pushOptions.DoNotDisturb = chat.DoNotDisturb
 	}
+	if pushOptions.AlertAtOnce == nil {
+		pushOptions.AlertAtOnce = chat.AlertAtOnce
+	}
 	notifier, err := push.New(ctx, store, store.Reader(), log, pushOptions)
 	if err != nil {
 		return nil, err

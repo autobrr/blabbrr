@@ -241,6 +241,7 @@ export const defaultPreferences = {
   emojiTone: 0,
   linkPreviews: false,
   gifPlayback: "automatic",
+  alertTiming: "away",
   neverPreview: [],
 } as const
 
@@ -268,6 +269,7 @@ export const preferences = z.object({
   gatherMuted: z.boolean().catch(defaultPreferences.gatherMuted),
   linkPreviews: z.boolean().catch(defaultPreferences.linkPreviews),
   gifPlayback: known(["automatic", "hover-or-tap"], defaultPreferences.gifPlayback),
+  alertTiming: known(["away", "always"], defaultPreferences.alertTiming),
   neverPreview: z.array(z.string()).readonly().catch(defaultPreferences.neverPreview),
   appearance: sharedAppearance.optional().catch(undefined),
 })
@@ -308,6 +310,7 @@ export const snapshot = z.object({
   head: id,
   preferences: preferences.catch(defaultPreferences),
   order: conversationOrder.optional(),
+  connection: z.string().optional(),
 })
 
 export const page = z.object({

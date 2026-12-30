@@ -654,6 +654,13 @@ const (
 	BadgesMentions UnreadBadges = "mentions"
 )
 
+type AlertTiming string
+
+const (
+	AlertWhenAway AlertTiming = "away"
+	AlertAlways   AlertTiming = "always"
+)
+
 type GIFPlayback string
 
 const (
@@ -705,6 +712,7 @@ type Preferences struct {
 	EmojiTone         int          `json:"emojiTone"`
 	LinkPreviews      bool         `json:"linkPreviews"`
 	GIFPlayback       GIFPlayback  `json:"gifPlayback"`
+	AlertTiming       AlertTiming  `json:"alertTiming"`
 	NeverPreview      []string     `json:"neverPreview"`
 	Appearance        *Appearance  `json:"appearance,omitzero"`
 }
@@ -728,6 +736,7 @@ type PreferencesChange struct {
 	EmojiTone         *int          `json:"emojiTone,omitzero"`
 	LinkPreviews      *bool         `json:"linkPreviews,omitzero"`
 	GIFPlayback       *GIFPlayback  `json:"gifPlayback,omitzero"`
+	AlertTiming       *AlertTiming  `json:"alertTiming,omitzero"`
 	NeverPreview      *[]string     `json:"neverPreview,omitzero"`
 
 	ShareAppearance  *AppearanceWrite `json:"shareAppearance,omitzero"`

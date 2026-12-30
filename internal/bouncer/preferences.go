@@ -15,6 +15,10 @@ func (b *Bouncer) DoNotDisturb() bool {
 	return b.preferences().Quiet(domain.UnixMilli(time.Now().UnixMilli()))
 }
 
+func (b *Bouncer) AlertAtOnce() bool {
+	return b.preferences().AlertTiming == domain.AlertAlways
+}
+
 func (b *Bouncer) Preferences(ctx context.Context) (domain.Preferences, error) {
 	if err := b.settled(ctx); err != nil {
 		return domain.Preferences{}, err

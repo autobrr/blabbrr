@@ -55,6 +55,7 @@ import {
   type Support,
 } from "../transport"
 import type { PrepareImage } from "../media"
+import { createActivity, type DeviceActivity } from "./activity"
 import { autobrrAccess } from "./autobrr"
 import { choosing, closingHint, createClosing, type ChatClosing } from "./closing"
 import { movedOrder } from "./order"
@@ -169,6 +170,7 @@ export type SessionOptions = {
     | "send"
     | "markMentionsRead"
     | "markRead"
+    | "reportActivity"
     | "readMentions"
     | "markUnread"
     | "bookmark"
@@ -281,6 +283,7 @@ export type Session = {
   readonly resend: (buffer: BufferId, tag: string) => void
   readonly discard: (buffer: BufferId, tag: string) => boolean
   readonly attend: (attending: boolean) => void
+  readonly noteActivity: (activity: DeviceActivity) => void
   readonly markMentionsRead: () => void
   readonly markAllRead: (ids: readonly BufferId[]) => void
   readonly markRead: (buffer: BufferId) => void
@@ -334,7 +337,7 @@ const initial: SessionState = {
   auth: "checking",
   access: { mode: "none", oidcAvailable: false, autoRedirect: false, retrying: false },
   outdated: null,
-  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false },
+  support: { "search-zone": false, "mention-controls": false, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false, activity: false },
   method: null,
   username: null,
   destinations: { services: [], destinations: [] },
@@ -479,6 +482,7 @@ export function createSession(options: SessionOptions): Session {
       listener()
     }
   }
+  const activity = createActivity({ report: api.reportActivity, later, now })
   const roster = createRoster(api.members, now, later, (value) => patch({ roster: value }))
   const set = (next: SessionState) => {
     if (next === state) {
@@ -848,6 +852,7 @@ export function createSession(options: SessionOptions): Session {
     muteTurns.clear()
     stream?.close()
     stream = null
+    activity.connect(null)
     early = undefined
     for (const resend of resends.values()) resend.cancel?.()
     resends.clear()
@@ -1431,6 +1436,7 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
+        activity.connect(state.support.activity ? event.snapshot.connection ?? null : null)
         if (!options.build) confirmUser()
         followDefaults()
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
@@ -1682,7 +1688,10 @@ export function createSession(options: SessionOptions): Session {
       }
       if (comparisonRetry) void compareAgain()
     }
-    if (status === "reconnecting") void checkSession()
+    if (status === "reconnecting") {
+      activity.connect(null)
+      void checkSession()
+    }
   }
 
   const identify = (account: Account) => {
@@ -2195,6 +2204,7 @@ export function createSession(options: SessionOptions): Session {
       dispatch(buffer, { type: "discard", tag })
       return true
     },
+    noteActivity: activity.note,
     attend(next) {
       if (next && !attending) {
         roster.resume()

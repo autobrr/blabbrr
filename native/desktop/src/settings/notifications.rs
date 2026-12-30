@@ -23,7 +23,7 @@ impl Window {
         tx.focus("ping-input", false);
     }
 
-    pub(super) fn notification_settings(&self, alerts: &AlertsPanel) -> El {
+    pub(super) fn notification_settings(&self, alerts: &AlertsPanel, panel: &SettingsPanel) -> El {
         let rem = self.rem();
         let labels = &alerts.labels;
         let mut words = setting(0, &labels.title, &labels.hint, rem)
@@ -76,7 +76,13 @@ impl Window {
             }
             words = words.child(preview);
         }
-        let mut device = setting_group(1, &labels.device, rem).child(
+        let shared = self
+            .chat
+            .controls
+            .iter()
+            .filter(|control| control.section == Section::Notifications)
+            .count();
+        let mut device = setting_group(shared + 1, &labels.device, rem).child(
             body_text(&alerts.device.hint, rem, 400., foreground())
                 .key("device-hint")
                 .w_full()
@@ -119,7 +125,9 @@ impl Window {
         let quiet = settings_button("quiet-mode", layout::QUIET_TITLE, false, rem)
             .w_full()
             .on_press(|s: &mut Window, tx: &mut Tx| s.show(Screen::Quiet(None), tx));
-        stack().gap(0.).child(words).child(device).child(
+        let groups = stack().gap(0.).child(words);
+        let groups = self.preference_controls(groups, Section::Notifications, panel);
+        groups.child(device).child(
             stack()
                 .padding(rem)
                 .pt(rem + 1.)

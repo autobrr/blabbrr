@@ -219,7 +219,7 @@ impl Window {
             }
             Section::Notifications => {
                 if let Some(alerts) = &panel.alerts {
-                    body = self.notification_settings(alerts);
+                    body = self.notification_settings(alerts, panel);
                 }
             }
             Section::Networks => {
@@ -274,8 +274,10 @@ impl Window {
                 }
             }
         }
-        if let (Section::Chat | Section::Interface | Section::Uploads, Some(problem)) =
-            (section, &panel.problem)
+        if let (
+            Section::Chat | Section::Interface | Section::Notifications | Section::Uploads,
+            Some(problem),
+        ) = (section, &panel.problem)
         {
             body = body.child(feedback("preferences-error", problem, rem));
         }
@@ -363,6 +365,7 @@ impl Window {
             .filter(|control| control.section == section)
             .enumerate()
         {
+            let index = index + usize::from(section == Section::Notifications);
             let mut buttons = options(index, &control.title, rem);
             for (i, item) in control.choices.iter().enumerate() {
                 let change = item.change.clone();

@@ -4,7 +4,7 @@ export const imageFormats = { webp: "WebP", jpeg: "JPEG", png: "PNG" }
 
 type Setting = Exclude<keyof PreferencesChange, "neverPreview" | "doNotDisturbUntil">
 type Control<K extends Setting> = {
-  section: "chat" | "interface" | "uploads"
+  section: "chat" | "interface" | "notifications" | "uploads"
   title: string
   hint: string
   choices: Record<`${Preferences[K]}`, string>
@@ -56,6 +56,11 @@ const definitions = {
     hint: "Unread conversations stay highlighted either way. This applies on all your devices.",
     choices: { all: "All unread", mentions: "Mentions only" },
   },
+  alertTiming: {
+    section: "notifications", title: "Send alerts to other devices",
+    hint: "While you’re using one device, the others wait up to 5 minutes. Reading the message cancels their alert. This applies on all your devices.",
+    choices: { away: "When I’m away", always: "Right away" },
+  },
   imageMode: {
     section: "uploads", title: "Default image mode",
     hint: "This mode applies to pastes and drops on all devices. Original resolution saves a full-size lossless PNG.",
@@ -92,8 +97,8 @@ const controls = Object.keys(definitions).filter(isSetting).map((key) => {
   return { key, section, title, hint, choices: options }
 })
 
-export function controlsFor(prefs: Preferences, support: { readonly margin: boolean }) {
-  return controls.filter(control => control.key !== "imageQuality" || prefs.imageFormat !== "png").map((control) => ({
+export function controlsFor(prefs: Preferences, support: { readonly margin: boolean; readonly activity: boolean }) {
+  return controls.filter(({ key }) => (key !== "imageQuality" || prefs.imageFormat !== "png") && (key !== "alertTiming" || support.activity)).map((control) => ({
     ...control,
     choices: control.choices.filter(({ change }) => support.margin || change.statusMessages !== "margin"),
     selected: String(prefs[control.key]),

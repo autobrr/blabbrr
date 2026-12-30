@@ -18,6 +18,7 @@ import { catalog, createChatFontController, createThemeController, fontLoader, T
 import { appearanceSource, appearanceStore, followTextSize } from "./appearance"
 import { prepareImage } from "./image"
 import { browserSignIn, returnedFromProvider } from "./oidc"
+import { followInput } from "./activity"
 import { browserPushPort, followNotifications, openTarget } from "./push"
 import { registerServiceWorker } from "./pwa"
 import { engaged, followUpdates } from "./update"
@@ -62,7 +63,10 @@ chatFont.start()
 followTextSize(document.documentElement, session)
 const looks = { controller: theme, chatFont }
 const signIn = await browserSignIn(session)
-if (signIn) followNotifications(session, asked)
+if (signIn) {
+  followNotifications(session, asked)
+  followInput(session)
+}
 const alerts = createAlerts({ api, port: browserPushPort() })
 let previous = remembered
 let live = false

@@ -107,7 +107,7 @@ check(restored.rows > 0 && restored.folds === 0, "the choice is still there afte
 
 await openSettings(page, "notifications")
 const headings = await panel.locator(".settings-section h3").allTextContents()
-check(JSON.stringify(headings) === JSON.stringify(["What pings you", "This device"]), "Notifications holds what pings you and this device", JSON.stringify(headings))
+check(JSON.stringify(headings) === JSON.stringify(["What pings you", "Send alerts to other devices", "This device"]), "Notifications holds what pings you, when other devices are alerted and this device", JSON.stringify(headings))
 
 await openSettings(page, "networks")
 const networks = await panel
@@ -172,7 +172,7 @@ await sheet.locator(".settings-section[data-section='chat']").waitFor()
 await p.waitForTimeout(400)
 check((await sheet.locator(".settings-nav").count()) === 0, "picking a section shows it on its own")
 check(await p.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Back to Settings"), "the focus moves to the back button")
-const chatChoices = controlsFor(defaultPreferences, { margin: true }).filter(control => control.section === "chat").flatMap(control => control.choices)
+const chatChoices = controlsFor(defaultPreferences, { margin: true, activity: true }).filter(control => control.section === "chat").flatMap(control => control.choices)
 const toggles = await sheet.getByRole("radio").evaluateAll(items => items.map(item => ({
   label: item.textContent,
   height: Math.round(item.getBoundingClientRect().height),

@@ -5776,7 +5776,7 @@ async function previewChoices(url) {
 }
 
 const preferences = { ...defaultPreferences, revision: 1 }
-const preferenceEdits = controlsFor(preferences, { margin: true }).flatMap(control => {
+const preferenceEdits = controlsFor(preferences, { margin: true, activity: true }).flatMap(control => {
   const ordered = control.choices.toSorted((a, b) => Number(a.id === control.selected) - Number(b.id === control.selected))
   assert(ordered.length > 1 && ordered.at(-1).id === control.selected)
   return ordered.map(choice => ({ section: control.section, key: control.key, ...choice }))
@@ -5784,7 +5784,7 @@ const preferenceEdits = controlsFor(preferences, { margin: true }).flatMap(contr
 let preferenceSession
 function preferenceStream() {
   preferenceSession = { saved: [], prefs: preferences }
-  return listing(["margin"], controlledStream([{ ...snapshot, features: ["margin"], preferences }]))
+  return listing(["margin", "activity"], controlledStream([{ ...snapshot, features: ["margin", "activity"], preferences }]))
 }
 
 function checkPreferences() {

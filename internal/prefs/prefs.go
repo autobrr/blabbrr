@@ -25,6 +25,7 @@ var statusModes = []domain.StatusMode{domain.StatusGrouped, domain.StatusEach, d
 var networkClicks = []domain.NetworkClick{domain.NetworkClickMessages, domain.NetworkClickFold}
 var unreadBadges = []domain.UnreadBadges{domain.BadgesAll, domain.BadgesMentions}
 var gifPlayback = []domain.GIFPlayback{domain.GIFAutomatic, domain.GIFHoverOrTap}
+var alertTimings = []domain.AlertTiming{domain.AlertWhenAway, domain.AlertAlways}
 
 const maxHiddenSites = 500
 const maxAccents = 500
@@ -39,7 +40,7 @@ func Default() domain.Preferences {
 	return domain.Preferences{
 		ImageMode: domain.ImageOptimized, ImageFormat: domain.ImageWebP, ImageQuality: 85, ImageEdge: 2048,
 		StatusMessages: domain.StatusGrouped, NetworkClick: domain.NetworkClickMessages, NetworkIcons: true, GatherMuted: true, Emoticons: true,
-		UnreadBadges: domain.BadgesAll, GIFPlayback: domain.GIFAutomatic,
+		UnreadBadges: domain.BadgesAll, GIFPlayback: domain.GIFAutomatic, AlertTiming: domain.AlertWhenAway,
 	}
 }
 
@@ -62,6 +63,7 @@ func Decode(document []byte) domain.Preferences {
 		EmojiTone         int              `json:"emojiTone"`
 		LinkPreviews      bool             `json:"linkPreviews"`
 		GIFPlayback       any              `json:"gifPlayback"`
+		AlertTiming       any              `json:"alertTiming"`
 		NeverPreview      []string         `json:"neverPreview"`
 		Appearance        any              `json:"appearance"`
 	}
@@ -110,6 +112,10 @@ func Decode(document []byte) domain.Preferences {
 	playback, _ := loose.GIFPlayback.(string)
 	if mode := domain.GIFPlayback(playback); slices.Contains(gifPlayback, mode) {
 		decoded.GIFPlayback = mode
+	}
+	timing, _ := loose.AlertTiming.(string)
+	if choice := domain.AlertTiming(timing); slices.Contains(alertTimings, choice) {
+		decoded.AlertTiming = choice
 	}
 	for _, site := range loose.NeverPreview {
 		decoded.NeverPreview = hide(decoded.NeverPreview, site)
@@ -221,6 +227,12 @@ func Apply(current domain.Preferences, change domain.PreferencesChange) (domain.
 			return current, errors.New("choose automatic GIF playback or play on hover or tap")
 		}
 		next.GIFPlayback = *value
+	}
+	if value := change.AlertTiming; value != nil {
+		if !slices.Contains(alertTimings, *value) {
+			return current, errors.New("choose alerts when away or right away")
+		}
+		next.AlertTiming = *value
 	}
 	if change.NeverPreview != nil {
 		if len(*change.NeverPreview) > maxHiddenSites {

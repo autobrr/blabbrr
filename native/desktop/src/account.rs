@@ -422,6 +422,7 @@ impl Window {
                     }
                 }
                 self.chat = chat;
+                self.tell_presence();
                 self.form.set("server", server);
                 self.form.error.clear();
             }

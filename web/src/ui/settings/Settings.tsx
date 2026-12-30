@@ -168,6 +168,7 @@ function SectionBody({ section, editor, onQuiet, onThemes, onJump, onAddNetwork,
             <h3 id={pingsId}>{pingLabels.title}</h3>
             <PingWords editor={editor} onJump={onJump} />
           </section>
+          <PreferenceControls section="notifications" />
           <section className="setting" aria-labelledby={deviceId}>
             <h3 id={deviceId}>{pingLabels.device}</h3>
             <DeviceAlerts />
