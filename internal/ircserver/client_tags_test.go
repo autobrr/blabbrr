@@ -176,6 +176,22 @@ func TestAnotherServersVersionAnswerLeavesTheNetworksSupportAlone(t *testing.T) 
 	}
 }
 
+func TestABouncerThatMovesToAnotherServerUpdatesTheSupport(t *testing.T) {
+	w := startWorldOn(t, testLimits, simnet.Options{
+		Lacks:           []string{"labeled-response"},
+		Supports:        []string{"NICKLEN=30"},
+		FallbackReplies: map[string][]string{"XMOVE": {":second.test 005 reader NICKLEN=20 :are supported by this server"}},
+	})
+	client := w.dial(t, "halloy")
+	client.signInSASL("silt", w.token)
+	client.sync("ready")
+	client.send("XMOVE")
+	update := client.expectCommand("005")
+	if !slices.Contains(update.Params, "NICKLEN=20") {
+		t.Errorf("the update says %q", update.Params)
+	}
+}
+
 func TestTagsStopAtASojuThatDeniesThemAll(t *testing.T) {
 	w, heard := startWorldHearingTags(t, simnet.Options{LabelAll: true, Supports: []string{"CLIENTTAGDENY=*"}})
 	client := w.dial(t, "irc")

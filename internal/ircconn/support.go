@@ -195,13 +195,26 @@ func (s *Session) ChannelModes(channel string) (string, []string, bool) {
 	return s.modes.describe(channel)
 }
 
+func (s *Session) onVersion(message ircmsg.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	server := domain.Fold(message.Source)
+	if !s.registered || server == s.topics.server {
+		return
+	}
+	if s.otherServers == nil {
+		s.otherServers = make(map[string]bool)
+	}
+	s.otherServers[server] = true
+}
+
 func (s *Session) onSupport(message ircmsg.Message) {
 	if len(message.Params) < 2 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.registered && domain.Fold(message.Source) != s.topics.server {
+	if s.otherServers[domain.Fold(message.Source)] {
 		return
 	}
 	s.isupport.apply(message.Params[1 : len(message.Params)-1])
