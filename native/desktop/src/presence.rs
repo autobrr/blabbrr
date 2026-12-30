@@ -31,7 +31,9 @@ impl Window {
 
     pub(super) fn power_changed(&mut self, event: PowerEvent) {
         match event {
-            PowerEvent::WillSleep => return self.tell_activity("idle"),
+            PowerEvent::WillSleep | PowerEvent::DidWake { user: false } => {
+                return self.tell_activity("idle");
+            }
             PowerEvent::ScreenLocked | PowerEvent::SessionInactive => self.presence.locked = true,
             PowerEvent::ScreenUnlocked | PowerEvent::SessionActive => self.presence.locked = false,
             _ => {}
@@ -183,10 +185,21 @@ mod tests {
         assert_eq!(window.presence.told, Some("active"));
         window.power_changed(PowerEvent::WillSleep);
         assert_eq!(window.presence.told, Some("idle"));
+        window.power_changed(PowerEvent::DidWake { user: false });
+        assert_eq!(window.presence.told, Some("idle"));
         window.power_changed(PowerEvent::ScreenLocked);
         window.power_changed(PowerEvent::DidWake { user: true });
         assert_eq!(window.presence.told, Some("idle"));
         window.power_changed(PowerEvent::ScreenUnlocked);
+        assert_eq!(window.presence.told, Some("active"));
+    }
+
+    #[test]
+    fn signing_out_keeps_what_is_known_about_the_device() {
+        let mut window = Window::default();
+        window.device_idle(Some(false));
+        window.clear_local_session();
+        window.tell_presence();
         assert_eq!(window.presence.told, Some("active"));
     }
 }

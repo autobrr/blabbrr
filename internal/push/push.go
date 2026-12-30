@@ -29,6 +29,7 @@ const (
 	defaultAway    = 5 * time.Minute
 	defaultTimeout = 10 * time.Second
 	flushLimit     = 2 * time.Second
+	retryQueue     = time.Second
 	defaultContact = "https://github.com/s0up4200/blabbrr"
 	deviceLimit    = 16
 	queueSize      = 16
@@ -314,6 +315,7 @@ func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
 		n.log.Error().Err(err).Msg("could not renew notifications after the password changed")
 		return
 	}
+	n.activity.renew(previous, current)
 	n.confirmations.addStored()
 }
 
@@ -355,12 +357,15 @@ func (n *Notifier) flush(parent context.Context, undelivered *pending) {
 	for len(n.queue) > 0 {
 		n.deliver(ctx, jobs, <-n.queue)
 	}
-	for _, late := range undelivered.release(time.Now(), true) {
-		n.deliver(ctx, jobs, late)
+	accept := func(waiting parcel) bool {
+		n.deliver(ctx, jobs, waiting)
+		return true
 	}
-	for _, entry := range take(undelivered.waiting, func(held) bool { return true }) {
-		n.deliver(ctx, jobs, parcel{entry.lines, everyone()})
-	}
+	now := time.Now()
+	undelivered.release(now, true, accept)
+	handOver(undelivered.waiting, now, func(held) bool { return true }, func(entry *held) bool {
+		return accept(parcel{entry.lines, everyone()})
+	})
 }
 
 func (n *Notifier) quiet() bool {
@@ -368,10 +373,11 @@ func (n *Notifier) quiet() bool {
 }
 
 func (n *Notifier) active(now time.Time) (sessions []string, until time.Time) {
+	sessions, until = n.activity.sessions(now)
 	if n.options.AlertAtOnce != nil && n.options.AlertAtOnce() {
 		return nil, time.Time{}
 	}
-	return n.activity.sessions(now)
+	return sessions, until
 }
 
 func (n *Notifier) follow(ctx context.Context, feed Feed, undelivered *pending) (lagged bool) {
@@ -432,28 +438,43 @@ func (n *Notifier) sendDue(undelivered *pending, timer *time.Timer) {
 	now := time.Now()
 	active, until := n.active(now)
 	listening := n.listening()
-	for _, entry := range take(undelivered.waiting, func(entry held) bool { return !entry.due.After(now) }) {
+	away := len(active) == 0
+	due := func(entry held) bool { return !entry.due.After(now) }
+	handOver(undelivered.waiting, now, due, func(entry *held) bool {
 		if !entry.alerted && listening {
 			send(n.alerts, entry.lines, entry.newest.ID, n.log)
+			entry.alerted = true
 		}
-		if len(active) == 0 {
+		if away {
+			if !n.enqueue(parcel{entry.lines, everyone()}) {
+				return false
+			}
 			delete(undelivered.deferred, entry.newest.Buffer)
-			send(n.queue, parcel{entry.lines, everyone()}, entry.newest.ID, n.log)
-			continue
+			return true
 		}
-		send(n.queue, parcel{entry.lines, audience{sessions: active}}, entry.newest.ID, n.log)
-		undelivered.postpone(entry, active, now.Add(n.options.Away))
-	}
-	for _, late := range undelivered.release(now, len(active) == 0) {
-		send(n.queue, late, late.newest.ID, n.log)
-	}
-	next := undelivered.next()
-	if len(undelivered.deferred) > 0 && until.Before(next) {
+		if !n.enqueue(parcel{entry.lines, audience{sessions: active}}) {
+			return false
+		}
+		undelivered.postpone(*entry, active, now.Add(n.options.Away))
+		return true
+	})
+	undelivered.release(now, away, n.enqueue)
+	next := undelivered.next(away)
+	if !away && len(undelivered.deferred) > 0 && until.Before(next) {
 		next = until
 	}
 	timer.Stop()
 	if !next.IsZero() {
 		timer.Reset(max(time.Until(next), 0))
+	}
+}
+
+func (n *Notifier) enqueue(waiting parcel) bool {
+	select {
+	case n.queue <- waiting:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -532,6 +553,7 @@ func (n *Notifier) deliver(parent context.Context, jobs *deliveries, waiting par
 		n.log.Error().Err(err).Msg("could not load the devices to notify")
 		return
 	}
+	waiting.sessions = n.activity.current(waiting.sessions)
 	var sending sync.WaitGroup
 	for _, device := range devices {
 		if device.SessionID == "" || !waiting.includes(device.SessionID) {

@@ -8,11 +8,11 @@ Your server waits three seconds before sending an alert. Reading the message dur
 
 ## While you use another device
 
-While you’re active on one device, alerts to your other devices wait until you’re away, for up to five minutes. Reading the message cancels them. The device you’re using still gets its alert after three seconds.
+While you’re active on one device, alerts to your other devices wait until you’re away, for up to five minutes. Reading the message cancels them. The device you’re using isn’t held back.
 
-You count as active for two minutes after you last used the keyboard, mouse or touchscreen. Locking the screen counts as away at once. The desktop app notices when you work in other windows. A browser tab only notices input in blabbrr itself.
+You count as active for two minutes after you last used the keyboard, mouse or touchscreen. The desktop app notices when you work in other windows, and locking the screen counts as away at once. A browser tab only notices input in blabbrr itself, so it stays active until the two minutes are up.
 
-To alert every device after three seconds, choose **Settings → Notifications → Send alerts to other devices → Right away**. The server and the app you’re using both need a release with this setting.
+To stop other devices from waiting, choose **Settings → Notifications → Send alerts to other devices → Right away**. The server and the app you’re using both need a release with this setting.
 
 ## How alerts travel
 

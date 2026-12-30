@@ -77,6 +77,29 @@ it("stops after the server closed the connection and tries again after other fai
   }
 })
 
+it("repeats a failed idle report until it arrives or the server stops counting the device as active", async () => {
+  let failures = 2
+  const { activity, taken } = rig(() => failures-- > 0 ? Promise.reject(new ApiError("offline", "no")) : Promise.resolve())
+  activity.connect("a")
+  failures = 0
+  activity.note("active")
+  await vi.advanceTimersByTimeAsync(0)
+  failures = 2
+  activity.note("idle")
+  await vi.advanceTimersByTimeAsync(minute)
+  expect(taken()).toEqual([["a", true], ["a", false], ["a", false], ["a", false]])
+
+  failures = 0
+  activity.note("active")
+  await vi.advanceTimersByTimeAsync(0)
+  failures = Infinity
+  activity.note("idle")
+  await vi.advanceTimersByTimeAsync(3 * minute)
+  expect(taken().length).toBeGreaterThan(5)
+  await vi.advanceTimersByTimeAsync(10 * minute)
+  expect(taken()).toEqual([])
+})
+
 it("sends the newest state after an answer that was slow", async () => {
   const first = Promise.withResolvers<undefined>()
   const { activity, taken } = rig(() => first.promise)

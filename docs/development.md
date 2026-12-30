@@ -57,7 +57,7 @@ The command builds the current commit in a temporary checkout. It runs `make par
 
 **On each desktop**
 
-- [ ] With a phone signed in, work in another window and get mentioned. Check that the phone stays quiet until you lock the screen.
+- [ ] With a phone signed in, work in another window and get mentioned. Lock the screen within five minutes. Check that the phone stays quiet until then and alerts you right after.
 - [ ] Restart the app and check that chat still uses the font you saved.
 - [ ] Pinch to zoom in the image viewer and save a picture through the system dialog.
 - [ ] Check the tray icon, unread dot, tooltip, menu and taskbar or Dock mention count. Close to the tray and reopen the window.

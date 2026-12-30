@@ -4,6 +4,8 @@ type Cancel = () => void
 
 const idleMs = 120_000
 const renewMs = 60_000
+const leaseMs = 150_000
+const retryMs = 10_000
 
 export type DeviceActivity = "input" | "active" | "idle"
 
@@ -16,7 +18,7 @@ type Options = {
 export function createActivity({ report, later, now }: Options) {
   let connection: string | null = null
   let active = false
-  let reported = false
+  let believedUntil = 0
   let sending = false
   let lastInput = 0
   let expiry: Cancel | undefined
@@ -25,18 +27,20 @@ export function createActivity({ report, later, now }: Options) {
   const send = () => {
     renewal?.()
     renewal = undefined
-    if (connection === null || sending || (!active && !reported)) return
+    if (connection === null || sending || (!active && now() >= believedUntil)) return
     const target = connection
     const value = active
     sending = true
-    reported = value
-    const settle = (closed: boolean) => {
+    if (value) believedUntil = now() + leaseMs
+    const settle = (delivered: boolean, closed: boolean) => {
       sending = false
       if (closed && connection === target) connection = null
+      if (delivered && !value && connection === target) believedUntil = 0
       if (connection !== target || active !== value) send()
       else if (active) renewal = later(send, renewMs)
+      else if (!delivered) renewal = later(send, retryMs)
     }
-    report(target, value).then(() => settle(false), (error: unknown) => settle(error instanceof ApiError && error.status === 404))
+    report(target, value).then(() => settle(true, false), (error: unknown) => settle(false, error instanceof ApiError && error.status === 404))
   }
 
   const become = (next: boolean) => {
@@ -53,8 +57,9 @@ export function createActivity({ report, later, now }: Options) {
 
   return {
     connect(next: string | null) {
+      if (next === connection) return
       connection = next
-      reported = false
+      believedUntil = 0
       send()
     },
     note: (activity: DeviceActivity) => {

@@ -483,6 +483,11 @@ export function createSession(options: SessionOptions): Session {
     }
   }
   const activity = createActivity({ report: api.reportActivity, later, now })
+  let connection: string | null = null
+  const followConnection = (next: string | null) => {
+    connection = next
+    activity.connect(state.support.activity ? connection : null)
+  }
   const roster = createRoster(api.members, now, later, (value) => patch({ roster: value }))
   const set = (next: SessionState) => {
     if (next === state) {
@@ -852,7 +857,7 @@ export function createSession(options: SessionOptions): Session {
     muteTurns.clear()
     stream?.close()
     stream = null
-    activity.connect(null)
+    followConnection(null)
     early = undefined
     for (const resend of resends.values()) resend.cancel?.()
     resends.clear()
@@ -1436,7 +1441,7 @@ export function createSession(options: SessionOptions): Session {
           preferences: shown(book),
           savedPreferences: book.saved,
         })
-        activity.connect(state.support.activity ? event.snapshot.connection ?? null : null)
+        followConnection(event.snapshot.connection ?? null)
         if (!options.build) confirmUser()
         followDefaults()
         const gone = new Set([...previous.keys()].filter((id) => !bufferOf(id)))
@@ -1643,6 +1648,7 @@ export function createSession(options: SessionOptions): Session {
     }
     comparisonDue = false
     patch({ support: api.support(listed) })
+    followConnection(connection)
     confirmUser()
     if (state.link === "live" || !state.support["shared-appearance"]) followDefaults()
     passed()
@@ -1689,7 +1695,7 @@ export function createSession(options: SessionOptions): Session {
       if (comparisonRetry) void compareAgain()
     }
     if (status === "reconnecting") {
-      activity.connect(null)
+      followConnection(null)
       void checkSession()
     }
   }

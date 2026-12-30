@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,11 +23,19 @@ const (
 	grace = 15 * time.Second
 )
 
-type arrivals chan string
+const manyBuffers = 60
 
-func (a arrivals) RoundTrip(r *http.Request) (*http.Response, error) {
+type network struct {
+	arrived chan string
+	slow    atomic.Bool
+}
+
+func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
+	if n.slow.Load() {
+		<-time.After(time.Millisecond)
+	}
 	select {
-	case a <- r.URL.Path:
+	case n.arrived <- r.URL.Path:
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	}
@@ -37,20 +46,23 @@ type desk struct {
 	t        *testing.T
 	notifier *push.Notifier
 	feed     feed
-	arrived  arrivals
-	atOnce   bool
-	stop     func()
+	*network
+	atOnce bool
+	stop   func()
 }
 
 func atDesk(t *testing.T) *desk {
 	t.Helper()
-	d := &desk{t: t, feed: feed{events: make(chan domain.Event), lagged: make(chan struct{})}, arrived: make(arrivals, 32)}
+	d := &desk{t: t, feed: feed{events: make(chan domain.Event), lagged: make(chan struct{})}, network: &network{arrived: make(chan string, 256)}}
 	known := rooms{
 		1: {ID: 1, Name: "#lounge", Kind: domain.BufferChannel},
 		2: {ID: 2, Name: "zeph", Kind: domain.BufferQuery},
 	}
+	for id := domain.BufferID(3); id <= manyBuffers; id++ {
+		known[id] = domain.Buffer{ID: id, Name: "#busy", Kind: domain.BufferChannel}
+	}
 	notifier, err := push.New(t.Context(), &memory{dropped: make(chan string, 8), listed: make(chan struct{}, 8)}, known, zerolog.Nop(), push.Options{
-		Client:       &http.Client{Transport: d.arrived},
+		Client:       &http.Client{Transport: d.network},
 		CheckSession: func(context.Context, string) (bool, error) { return true, nil },
 		AlertAtOnce:  func() bool { return d.atOnce },
 	})
@@ -292,5 +304,104 @@ func TestOnlyItsOwnSessionReportsForAConnection(t *testing.T) {
 		if err := d.notifier.ReportActivity(id, "laptop", true); !errors.Is(err, push.ErrConnection) {
 			t.Fatalf("a closed connection reported: %v", err)
 		}
+	})
+}
+
+func (d *desk) mentionEverywhere() (laptop, phone []string) {
+	d.slow.Store(true)
+	for id := 1; id <= manyBuffers; id++ {
+		d.say(mention(domain.MessageID(id), domain.BufferID(id), "zeph", "silt: hello"))
+		laptop = append(laptop, "/laptop")
+		phone = append(phone, "/phone")
+	}
+	return laptop, phone
+}
+
+func TestABurstOfHeldAlertsLosesNone(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		report, disconnect := d.connect("laptop")
+		defer disconnect()
+		report(true)
+		laptop, phone := d.mentionEverywhere()
+		d.alerted(time.Minute, laptop...)
+		report(false)
+		d.alerted(time.Minute, phone...)
+		d.alerted(2 * away)
+	})
+}
+
+func TestABurstOfAlertsWithNobodyActiveLosesNone(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		laptop, phone := d.mentionEverywhere()
+		d.alerted(time.Minute, append(laptop, phone...)...)
+		d.alerted(2 * away)
+	})
+}
+
+func TestReadingCancelsAnAlertThatTheFullQueueTurnedAway(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		report, disconnect := d.connect("laptop")
+		defer disconnect()
+		report(true)
+		laptop, phone := d.mentionEverywhere()
+		d.alerted(time.Minute, laptop...)
+		report(false)
+		d.say(domain.ReadChanged{State: domain.ReadState{Buffer: manyBuffers, ReadUpTo: manyBuffers}})
+		d.alerted(time.Minute, phone[1:]...)
+	})
+}
+
+func TestABriefIdleMomentKeepsTheOriginalLimit(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		report, disconnect := d.connect("laptop")
+		defer disconnect()
+		report(true)
+		d.say(mention(1, 1, "zeph", "silt: first"))
+		d.alerted(hold+time.Second, "/laptop")
+		for range 4 {
+			d.alerted(time.Minute)
+			report(true)
+		}
+		d.alerted(55 * time.Second)
+		d.say(mention(2, 1, "zeph", "silt: second"))
+		report(false)
+		d.alerted(time.Second)
+		report(true)
+		d.alerted(2*time.Second, "/laptop")
+		d.alerted(time.Second, "/phone")
+	})
+}
+
+func TestAnIdleDeviceGetsOnlyTheNewestOfTwoWaitingMentions(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		report, disconnect := d.connect("laptop")
+		defer disconnect()
+		report(true)
+		d.say(mention(1, 1, "zeph", "silt: first"))
+		d.alerted(hold, "/laptop")
+		d.say(mention(2, 1, "zeph", "silt: second"))
+		report(false)
+		d.alerted(hold - time.Millisecond)
+		d.alerted(2*time.Millisecond, "/laptop", "/phone")
+		d.alerted(2 * away)
+	})
+}
+
+func TestAPasswordChangeKeepsTheDeviceActiveAndDoesNotAlertItTwice(t *testing.T) {
+	inBubble(t, func(d *desk) {
+		id, disconnect := d.notifier.Connect("laptop")
+		defer disconnect()
+		if err := d.notifier.ReportActivity(id, "laptop", true); err != nil {
+			t.Fatal(err)
+		}
+		d.say(mention(1, 1, "zeph", "silt: first"))
+		d.alerted(hold+time.Second, "/laptop")
+		d.notifier.RenewSession(d.t.Context(), "laptop", "renewed laptop")
+		d.say(mention(2, 2, "zeph", "second"))
+		d.alerted(hold+time.Second, "/laptop")
+		if err := d.notifier.ReportActivity(id, "renewed laptop", false); err != nil {
+			t.Fatal(err)
+		}
+		d.alerted(time.Second, "/phone", "/phone")
 	})
 }

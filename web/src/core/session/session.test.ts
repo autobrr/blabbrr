@@ -5334,6 +5334,27 @@ describe("the version check of a native client", () => {
     return { ...built, versions, lists, answer, snapshot, open }
   }
 
+  it("reports activity once a later version check finds that the server supports it", async () => {
+    const reports: [string, boolean][] = []
+    const built = checked({
+      support: (listed) => ({ activity: listed?.includes("activity") }) as Partial<Support> as Support,
+      reportActivity: (connection, active) => {
+        reports.push([connection, active])
+        return Promise.resolve()
+      },
+    })
+    built.session.start()
+    await built.flush()
+    await built.answer(new ApiError("offline", "Lost connection"))
+    built.session.noteActivity("active")
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences, connection: "first" } })
+    await built.flush()
+    expect(reports).toEqual([])
+    await built.answer({ ...inStep, features: ["activity"] })
+    expect(reports).toEqual([["first", true]])
+  })
+
   it("never runs in the web client, which has every feature", async () => {
     const built = checked({}, [], null)
     built.session.start()

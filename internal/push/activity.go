@@ -25,11 +25,12 @@ type connection struct {
 type activity struct {
 	mu          guard.Mutex
 	connections map[string]*connection
+	renewed     map[string]string
 	changed     chan struct{}
 }
 
 func newActivity() *activity {
-	return &activity{connections: make(map[string]*connection), changed: make(chan struct{}, 1)}
+	return &activity{connections: make(map[string]*connection), renewed: make(map[string]string), changed: make(chan struct{}, 1)}
 }
 
 func (a *activity) open(session string) (id string, closeConnection func()) {
@@ -66,6 +67,30 @@ func (a *activity) report(id, session string, active bool) error {
 	a.mu.Unlock()
 	a.wake()
 	return nil
+}
+
+func (a *activity) renew(previous, current string) {
+	a.mu.Lock()
+	a.renewed[previous] = current
+	for _, open := range a.connections {
+		if open.session == previous {
+			open.session = current
+		}
+	}
+	a.mu.Unlock()
+	a.wake()
+}
+
+func (a *activity) current(sessions []string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	latest := slices.Clone(sessions)
+	for i := range latest {
+		for next, renewed := a.renewed[latest[i]]; renewed; next, renewed = a.renewed[latest[i]] {
+			latest[i] = next
+		}
+	}
+	return latest
 }
 
 func (a *activity) wake() {

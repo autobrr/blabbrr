@@ -89,37 +89,51 @@ func (p *pending) postpone(entry held, active []string, until time.Time) {
 	p.deferred[buffer] = entry
 }
 
-func (p *pending) release(now time.Time, all bool) []parcel {
-	var released []parcel
-	for _, entry := range take(p.deferred, func(entry held) bool { return all || !entry.due.After(now) }) {
-		if _, newer := p.waiting[entry.newest.Buffer]; newer && all {
-			continue
-		}
-		released = append(released, parcel{entry.lines, audience{sessions: entry.served, others: true}})
-	}
-	return released
+func (p *pending) replaced(entry held) bool {
+	_, newer := p.waiting[entry.newest.Buffer]
+	return newer
 }
 
-func (p *pending) next() time.Time {
-	var next time.Time
-	p.each(func(entries map[domain.BufferID]held) {
-		for _, entry := range entries {
-			if next.IsZero() || entry.due.Before(next) {
-				next = entry.due
-			}
+func (p *pending) release(now time.Time, all bool, accept func(parcel) bool) {
+	handOver(p.deferred, now, func(entry held) bool {
+		if all {
+			return !p.replaced(entry)
 		}
+		return !entry.due.After(now)
+	}, func(entry *held) bool {
+		return accept(parcel{entry.lines, audience{sessions: entry.served, others: true}})
 	})
+}
+
+func (p *pending) next(all bool) time.Time {
+	var next time.Time
+	sooner := func(entry held) {
+		if next.IsZero() || entry.due.Before(next) {
+			next = entry.due
+		}
+	}
+	for _, entry := range p.waiting {
+		sooner(entry)
+	}
+	for _, entry := range p.deferred {
+		if !all || !p.replaced(entry) {
+			sooner(entry)
+		}
+	}
 	return next
 }
 
-func take(entries map[domain.BufferID]held, ready func(held) bool) []held {
-	var taken []held
-	for buffer, entry := range maps.Clone(entries) {
-		if ready(entry) {
-			taken = append(taken, entry)
-			delete(entries, buffer)
+func handOver(entries map[domain.BufferID]held, now time.Time, ready func(held) bool, accept func(*held) bool) {
+	oldest := slices.SortedFunc(maps.Values(entries), func(a, b held) int { return cmp.Compare(a.newest.ID, b.newest.ID) })
+	for _, entry := range oldest {
+		if !ready(entry) {
+			continue
+		}
+		if accept(&entry) {
+			delete(entries, entry.newest.Buffer)
+		} else {
+			entry.due = now.Add(retryQueue)
+			entries[entry.newest.Buffer] = entry
 		}
 	}
-	slices.SortFunc(taken, func(a, b held) int { return cmp.Compare(a.newest.ID, b.newest.ID) })
-	return taken
 }

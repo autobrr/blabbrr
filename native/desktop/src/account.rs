@@ -350,6 +350,7 @@ impl Window {
             update_check: self.update_check,
             focused: self.focused,
             hidden: self.hidden,
+            presence: std::mem::take(&mut self.presence),
             ..Default::default()
         };
         self.form.set("server", string(&self.settings["server"]));
