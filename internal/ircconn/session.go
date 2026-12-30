@@ -263,6 +263,7 @@ type Session struct {
 	asked         []rawRequest
 	relays        []*relay
 	isupport      isupport
+	otherServers  map[string]bool
 	modes         channelModes
 	ignored       []string
 	away          string
@@ -590,6 +591,7 @@ func (s *Session) newConnection(ctx context.Context) *ircevent.Connection {
 	conn.AddCallback("MODE", s.onMode)
 	conn.AddCallback(ircevent.RPL_NAMREPLY, s.onRoster)
 	conn.AddCallback(ircevent.RPL_ENDOFNAMES, s.onRoster)
+	conn.AddCallback(ircevent.RPL_VERSION, s.onVersion)
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onSupport)
 	conn.AddCallback(ircevent.RPL_ISUPPORT, s.onRoster)
 	conn.AddCallback(ircevent.RPL_CHANNELMODEIS, s.onChannelModes)
@@ -791,6 +793,7 @@ func (s *Session) onDisconnected() {
 	s.dropWaitersLocked()
 	s.dropRelaysLocked()
 	s.isupport = isupport{}
+	s.otherServers = nil
 	s.modes = nil
 	s.asked = nil
 	unanswered := s.dropAwaitedLocked()

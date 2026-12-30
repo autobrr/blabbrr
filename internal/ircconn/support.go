@@ -55,6 +55,11 @@ func (i isupport) tokens() []string {
 	return tokens
 }
 
+func (i isupport) deniesAllClientTags() bool {
+	denied := strings.Split(i.values["CLIENTTAGDENY"], ",")
+	return slices.Contains(denied, "*") && !slices.ContainsFunc(denied, func(tag string) bool { return strings.HasPrefix(tag, "-") })
+}
+
 func (i isupport) modeKinds() modeKinds {
 	chanModes := defaultChanModes
 	if value, ok := i.values["CHANMODES"]; ok {
@@ -151,6 +156,21 @@ func (s *Session) ISupport() []string {
 	return s.isupport.tokens()
 }
 
+type ServerSupport struct {
+	Online     bool
+	ClientTags bool
+	Tokens     []string
+}
+
+func (s *Session) ServerSupport() ServerSupport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.registered {
+		return ServerSupport{}
+	}
+	return ServerSupport{Online: true, ClientTags: s.caps[tagsCap] && !s.isupport.deniesAllClientTags(), Tokens: s.isupport.tokens()}
+}
+
 // Capabilities returns the capabilities negotiated on the current connection.
 func (s *Session) Capabilities() []string {
 	s.mu.Lock()
@@ -175,12 +195,28 @@ func (s *Session) ChannelModes(channel string) (string, []string, bool) {
 	return s.modes.describe(channel)
 }
 
+func (s *Session) onVersion(message ircmsg.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	server := domain.Fold(message.Source)
+	if !s.registered || server == s.topics.server {
+		return
+	}
+	if s.otherServers == nil {
+		s.otherServers = make(map[string]bool)
+	}
+	s.otherServers[server] = true
+}
+
 func (s *Session) onSupport(message ircmsg.Message) {
 	if len(message.Params) < 2 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.otherServers[domain.Fold(message.Source)] {
+		return
+	}
 	s.isupport.apply(message.Params[1 : len(message.Params)-1])
 }
 

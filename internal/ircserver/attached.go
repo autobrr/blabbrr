@@ -46,6 +46,15 @@ const (
 
 var defaultISupport = []string{"CASEMAPPING=rfc1459", "CHANTYPES=#&", "PREFIX=(ov)@+", "CHANMODES=beI,k,l,imnpst"}
 
+var relayedISupport = map[string]bool{
+	"ACCOUNTEXTBAN": true, "AWAYLEN": true, "BOT": true, "CASEMAPPING": true, "CHANLIMIT": true, "CHANMODES": true,
+	"CHANNELLEN": true, "CHANTYPES": true, "CLIENTTAGDENY": true, "ELIST": true, "EXCEPTS": true, "EXTBAN": true,
+	"HOSTLEN": true, "INVEX": true, "KICKLEN": true, "LINELEN": true, "MAXLIST": true, "MAXTARGETS": true,
+	"MODES": true, "NAMELEN": true, "NETWORK": true, "NICKLEN": true, "PREFIX": true, "SAFELIST": true,
+	"STATUSMSG": true, "TARGMAX": true, "TOPICLEN": true, "USERLEN": true, "UTF8ONLY": true, "WHOX": true,
+	"draft/ICON": true,
+}
+
 // attached is a signed-in client following one network.
 type attached struct {
 	c       *client
@@ -89,9 +98,11 @@ type attached struct {
 	// events then skip conversation lines up to it, which the backlog sent
 	// or left out as too old. Joins and other events are never in the
 	// backlog, so they still go out.
-	replayed map[domain.BufferID]domain.MessageID
-	watch    *networkWatch
-	phase    domain.NetworkPhase
+	replayed     map[domain.BufferID]domain.MessageID
+	watch        *networkWatch
+	phase        domain.NetworkPhase
+	toldISupport []string
+	netID        string
 	// shared holds the QUIT and NICK lines sent last. The network reports
 	// one in each shared channel, and the client needs it once.
 	shared     [sharedMemory]string
@@ -170,15 +181,11 @@ func (a *attached) welcome(reg registration) {
 	c.reply("002", "Your host is "+serverName+", which keeps you on "+a.network.Name)
 	c.reply("003", "This server keeps your chat while you are away")
 	c.reply("004", serverName, serverName, "iorw", "beIklmnopqstv")
-	tokens := a.down.ISupport
-	if len(tokens) == 0 {
-		tokens = defaultISupport
-	}
-	netID := ""
 	if c.has("soju.im/bouncer-networks") {
-		netID = strconv.FormatInt(int64(a.network.ID), 10)
+		a.netID = strconv.FormatInt(int64(a.network.ID), 10)
 	}
-	sendISupport(c, ownISupport(tokens, netID))
+	a.toldISupport = isupportFor(a.chat.ServerSupport(a.network.ID), a.netID)
+	sendISupport(c, a.toldISupport)
 	c.reply("375", "- "+serverName+" message of the day -")
 	c.reply("372", "- You are attached to "+a.network.Name+" through blabbrr.")
 	if !a.network.Phase.CanSend() {
@@ -188,26 +195,57 @@ func (a *attached) welcome(reg registration) {
 	a.watch.start(c.ctx)
 }
 
-// ownISupport replaces the history and network tokens of the upstream
-// server with blabbrr's, since blabbrr answers those requests itself. It
-// leaves out MONITOR and WATCH: an answer to a command reaches the client,
-// but word that someone came or left later does not. Without them a client
-// asks with ISON.
-func ownISupport(upstream []string, netID string) []string {
-	tokens := make([]string, 0, len(upstream)+3)
+func isupportFor(network ircconn.ServerSupport, netID string) []string {
+	upstream := network.Tokens
+	if len(upstream) == 0 {
+		upstream = defaultISupport
+	}
+	tokens := make([]string, 0, len(upstream)+4)
 	for _, token := range upstream {
-		name, _, _ := strings.Cut(strings.TrimPrefix(token, "-"), "=")
-		switch strings.ToUpper(name) {
-		case "CHATHISTORY", "MSGREFTYPES", "BOUNCER_NETID", "MONITOR", "WATCH":
-			continue
+		name := isupportName(token)
+		if relayedISupport[name] && (network.ClientTags || name != "CLIENTTAGDENY") {
+			tokens = append(tokens, token)
 		}
-		tokens = append(tokens, token)
+	}
+	if !network.ClientTags {
+		tokens = append(tokens, "CLIENTTAGDENY=*")
 	}
 	tokens = append(tokens, "CHATHISTORY="+strconv.Itoa(bouncer.HistoryLimit), "MSGREFTYPES=timestamp,msgid")
 	if netID != "" {
 		tokens = append(tokens, "BOUNCER_NETID="+netID)
 	}
 	return tokens
+}
+
+func isupportName(token string) string {
+	name, _, _ := strings.Cut(token, "=")
+	return name
+}
+
+func isupportChanges(told, now []string) []string {
+	var changes []string
+	for _, token := range now {
+		if !slices.Contains(told, token) {
+			changes = append(changes, token)
+		}
+	}
+	for _, token := range told {
+		name := isupportName(token)
+		if !slices.ContainsFunc(now, func(kept string) bool { return isupportName(kept) == name }) {
+			changes = append(changes, "-"+name)
+		}
+	}
+	return changes
+}
+
+func (a *attached) refreshISupport() {
+	network := a.chat.ServerSupport(a.network.ID)
+	if !network.Online {
+		return
+	}
+	now := isupportFor(network, a.netID)
+	sendISupport(a.c, isupportChanges(a.toldISupport, now))
+	a.toldISupport = now
 }
 
 func sendISupport(c *client, tokens []string) {
@@ -512,6 +550,7 @@ func (a *attached) follow() {
 				return
 			}
 		case now := <-tick.C:
+			a.refreshISupport()
 			for id, since := range a.pending {
 				if now.Sub(since) >= namesWait {
 					a.flushNames(id)
@@ -534,6 +573,7 @@ func (a *attached) event(event domain.Event) bool {
 		a.readChanged(changed.State)
 	case domain.NetworkChanged:
 		if changed.Status.ID == a.network.ID {
+			a.refreshISupport()
 			a.networkChanged(changed.Status)
 		}
 	case domain.BufferRemoved:
@@ -1000,6 +1040,12 @@ func (a *attached) command(message ircmsg.Message) bool {
 		a.history(params, out)
 	case "MARKREAD":
 		a.markRead(params, out)
+	case "TAGMSG":
+		if a.chat.ServerSupport(a.network.ID).ClientTags {
+			a.raw(message, out)
+		}
+	case "MONITOR", "WATCH", "METADATA", "REDACT", "WEBPUSH":
+		out.reply("421", message.Command, "Unknown command")
 	case "BOUNCER":
 		manageNetworks(c.ctx, a.chat, a.watch, params, out)
 	default:
@@ -1154,6 +1200,9 @@ func (a *attached) raw(message ircmsg.Message, out *response) {
 	// A labeled answer ends when this command does. Replies that come after
 	// it are dropped, since they could no longer carry the label.
 	reply := func(answer ircconn.Answer) {
+		if answer.Command == "005" {
+			return
+		}
 		out.within(ircmsg.MakeMessage(answer.Tags, answer.Source, answer.Command, answer.Params...))
 	}
 	result, err := a.chat.Raw(a.c.ctx, a.network.ID, strings.TrimRight(line, "\r\n"), reply)
