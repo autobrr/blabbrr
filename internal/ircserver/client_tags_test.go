@@ -35,7 +35,10 @@ func startWorldHearingTags(t *testing.T, options simnet.Options) (*world, chan s
 	heard := make(chan string, 64)
 	options.Received = func(line string) {
 		if strings.Contains(line, "TAGMSG") {
-			heard <- line
+			select {
+			case heard <- line:
+			default:
+			}
 		}
 	}
 	return startWorldOn(t, testLimits, options), heard
@@ -251,7 +254,10 @@ func TestCommandsForFeaturesBlabbrrDoesNotOfferStayLocal(t *testing.T) {
 	w := startWorldOn(t, testLimits, simnet.Options{LabelAll: true, Received: func(line string) {
 		for _, command := range []string{"MONITOR", "WATCH", "METADATA", "REDACT", "WEBPUSH", "KNOCK"} {
 			if strings.Contains(line, command+" ") {
-				heard <- command
+				select {
+				case heard <- command:
+				default:
+				}
 			}
 		}
 	}})
