@@ -77,4 +77,6 @@ The client sees your channels, topics and members when it connects. Messages it 
 
 A client can ask for `away-notify`, `account-notify`, `chghost` and `extended-join`. It then hears when someone in its channels goes away or comes back, signs in or out, or gets a new host, and each join names the person's account and real name. blabbrr passes on what the network sends. A network without these capabilities sends no changes, and its joins show no account and the nick as the real name. `WHO` and `WHOIS` still tell you who was away before the client connected.
 
+Typing notices, reactions and replies need message tags on the IRC network. On a network without them, blabbrr tells the client not to offer them and drops any typing notices and reactions it still sends.
+
 Clients that support IRCv3 chat history load older messages from blabbrr when they need them, including compressed history. Other clients get the last 50 messages of each channel and up to 200 unread messages of each private conversation when they connect, with a notice when more are waiting. Clients that support IRCv3 read markers share read positions with the web and desktop clients. Reading a conversation in one of them clears it everywhere and stops its pending notifications.

@@ -45,9 +45,6 @@ type JoinedChannel struct {
 // counts as present on the network until Close.
 type Downstream struct {
 	Network domain.NetworkStatus
-	// ISupport holds the RPL_ISUPPORT tokens of the upstream connection, in
-	// the order the server sent them.
-	ISupport []string
 	// Away is the away message the person set themselves, or "".
 	Away     string
 	Self     domain.Member
@@ -169,7 +166,7 @@ func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Do
 	if session == nil {
 		return downstream, nil
 	}
-	downstream.ISupport, downstream.Self = session.ISupport(), session.Self()
+	downstream.Self = session.Self()
 	for _, name := range session.Channels() {
 		buffer, found := byName[domain.Fold(name)]
 		if !found {
@@ -178,6 +175,20 @@ func (b *Bouncer) downstreamState(ctx context.Context, id domain.NetworkID) (*Do
 		downstream.Channels = append(downstream.Channels, JoinedChannel{Name: name, Buffer: buffer, Members: session.Members(name), Listed: session.MembersListed(name)})
 	}
 	return downstream, nil
+}
+
+func (b *Bouncer) ServerSupport(id domain.NetworkID) ircconn.ServerSupport {
+	b.mu.RLock()
+	running, known := b.networks[id]
+	var session *ircconn.Session
+	if known {
+		session = running.session
+	}
+	b.mu.RUnlock()
+	if session == nil {
+		return ircconn.ServerSupport{}
+	}
+	return session.ServerSupport()
 }
 
 // maxReplyMsgIDLength bounds the msgid a downstream reply names.

@@ -56,6 +56,7 @@ type Options struct {
 	MotdOnAsk    bool
 	MotdReplies  map[string][]string
 	Lacks        []string
+	Supports     []string
 	Withdraws    []string
 	SilentDel    bool
 	Rewrite      func(text string) string
@@ -752,6 +753,12 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 			s.motdLocked(c)
 		}
 	case "VERSION":
+		if answers, scripted := s.options.FallbackReplies[message.Command]; scripted {
+			for _, line := range answers {
+				s.rawLocked(c, line)
+			}
+			break
+		}
 		s.numericLocked(c, "351", "Simnet-1.0", serverName, "Local IRC simulator")
 	case "ISON":
 		if len(params) == 0 {
@@ -809,7 +816,11 @@ func (s *Server) handle(c *client, message ircmsg.Message) (Heard, func(Heard)) 
 		s.chatHistoryLocked(c, params)
 	case "PONG":
 		s.receipts.answer(lastParam(params))
-	case "QUIT", "BATCH", "TAGMSG":
+	case "QUIT", "BATCH":
+	case "TAGMSG":
+		if c.registered && !c.caps["message-tags"] {
+			s.numericLocked(c, "421", message.Command, "Unknown command")
+		}
 	default:
 		answers, scripted := s.options.FallbackReplies[message.Command]
 		for _, line := range answers {
@@ -864,6 +875,12 @@ func (s *Server) Offer(names ...string) {
 			s.sendLocked(c, "", "CAP", c.nick, "NEW", strings.Join(names, " "))
 		}
 	}
+}
+
+func (s *Server) Support(tokens ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.options.Supports = tokens
 }
 
 func (s *Server) Withdraw(names ...string) {
@@ -1047,6 +1064,9 @@ func (s *Server) registerLocked(c *client) {
 	}
 	s.sendLocked(c, "", "005", c.nick, "CASEMAPPING="+cmp.Or(s.options.CaseMapping, "rfc1459"), "CHANTYPES=#", "NETWORK=Simnet", "PREFIX=("+roleModes+")"+roleSymbols, "CHANMODES="+listModes+",k,l,"+flagModes, "EXTBAN=~,aq", "TOPICLEN=300", "STATUSMSG="+roleSymbols, "WHOX", "are supported by this server")
 	if tokens := s.historySupportLocked(); len(tokens) > 0 {
+		s.sendLocked(c, "", "005", append(append([]string{c.nick}, tokens...), "are supported by this server")...)
+	}
+	if tokens := s.options.Supports; len(tokens) > 0 {
 		s.sendLocked(c, "", "005", append(append([]string{c.nick}, tokens...), "are supported by this server")...)
 	}
 	if s.options.MotdOnAsk {
