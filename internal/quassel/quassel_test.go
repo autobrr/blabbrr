@@ -273,6 +273,12 @@ func TestConvertKeepsProxiedNetworksDisconnected(t *testing.T) {
 	if !proxied.config.Disabled {
 		t.Error("a network that used a proxy would connect directly")
 	}
+	fallback := convert(saved(func(n *backlog.QuasselNetwork) {
+		n.Servers = append(n.Servers, backlog.QuasselServer{Host: "irc2.libera.test", Proxy: true})
+	}))
+	if !fallback.config.Disabled || !slices.ContainsFunc(fallback.notes, func(note string) bool { return strings.Contains(note, "proxy") }) {
+		t.Errorf("a network whose second server used a proxy: disabled %v, notes %q", fallback.config.Disabled, fallback.notes)
+	}
 	if convert(saved(func(*backlog.QuasselNetwork) {})).config.Disabled {
 		t.Error("a connected network without a proxy stays disconnected")
 	}
@@ -291,5 +297,21 @@ func TestConvertTakesMissingChannelKeysFromThePerformList(t *testing.T) {
 	}
 	if keys := converted.config.Secrets.ChannelKeys; len(keys) != 2 || keys["#Locked"] != "fresh" || keys["#kept"] != "saved" {
 		t.Fatalf("channel keys %v", keys)
+	}
+}
+
+func TestConvertReportsNamesThatBecomeOneConversation(t *testing.T) {
+	converted := convert(saved(func(n *backlog.QuasselNetwork) {
+		n.Rooms = []backlog.QuasselRoom{
+			{ArchiveRoom: history.ArchiveRoom{ID: 1, Name: "#room[1]", Kind: domain.BufferChannel}, Joined: true},
+			{ArchiveRoom: history.ArchiveRoom{ID: 2, Name: "#other", Kind: domain.BufferChannel}, Joined: true},
+		}
+		n.Perform = []string{"/join #room{1} secret", "/join #OTHER"}
+	}))
+	if len(converted.notes) != 1 || !strings.Contains(converted.notes[0], "#room[1] and #room{1}") {
+		t.Errorf("notes %q", converted.notes)
+	}
+	if keys := converted.config.Secrets.ChannelKeys; len(keys) != 0 {
+		t.Errorf("a channel took the key of another: %v", keys)
 	}
 }

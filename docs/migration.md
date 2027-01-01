@@ -56,9 +56,15 @@ Stop Quassel Core and blabbrr, and back up blabbrr's data directory. If you keep
 ./blabbrr import-quassel --from /var/lib/quassel --user alex
 ```
 
+If the importer asks for a standalone SQLite backup, Quassel stopped without writing all its changes to the main file. Make a private backup with SQLite's backup command and pass that file to `--from`. Do not delete the `-wal` or `-journal` file, because it can hold recent messages.
+
+```sh
+sqlite3 /var/lib/quassel/quassel-storage.sqlite ".backup 'quassel-backup.sqlite'"
+```
+
 If Quassel uses PostgreSQL, restore a private local copy and pass [its socket and database](#copy-saved-history-from-quassel) instead of `--from`. The importer needs schema 32 for SQLite or schema 31 for PostgreSQL. It does not need your Quassel password.
 
-- Copies each network with its server address, TLS, nick, username, real name, server password and SASL or NickServ login. Networks that were connected in Quassel connect when blabbrr starts. Networks that were disconnected, or that used a proxy, stay disconnected until you connect them. blabbrr does not support proxies, so connecting shows the server your own IP address.
+- Copies each network with its server address, TLS, nick, username, real name, server password and SASL or NickServ login. Networks that were connected in Quassel connect when blabbrr starts. Networks that were disconnected, or that had a proxy set on any server, stay disconnected until you connect them. blabbrr does not support proxies, so connecting shows the server your own IP address.
 - Joins the channels you were in, with their keys, and the channels that `/join` lines in the perform list name. Channels you left keep their history and stay closed.
 - Turns `/msg` lines in the perform list into invite commands.
 - Copies the messages and keeps your read positions.

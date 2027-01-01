@@ -56,14 +56,11 @@ func BulkImport(ctx context.Context, options BulkOptions, fill func(context.Cont
 	if err := registerFunctions(); err != nil {
 		return fmt.Errorf("register the search functions: %w", err)
 	}
-	before, err := os.Stat(options.Path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	original, err := openLocked(options.Path, false)
+	opened, err := openOriginal(options.Path)
 	if err != nil {
 		return err
 	}
+	original := opened.db
 	closed := false
 	closeOriginal := func() error {
 		if closed {
@@ -73,17 +70,8 @@ func BulkImport(ctx context.Context, options BulkOptions, fill func(context.Cont
 		return original.Close()
 	}
 	defer func() { err = errors.Join(err, closeOriginal()) }()
-	if _, err := original.ExecContext(ctx, "BEGIN EXCLUSIVE; COMMIT"); err != nil {
-		return inUse(fmt.Errorf("lock the database: %w", err))
-	}
-	if before != nil {
-		after, err := os.Stat(options.Path)
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(before, after) {
-			return ErrReplaced
-		}
+	if err := opened.lock(ctx); err != nil {
+		return err
 	}
 	setup, err := prepareDatabase(ctx, original, options.Path, options.KeyFile)
 	if err != nil {
@@ -103,6 +91,46 @@ func BulkImport(ctx context.Context, options BulkOptions, fill func(context.Cont
 		}
 	}
 	return b.publish(ctx, closeOriginal)
+}
+
+type originalDatabase struct {
+	db   *sql.DB
+	path string
+	file os.FileInfo
+}
+
+func openOriginal(path string) (*originalDatabase, error) {
+	file, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		created, createErr := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if createErr != nil {
+			return nil, fmt.Errorf("create the database: %w", createErr)
+		}
+		file, err = created.Stat()
+		err = errors.Join(err, created.Close())
+	}
+	if err != nil {
+		return nil, err
+	}
+	db, err := openLocked(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return &originalDatabase{db: db, path: path, file: file}, nil
+}
+
+func (o *originalDatabase) lock(ctx context.Context) error {
+	if _, err := o.db.ExecContext(ctx, "BEGIN EXCLUSIVE; COMMIT"); err != nil {
+		return inUse(fmt.Errorf("lock the database: %w", err))
+	}
+	current, err := os.Stat(o.path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(o.file, current) {
+		return ErrReplaced
+	}
+	return nil
 }
 
 func (b *Bulk) discard() error {

@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 )
@@ -344,45 +343,30 @@ func TestBulkImportKeepsFilePermissionsAndTheLock(t *testing.T) {
 }
 
 func TestBulkImportRefusesADatabaseThatWasJustReplaced(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows does not replace a database that another process has open")
-	}
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "history.db")
-	if err := bulkImport(ctx, path, "original", 10, 10, BulkOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	second := make(chan error, 1)
-	started := false
-	if err := bulkImport(ctx, path, "first", 10, 10, BulkOptions{Indexing: func(done, total int) {
-		if started || done != total-1 {
-			return
-		}
-		started = true
-		go func() {
-			err := bulkImport(ctx, path, "second", 10, 10, BulkOptions{})
-			select {
-			case second <- err:
-			case <-ctx.Done():
+	for _, existing := range []bool{true, false} {
+		t.Run(fmt.Sprintf("existing=%v", existing), func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "history.db")
+			if existing {
+				if err := bulkImport(ctx, path, "original", 10, 10, BulkOptions{}); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}()
-		select {
-		case <-time.After(100 * time.Millisecond):
-		case <-ctx.Done():
-		}
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if !started {
-		t.Fatal("the second import never started")
-	}
-	if err := <-second; !errors.Is(err, ErrReplaced) {
-		t.Fatalf("the second import gave %v", err)
-	}
-	if len(savedConversations(t, path, "first")) == 0 {
-		t.Fatal("the second import removed the first")
-	}
-	if err := bulkImport(ctx, path, "second", 10, 10, BulkOptions{}); err != nil {
-		t.Fatal(err)
+			second, err := openOriginal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := second.db.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if err := bulkImport(ctx, path, "first", 10, 10, BulkOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := second.lock(ctx); !errors.Is(err, ErrReplaced) {
+				t.Fatalf("the second import gave %v", err)
+			}
+		})
 	}
 }

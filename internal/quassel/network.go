@@ -42,7 +42,7 @@ func convert(saved backlog.QuasselNetwork) network {
 		return converted
 	}
 	server := saved.Servers[0]
-	c.Disabled = c.Disabled || server.Proxy
+	c.Disabled = c.Disabled || slices.ContainsFunc(saved.Servers, usesProxy)
 	c.Address, c.TLS, c.Secrets.ServerPassword = address(server), server.TLS, server.Password
 	if c.Name == "" {
 		c.Name = strings.TrimSpace(server.Host)
@@ -67,9 +67,11 @@ func convert(saved backlog.QuasselNetwork) network {
 	for _, channel := range joined {
 		converted.join(channel.name, channel.key)
 	}
-	converted.explain(saved, commands.Left)
+	converted.explain(saved, joined, commands.Left)
 	return converted
 }
+
+func usesProxy(server backlog.QuasselServer) bool { return server.Proxy }
 
 func address(server backlog.QuasselServer) string {
 	port := server.Port
@@ -109,7 +111,7 @@ func (n *network) join(name, key string) {
 	}
 	folded := domain.Fold(name)
 	if i := slices.IndexFunc(n.config.Channels, func(channel domain.ChannelConfig) bool { return domain.Fold(channel.Name) == folded }); i >= 0 {
-		if known := n.config.Channels[i].Name; n.config.Secrets.ChannelKeys[known] == "" {
+		if known := n.config.Channels[i].Name; strings.EqualFold(known, name) && n.config.Secrets.ChannelKeys[known] == "" {
 			n.config.Secrets.Put(domain.ChannelKeyField(known), key)
 		}
 		return
@@ -118,7 +120,7 @@ func (n *network) join(name, key string) {
 	n.config.Secrets.Put(domain.ChannelKeyField(name), key)
 }
 
-func (n *network) explain(saved backlog.QuasselNetwork, left []string) {
+func (n *network) explain(saved backlog.QuasselNetwork, joined []joinedChannel, left []string) {
 	server := saved.Servers[0]
 	note := func(text string) { n.notes = append(n.notes, text) }
 	if saved.Certificate && (server.TLS || saved.SASL) {
@@ -131,7 +133,7 @@ func (n *network) explain(saved backlog.QuasselNetwork, left []string) {
 	if server.TLS && !server.VerifyCert {
 		note("Quassel accepted any TLS certificate here. blabbrr checks the certificate, so the connection fails if it is self-signed or expired.")
 	}
-	if server.Proxy {
+	if slices.ContainsFunc(saved.Servers, usesProxy) {
 		note("Quassel connected through a proxy, which blabbrr does not support. This network stays disconnected, because blabbrr would connect directly and show your IP address.")
 	}
 	if len(saved.Servers) > 1 {
@@ -144,9 +146,42 @@ func (n *network) explain(saved backlog.QuasselNetwork, left []string) {
 	if slices.ContainsFunc(saved.Rooms, func(room backlog.QuasselRoom) bool { return room.Encrypted }) {
 		note("Quassel encrypted some conversations with a Blowfish key. blabbrr cannot read or send those messages.")
 	}
+	for _, names := range sharedNames(saved.Rooms, joined) {
+		note(fmt.Sprintf("blabbrr treats %s as the same name, so their messages are in one conversation.", strings.Join(names, " and ")))
+	}
 	if len(left) > 0 {
 		note(fmt.Sprintf("These commands no longer run after connecting: %s. Edit the network to add the ones that On connect supports.", strings.Join(left, ", ")))
 	}
+}
+
+func sharedNames(rooms []backlog.QuasselRoom, joined []joinedChannel) [][]string {
+	var names []string
+	for _, room := range rooms {
+		if room.Kind != "" {
+			names = append(names, room.Name)
+		}
+	}
+	for _, channel := range joined {
+		names = append(names, channel.name)
+	}
+	seen := make(map[string]bool, len(names))
+	groups := make(map[string][]string, len(names))
+	var order []string
+	for _, name := range names {
+		lower, folded := strings.ToLower(name), domain.Fold(name)
+		if folded == "" || seen[lower] || !plain(name) {
+			continue
+		}
+		seen[lower] = true
+		if groups[folded] = append(groups[folded], name); len(groups[folded]) == 2 {
+			order = append(order, folded)
+		}
+	}
+	shared := make([][]string, 0, len(order))
+	for _, folded := range order {
+		shared = append(shared, groups[folded])
+	}
+	return shared
 }
 
 type joinedChannel struct{ name, key string }
