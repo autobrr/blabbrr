@@ -40,6 +40,7 @@ mod oidc;
 mod palette;
 mod pending;
 mod picker;
+mod presence;
 mod rooms;
 mod search;
 mod settings;
@@ -114,6 +115,7 @@ struct Window {
 
     focused: bool,
     hidden: bool,
+    presence: presence::Presence,
     form: Form,
     screen: Screen,
     overlay: Option<menus::Overlay>,
@@ -1039,6 +1041,7 @@ fn app() -> App<Window> {
             s.recheck_versions();
         }
     })
+    .on_power(|s, event, _| s.power_changed(event))
     .on_network_change(|s, _, _| {
         if s.chat.auth == Auth::Open {
             s.chat.apply(json!({"op":"network"}));
@@ -1068,7 +1071,8 @@ fn app() -> App<Window> {
     };
     let handle = app.handle();
     if !cfg!(test) && account::demo().is_none() {
-        account::notifications(handle.clone())
+        account::notifications(handle.clone());
+        presence::watch(handle.clone());
     }
     let state = handle.clone();
     app.on_window(move |window| {

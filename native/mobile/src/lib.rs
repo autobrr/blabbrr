@@ -131,6 +131,7 @@ impl Client {
                 provider: None,
                 attempts: 0,
                 appearance_readable: true,
+                foreground: None,
             };
             for job in inbox {
                 match job {
@@ -229,6 +230,7 @@ struct Worker {
     provider: Option<Waiting>,
     attempts: u64,
     appearance_readable: bool,
+    foreground: Option<bool>,
 }
 
 struct Waiting {
@@ -333,12 +335,20 @@ impl Worker {
                     self.emit(json!({"kind":"notice","text":reason}));
                 }
                 self.chat = chat;
+                self.foreground = None;
                 self.emit(json!({"kind":"connected","server":server}));
             }
             Err(reason) => {
                 self.chat = Chat::default();
                 self.emit(json!({"kind":"refused","reason":reason}))
             }
+        }
+    }
+
+    fn tell_activity(&mut self, foreground: bool) {
+        if self.foreground.replace(foreground) != Some(foreground) {
+            self.chat
+                .note_activity(if foreground { "active" } else { "idle" });
         }
     }
 
@@ -391,7 +401,10 @@ impl Worker {
                 self.chat
                     .send_reply(text(&command, "text"), reply.as_ref().map(|r| (r, quote)));
             }
-            "read" => self.chat.read(flag("following"), flag("attending")),
+            "read" => {
+                self.chat.read(flag("following"), flag("attending"));
+                self.tell_activity(flag("attending"));
+            }
             "showMentions" => {
                 let ids = serde_json::from_value(command["ids"].clone()).unwrap_or_default();
                 self.chat.show_mentions(ids);

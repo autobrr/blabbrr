@@ -488,6 +488,8 @@ dependencies = [
  "serde_json",
  "url",
  "uuid",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

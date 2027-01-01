@@ -26,7 +26,10 @@ import (
 
 const (
 	defaultHold    = 3 * time.Second
+	defaultAway    = 5 * time.Minute
 	defaultTimeout = 10 * time.Second
+	flushLimit     = 2 * time.Second
+	retryQueue     = time.Second
 	defaultContact = "https://github.com/s0up4200/blabbrr"
 	deviceLimit    = 16
 	queueSize      = 16
@@ -69,9 +72,11 @@ type Feed interface {
 type Options struct {
 	CheckSession func(context.Context, string) (bool, error)
 	DoNotDisturb func() bool
+	AlertAtOnce  func() bool
 	Contact      string
 	Version      string
 	Hold         time.Duration
+	Away         time.Duration
 	Timeout      time.Duration
 	Client       *http.Client
 	Confirming   chan struct{}
@@ -94,9 +99,10 @@ type Notifier struct {
 	log           zerolog.Logger
 	keys          domain.PushKeys
 	options       Options
-	queue         chan lines
+	queue         chan parcel
 	alerts        chan lines
 	confirmations confirmations
+	activity      *activity
 }
 
 type lines struct {
@@ -109,12 +115,6 @@ func (l lines) choose(buffer domain.Buffer) (domain.Message, bool) {
 		return l.newest, true
 	}
 	return l.invitation, l.invitation.ID != 0
-}
-
-type held struct {
-	lines
-	due     time.Time
-	alerted bool
 }
 
 func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, options Options) (*Notifier, error) {
@@ -139,6 +139,9 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 	if options.Hold <= 0 {
 		options.Hold = defaultHold
 	}
+	if options.Away <= 0 {
+		options.Away = defaultAway
+	}
 	if options.Timeout <= 0 {
 		options.Timeout = defaultTimeout
 	}
@@ -158,12 +161,13 @@ func New(ctx context.Context, store Store, buffers Buffers, log zerolog.Logger, 
 		log:     log,
 		keys:    keys,
 		options: options,
-		queue:   make(chan lines, queueSize),
+		queue:   make(chan parcel, queueSize),
 		alerts:  make(chan lines, queueSize),
 		confirmations: confirmations{
 			pending: make(map[string]*confirmation),
 			added:   make(chan struct{}, 1),
 		},
+		activity: newActivity(),
 	}, nil
 }
 
@@ -311,16 +315,23 @@ func (n *Notifier) RenewSession(ctx context.Context, previous, current string) {
 		n.log.Error().Err(err).Msg("could not renew notifications after the password changed")
 		return
 	}
+	n.activity.renew(previous, current)
 	n.confirmations.addStored()
 }
 
 func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, error)) error {
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
+	undelivered := newPending()
 	var workers sync.WaitGroup
 	workers.Go(func() { n.deliverQueued(ctx) })
 	workers.Go(func() { n.alertQueued(ctx) })
 	workers.Go(func() { n.confirmQueued(ctx) })
-	defer func() { cancel(); workers.Wait() }()
+	defer func() {
+		cancel()
+		workers.Wait()
+		n.flush(parent, undelivered)
+	}()
 	for {
 		feed, err := watch(ctx)
 		if err != nil {
@@ -329,7 +340,7 @@ func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, e
 			}
 			return fmt.Errorf("watch for lines to notify about: %w", err)
 		}
-		lagged := n.follow(ctx, feed)
+		lagged := n.follow(ctx, feed, undelivered)
 		feed.Close()
 		if !lagged {
 			return nil
@@ -338,14 +349,39 @@ func (n *Notifier) Run(ctx context.Context, watch func(context.Context) (Feed, e
 	}
 }
 
+func (n *Notifier) flush(parent context.Context, undelivered *pending) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), flushLimit)
+	defer cancel()
+	jobs := newDeliveries()
+	defer jobs.running.Wait()
+	for len(n.queue) > 0 {
+		n.deliver(ctx, jobs, <-n.queue)
+	}
+	accept := func(waiting parcel) bool {
+		n.deliver(ctx, jobs, waiting)
+		return true
+	}
+	now := time.Now()
+	undelivered.release(now, true, accept)
+	handOver(undelivered.waiting, now, func(held) bool { return true }, func(entry *held) bool {
+		return accept(parcel{entry.lines, everyone()})
+	})
+}
+
 func (n *Notifier) quiet() bool {
 	return n.options.DoNotDisturb != nil && n.options.DoNotDisturb()
 }
 
-func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
-	waiting := make(map[domain.BufferID]held)
-	timer := time.NewTimer(n.options.Hold)
-	timer.Stop()
+func (n *Notifier) active(now time.Time) (sessions []string, until time.Time) {
+	sessions, until = n.activity.sessions(now)
+	if n.options.AlertAtOnce != nil && n.options.AlertAtOnce() {
+		return nil, time.Time{}
+	}
+	return sessions, until
+}
+
+func (n *Notifier) follow(ctx context.Context, feed Feed, undelivered *pending) (lagged bool) {
+	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
 		select {
@@ -353,91 +389,105 @@ func (n *Notifier) follow(ctx context.Context, feed Feed) (lagged bool) {
 			return false
 		case <-feed.Lagged():
 			return true
+		case <-n.activity.changed:
 		case event := <-feed.Events():
-			switch event := event.(type) {
-			case domain.MessageAppended:
-				if !event.Message.Highlight || n.quiet() {
-					continue
-				}
-				alerted := n.listening()
-				if alerted {
-					send(n.alerts, lines{newest: event.Message}, n.log)
-				}
-				entry, known := waiting[event.Message.Buffer]
-				if !known {
-					entry.due = time.Now().Add(n.options.Hold)
-				}
-				if event.Message.Origin.Command == "INVITE" {
-					entry.invitation = event.Message
-				}
-				entry.newest, entry.alerted = event.Message, alerted
-				waiting[event.Message.Buffer] = entry
-			case domain.PreferencesChanged:
-				if event.Preferences.Quiet(domain.UnixMilli(time.Now().UnixMilli())) {
-					clear(waiting)
-				}
-			case domain.BufferChanged:
-				if event.Buffer.Muted || event.Buffer.Closed {
-					delete(waiting, event.Buffer.ID)
-				} else if entry, known := waiting[event.Buffer.ID]; known {
-					if entry.newest, known = entry.choose(event.Buffer); known {
-						waiting[event.Buffer.ID] = entry
-					} else {
-						delete(waiting, event.Buffer.ID)
-					}
-				}
-			case domain.BufferRemoved:
-				delete(waiting, event.ID)
-			case domain.ReadChanged:
-				if entry, known := waiting[event.State.Buffer]; known &&
-					(max(event.State.ReadUpTo, event.State.MentionsUpTo) >= entry.newest.ID || slices.Contains(event.State.ReadMentions, entry.newest.ID)) {
-					delete(waiting, event.State.Buffer)
-				}
-			}
-		case now := <-timer.C:
-			var ready []held
-			for buffer, entry := range waiting {
-				if !entry.due.After(now) {
-					ready = append(ready, entry)
-					delete(waiting, buffer)
-				}
-			}
-			slices.SortFunc(ready, func(a, b held) int { return cmp.Compare(a.newest.ID, b.newest.ID) })
-			listening := n.listening()
-			for _, entry := range ready {
-				if !entry.alerted && listening {
-					send(n.alerts, entry.lines, n.log)
-				}
-				send(n.queue, entry.lines, n.log)
-			}
+			n.hear(event, undelivered)
+		case <-timer.C:
 		}
-		rearm(timer, waiting)
+		n.sendDue(undelivered, timer)
 	}
 }
 
-func rearm(timer *time.Timer, waiting map[domain.BufferID]held) {
-	timer.Stop()
-	var next time.Time
-	for _, entry := range waiting {
-		if next.IsZero() || entry.due.Before(next) {
-			next = entry.due
+func (n *Notifier) hear(event domain.Event, undelivered *pending) {
+	switch event := event.(type) {
+	case domain.MessageAppended:
+		if !event.Message.Highlight || n.quiet() {
+			return
 		}
+		alerted := n.listening()
+		if alerted {
+			send(n.alerts, lines{newest: event.Message}, event.Message.ID, n.log)
+		}
+		entry, known := undelivered.waiting[event.Message.Buffer]
+		if !known {
+			entry.due = time.Now().Add(n.options.Hold)
+		}
+		if event.Message.Origin.Command == "INVITE" {
+			entry.invitation = event.Message
+		}
+		entry.newest, entry.alerted = event.Message, alerted
+		undelivered.waiting[event.Message.Buffer] = entry
+	case domain.PreferencesChanged:
+		if event.Preferences.Quiet(domain.UnixMilli(time.Now().UnixMilli())) {
+			undelivered.clear()
+		}
+	case domain.BufferChanged:
+		if event.Buffer.Muted || event.Buffer.Closed {
+			undelivered.forget(event.Buffer.ID)
+		} else {
+			undelivered.reconsider(event.Buffer)
+		}
+	case domain.BufferRemoved:
+		undelivered.forget(event.ID)
+	case domain.ReadChanged:
+		undelivered.read(event.State)
 	}
+}
+
+func (n *Notifier) sendDue(undelivered *pending, timer *time.Timer) {
+	now := time.Now()
+	active, until := n.active(now)
+	listening := n.listening()
+	away := len(active) == 0
+	due := func(entry held) bool { return !entry.due.After(now) }
+	handOver(undelivered.waiting, now, due, func(entry *held) bool {
+		if !entry.alerted && listening {
+			send(n.alerts, entry.lines, entry.newest.ID, n.log)
+			entry.alerted = true
+		}
+		if away {
+			if !n.enqueue(parcel{entry.lines, everyone()}) {
+				return false
+			}
+			delete(undelivered.deferred, entry.newest.Buffer)
+			return true
+		}
+		if !n.enqueue(parcel{entry.lines, audience{sessions: active}}) {
+			return false
+		}
+		undelivered.postpone(*entry, active, now.Add(n.options.Away))
+		return true
+	})
+	undelivered.release(now, away, n.enqueue)
+	next := undelivered.next(away)
+	if !away && len(undelivered.deferred) > 0 && until.Before(next) {
+		next = until
+	}
+	timer.Stop()
 	if !next.IsZero() {
 		timer.Reset(max(time.Until(next), 0))
 	}
 }
 
-func send(queue chan<- lines, waiting lines, log zerolog.Logger) {
+func (n *Notifier) enqueue(waiting parcel) bool {
+	select {
+	case n.queue <- waiting:
+		return true
+	default:
+		return false
+	}
+}
+
+func send[T any](queue chan<- T, waiting T, message domain.MessageID, log zerolog.Logger) {
 	select {
 	case queue <- waiting:
 	default:
-		log.Warn().Int64("message", int64(waiting.newest.ID)).Msg("too many notifications are waiting, so this one is dropped")
+		log.Warn().Int64("message", int64(message)).Msg("too many notifications are waiting, so this one is dropped")
 	}
 }
 
 func (n *Notifier) deliverQueued(ctx context.Context) {
-	jobs := &deliveries{slots: make(chan struct{}, queueSize*deviceLimit)}
+	jobs := newDeliveries()
 	defer jobs.running.Wait()
 	for {
 		select {
@@ -488,11 +538,11 @@ func (n *Notifier) read(ctx context.Context, buffer domain.Buffer, message domai
 	return read
 }
 
-func (n *Notifier) deliver(parent context.Context, jobs *deliveries, waiting lines) {
+func (n *Notifier) deliver(parent context.Context, jobs *deliveries, waiting parcel) {
 	if n.keys.Private == "" {
 		return
 	}
-	note, ok := n.prepare(parent, waiting)
+	note, ok := n.prepare(parent, waiting.lines)
 	if !ok {
 		return
 	}
@@ -503,12 +553,13 @@ func (n *Notifier) deliver(parent context.Context, jobs *deliveries, waiting lin
 		n.log.Error().Err(err).Msg("could not load the devices to notify")
 		return
 	}
+	waiting.sessions = n.activity.current(waiting.sessions)
 	var sending sync.WaitGroup
 	for _, device := range devices {
-		if device.SessionID == "" {
+		if device.SessionID == "" || !waiting.includes(device.SessionID) {
 			continue
 		}
-		n.dispatch(parent, jobs, &sending, &delivery{device, note, waiting})
+		n.dispatch(parent, jobs, &sending, &delivery{device, note, waiting.lines})
 	}
 	sending.Wait()
 }

@@ -57,6 +57,7 @@ The command builds the current commit in a temporary checkout. It runs `make par
 
 **On each desktop**
 
+- [ ] With a phone signed in, close blabbrr on every other device. Work in another window and get mentioned. Keep working, then lock the screen within five minutes of the mention. Check that the phone stays quiet until then and alerts you right after.
 - [ ] Restart the app and check that chat still uses the font you saved.
 - [ ] Pinch to zoom in the image viewer and save a picture through the system dialog.
 - [ ] Check the tray icon, unread dot, tooltip, menu and taskbar or Dock mention count. Close to the tray and reopen the window.

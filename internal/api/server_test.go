@@ -1566,7 +1566,7 @@ func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 	server := httptest.NewServer(started.handler)
 	t.Cleanup(server.Close)
 	watching := openStream(t, server, "")
-	if snapshot := watching.next(t, "snapshot"); !strings.Contains(snapshot.data, `"preferences":{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"unreadBadges":"all","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"automatic","neverPreview":[]}`) {
+	if snapshot := watching.next(t, "snapshot"); !strings.Contains(snapshot.data, `"preferences":{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"unreadBadges":"all","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"automatic","alertTiming":"away","neverPreview":[]}`) {
 		t.Fatalf("the snapshot carries the preferences, got %s", snapshot.data)
 	}
 	call := func(method, body string) (int, string) {
@@ -1575,10 +1575,10 @@ func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), method, "/api/preferences", strings.NewReader(body)))
 		return response.Code, strings.TrimSpace(response.Body.String())
 	}
-	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"unreadBadges":"all","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"automatic","neverPreview":[]}` {
+	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":0,"statusMessages":"grouped","networkClick":"messages","networkIcons":true,"unreadBadges":"all","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"automatic","alertTiming":"away","neverPreview":[]}` {
 		t.Fatalf("reading answered %d %s, want the defaults", status, body)
 	}
-	const hidden = `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":1,"statusMessages":"hidden","networkClick":"messages","networkIcons":true,"unreadBadges":"mentions","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"hover-or-tap","neverPreview":[]}`
+	const hidden = `{"imageMode":"optimized","imageFormat":"webp","imageQuality":85,"imageEdge":2048,"revision":1,"statusMessages":"hidden","networkClick":"messages","networkIcons":true,"unreadBadges":"mentions","gatherMuted":true,"emoticons":true,"emojiTone":0,"linkPreviews":false,"gifPlayback":"hover-or-tap","alertTiming":"away","neverPreview":[]}`
 	if status, body := call(http.MethodPatch, `{"statusMessages":"hidden","gifPlayback":"hover-or-tap","unreadBadges":"mentions"}`); status != http.StatusOK || body != hidden {
 		t.Fatalf("changing answered %d %s, want %s", status, body, hidden)
 	}
@@ -1591,6 +1591,30 @@ func TestPreferencesAreReadChangedAndStreamed(t *testing.T) {
 	}
 	if status, body := call(http.MethodGet, ""); status != http.StatusOK || body != hidden {
 		t.Errorf("reading after a refused change answered %d %s, want %s", status, body, hidden)
+	}
+}
+
+func TestAClientReportsActivityForItsOwnOpenStream(t *testing.T) {
+	started := startRig(t, Config{})
+	server := httptest.NewServer(started.handler)
+	t.Cleanup(server.Close)
+	watching := openStream(t, server, "")
+	var opened struct {
+		Connection string `json:"connection"`
+	}
+	if err := json.Unmarshal([]byte(watching.next(t, "snapshot").data), &opened); err != nil || opened.Connection == "" {
+		t.Fatalf("the snapshot names no connection: %v", err)
+	}
+	for body, want := range map[string]int{
+		`{"connection":"` + opened.Connection + `","active":true}`: http.StatusNoContent,
+		`{"connection":"unknown","active":true}`:                   http.StatusNotFound,
+		`[]`:                                                       http.StatusBadRequest,
+	} {
+		response := httptest.NewRecorder()
+		started.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/activity", strings.NewReader(body)))
+		if response.Code != want {
+			t.Errorf("%s answered %d %s, want %d", body, response.Code, response.Body, want)
+		}
 	}
 }
 

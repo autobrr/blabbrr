@@ -18,6 +18,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f13140694
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d", default-features = false, features = ["studio"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
 [build-dependencies]
 embed-resource = "3"
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "7274b98b2fe4f1314069422274be8d58fa3ca46d", default-features = false, features = ["woff2"] }

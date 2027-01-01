@@ -983,6 +983,8 @@ pub struct Chat {
     roster_version: u64,
     header_version: u64,
     attending: Option<bool>,
+    activity: Option<&'static str>,
+    started: bool,
     shown_mentions: (u64, Vec<u64>),
     composer_cache: std::cell::RefCell<Option<presentation::CachedComposer>>,
     emoji_cache: std::cell::RefCell<Option<presentation::CachedEmoji>>,
@@ -1295,8 +1297,21 @@ impl Chat {
     pub fn watch_soju(&mut self, watching: bool) {
         self.apply(json!({"op":"watchSoju","watching":watching}));
     }
+    pub fn note_activity(&mut self, activity: &'static str) {
+        self.activity = Some(activity);
+        if self.started {
+            self.apply(json!({"op":"activity","activity":activity}));
+        }
+    }
     pub fn apply(&mut self, event: impl Into<Input>) -> Option<Changes> {
-        let raw = self.model.as_ref()?.dispatch(event.into());
+        let mut event = event.into();
+        if let Input::Command(command) = &mut event
+            && command["op"] == "start"
+        {
+            command["activity"] = json!(self.activity);
+            self.started = true;
+        }
+        let raw = self.model.as_ref()?.dispatch(event);
         let update: Update = match raw
             .as_deref()
             .map_err(|e| e.to_string())

@@ -14,6 +14,7 @@ export const featureNeeds = {
   "soju-move": ["planMove", "startMove"],
   "soju-setup": ["previewSoju", "moveFromSoju"],
   margin: ["changePreferences.0.statusMessages=margin"],
+  activity: ["reportActivity", "changePreferences.0.alertTiming"],
 } as const satisfies Needs
 
 export type Feature = keyof typeof featureNeeds

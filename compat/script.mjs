@@ -534,6 +534,13 @@ export async function play({ root, irc, version }) {
     assert.equal(state().preferencesProblem, null)
     await api.changePreferences({ emoticons: !emoticons })
     await until(() => state().savedPreferences.emoticons === !emoticons, "a preference that another device changed")
+    if (state().support.activity) {
+      session.noteActivity("active")
+      await until(() => answers["PUT /api/activity 204"], "the server to hear about activity")
+      session.changePreferences({ alertTiming: "always" })
+      await until(() => state().savedPreferences.alertTiming === "always", "the saved alert timing")
+    }
+
     if (state().support.margin) {
       session.changePreferences({ statusMessages: "margin" })
       await until(() => state().savedPreferences.statusMessages === "margin", "the saved margin")

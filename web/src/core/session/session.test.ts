@@ -72,6 +72,7 @@ function rig(log: Message[] = [], accounts: Partial<SessionOptions["api"]> = {},
     changePassword: () => Promise.resolve({ username: "silt", uploadLimit }),
     members: () => Promise.resolve({ members: [], may: [], byAccount: { ban: undefined, quiet: undefined } }),
     page: (target) => Promise.resolve(page(target)),
+    reportActivity: () => Promise.resolve(),
     checkOperatorTransport: () => undefined,
     signInOperator: () => Promise.resolve(undefined),
     send: (target, body) => new Promise<SendResult>((resolve, reject) => sends.push({ buffer: target, body, resolve, reject })),
@@ -3265,7 +3266,7 @@ describe("signing in", () => {
     it("uses the older request and order with an older server", async () => {
       const saves: unknown[] = []
       const built = await opened({
-        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false }),
+        support: () => ({ "search-zone": true, "mention-controls": true, "conversation-order": false, "conversation-reset": false, "conversation-pins": false, "user-identity": false, "conversation-close": false, "shared-appearance": false, "shared-appearance-edits": false, "soju-history": false, "soju-move": false, "soju-setup": false, margin: false, activity: false }),
         orderBuffers: (...args) => { saves.push(args); return Promise.resolve() },
         moveConversation: () => Promise.reject(new Error("An older server got the new request")),
       }, {})
@@ -5332,6 +5333,27 @@ describe("the version check of a native client", () => {
     }
     return { ...built, versions, lists, answer, snapshot, open }
   }
+
+  it("reports activity once a later version check finds that the server supports it", async () => {
+    const reports: [string, boolean][] = []
+    const built = checked({
+      support: (listed) => ({ activity: listed?.includes("activity") }) as Partial<Support> as Support,
+      reportActivity: (connection, active) => {
+        reports.push([connection, active])
+        return Promise.resolve()
+      },
+    })
+    built.session.start()
+    await built.flush()
+    await built.answer(new ApiError("offline", "Lost connection"))
+    built.session.noteActivity("active")
+    built.link("live")
+    built.emit({ type: "snapshot", resumed: false, snapshot: { networks: [network], buffers: [buffer(1)], head: 0, preferences: defaultPreferences, connection: "first" } })
+    await built.flush()
+    expect(reports).toEqual([])
+    await built.answer({ ...inStep, features: ["activity"] })
+    expect(reports).toEqual([["first", true]])
+  })
 
   it("never runs in the web client, which has every feature", async () => {
     const built = checked({}, [], null)

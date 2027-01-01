@@ -4131,6 +4131,7 @@
   }
 
   .setting + .setting,
+  .setting + .form-error + .setting,
   .network-settings + .setting {
     border-block-start: 1px solid var(--border);
   }
@@ -4144,7 +4145,7 @@
     color: var(--dim);
   }
 
-  .settings-section[data-section="uploads"] > .form-error:not([data-shown]),
+  .settings-section:is([data-section="notifications"], [data-section="uploads"]) > .form-error:not([data-shown]),
   .setting .form-error:not([data-shown]) {
     display: none;
   }

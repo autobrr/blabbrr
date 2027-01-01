@@ -96,6 +96,25 @@ func TestGIFPlaybackDefaultsToAutomaticAndSavesWithoutEnablingPreviews(t *testin
 	}
 }
 
+func TestAlertTimingDefaultsToAwayAndKeepsOnlyKnownChoices(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"alertTiming":"sometimes"}`, `{"alertTiming":3}`} {
+		if got := prefs.Decode([]byte(raw)); got.AlertTiming != domain.AlertWhenAway {
+			t.Errorf("%s decoded as %q", raw, got.AlertTiming)
+		}
+	}
+	changed, err := prefs.Apply(prefs.Default(), domain.PreferencesChange{AlertTiming: new(domain.AlertAlways)})
+	if err != nil || changed.AlertTiming != domain.AlertAlways {
+		t.Fatalf("changing the timing gave %+v, %v", changed, err)
+	}
+	document, err := prefs.Encode(changed)
+	if err != nil || differs(prefs.Decode(document), changed) {
+		t.Fatalf("saving the timing gave %s, %v", document, err)
+	}
+	if kept, err := prefs.Apply(changed, domain.PreferencesChange{AlertTiming: new(domain.AlertTiming("sometimes"))}); err == nil || differs(kept, changed) {
+		t.Fatalf("an unknown timing gave %+v, %v", kept, err)
+	}
+}
+
 func TestAStoredDocumentIsReadBackAndBadPartsFallBackToTheDefault(t *testing.T) {
 	saved, err := prefs.Apply(prefs.Default(), status(domain.StatusEach))
 	if err != nil {
