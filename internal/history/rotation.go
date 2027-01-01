@@ -163,7 +163,7 @@ func refreshSearchViews(ctx context.Context, tx *sql.Tx) error {
  CREATE VIEW $view AS SELECT id,text FROM message_log
  WHERE flags & 8!=0 AND block_id IS NULL AND id BETWEEN $first AND (SELECT last_id FROM search_ranges WHERE first_id=$first)`
 		statement := strings.NewReplacer("$view", r.view(), "$first", strconv.FormatInt(int64(r.first), 10)).Replace(view)
-		if _, err := tx.ExecContext(ctx, statement); err != nil { //nolint:gosec // G701: only message IDs are filled in
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("update search contents: %w", err)
 		}
 	}

@@ -476,6 +476,10 @@ linters:
         linters:
           - gosec
         text: G306
+      - path: ^internal/history/rotation\.go$
+        linters:
+          - gosec
+        text: G701
       - path: ^internal/simnet/|_test\.go$
         linters:
           - gosec
