@@ -23,6 +23,12 @@ type Postgres struct {
 }
 
 func OpenQuasselPostgres(ctx context.Context, pg Postgres, selection Selection) (*Snapshot, error) {
+	return postgresSnapshot(ctx, pg, quasselTables, func(tx *sql.Tx) (*Snapshot, error) {
+		return inspectQuassel(ctx, tx, selection, 31)
+	})
+}
+
+func postgresSnapshot(ctx context.Context, pg Postgres, tables []string, open func(*sql.Tx) (*Snapshot, error)) (*Snapshot, error) {
 	if !filepath.IsAbs(pg.Socket) || pg.Port == 0 {
 		return nil, errors.New("use a local PostgreSQL socket directory with an absolute path and a nonzero port")
 	}
@@ -52,8 +58,10 @@ func OpenQuasselPostgres(ctx context.Context, pg Postgres, selection Selection) 
 	}
 	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
-	return inspect(ctx, db, sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) (*Snapshot, error) {
-		for _, table := range quasselTables {
+	var original *sql.Tx
+	snapshot, err := inspect(ctx, db, sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) (*Snapshot, error) {
+		original = tx
+		for _, table := range tables {
 			var ok bool
 			err := tx.QueryRowContext(ctx, `SELECT c.relkind='r' AND n.nspname='public' AND NOT c.relhassubclass
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
@@ -62,6 +70,25 @@ func OpenQuasselPostgres(ctx context.Context, pg Postgres, selection Selection) 
 				return nil, fmt.Errorf("expected a Quassel snapshot with an ordinary public.%s table", table)
 			}
 		}
-		return inspectQuassel(ctx, tx, selection, 31)
+		return open(tx)
 	})
+	if err != nil {
+		return nil, err
+	}
+	begin := snapshot.more
+	snapshot.more = func(ctx context.Context) (*sql.Tx, error) {
+		var id string
+		if err := original.QueryRowContext(ctx, "SELECT pg_export_snapshot()").Scan(&id); err != nil {
+			return nil, fmt.Errorf("share the PostgreSQL snapshot: %w", err)
+		}
+		tx, err := begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, "SET TRANSACTION SNAPSHOT "+pq.QuoteLiteral(id)); err != nil {
+			return nil, errors.Join(fmt.Errorf("open the shared PostgreSQL snapshot: %w", err), tx.Rollback())
+		}
+		return tx, nil
+	}
+	return snapshot, nil
 }

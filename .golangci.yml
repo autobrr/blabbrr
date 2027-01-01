@@ -253,8 +253,10 @@ linters:
           list-mode: strict
           files: ["**/internal/backlog/**", "!$test"]
           allow:
+            - golang.org/x/sync/errgroup
             - $gostd
             - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/guard
             - github.com/s0up4200/blabbrr/internal/history
             - github.com/s0up4200/blabbrr/internal/ircconn
             - github.com/s0up4200/blabbrr/internal/mentions
@@ -271,10 +273,22 @@ linters:
             - github.com/s0up4200/blabbrr/internal/history
             - github.com/s0up4200/blabbrr/internal/ircconn
             - github.com/s0up4200/blabbrr/internal/lounge/logs$
+            - github.com/s0up4200/blabbrr/internal/migrate
             - github.com/s0up4200/blabbrr/internal/sqlitefile
             - modernc.org/sqlite
           deny:
             - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "lounge copies the files of The Lounge while the server is stopped, so no bouncer runs; write through the history.Batch that history.Offline hands out" }
+        quassel-imports-only-domain-history-and-its-reader:
+          list-mode: strict
+          files: ["**/internal/quassel/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/s0up4200/blabbrr/internal/backlog$
+            - github.com/s0up4200/blabbrr/internal/domain
+            - github.com/s0up4200/blabbrr/internal/history
+            - github.com/s0up4200/blabbrr/internal/migrate
+          deny:
+            - { pkg: github.com/s0up4200/blabbrr/internal/bouncer, desc: "quassel copies a Quassel Core database while the server is stopped, so no bouncer runs; write through the history.Bulk that history.BulkImport hands out" }
         http-routing-stays-behind-api:
           files: [$all, "!**/internal/api/**"]
           deny:
@@ -351,9 +365,9 @@ linters:
         - pattern: ^history\.Store\.(Append|SaveNetwork|EnsureBuffer|MarkRead)$
           pkg: ^github\.com/s0up4200/blabbrr/internal/history$
           msg: only the bouncer writes history, from its one operation goroutine, so that ids, events and replies come in one order; ask Bouncer.Send, Bouncer.MarkRead or Bouncer.AddNetwork
-        - pattern: ^history\.Offline$
+        - pattern: ^history\.(Offline|BulkImport)$
           pkg: ^github\.com/s0up4200/blabbrr/internal/history$
-          msg: Offline writes without the bouncer and locks every other process out of the database; only an import that runs while the server is stopped may use it; ask lounge.Import
+          msg: Offline writes without the bouncer and locks every other process out of the database; only an import that runs while the server is stopped may use it; ask lounge.Import or quassel.Import
         - pattern: ^history\.Store\.(CreateAccount|ReplacePassword)$
           pkg: ^github\.com/s0up4200/blabbrr/internal/history$
           msg: only auth writes the account, so that every password is checked, hashed and stamped the same way, and a new password ends every other sign-in; ask auth.Accounts
@@ -430,7 +444,7 @@ linters:
         linters:
           - forbidigo
         text: history\.Open is the one place that opens the database
-      - path: ^internal/lounge/|^internal/history/.*_test\.go$
+      - path: ^internal/(lounge|quassel)/|^internal/history/.*_test\.go$
         linters:
           - forbidigo
         text: Offline writes without the bouncer
@@ -462,6 +476,10 @@ linters:
         linters:
           - gosec
         text: G306
+      - path: ^internal/history/rotation\.go$
+        linters:
+          - gosec
+        text: G701
       - path: ^internal/simnet/|_test\.go$
         linters:
           - gosec

@@ -18,6 +18,7 @@ type Snapshot struct {
 	Archive history.Archive
 	history.ArchiveSource
 	close func() error
+	more  func(ctx context.Context) (*sql.Tx, error)
 }
 
 func (s *Snapshot) Close() error { return s.close() }
@@ -126,6 +127,10 @@ func inspect(ctx context.Context, db *sql.DB, options sql.TxOptions, open func(*
 		return nil, errors.Join(err, closeSnapshot())
 	}
 	snapshot.close = closeSnapshot
+	snapshot.more = func(ctx context.Context) (*sql.Tx, error) {
+		db.SetMaxOpenConns(maxReaders + 1)
+		return db.BeginTx(ctx, &options)
+	}
 	return snapshot, nil
 }
 

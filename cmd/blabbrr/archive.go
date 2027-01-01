@@ -29,10 +29,10 @@ type archiveOptions struct {
 
 type snapshotReader func(context.Context, string, backlog.Selection) (*backlog.Snapshot, error)
 
-func archiveCommand(load func() settings, format string, open snapshotReader) *cobra.Command {
+func archiveCommand(load func() settings, use, format string, open snapshotReader) *cobra.Command {
 	var o archiveOptions
 	cmd := &cobra.Command{
-		Use:   "import-" + format,
+		Use:   use,
 		Short: "Preview one " + format + " network or write its history to a separate, verified data directory",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -318,28 +318,4 @@ func (o archiveOptions) copy(ctx context.Context, config settings, path string, 
 		return 0, fmt.Errorf("copy published, check the staging directory %q: %w", stage, err)
 	}
 	return id, nil
-}
-
-func quasselCommand(load func() settings) *cobra.Command {
-	var pg backlog.Postgres
-	cmd := archiveCommand(load, "quassel", func(ctx context.Context, path string, selected backlog.Selection) (*backlog.Snapshot, error) {
-		if pg.Socket != "" {
-			return backlog.OpenQuasselPostgres(ctx, pg, selected)
-		}
-		if path == "" {
-			return nil, errors.New("choose --from or a local --pg-socket and --pg-database")
-		}
-		return backlog.OpenQuassel(ctx, path, selected)
-	})
-	f := cmd.Flags()
-	f.StringVar(&pg.Socket, "pg-socket", "", "absolute socket directory for a local, restored PostgreSQL copy")
-	f.Uint16Var(&pg.Port, "pg-port", 5432, "port number of the local PostgreSQL socket")
-	f.StringVar(&pg.Database, "pg-database", "", "name of the restored PostgreSQL database")
-	f.StringVar(&pg.Role, "pg-role", "", "Local PostgreSQL role (defaults to your OS username)")
-	cmd.MarkFlagsOneRequired("from", "pg-socket")
-	cmd.MarkFlagsRequiredTogether("pg-socket", "pg-database")
-	for _, flag := range []string{"pg-socket", "pg-port", "pg-database", "pg-role"} {
-		cmd.MarkFlagsMutuallyExclusive("from", flag)
-	}
-	return cmd
 }

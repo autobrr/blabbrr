@@ -31,16 +31,20 @@ func prepareMasks(ctx context.Context, db queryer, stripe int64) (blockMasks, er
 	if err := db.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(raw_bytes),0) FROM history_blocks WHERE last_id>? AND last_id<=?", stripe*blockSpan, (stripe+1)*blockSpan).Scan(&count, &raw); err != nil {
 		return blockMasks{}, fmt.Errorf("read search group size: %w", err)
 	}
+	return newMasks(count, raw), nil
+}
+
+func newMasks(count, raw int) blockMasks {
 	if count < 24 || count > maxMaskBlocks {
-		return blockMasks{}, nil
+		return blockMasks{}
 	}
 	size := min(maxMaskSize, (raw/count/3072)*256)
 	if size < 1024 {
-		return blockMasks{}, nil
+		return blockMasks{}
 	}
 	stride := (count + 7) / 8
 	ids := make([]byte, 0, 2+8*count+4)
-	return blockMasks{size: size, stride: stride, catalog: binary.LittleEndian.AppendUint16(ids, uint16(size)), data: make([]byte, 8*size*stride)}, nil
+	return blockMasks{size: size, stride: stride, catalog: binary.LittleEndian.AppendUint16(ids, uint16(size)), data: make([]byte, 8*size*stride)}
 }
 
 func (m *blockMasks) add(id int64) func(uint16) bool {

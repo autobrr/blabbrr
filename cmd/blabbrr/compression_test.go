@@ -58,7 +58,7 @@ func TestImportUsesCompressionSettings(t *testing.T) {
 }
 
 func TestImportHelpShowsDefaultAndOptOut(t *testing.T) {
-	for _, command := range []string{"import-thelounge", "import-thelounge history", "import-soju", "import-quassel"} {
+	for _, command := range []string{"import-thelounge", "import-thelounge history", "import-soju", "import-quassel", "import-quassel history"} {
 		root := rootCommand()
 		root.SetArgs(append(strings.Fields(command), "--help"))
 		var out bytes.Buffer

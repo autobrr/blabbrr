@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
+	"github.com/s0up4200/blabbrr/internal/migrate"
 )
 
 var (
@@ -142,11 +143,7 @@ func networksOf(blob []byte) ([]network, error) {
 	taken := make(map[string]bool, len(saved.Networks))
 	for _, each := range saved.Networks {
 		converted := convert(each)
-		name := converted.config.Name
-		for count := 2; taken[strings.ToLower(converted.config.Name)]; count++ {
-			converted.config.Name = name + " (" + strconv.Itoa(count) + ")"
-		}
-		taken[strings.ToLower(converted.config.Name)] = true
+		converted.config.Name = migrate.NumberName(taken, converted.config.Name)
 		networks = append(networks, converted)
 	}
 	return networks, nil
@@ -188,12 +185,12 @@ func convert(saved savedNetwork) network {
 		converted.config.Account = saved.SASLAccount
 		converted.config.Secrets.AccountPassword = saved.SASLPassword
 	}
-	ran := onConnect(saved.Commands)
-	if !signsIn && ran.password != "" {
-		converted.config.Account = ran.account
-		converted.config.Secrets.AccountPassword = ran.password
+	ran := migrate.OnConnect(saved.Commands)
+	if !signsIn && ran.Password != "" {
+		converted.config.Account = ran.Account
+		converted.config.Secrets.AccountPassword = ran.Password
 	}
-	for _, invite := range ran.invites {
+	for _, invite := range ran.Invites {
 		converted.config.AddPrivateInvite(invite, false)
 	}
 
@@ -223,79 +220,8 @@ func convert(saved savedNetwork) network {
 	if saved.Password != "" && saved.Username != "" && !strings.EqualFold(saved.Username, nick) {
 		converted.notes = append(converted.notes, fmt.Sprintf("The Lounge signed in with the username %q. blabbrr sends the nick as the username, so a bouncer may refuse the login.", saved.Username))
 	}
-	if len(ran.left) > 0 {
-		converted.notes = append(converted.notes, fmt.Sprintf("These commands no longer run after connecting: %s. blabbrr only repeats messages to a nick, such as an invite bot.", strings.Join(ran.left, ", ")))
+	if len(ran.Left) > 0 {
+		converted.notes = append(converted.notes, fmt.Sprintf("These commands no longer run after connecting: %s. blabbrr only repeats messages to a nick, such as an invite bot.", strings.Join(ran.Left, ", ")))
 	}
 	return converted
-}
-
-type connectCommands struct {
-	account  string
-	password string
-	invites  []string
-	left     []string
-}
-
-var serviceVerbs = map[string]string{"ns": "NickServ", "nickserv": "NickServ", "cs": "ChanServ", "chanserv": "ChanServ"}
-
-func onConnect(commands []string) connectCommands {
-	var ran connectCommands
-	for _, command := range commands {
-		command = strings.TrimSpace(command)
-		if command == "" {
-			continue
-		}
-		target, text, sends := privateMessage(command)
-		switch {
-		case !sends:
-			verb := "a line without a command"
-			if strings.HasPrefix(command, "/") {
-				verb, _, _ = strings.Cut(command, " ")
-			}
-			if !slices.Contains(ran.left, verb) {
-				ran.left = append(ran.left, verb)
-			}
-		case strings.EqualFold(target, "NickServ") && identifies(text):
-			if words := strings.Fields(text)[1:]; ran.password == "" && len(words) == 1 {
-				ran.password = words[0]
-			} else if ran.password == "" && len(words) == 2 {
-				ran.account, ran.password = words[0], words[1]
-			}
-		default:
-			ran.invites = append(ran.invites, target+" "+text)
-		}
-	}
-	return ran
-}
-
-func privateMessage(command string) (target, text string, sends bool) {
-	typed, isCommand := strings.CutPrefix(command, "/")
-	if !isCommand || strings.ContainsAny(command, "\r\n") {
-		return "", "", false
-	}
-	verb, rest, _ := strings.Cut(typed, " ")
-	verb, rest = strings.ToLower(verb), strings.TrimSpace(rest)
-	if verb == "quote" || verb == "raw" {
-		verb, rest, _ = strings.Cut(rest, " ")
-		verb, rest = strings.ToLower(verb), strings.TrimSpace(rest)
-		if verb == "privmsg" {
-			target, text, _ = strings.Cut(rest, " ")
-			text = strings.TrimPrefix(strings.TrimSpace(text), ":")
-			return target, text, target != "" && text != ""
-		}
-	}
-	if service, known := serviceVerbs[verb]; known {
-		return service, rest, rest != ""
-	}
-	if verb != "msg" && verb != "query" {
-		return "", "", false
-	}
-	target, text, _ = strings.Cut(rest, " ")
-	text = strings.TrimSpace(text)
-	return target, text, target != "" && text != ""
-}
-
-func identifies(text string) bool {
-	words := strings.Fields(text)
-	return len(words) >= 2 && len(words) <= 3 && strings.EqualFold(words[0], "identify")
 }

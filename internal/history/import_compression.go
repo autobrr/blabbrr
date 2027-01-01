@@ -60,14 +60,8 @@ func (b *Batch) packNewNetworks(ctx context.Context) error {
 			if err := row.Scan(&policy.ID, &policy.Kind, &policy.Name, &policy.Type, &address); err != nil {
 				return 0, err
 			}
-			if b.Compression.All {
+			if b.Compression.compresses(policy, address) {
 				return policy.ID, nil
-			}
-			if policy.Kind == domain.BufferChannel {
-				policy.DetectedBy = b.Compression.AnnounceSource(address, policy.Name)
-				if policy.announce() {
-					return policy.ID, nil
-				}
 			}
 			return 0, nil
 		})
@@ -95,6 +89,17 @@ func (b *Batch) packNewNetworks(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (o CompactOptions) compresses(room RoomRetention, address string) bool {
+	if o.All {
+		return true
+	}
+	if room.Kind != domain.BufferChannel {
+		return false
+	}
+	room.DetectedBy = o.AnnounceSource(address, room.Name)
+	return room.announce()
 }
 
 func packPlain(ctx context.Context, tx *sql.Tx, req SealRequest, rows blockRows) error {

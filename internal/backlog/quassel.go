@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/s0up4200/blabbrr/internal/domain"
 	"github.com/s0up4200/blabbrr/internal/history"
@@ -29,11 +30,7 @@ func OpenQuassel(ctx context.Context, path string, selection Selection) (*Snapsh
 }
 
 func inspectQuassel(ctx context.Context, tx *sql.Tx, selection Selection, version int) (*Snapshot, error) {
-	var schema int
-	if err := tx.QueryRowContext(ctx, "SELECT value FROM coreinfo WHERE key='schemaversion'").Scan(&schema); err != nil || schema != version {
-		return nil, fmt.Errorf("expected Quassel schema %d, found %d", version, schema)
-	}
-	if err := quasselLayout(ctx, tx, version); err != nil {
+	if err := quasselSchema(ctx, tx, version); err != nil {
 		return nil, err
 	}
 	owner, err := choose(ctx, tx, "user", "SELECT userid,username FROM quasseluser ORDER BY userid", selection.User)
@@ -64,21 +61,33 @@ func inspectQuassel(ctx context.Context, tx *sql.Tx, selection Selection, versio
 		if err := rows.Scan(&r.ID, &r.Name, &kind, &r.ReadThrough); err != nil {
 			return nil, err
 		}
-		switch kind {
-		case 1:
-			r.Kind = domain.BufferServer
-			r.Name = domain.ServerBufferName
-		case 2:
-			r.Kind = domain.BufferChannel
-		case 4:
-			r.Kind = domain.BufferQuery
-		}
+		r.Kind, r.Name = quasselKind(kind, r.Name)
 		a.Rooms = append(a.Rooms, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return &Snapshot{Archive: a, ArchiveSource: &quassel{tx: tx, user: a.Owner, network: a.Network, postgres: version == 31, reversed: make(map[int64]bool)}}, nil
+}
+
+func quasselSchema(ctx context.Context, tx *sql.Tx, version int) error {
+	var schema int
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM coreinfo WHERE key='schemaversion'").Scan(&schema); err != nil || schema != version {
+		return fmt.Errorf("expected Quassel schema %d, found %d", version, schema)
+	}
+	return quasselLayout(ctx, tx, version)
+}
+
+func quasselKind(kind int, name string) (domain.BufferKind, string) {
+	switch kind {
+	case 1:
+		return domain.BufferServer, domain.ServerBufferName
+	case 2:
+		return domain.BufferChannel, name
+	case 4:
+		return domain.BufferQuery, name
+	}
+	return "", name
 }
 
 func quasselLayout(ctx context.Context, tx *sql.Tx, version int) error {
@@ -125,10 +134,12 @@ const quasselRoom = ` FROM backlog l JOIN buffer b ON b.bufferid=l.bufferid
  LEFT JOIN sender s ON s.senderid=l.senderid
  WHERE b.bufferid=$1 AND b.userid=$2 AND b.networkid=$3`
 
-const quasselLines = `SELECT l.messageid,l.time,l.type,l.flags,
+const quasselColumns = `SELECT l.messageid,l.time,l.type,l.flags,
  CASE WHEN length(s.sender)<=1024 THEN s.sender END,
  CASE WHEN length(l.senderprefixes)<=128 THEN l.senderprefixes END,
- CASE WHEN length(l.message)<=1048576 THEN l.message END` + quasselRoom
+ CASE WHEN length(l.message)<=1048576 THEN l.message END`
+
+const quasselLines = quasselColumns + ",l.bufferid" + quasselRoom
 
 func (q *quassel) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield func(history.ArchiveLine) error) error {
 	args := []any{room.ID, q.user, q.network}
@@ -141,28 +152,37 @@ func (q *quassel) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield 
 		}
 		q.reversed[room.ID] = reversed
 	}
+	each := func(_ int64, line history.ArchiveLine) error { return yield(line) }
 	if reversed {
-		order := " ORDER BY l.time,l.messageid"
-		if q.postgres {
-			order = " ORDER BY date_trunc('milliseconds',l.time),l.messageid"
-		}
-		return q.read(ctx, quasselLines+order, args, yield)
+		return q.read(ctx, quasselLines+q.byTime(), args, each)
 	}
+	return q.pages(ctx, quasselLines, args, each)
+}
+
+func (q *quassel) byTime() string {
+	if q.postgres {
+		return " ORDER BY date_trunc('milliseconds',l.time),l.messageid"
+	}
+	return " ORDER BY l.time,l.messageid"
+}
+
+func (q *quassel) pages(ctx context.Context, query string, args []any, yield func(int64, history.ArchiveLine) error) error {
+	next := query + " AND l.messageid>$" + strconv.Itoa(len(args)+1) + " ORDER BY l.messageid LIMIT 4096"
+	first := query + " ORDER BY l.messageid LIMIT 4096"
 	var last int64
 	for {
 		count := 0
-		query, params := quasselLines, args
+		page, params := first, args
 		if last != 0 {
-			query += " AND l.messageid>$4"
-			params = append(params, last)
+			page, params = next, append(slices.Clone(args), last)
 		}
-		err := q.read(ctx, query+" ORDER BY l.messageid LIMIT 4096", params, func(line history.ArchiveLine) error {
+		err := q.read(ctx, page, params, func(room int64, line history.ArchiveLine) error {
 			if line.ID <= last {
 				return errors.New("expected unique positive Quassel message IDs in order")
 			}
 			last = line.ID
 			count++
-			return yield(line)
+			return yield(room, line)
 		})
 		if err != nil || count < 4096 {
 			return err
@@ -170,7 +190,7 @@ func (q *quassel) ReadRoom(ctx context.Context, room history.ArchiveRoom, yield 
 	}
 }
 
-func (q *quassel) read(ctx context.Context, query string, args []any, yield func(history.ArchiveLine) error) error {
+func (q *quassel) read(ctx context.Context, query string, args []any, yield func(int64, history.ArchiveLine) error) error {
 	rows, err := q.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -178,34 +198,30 @@ func (q *quassel) read(ctx context.Context, query string, args []any, yield func
 	defer rows.Close()
 	for rows.Next() {
 		var line history.ArchiveLine
+		var room int64
 		var stamp any
 		var kind, flags sql.NullInt64
 		var mask, prefixes, text sql.NullString
-		if err := rows.Scan(&line.ID, &stamp, &kind, &flags, &mask, &prefixes, &text); err != nil {
+		if err := rows.Scan(&line.ID, &stamp, &kind, &flags, &mask, &prefixes, &text, &room); err != nil {
 			return errors.New("unreadable Quassel message")
 		}
-		switch t := stamp.(type) {
-		case int64:
-			line.Time = domain.UnixMilli(t)
-		case time.Time:
-			line.Time = domain.UnixMilli(t.UnixMilli())
-		default:
-			stamp = nil
+		at, dated := quasselTime(stamp)
+		line.Time = at
+		if dated && kind.Valid && flags.Valid && mask.Valid && text.Valid && validText(mask.String) && validText(text.String) {
+			nick, _, _ := strings.Cut(mask.String, "!")
+			decodeQuassel(&line, kind.Int64, flags.Int64, nick, prefixes.String, text.String)
 		}
-		if stamp != nil && kind.Valid && flags.Valid && mask.Valid && text.Valid && validText(mask.String) && validText(text.String) {
-			decodeQuassel(&line, kind.Int64, flags.Int64, mask.String, prefixes.String, text.String)
-		}
-		if err := yield(line); err != nil {
+		if err := yield(room, line); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
 }
 
-func decodeQuassel(line *history.ArchiveLine, kind, flags int64, mask, prefixes, text string) {
+func decodeQuassel(line *history.ArchiveLine, kind, flags int64, nick, prefixes, text string) {
 	line.Self = flags&1 != 0
 	line.Highlight = flags&2 != 0
-	line.Nick, _, _ = strings.Cut(mask, "!")
+	line.Nick = nick
 	for _, p := range []struct {
 		symbol rune
 		role   domain.Role

@@ -2,7 +2,7 @@
 
 - [The Lounge](#move-from-the-lounge) can supply networks and history together or [just the history](#copy-just-the-history).
 - For soju, [choose how to connect](irc.md#switch-from-soju-to-direct-irc) and [bring old messages](irc.md#bring-your-old-messages-from-soju). You can also [import a SQLite backup](#copy-saved-history-from-soju) offline.
-- For Quassel, [copy saved history](#copy-saved-history-from-quassel) from SQLite or PostgreSQL.
+- Quassel can supply [networks and history together](#move-from-quassel) or [just the history](#copy-saved-history-from-quassel), from SQLite or PostgreSQL.
 
 If blabbrr has multiple users, pass `--into-user NAME` to choose the destination account. The `--user` option selects the user in the source.
 
@@ -47,6 +47,37 @@ The first run lists network UUIDs and row counts, then asks you to choose one. U
 Replace `UUID` with the printed value. To recover a network as a disconnected archive, use `--name "Recovered chats"` in place of `--into-name Lantern`. Use `--empty` in place of `--data-dir ./data` to start from scratch.
 
 Check the counts, then add `--output ../with-lounge` to write and verify a new directory. Unsupported events such as invites and away updates, unreadable messages, rows without a destination and rows from other networks are left out. The [soju import instructions](#copy-saved-history-from-soju) explain the same overlap choices, event filters, resume option and switch to the verified copy.
+
+## Move from Quassel
+
+Stop Quassel Core and blabbrr, and back up blabbrr's data directory. If you keep the encryption key somewhere else, back it up too. Then run the importer. Point `--from` at `quassel-storage.sqlite` or the folder that holds it. Pass `--user NAME` if Quassel has more than one user, and `--data-dir` if blabbrr does not use the default `data` folder.
+
+```sh
+./blabbrr import-quassel --from /var/lib/quassel --user alex
+```
+
+If the importer asks for a standalone SQLite backup, Quassel stopped without writing all its changes to the main file. Make a private backup with SQLite's backup command and pass that file to `--from`. Do not delete the `-wal` or `-journal` file, because it can hold recent messages.
+
+```sh
+(umask 077; sqlite3 /var/lib/quassel/quassel-storage.sqlite ".backup 'quassel-backup.sqlite'")
+```
+
+The backup holds your IRC passwords, and only the account that made it can read it. If blabbrr runs under another account, change the file's owner to that account with `chown` first. Delete the backup when the import is done.
+
+If Quassel uses PostgreSQL, restore a private local copy and pass [its socket and database](#copy-saved-history-from-quassel) instead of `--from`. The importer needs schema 32 for SQLite or schema 31 for PostgreSQL. It does not need your Quassel password.
+
+- Copies each network with its server address, TLS, nick, username, real name, server password and SASL or NickServ login. Networks that were connected in Quassel connect when blabbrr starts. Networks that were disconnected, or that had a proxy set on any server, stay disconnected until you connect them. blabbrr does not support proxies, so connecting shows the server your own IP address.
+- Joins the channels you were in, with their keys, and the channels that `/join` lines in the perform list name. Channels you left keep their history and stay closed.
+- Turns `/msg` lines in the perform list into invite commands.
+- Copies the messages and keeps your read positions.
+- Uses the first server of a network with several, and lists the others when it finishes.
+- Does not copy other perform commands, client certificates, proxy settings or Blowfish keys, and reports them when it finishes. Ignore lists, aliases, highlight rules and chat list layouts also stay behind.
+
+The importer only reads the Quassel database. It skips networks blabbrr already has under the same name, so you can run it again without duplicates. It builds a new database in a folder beside blabbrr's and swaps it in at the end. If the import stops early, nothing is imported and you start again. By then it may already have upgraded blabbrr's database for this version, so restore the backup if you want to go back to an older one. Keep Quassel Core stopped when you start blabbrr, so the two do not sign in with the same nick.
+
+Large histories are read and compressed in parallel. In a test on a desktop with 16 cores and an SSD, 126 million messages took 18 minutes, used 2 GB of memory and made a 28 GB database. Plan for about 300 bytes of free disk space per message, plus room for a copy of the database blabbrr already has. The importer checks the space before it starts copying. Pass `--workers 1` on a machine with little memory. Each worker needs about 300 MB, and at least 600 MB is used in total. `--compress=false` takes longer and makes a larger database.
+
+To add old messages to a network you already set up in blabbrr, [copy just the history](#copy-saved-history-from-quassel).
 
 ## Copy saved history from soju
 
@@ -93,20 +124,20 @@ If interrupted on Linux, macOS or BSD, keep the `.partial` directory and rerun t
 
 ## Copy saved history from Quassel
 
-Use a standalone backup of `quassel-storage.sqlite` (schema 32) or a private local PostgreSQL copy (schema 31). The command checks the schema in the database. It doesn’t need your Quassel password, connect to Quassel Core or run a SQL dump.
+`import-quassel history` copies messages without the connection settings. Use a standalone backup of `quassel-storage.sqlite` (schema 32) or a private local PostgreSQL copy (schema 31). The command checks the schema in the database. It doesn’t need your Quassel password, connect to Quassel Core or run a SQL dump.
 
 Stop blabbrr and back up its data directory first. Keep both inputs unchanged through verification. Preview one user and network at a time. Omit `--user` and `--network` to see the choices when there’s more than one.
 
 ```sh
-./blabbrr import-quassel --from ../quassel-storage.sqlite --empty
-./blabbrr import-quassel --from ../quassel-storage.sqlite --user 3 --network 1 \
+./blabbrr import-quassel history --from ../quassel-storage.sqlite --empty
+./blabbrr import-quassel history --from ../quassel-storage.sqlite --user 3 --network 1 \
   --data-dir ./data --into-name Lantern --skip-events join,part,quit
 ```
 
 For PostgreSQL, point to the directory containing the restored server’s Unix socket. Use a local role with read access to the Quassel tables in `public`. Choose a role that the restored server accepts locally without a password. The command uses your OS username unless you set `--pg-role`. Use `--pg-port` if the socket uses a port other than 5432. The importer takes a read-only, repeatable-read snapshot. Keep the restored database available and unchanged if you need to resume.
 
 ```sh
-./blabbrr import-quassel --pg-socket /run/postgresql --pg-database quassel_copy \
+./blabbrr import-quassel history --pg-socket /run/postgresql --pg-database quassel_copy \
   --user 3 --network 1 --empty --name Archive --skip-events activity --json
 ```
 

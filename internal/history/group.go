@@ -103,9 +103,7 @@ func groupFilter(ctx context.Context, db queryer, stripe int64, ready func() boo
 		return nil, blockMasks{}, 0, fmt.Errorf("read compressed search group: %w", err)
 	}
 	defer rows.Close()
-	data := make([]byte, groupBytes, groupBytes+4)
-	add := func(i int) bool { data[i/8] |= 1 << (i % 8); return true }
-	var total int
+	group := newGroup(stripe, masks)
 	for rows.Next() {
 		if ready != nil && !ready() {
 			return nil, blockMasks{}, 0, errIndexDeferred
@@ -119,24 +117,44 @@ func groupFilter(ctx context.Context, db queryer, stripe int64, ready func() boo
 		if err != nil {
 			return nil, blockMasks{}, 0, err
 		}
-		total += len(lines)
-		probe := masks.add(id)
-		for _, line := range lines {
-			text := strings.ToLower(line.text)
-			groupPositions(text, add)
-			if probe != nil {
-				gramPositions(text, masks.size-masks.size/8, probe)
-				wordPositions(text, masks.size, probe)
-			}
-		}
+		group.add(id, lines)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, blockMasks{}, 0, fmt.Errorf("scan compressed group data: %w", err)
 	}
-	if masks.stride > 0 {
-		masks.catalog = binary.LittleEndian.AppendUint32(masks.catalog, maskCRC(stripe, -1, masks.catalog))
+	summary := group.finish()
+	return summary, group.masks, group.total, nil
+}
+
+type groupBuilder struct {
+	stripe int64
+	data   []byte
+	masks  blockMasks
+	total  int
+}
+
+func newGroup(stripe int64, masks blockMasks) *groupBuilder {
+	return &groupBuilder{stripe: stripe, masks: masks, data: make([]byte, groupBytes, groupBytes+4)}
+}
+
+func (g *groupBuilder) add(id int64, lines []blockLine) {
+	g.total += len(lines)
+	probe := g.masks.add(id)
+	for _, line := range lines {
+		text := strings.ToLower(line.text)
+		groupPositions(text, func(i int) bool { g.data[i/8] |= 1 << (i % 8); return true })
+		if probe != nil {
+			gramPositions(text, g.masks.size-g.masks.size/8, probe)
+			wordPositions(text, g.masks.size, probe)
+		}
 	}
-	return binary.LittleEndian.AppendUint32(data, crc32.ChecksumIEEE(data)), masks, total, nil
+}
+
+func (g *groupBuilder) finish() []byte {
+	if g.masks.stride > 0 {
+		g.masks.catalog = binary.LittleEndian.AppendUint32(g.masks.catalog, maskCRC(g.stripe, -1, g.masks.catalog))
+	}
+	return binary.LittleEndian.AppendUint32(g.data, crc32.ChecksumIEEE(g.data))
 }
 
 func indexGroups(ctx context.Context, db *sql.DB) error {
