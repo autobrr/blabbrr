@@ -112,6 +112,9 @@ func openOriginal(path string) (*originalDatabase, error) {
 	if err != nil {
 		return nil, err
 	}
+	if identified := os.SameFile(file, file); !identified {
+		return nil, fmt.Errorf("identify the database file %s", path)
+	}
 	db, err := openLocked(path, false)
 	if err != nil {
 		return nil, err
