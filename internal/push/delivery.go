@@ -53,16 +53,37 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 		active, ok := jobs.latest.Load(key)
 		return ok && active == job
 	}
+	refresh := func() bool {
+		if !current() {
+			return false
+		}
+		note, ok := n.prepare(ctx, job.lines)
+		job.note = note
+		return ok && current()
+	}
 	background := func(work func()) {
+		release := func() { <-jobs.slots }
 		select {
 		case jobs.slots <- struct{}{}:
 			jobs.running.Go(func() {
-				defer func() { <-jobs.slots }()
+				defer release()
 				work()
 			})
 		default:
-			finish()
-			n.log.Warn().Msg("too many notifications are waiting for a push service")
+			jobs.running.Go(func() {
+				select {
+				case jobs.slots <- struct{}{}:
+					defer release()
+				case <-ctx.Done():
+					finish()
+					return
+				}
+				if refresh() {
+					work()
+				} else {
+					finish()
+				}
+			})
 		}
 	}
 	phone := onRelay(job.device)
@@ -73,12 +94,7 @@ func (n *Notifier) dispatch(ctx context.Context, jobs *deliveries, first *sync.W
 			return
 		case <-time.After(retryDelay):
 		}
-		if !current() {
-			return
-		}
-		note, ok := n.prepare(ctx, job.lines)
-		if ok && current() {
-			job.note = note
+		if refresh() {
 			n.send(ctx, job)
 		}
 	}

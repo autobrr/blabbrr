@@ -187,6 +187,8 @@ mod tests {
         assert_eq!(window.presence.told, Some("idle"));
         window.power_changed(PowerEvent::DidWake { user: false });
         assert_eq!(window.presence.told, Some("idle"));
+        window.power_changed(PowerEvent::DidWake { user: true });
+        assert_eq!(window.presence.told, Some("active"));
         window.power_changed(PowerEvent::ScreenLocked);
         window.power_changed(PowerEvent::DidWake { user: true });
         assert_eq!(window.presence.told, Some("idle"));

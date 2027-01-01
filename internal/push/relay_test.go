@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -361,6 +362,58 @@ func TestAnUnresponsiveRelayLeavesNewBrowserAndDesktopAlertsAlone(t *testing.T) 
 			}
 		}
 	})
+}
+
+func TestABurstLargerThanTheRelayTakesLosesNoneAndStillHonorsReading(t *testing.T) {
+	const phones, conversations, atOnce = 15, 18, 256
+	for name, test := range map[string]struct {
+		read bool
+		want int
+	}{
+		"unread": {false, conversations * phones},
+		"read":   {true, atOnce},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := relay(t, slices.Repeat([]int{201}, conversations*(phones+1))...)
+				defer r.stop()
+				relayOpens := make(chan struct{})
+				r.waitRelay = relayOpens
+				owner := newPhone(t)
+				addresses := []string{"https://browser.invalid/send"}
+				for i := range phones {
+					addresses = append(addresses, fmt.Sprintf("%s-%d", relayAddress, i))
+				}
+				for _, address := range addresses {
+					if err := r.notifier.Register(t.Context(), owner.device(address)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for id := 1; id <= conversations; id++ {
+					buffer := domain.BufferID(id)
+					r.mu.Lock()
+					r.buffers[buffer] = domain.Buffer{ID: buffer, Name: "#busy", Kind: domain.BufferChannel}
+					r.mu.Unlock()
+					select {
+					case r.events <- mention(domain.MessageID(id), buffer, "zeph", "hello"):
+						synctest.Wait()
+					case <-t.Context().Done():
+						t.Fatal("could not queue an event")
+					}
+				}
+				advance(t, 5*time.Second)
+				if len(r.requests) != conversations {
+					t.Fatalf("the browser received %d alerts while the relay was busy, want %d", len(r.requests), conversations)
+				}
+				r.seen.Store(test.read)
+				close(relayOpens)
+				advance(t, time.Minute)
+				if got := len(r.requests) - conversations; got != test.want {
+					t.Fatalf("the relay received %d alerts, want %d", got, test.want)
+				}
+			})
+		})
+	}
 }
 
 func TestPushBoundsTheRecordEvenForEscapedText(t *testing.T) {
