@@ -638,8 +638,9 @@ try {
     await page.getByRole("menuitem", { name: label, exact: true }).click()
     await page.getByText(note, { exact: false }).first().waitFor()
   }
-  await composer.fill("/unignore CopperComet")
-  await composer.press("Enter")
+  await member.click({ button: "right" })
+  assert.equal(await page.getByRole("menuitem", { name: "Ignore", exact: true }).count(), 0)
+  await page.getByRole("menuitem", { name: "Unignore", exact: true }).click()
   await page.getByText("No longer ignoring CopperComet!*@*.").first().waitFor()
   await member.click({ button: "right" })
   await page.getByRole("menuitem", { name: "Message", exact: true }).click()

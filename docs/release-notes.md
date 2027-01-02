@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Unignore someone from their menu
+
+If you ignore someone, their nickname’s menu now shows **Unignore** instead of **Ignore**. This needs an updated server and an updated app. If you ignored a mask such as `*!*@host.example`, type `/unignore` followed by that mask.
+
 ### Move from soju on one screen
 
 **Import from soju** now requires **soju 0.6.0 or newer** to add networks, bring in old messages or switch to direct IRC. Existing connections keep working on older versions.

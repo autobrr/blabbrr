@@ -1,9 +1,7 @@
 export const closePrivateChat = "Close private chat"
 export const closeSwipe = "Close"
 
-export type NickCommand = "mention" | "message" | "search" | "whois" | "ignore"
-
-function validNick(nick: string) {
+export function validNick(nick: string) {
   return nick !== "" && !/^[#&!+]/.test(nick) && !/[\s,*?!@:]/.test(nick)
 }
 
@@ -23,17 +21,6 @@ export function conversationForm(network: string, privateChat: boolean, name: st
     error: target ? invalid : null,
     command: saving || !target || invalid ? null : privateChat ? `/query ${target}` : `/join ${channel}${key ? " " + key : ""}`,
   }
-}
-
-export function nickActions(nick: string): { command: NickCommand; label: string; value: string }[] {
-  if (!validNick(nick)) return []
-  return [
-    { command: "mention", label: "Mention", value: nick },
-    { command: "message", label: "Message", value: `/query ${nick}` },
-    { command: "search", label: "Search messages", value: `from:${nick}` },
-    { command: "whois", label: "Whois", value: `/whois ${nick}` },
-    { command: "ignore", label: "Ignore", value: `/ignore ${nick}` },
-  ]
 }
 
 export function operatorPanel(prompt: { networkName: string; name: string; busy: boolean; error: string | null }) {

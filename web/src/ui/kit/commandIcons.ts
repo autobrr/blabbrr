@@ -1,4 +1,4 @@
-import { ListChecks, Download, Ellipsis, ExternalLink, Image as ImageIcon, Info, Link, ZoomIn, ZoomOut, UserRoundSearch, UserRoundMinus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowDownAZ, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
+import { ListChecks, Download, Ellipsis, ExternalLink, Image as ImageIcon, Info, Link, ZoomIn, ZoomOut, UserRoundSearch, UserRoundMinus, UserRoundPlus, Clock, Pin, PinOff, Hash, AtSign, MessageSquare, Search, ArrowDown, ArrowDownAZ, ArrowUp, X, Bell, BellOff, CheckCheck, Eye, EyeOff, Globe, LogOut, SlidersHorizontal, ChevronsDownUp, ChevronsUpDown, Pencil, Plug, SquareTerminal, Trash2, Unplug, Unlink, Waypoints, type LucideIcon } from "lucide-react"
 
 import type { NickCommand, NetworkCommand, PreviewCommand, RoomCommand, ViewerCommand } from "@/core/presentation"
 
@@ -19,7 +19,7 @@ export const viewerIcons: Record<ViewerCommand, LucideIcon> = {
   zoom: ZoomIn, fit: ZoomOut, download: Download, browser: ExternalLink, more: Ellipsis, close: X, image: ImageIcon, link: Link, details: Info,
 }
 
-export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, message: MessageSquare, search: Search, whois: UserRoundSearch, ignore: UserRoundMinus }
+export const nickIcons: Record<NickCommand, LucideIcon> = { mention: AtSign, message: MessageSquare, search: Search, whois: UserRoundSearch, ignore: UserRoundMinus, unignore: UserRoundPlus }
 
 export const roomIcons: Record<RoomCommand, LucideIcon> = {
   pause: Clock, pin: Pin, unpin: PinOff, up: ArrowUp, down: ArrowDown,

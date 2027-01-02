@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { commandSuggestions, conversationForm, isCommand, nickActions, recallable } from "./command"
+import { commandSuggestions, conversationForm, isCommand, recallable } from "./command"
 
 it("keeps the channel key separate and never sends text when opening a private chat", () => {
   for (const [name, expected] of [[" room ", "#room"], ["#room", "#room"], ["&room", "&room"], ["+room", "+room"]] as const) {
@@ -13,17 +13,6 @@ it("keeps the channel key separate and never sends text when opening a private c
   expect(conversationForm("Home", false, "room", "bad key", false).command).toBeNull()
   expect(conversationForm("Home", true, "  Rain  ", "ignored", false)).toMatchObject({ command: "/query Rain", keyLabel: null })
   expect(conversationForm("Home", true, "Rain", "", true).command).toBeNull()
-})
-
-it("addresses one nickname without adding message text", () => {
-  expect(nickActions("Zeph_")).toEqual([
-    { command: "mention", label: "Mention", value: "Zeph_" },
-    { command: "message", label: "Message", value: "/query Zeph_" },
-    { command: "search", label: "Search messages", value: "from:Zeph_" },
-    { command: "whois", label: "Whois", value: "/whois Zeph_" },
-    { command: "ignore", label: "Ignore", value: "/ignore Zeph_" },
-  ])
-  for (const name of ["", "a,b", "#channel", "one two", "one\nother", "*"]) expect(nickActions(name)).toEqual([])
 })
 
 it("suggests the network commands and only offers a bare whois in a private chat", () => {

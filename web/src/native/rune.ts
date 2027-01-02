@@ -1048,7 +1048,10 @@ export function answer(request: QueryInput) {
     const server = buffers.find((room) => room.network === request.id && room.kind === "server")
     return network && server ? { server: server.id, ...conversationForm(network.name, request.privateChat, request.name, request.key, request.saving) } : null
   }
-  if (request.kind === "nickActions") return nickActions(request.nick)
+  if (request.kind === "nickActions") {
+    const room = buffers.find((entry) => entry.id === active)
+    return nickActions(request.nick, networks.find((entry) => entry.id === room?.network)?.ignored)
+  }
   if (request.kind === "roomMenu") {
     const room = buffers.find((entry) => entry.id === request.id)
     const network = networks.find((entry) => entry.id === room?.network)

@@ -298,6 +298,20 @@ func TestAwayLastsUntilYouAreBack(t *testing.T) {
 func TestIgnoredPeopleStayOutOfEveryConversation(t *testing.T) {
 	started := startChat(t)
 	ctx := t.Context()
+	told := func(want []string) {
+		t.Helper()
+		started.waitFor(t, "the ignore list on the network", func(event domain.Event) bool {
+			changed, ok := event.(domain.NetworkChanged)
+			return ok && slices.Equal(changed.Status.Ignored, want)
+		})
+	}
+	listed := func(want []string) {
+		t.Helper()
+		snapshot, err := started.bouncer.Snapshot(ctx)
+		if err != nil || len(snapshot.Networks) != 1 || !slices.Equal(snapshot.Networks[0].Ignored, want) {
+			t.Fatalf("a client that connects reads %+v, %v, want %q ignored", snapshot.Networks, err, want)
+		}
+	}
 	started.server.Join("zeph", "#lounge")
 	started.server.Join("mira", "#lounge")
 	heard := func(what string) []string {
@@ -323,6 +337,7 @@ func TestIgnoredPeopleStayOutOfEveryConversation(t *testing.T) {
 	if sent := started.command(t, started.lounge, "/ignore Zeph"); sent.Note != "Ignoring Zeph!*@*. Their messages and notices on this network are dropped." {
 		t.Fatalf("/ignore said %q", sent.Note)
 	}
+	told([]string{"Zeph!*@*"})
 	if got := heard("first"); !slices.Equal(got, []string{"mira first"}) {
 		t.Fatalf("with zeph ignored the chat heard %q, want only mira", got)
 	}
@@ -334,6 +349,7 @@ func TestIgnoredPeopleStayOutOfEveryConversation(t *testing.T) {
 	}
 
 	started.reconnect(t)
+	listed([]string{"Zeph!*@*"})
 	if got := heard("second"); !slices.Equal(got, []string{"mira second"}) {
 		t.Fatalf("after a reconnect the chat heard %q, want zeph still ignored", got)
 	}
@@ -341,6 +357,7 @@ func TestIgnoredPeopleStayOutOfEveryConversation(t *testing.T) {
 	if sent := started.command(t, started.lounge, "/unignore zeph"); sent.Note != "No longer ignoring zeph!*@*." {
 		t.Fatalf("/unignore said %q", sent.Note)
 	}
+	told(nil)
 	if got := heard("third"); !slices.Equal(got, []string{"zeph third", "zeph whispers third", "zeph notes third", "mira third"}) {
 		t.Fatalf("with nobody ignored the chat heard %q, want everything zeph and mira said", got)
 	}
